@@ -298,9 +298,12 @@ pub fn executar_todos(
     let mut implementados: Vec<String> = Vec::new();
     let mut pendentes = Vec::new();
 
-    for v in impls {
-        // Falha ao ler o id aqui (fora da thread) é rara; o id padrão evita derrubar o scan.
-        let id = catch_unwind(AssertUnwindSafe(|| v.id())).unwrap_or("desconhecido");
+    for (indice, v) in impls.into_iter().enumerate() {
+        // Falha ao ler o id aqui (fora da thread) é rara; o id de reserva é único por posição para que
+        // nenhum resultado sobrescreva outro.
+        let id = catch_unwind(AssertUnwindSafe(|| v.id().to_string()))
+            .unwrap_or_else(|_| format!("desconhecido#{indice}"));
+        let id = id.as_str();
         implementados.push(id.to_string());
         if privada && esperado(id).is_some_and(|x| x.so_publico) {
             continue;

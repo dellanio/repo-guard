@@ -40,6 +40,7 @@ enum Comportamento {
     Achados,
     NaoAplica,
     PanicoNaVersao,
+    PanicoNoId,
 }
 
 struct Falso {
@@ -73,6 +74,9 @@ fn nv(id: &str) -> NaoVerificado {
 
 impl Validador for Falso {
     fn id(&self) -> &'static str {
+        if matches!(self.c, Comportamento::PanicoNoId) {
+            panic!("id explodiu");
+        }
         self.id
     }
     fn versao(&self) -> Option<String> {
@@ -86,13 +90,14 @@ impl Validador for Falso {
     }
     fn executar(&self, _: &Contexto) -> Result<SaidaValidador, String> {
         match &self.c {
-            Comportamento::Vazio | Comportamento::NaoAplica | Comportamento::PanicoNaVersao => {
-                Ok(SaidaValidador {
-                    criticas: vec![],
-                    cobertura: Cobertura::default(),
-                    nao_verificados: vec![],
-                })
-            }
+            Comportamento::Vazio
+            | Comportamento::NaoAplica
+            | Comportamento::PanicoNaVersao
+            | Comportamento::PanicoNoId => Ok(SaidaValidador {
+                criticas: vec![],
+                cobertura: Cobertura::default(),
+                nao_verificados: vec![],
+            }),
             Comportamento::Erro(m) => Err((*m).to_string()),
             Comportamento::Panico => panic!("explodiu"),
             Comportamento::Dorme(ms) => {
@@ -344,4 +349,26 @@ fn historico_lento_falha_fechado() {
     assert!(ini.elapsed() < Duration::from_secs(3));
     assert_eq!(conferir, vec![CONFERIR_HISTORICO.to_string()]);
     assert_eq!(obs, vec![OBS_HISTORICO_ESGOTADO.to_string()]);
+}
+
+#[test]
+fn dois_panicos_em_id_nao_se_sobrescrevem() {
+    let r = executar_todos(
+        vec![
+            f("a", Comportamento::PanicoNoId),
+            f("b", Comportamento::PanicoNoId),
+        ],
+        ctx_simples(),
+        T,
+    );
+    let ids: Vec<&str> = r
+        .iter()
+        .filter(|x| {
+            matches!(x.estado, EstadoValidador::NaoVerificado(_))
+                && x.id.starts_with("desconhecido#")
+        })
+        .map(|x| x.id.as_str())
+        .collect();
+    assert_eq!(ids.len(), 2, "{ids:?}");
+    assert_ne!(ids[0], ids[1]);
 }
