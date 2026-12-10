@@ -1,0 +1,393 @@
+mod comum;
+
+use assert_cmd::Command;
+use comum::RepoTeste;
+use predicates::prelude::*;
+use serde_json::Value;
+use std::path::Path;
+
+const GITIGNORE_COMPLETO: &str =
+    ".env\n.env.*\n!.env.example\ntarget/\nnode_modules/\n*.log\n.idea/\n.DS_Store\ntmp/\n";
+const WORKFLOW_PR: &str = "name: ci\non:\n  pull_request:\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo oi\n";
+const README: &str = "# P\n## Instalação\nx\n## Build\nx\n## Testes\nx\n## Limitações\nx\n";
+const SECURITY: &str = "Use https://github.com/x/y/security/advisories/new\n";
+const DEPENDABOT: &str =
+    "version: 2\nupdates:\n  - package-ecosystem: \"github-actions\"\n    directory: \"/\"\n";
+
+/// Repositório que satisfaz a higiene, exceto pelo CONTRIBUTING quando `com_contributing` é falso.
+fn repo(com_contributing: bool) -> RepoTeste {
+    let r = RepoTeste::novo();
+    r.escrever("README.md", README);
+    r.escrever("SECURITY.md", SECURITY);
+    r.escrever(".gitignore", GITIGNORE_COMPLETO);
+    r.escrever(".github/dependabot.yml", DEPENDABOT);
+    r.escrever(".github/workflows/ci.yml", WORKFLOW_PR);
+    r.escrever(".gitattributes", "* text=auto eol=lf\n");
+    if com_contributing {
+        r.escrever("CONTRIBUTING.md", "x\n");
+    }
+    r.commit("base");
+    r
+}
+
+fn rg(dir: &Path) -> Command {
+    let mut c = Command::cargo_bin("repoguard").unwrap();
+    c.current_dir(dir)
+        .env("REPOGUARD_DENYLIST", dir.join("nao-existe-denylist.yml"));
+    c
+}
+
+fn json(r: &RepoTeste, extra: &[&str]) -> (i32, Value) {
+    let saida = rg(r.caminho())
+        .args(["scan", "--format", "json"])
+        .args(extra)
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&saida.stdout).unwrap_or_else(|e| {
+        panic!(
+            "json inválido ({e}): {}",
+            String::from_utf8_lossy(&saida.stdout)
+        )
+    });
+    (saida.status.code().unwrap(), v)
+}
+
+fn tem_regra(v: &Value, regra: &str) -> bool {
+    v["criticas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["regra"] == regra)
+}
+
+#[test]
+fn scan_repo_limpo_e_nao_verificado() {
+    let r = repo(true);
+    let (codigo, v) = json(&r, &[]);
+    assert_eq!(codigo, 2, "{v}");
+    assert_eq!(v["veredito"], "nao_verificado");
+}
+
+#[test]
+fn scan_com_claude_commitado_sai_1_em_padrao() {
+    let r = repo(true);
+    r.escrever(".claude/settings.json", "{}");
+    r.commit("claude");
+    let (codigo, v) = json(&r, &["--profile", "padrao"]);
+    assert_eq!(codigo, 1, "{v}");
+    assert!(tem_regra(&v, "arquivos-proibidos.rastro-de-agente"));
+}
+
+#[test]
+fn scan_com_claude_commitado_sai_2_em_poc() {
+    let r = repo(true);
+    r.escrever(".claude/settings.json", "{}");
+    r.commit("claude");
+    let (codigo, v) = json(&r, &["--profile", "poc"]);
+    assert_eq!(codigo, 2, "{v}");
+}
+
+#[test]
+fn scan_ignorados_listados() {
+    let r = repo(true);
+    r.escrever(".repoguard.yml", "ignorados:\n  - \"fixtures/**\"\n");
+    r.escrever("fixtures/a.txt", "x\n");
+    r.commit("cfg");
+    let (_, v) = json(&r, &[]);
+    let globs: Vec<&str> = v["ignorados"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["glob"].as_str().unwrap())
+        .collect();
+    assert_eq!(globs, ["fixtures/**"]);
+}
+
+#[test]
+fn scan_publico_lista_regras_pub() {
+    let r = repo(false);
+    let (_, publico) = json(&r, &["--publico"]);
+    assert!(tem_regra(&publico, "higiene.sem-contributing"));
+    let (_, privado) = json(&r, &[]);
+    assert!(!tem_regra(&privado, "higiene.sem-contributing"));
+}
+
+#[test]
+fn public_e_sinonimo() {
+    let r = repo(false);
+    let (c1, a) = json(&r, &["--publico"]);
+    let (c2, b) = json(&r, &["--public"]);
+    assert_eq!(c1, c2);
+    assert_eq!(a["visibilidade"], "publica");
+    assert_eq!(b["visibilidade"], "publica");
+    assert!(tem_regra(&b, "higiene.sem-contributing"));
+}
+
+#[test]
+fn config_invalida_sai_3() {
+    let r = repo(true);
+    r.escrever(".repoguard.yml", "perfil: padrao\nchave_inventada: 1\n");
+    rg(r.caminho())
+        .arg("scan")
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains(".repoguard.yml"));
+}
+
+#[test]
+fn erro_de_uso_sai_3() {
+    let r = repo(true);
+    rg(r.caminho())
+        .args(["scan", "--nao-existe"])
+        .assert()
+        .code(3);
+}
+
+#[test]
+fn fail_on_never_sai_0() {
+    let r = repo(true);
+    r.escrever(".claude/settings.json", "{}");
+    r.commit("claude");
+    rg(r.caminho())
+        .args(["scan", "--fail-on", "never", "--format", "json"])
+        .assert()
+        .code(0);
+}
+
+#[test]
+fn out_grava_arquivo_e_imprime_resumo() {
+    let r = repo(true);
+    let saida = r
+        .caminho()
+        .join("..")
+        .join("relatorio-repoguard-teste.json");
+    let _ = std::fs::remove_file(&saida);
+    let o = rg(r.caminho())
+        .args(["scan", "--format", "json", "--out"])
+        .arg(&saida)
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(2));
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        out.contains("Segurança:") && out.contains("Administrativo:"),
+        "{out}"
+    );
+    assert!(!out.contains("== Não verificado =="), "{out}");
+    let v: Value = serde_json::from_slice(&std::fs::read(&saida).unwrap()).unwrap();
+    assert_eq!(v["veredito"], "nao_verificado");
+    let _ = std::fs::remove_file(&saida);
+}
+
+#[test]
+fn init_nao_interativo_cria_arquivo() {
+    let r = repo(true);
+    rg(r.caminho())
+        .args([
+            "init",
+            "--profile",
+            "producao",
+            "--privado",
+            "--github",
+            "dono/repo",
+        ])
+        .assert()
+        .code(0);
+    let texto = std::fs::read_to_string(r.caminho().join(".repoguard.yml")).unwrap();
+    assert!(texto.contains("perfil: producao"), "{texto}");
+    assert!(texto.contains("privada"), "{texto}");
+    assert!(texto.contains("dono/repo"), "{texto}");
+}
+
+#[test]
+fn init_sem_flags_grava_perfil_padrao_sem_visibilidade() {
+    let r = repo(true);
+    rg(r.caminho()).arg("init").assert().code(0);
+    let texto = std::fs::read_to_string(r.caminho().join(".repoguard.yml")).unwrap();
+    assert!(texto.contains("perfil: padrao"), "{texto}");
+    assert!(!texto.contains("visibilidade"), "{texto}");
+}
+
+#[test]
+fn init_recusa_sobrescrever() {
+    let r = repo(true);
+    r.escrever(".repoguard.yml", "perfil: poc\n");
+    rg(r.caminho()).arg("init").assert().code(3);
+    assert_eq!(
+        std::fs::read_to_string(r.caminho().join(".repoguard.yml")).unwrap(),
+        "perfil: poc\n"
+    );
+    rg(r.caminho())
+        .args(["init", "--forcar", "--profile", "producao"])
+        .assert()
+        .code(0);
+    let texto = std::fs::read_to_string(r.caminho().join(".repoguard.yml")).unwrap();
+    assert!(texto.contains("perfil: producao"), "{texto}");
+}
+
+fn data_em(dias: i64) -> String {
+    let hoje = repoguard::scan::hoje_utc();
+    (hoje + chrono::Days::new(dias as u64)).to_string()
+}
+
+fn waiver_add(r: &RepoTeste, regra: &str, extra: &[&str], dias: i64) -> assert_cmd::assert::Assert {
+    rg(r.caminho())
+        .args(["waiver", "add", "--regra", regra])
+        .args(extra)
+        .args(["--motivo", "teste", "--autor", "dono", "--expira-em"])
+        .arg(data_em(dias))
+        .assert()
+}
+
+#[test]
+fn waiver_add_com_100_dias_recusa() {
+    let r = repo(true);
+    waiver_add(
+        &r,
+        "arquivos-proibidos.rastro-de-agente",
+        &["--escopo-repositorio"],
+        100,
+    )
+    .code(3);
+    assert!(!r.caminho().join(".repoguard.yml").exists());
+}
+
+#[test]
+fn waiver_add_valido_aparece_no_topo() {
+    let r = repo(true);
+    r.escrever(".claude/settings.json", "{}");
+    r.commit("claude");
+    waiver_add(
+        &r,
+        "arquivos-proibidos.rastro-de-agente",
+        &["--escopo-repositorio"],
+        30,
+    )
+    .code(0)
+    .stderr(predicate::str::contains("comentários"));
+    let (codigo, v) = json(&r, &[]);
+    assert_eq!(codigo, 2, "{v}");
+    let ids: Vec<&str> = v["waivers_ativos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|w| w["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["arquivos-proibidos.rastro-de-agente"]);
+    rg(r.caminho())
+        .args(["waiver", "list"])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains(
+            "arquivos-proibidos.rastro-de-agente",
+        ));
+}
+
+#[test]
+fn waiver_add_aceita_id_de_validador() {
+    let r = repo(true);
+    waiver_add(&r, "dependencias", &["--escopo-repositorio"], 10).code(0);
+    let texto = std::fs::read_to_string(r.caminho().join(".repoguard.yml")).unwrap();
+    assert!(texto.contains("dependencias"), "{texto}");
+}
+
+#[test]
+fn waiver_add_regra_desconhecida_sai_3() {
+    let r = repo(true);
+    waiver_add(&r, "nao.existe", &["--escopo-repositorio"], 10).code(3);
+}
+
+#[test]
+fn waiver_add_com_linha_grava_hash() {
+    let r = repo(true);
+    r.escrever("src/a.txt", "um\n  dois  \ntres\n");
+    r.commit("a");
+    waiver_add(
+        &r,
+        "dados-pessoais.email",
+        &["--arquivo", "src/a.txt", "--linha", "2"],
+        10,
+    )
+    .code(0);
+    let texto = std::fs::read_to_string(r.caminho().join(".repoguard.yml")).unwrap();
+    assert!(texto.contains("hash_linha"), "{texto}");
+    waiver_add(
+        &r,
+        "dados-pessoais.email",
+        &["--arquivo", "src/a.txt", "--linha", "9"],
+        10,
+    )
+    .code(3);
+    waiver_add(
+        &r,
+        "dados-pessoais.email",
+        &["--escopo-repositorio", "--linha", "2"],
+        10,
+    )
+    .code(3);
+}
+
+#[test]
+fn doctor_le_denylist_da_variavel() {
+    let r = repo(true);
+    let arq = r.caminho().join("..").join("denylist-doctor-teste.yml");
+    std::fs::write(
+        &arq,
+        "literais:\n  - SEGREDO-UM\n  - SEGREDO-DOIS\nregex:\n  - 'ZZ[0-9]+'\n",
+    )
+    .unwrap();
+    let mut c = rg(r.caminho());
+    c.env("REPOGUARD_DENYLIST", &arq).arg("doctor");
+    let o = c.output().unwrap();
+    let _ = std::fs::remove_file(&arq);
+    assert_eq!(o.status.code(), Some(0));
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("3 entradas"), "{out}");
+    assert!(
+        !out.contains("SEGREDO-UM") && !out.contains("ZZ[0-9]+"),
+        "{out}"
+    );
+}
+
+#[test]
+fn doctor_com_denylist_invalida_sai_3() {
+    let r = repo(true);
+    let arq = r.caminho().join("..").join("denylist-ruim-teste.yml");
+    std::fs::write(&arq, "outra_chave: 1\n").unwrap();
+    let mut c = rg(r.caminho());
+    c.env("REPOGUARD_DENYLIST", &arq).arg("doctor");
+    let o = c.output().unwrap();
+    let _ = std::fs::remove_file(&arq);
+    assert_eq!(o.status.code(), Some(3));
+}
+
+#[test]
+fn explain_regra_conhecida() {
+    let r = repo(true);
+    rg(r.caminho())
+        .args(["explain", "higiene.sem-contributing"])
+        .assert()
+        .code(0)
+        .stdout(
+            predicate::str::contains("CONTRIBUTING").and(predicate::str::contains("Como corrigir")),
+        );
+}
+
+#[test]
+fn explain_desconhecida_sai_3() {
+    let r = repo(true);
+    rg(r.caminho())
+        .args(["explain", "nao.existe"])
+        .assert()
+        .code(3);
+}
+
+#[test]
+fn detect_lista_stacks_e_validadores() {
+    let r = repo(true);
+    rg(r.caminho()).arg("detect").assert().code(0).stdout(
+        predicate::str::contains("github_actions")
+            .and(predicate::str::contains("higiene"))
+            .and(predicate::str::contains("ainda não disponível")),
+    );
+}

@@ -177,6 +177,31 @@ fn texto_erro<E: fmt::Display>(contexto: &'static str) -> impl Fn(E) -> String {
     move |e| format!("{contexto}: {e}")
 }
 
+/// Raiz que `montar_escopo` usaria para `pedido`: a do repositório Git que contém a pasta
+/// (descoberta só com `gix`, sem o binário `git`) ou a própria pasta, se não houver repositório.
+pub fn descobrir_raiz(pedido: &Path) -> Result<PathBuf, String> {
+    let pedido = std::path::absolute(pedido).map_err(texto_erro("caminho pedido inválido"))?;
+    let meta = fs::metadata(&pedido)
+        .map_err(|e| format!("não foi possível acessar {}: {e}", pedido.display()))?;
+    if !meta.is_dir() {
+        return Err(format!("{} não é uma pasta", pedido.display()));
+    }
+    match gix::discover::upwards(&pedido) {
+        Ok(_) => {
+            let seguro = abrir_repositorio(&pedido)?;
+            let repo = seguro.to_thread_local();
+            match repo.workdir() {
+                Some(w) => {
+                    std::path::absolute(w).map_err(texto_erro("raiz do repositório inválida"))
+                }
+                None => Err(MSG_BARE.to_string()),
+            }
+        }
+        Err(e) if sem_repositorio(&e) => Ok(pedido),
+        Err(e) => Err(format!("não foi possível abrir o repositório Git: {e}")),
+    }
+}
+
 /// Monta o escopo a partir da pasta pedida. Se ela estiver dentro de um repositório Git, a raiz é a do
 /// repositório (o `pedido` fica registrado). Sem repositório, lista todos os arquivos da pasta.
 pub fn montar_escopo(pedido: &Path, ignorados: &[String]) -> Result<Escopo, String> {
