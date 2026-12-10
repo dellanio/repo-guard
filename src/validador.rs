@@ -137,6 +137,45 @@ pub const VALIDADORES_ESPERADOS: &[Esperado] = &[
     ),
 ];
 
+/// Por que um validador esperado roda ou não. Única fonte da decisão, usada pelo executor e pelo `detect`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Aplicabilidade {
+    /// Só vale em repositório público e a visibilidade efetiva não é pública.
+    SoPublico,
+    /// A stack do validador não foi detectada.
+    StackAusente,
+    /// Está em `desligados` na configuração.
+    Desligado,
+    /// Aplicável, mas a versão atual não traz o validador.
+    NaoImplementado,
+    Roda,
+}
+
+/// Decide a aplicabilidade nesta ordem: só público, stack ausente, desligado, não implementado, roda.
+pub fn aplicabilidade(
+    e: &Esperado,
+    stacks: &[Stack],
+    visibilidade: Visibilidade,
+    cfg: &ConfigProjeto,
+    implementado: bool,
+) -> Aplicabilidade {
+    if e.so_publico && visibilidade != Visibilidade::Publica {
+        Aplicabilidade::SoPublico
+    } else if e.stack.is_some_and(|s| !stacks.contains(&s)) {
+        Aplicabilidade::StackAusente
+    } else if desligado(cfg, e.id) {
+        Aplicabilidade::Desligado
+    } else if !implementado {
+        Aplicabilidade::NaoImplementado
+    } else {
+        Aplicabilidade::Roda
+    }
+}
+
+fn desligado(cfg: &ConfigProjeto, id: &str) -> bool {
+    cfg.desligados.iter().any(|d| d == id)
+}
+
 pub fn esperado(id: &str) -> Option<&'static Esperado> {
     VALIDADORES_ESPERADOS.iter().find(|x| x.id == id)
 }
@@ -293,7 +332,6 @@ pub fn executar_todos(
     ctx: Arc<Contexto>,
     timeout: Duration,
 ) -> Vec<ResultadoValidador> {
-    let privada = ctx.visibilidade == Visibilidade::Privada;
     let mut resultados: HashMap<String, ResultadoValidador> = HashMap::new();
     let mut implementados: Vec<String> = Vec::new();
     let mut pendentes = Vec::new();
@@ -305,10 +343,15 @@ pub fn executar_todos(
             .unwrap_or_else(|_| format!("desconhecido#{indice}"));
         let id = id.as_str();
         implementados.push(id.to_string());
-        if privada && esperado(id).is_some_and(|x| x.so_publico) {
+        // Implementado: só "só público" e "desligado" decidem aqui; a stack fica a cargo do `aplica`.
+        let so_publico = esperado(id).is_some_and(|x| {
+            aplicabilidade(x, &ctx.stacks, ctx.visibilidade, &ctx.config, true)
+                == Aplicabilidade::SoPublico
+        });
+        if so_publico {
             continue;
         }
-        if ctx.config.desligados.iter().any(|d| d == id) {
+        if desligado(&ctx.config, id) {
             resultados.insert(id.to_string(), pulado(id, "desligado na configuração"));
             continue;
         }
@@ -403,15 +446,13 @@ pub fn executar_todos(
         if implementados.iter().any(|i| i == esp.id) {
             continue; // implementado mas omitido (so_publico em scan privado)
         }
-        if esp.stack.is_some_and(|s| !ctx.stacks.contains(&s)) {
-            continue;
-        }
-        if ctx.config.desligados.iter().any(|d| d == esp.id) {
-            saida.push(pulado(esp.id, "desligado na configuração"));
-            continue;
-        }
-        if esp.so_publico && privada {
-            continue;
+        match aplicabilidade(esp, &ctx.stacks, ctx.visibilidade, &ctx.config, false) {
+            Aplicabilidade::StackAusente | Aplicabilidade::SoPublico => continue,
+            Aplicabilidade::Desligado => {
+                saida.push(pulado(esp.id, "desligado na configuração"));
+                continue;
+            }
+            Aplicabilidade::NaoImplementado | Aplicabilidade::Roda => {}
         }
         let mut r = pulado(esp.id, "");
         r.estado = EstadoValidador::NaoVerificado(nao_verificado_inteiro(
