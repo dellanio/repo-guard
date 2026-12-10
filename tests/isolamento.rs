@@ -301,15 +301,15 @@ fn symlink_em_disco_nao_e_seguido() {
     );
 }
 
-/// Com o Gitleaks instalado (`REPOGUARD_TESTES_FERRAMENTAS=1`), o conector `secrets` roda de verdade
+/// Com o Gitleaks instalado (`REPOGUARD_TEST_TOOLS=1`), o conector `secrets` roda de verdade
 /// sobre a fixture armada (fsmonitor, textconv, hooks) e nada do repositório é executado. O segredo
 /// montado em tempo de execução garante que o Gitleaks varreu (o validador sai com crítica).
 #[test]
 fn scan_com_gitleaks_nao_executa_nada_do_repositorio() {
-    if std::env::var("REPOGUARD_TESTES_FERRAMENTAS").as_deref() != Ok("1") {
+    if std::env::var("REPOGUARD_TEST_TOOLS").as_deref() != Ok("1") {
         eprintln!(
             "scan_com_gitleaks_nao_executa_nada_do_repositorio: ignorado \
-             (defina REPOGUARD_TESTES_FERRAMENTAS=1 para rodar o Gitleaks)"
+             (defina REPOGUARD_TEST_TOOLS=1 para rodar o Gitleaks)"
         );
         return;
     }

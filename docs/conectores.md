@@ -156,11 +156,11 @@ fonte que não comece por `https://`, mas só uma pessoa confere se ela é a cer
 
 Os testes comuns não usam rede nem ferramenta externa. Os que rodam o Gitleaks real (em `tests/v_segredos.rs`,
 `tests/isolamento.rs` e a `auto_varredura_sem_segredos`, em `tests/cli_scan.rs`) só rodam quando
-`REPOGUARD_TESTES_FERRAMENTAS=1`; sem a variável eles terminam cedo, dizendo por quê, no `stderr`. Para rodá-los:
+`REPOGUARD_TEST_TOOLS=1`; sem a variável eles terminam cedo, dizendo por quê, no `stderr`. Para rodá-los:
 
 ```
 REPOGUARD_TOOLS_DIR=/caminho/absoluto/ferramentas cargo run -- doctor --install
-REPOGUARD_TOOLS_DIR=/caminho/absoluto/ferramentas REPOGUARD_TESTES_FERRAMENTAS=1 cargo test --locked
+REPOGUARD_TOOLS_DIR=/caminho/absoluto/ferramentas REPOGUARD_TEST_TOOLS=1 cargo test --locked
 ```
 
 O teste `instala_gitleaks_real` (em `tests/ferramentas.rs`) baixa o Gitleaks de verdade e por isso fica marcado

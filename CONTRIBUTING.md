@@ -17,11 +17,11 @@ instaladas. Para rodá-los na sua máquina:
 
 ```
 cargo run -- doctor --install
-REPOGUARD_TESTES_FERRAMENTAS=1 cargo test --locked
+REPOGUARD_TEST_TOOLS=1 cargo test --locked
 ```
 
 Se você trocou a pasta das ferramentas com `REPOGUARD_TOOLS_DIR`, use o mesmo valor (caminho absoluto) nos dois
-comandos. Sem `REPOGUARD_TESTES_FERRAMENTAS=1`, os testes que precisam do Gitleaks real terminam cedo e
+comandos. Sem `REPOGUARD_TEST_TOOLS=1`, os testes que precisam do Gitleaks real terminam cedo e
 avisam por quê.
 
 ## Regras do projeto

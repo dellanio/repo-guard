@@ -46,7 +46,7 @@ jobs:
         shell: bash
         env:
           REPOGUARD_TOOLS_DIR: ${{ runner.temp }}/repoguard-tools
-          REPOGUARD_TESTES_FERRAMENTAS: "1"
+          REPOGUARD_TEST_TOOLS: "1"
         run: cargo test --locked
       - name: Auto-varredura do repo-guard
         if: ${{ runner.os == 'Linux' }}
@@ -88,5 +88,5 @@ jobs:
         shell: bash
         env:
           REPOGUARD_TOOLS_DIR: ${{ runner.temp }}/repoguard-tools
-          REPOGUARD_TESTES_FERRAMENTAS: "1"
+          REPOGUARD_TEST_TOOLS: "1"
         run: cargo test --locked

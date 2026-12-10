@@ -1,5 +1,5 @@
 //! Conector `secrets` (Gitleaks). Os testes do parser e do mapeamento rodam sempre, com JSON fixo; os
-//! que rodam o Gitleaks de verdade exigem `REPOGUARD_TESTES_FERRAMENTAS=1` (e o Gitleaks instalado na
+//! que rodam o Gitleaks de verdade exigem `REPOGUARD_TEST_TOOLS=1` (e o Gitleaks instalado na
 //! pasta de `REPOGUARD_TOOLS_DIR`) e, sem a variável, terminam cedo dizendo por quê.
 //!
 //! Os segredos de teste são montados em tempo de execução: o código-fonte não contém nenhum valor que
@@ -45,20 +45,18 @@ fn token(semente: u64) -> String {
 }
 
 fn com_ferramentas() -> bool {
-    std::env::var("REPOGUARD_TESTES_FERRAMENTAS").as_deref() == Ok("1")
+    std::env::var("REPOGUARD_TEST_TOOLS").as_deref() == Ok("1")
 }
 
-/// O Gitleaks instalado, ou `None` (com aviso) sem `REPOGUARD_TESTES_FERRAMENTAS=1`.
+/// O Gitleaks instalado, ou `None` (com aviso) sem `REPOGUARD_TEST_TOOLS=1`.
 fn gitleaks(teste: &str) -> Option<PathBuf> {
     if !com_ferramentas() {
-        eprintln!(
-            "{teste}: ignorado (defina REPOGUARD_TESTES_FERRAMENTAS=1 para rodar o Gitleaks)"
-        );
+        eprintln!("{teste}: ignorado (defina REPOGUARD_TEST_TOOLS=1 para rodar o Gitleaks)");
         return None;
     }
     let g = ferramentas::buscar("gitleaks").unwrap();
     Some(ferramentas::localizar(g).expect(
-        "REPOGUARD_TESTES_FERRAMENTAS=1 exige o Gitleaks instalado: rode `repoguard doctor --install` \
+        "REPOGUARD_TEST_TOOLS=1 exige o Gitleaks instalado: rode `repoguard doctor --install` \
          com REPOGUARD_TOOLS_DIR apontando para a pasta das ferramentas",
     ))
 }
@@ -584,7 +582,7 @@ fn sem_gitleaks_e_nao_verificado_com_instrucao() {
 }
 
 // ---------------------------------------------------------------------------------------------------
-// Com o Gitleaks real (REPOGUARD_TESTES_FERRAMENTAS=1)
+// Com o Gitleaks real (REPOGUARD_TEST_TOOLS=1)
 // ---------------------------------------------------------------------------------------------------
 
 #[test]

@@ -439,7 +439,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-运行真实 Gitleaks 的测试只有在执行 `repoguard doctor --install` 之后、并设置 `REPOGUARD_TESTES_FERRAMENTAS=1` 时才会运行。CI 在 Windows 和 Linux 上运行相同的步骤，然后用 repo-guard 自身扫描本仓库，并把报告发布到运行摘要中。参见 [CONTRIBUTING](CONTRIBUTING.md)。
+运行真实 Gitleaks 的测试只有在执行 `repoguard doctor --install` 之后、并设置 `REPOGUARD_TEST_TOOLS=1` 时才会运行。CI 在 Windows 和 Linux 上运行相同的步骤，然后用 repo-guard 自身扫描本仓库，并把报告发布到运行摘要中。参见 [CONTRIBUTING](CONTRIBUTING.md)。
 
 ---
 

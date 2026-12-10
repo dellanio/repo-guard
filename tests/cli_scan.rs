@@ -906,13 +906,13 @@ fn detect_e_scan_concordam_na_aplicabilidade() {
 /// texto ainda dispara o Gitleaks no histórico. Reescrever o histórico fica para antes de publicar;
 /// nessa hora esta lista some e o teste passa a exigir histórico limpo.
 /// Auto-varredura: o próprio repositório, com o Gitleaks real, não tem segredo no código atual nem
-/// no histórico. Exige `REPOGUARD_TESTES_FERRAMENTAS=1` e as ferramentas instaladas (a pasta vem de
+/// no histórico. Exige `REPOGUARD_TEST_TOOLS=1` e as ferramentas instaladas (a pasta vem de
 /// `REPOGUARD_TOOLS_DIR`, herdada do ambiente).
 #[test]
 fn auto_varredura_sem_segredos() {
-    if std::env::var("REPOGUARD_TESTES_FERRAMENTAS").as_deref() != Ok("1") {
+    if std::env::var("REPOGUARD_TEST_TOOLS").as_deref() != Ok("1") {
         eprintln!(
-            "auto_varredura_sem_segredos: ignorado (defina REPOGUARD_TESTES_FERRAMENTAS=1 para rodar o Gitleaks)"
+            "auto_varredura_sem_segredos: ignorado (defina REPOGUARD_TEST_TOOLS=1 para rodar o Gitleaks)"
         );
         return;
     }

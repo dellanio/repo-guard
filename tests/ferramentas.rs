@@ -586,20 +586,20 @@ fn conectores_so_citam_ferramentas_do_manifesto() {
 }
 
 const MANIFESTO_OK: &str = "\
-ferramentas:
-  - nome: exemplo
-    versao: 1.0.0
-    pacotes:
-      - plataforma: linux-x64
+tools:
+  - name: exemplo
+    version: 1.0.0
+    packages:
+      - platform: linux-x64
         url: https://exemplo.invalid/exemplo_1.0.0_linux_x64.tar.gz
         sha256: 0000000000000000000000000000000000000000000000000000000000000000
-        formato: tar.gz
-        membro: exemplo
-      - plataforma: windows-x64
+        format: tar.gz
+        member: exemplo
+      - platform: windows-x64
         url: https://exemplo.invalid/exemplo_1.0.0_windows_x64.zip
         sha256: 1111111111111111111111111111111111111111111111111111111111111111
-        formato: zip
-        membro: exemplo.exe
+        format: zip
+        member: exemplo.exe
 ";
 
 #[test]
@@ -626,23 +626,15 @@ fn manifesto_recusa_valores_perigosos() {
             "ABCDEF0000000000000000000000000000000000000000000000000000000000",
             "sha256",
         ),
-        ("membro: exemplo\n", "membro: ../exemplo\n", "membro"),
-        ("membro: exemplo\n", "membro: bin/exemplo\n", "membro"),
-        ("membro: exemplo.exe\n", "membro: exemplo.bat\n", "membro"),
-        ("versao: 1.0.0", "versao: ../1.0.0", "versao"),
-        ("nome: exemplo", "nome: ../exemplo", "nome"),
-        (
-            "plataforma: linux-x64",
-            "plataforma: macos-x64",
-            "plataforma",
-        ),
-        ("formato: tar.gz", "formato: rar", "formato"),
-        ("formato: tar.gz", "formato: zip", "formato"),
-        (
-            "plataforma: windows-x64",
-            "plataforma: linux-x64",
-            "plataforma",
-        ),
+        ("member: exemplo\n", "member: ../exemplo\n", "member"),
+        ("member: exemplo\n", "member: bin/exemplo\n", "member"),
+        ("member: exemplo.exe\n", "member: exemplo.bat\n", "member"),
+        ("version: 1.0.0", "version: ../1.0.0", "version"),
+        ("name: exemplo", "name: ../exemplo", "name"),
+        ("platform: linux-x64", "platform: macos-x64", "platform"),
+        ("format: tar.gz", "format: rar", "format"),
+        ("format: tar.gz", "format: zip", "format"),
+        ("platform: windows-x64", "platform: linux-x64", "platform"),
     ];
     for (de, para, campo) in casos {
         let texto = MANIFESTO_OK.replacen(de, para, 1);
@@ -655,19 +647,28 @@ fn manifesto_recusa_valores_perigosos() {
 #[test]
 fn manifesto_recusa_campo_desconhecido() {
     let texto = MANIFESTO_OK.replacen(
-        "    versao: 1.0.0\n",
-        "    versao: 1.0.0\n    extra: 1\n",
+        "    version: 1.0.0\n",
+        "    version: 1.0.0\n    extra: 1\n",
         1,
     );
     assert!(manifesto::ler("manifesto.yml", &texto).is_err());
 }
 
 #[test]
+fn manifesto_com_chave_antiga_e_recusado() {
+    let antigo = MANIFESTO_OK.replacen("tools:", "ferramentas:", 1);
+    assert_ne!(antigo, MANIFESTO_OK);
+    assert!(manifesto::ler("manifesto.yml", &antigo).is_err());
+    let antigo = MANIFESTO_OK.replacen("name:", "nome:", 1);
+    assert!(manifesto::ler("manifesto.yml", &antigo).is_err());
+}
+
+#[test]
 fn manifesto_recusa_nome_repetido() {
-    let segunda = MANIFESTO_OK.trim_start_matches("ferramentas:\n");
+    let segunda = MANIFESTO_OK.trim_start_matches("tools:\n");
     let texto = format!("{MANIFESTO_OK}{segunda}");
     let e = manifesto::ler("manifesto.yml", &texto).unwrap_err();
-    assert!(e.contains("nome"), "{e}");
+    assert!(e.contains("name"), "{e}");
 }
 
 // ---------------------------------------------------------------------------------------------------

@@ -439,7 +439,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-The tests that run the real Gitleaks only run with `REPOGUARD_TESTES_FERRAMENTAS=1`, after `repoguard doctor --install`. CI runs the same steps on Windows and Linux, then scans this repository with repo-guard itself and publishes the report in the run summary. See [CONTRIBUTING](CONTRIBUTING.md).
+The tests that run the real Gitleaks only run with `REPOGUARD_TEST_TOOLS=1`, after `repoguard doctor --install`. CI runs the same steps on Windows and Linux, then scans this repository with repo-guard itself and publishes the report in the run summary. See [CONTRIBUTING](CONTRIBUTING.md).
 
 ---
 

@@ -10,38 +10,45 @@
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
-/// Plataformas aceitas em `plataforma:` e a variante de `Plataforma` que cada uma gera.
+/// Plataformas aceitas em `platform:` e a variante de `Plataforma` que cada uma gera.
 pub const PLATAFORMAS: &[(&str, &str)] = &[
     ("windows-x64", "WindowsX64"),
     ("linux-x64", "LinuxX64"),
     ("linux-arm64", "LinuxArm64"),
 ];
 
-/// Formatos aceitos em `formato:`, a variante de `FormatoPacote` e o sufixo que a URL precisa ter.
+/// Formatos aceitos em `format:`, a variante de `FormatoPacote` e o sufixo que a URL precisa ter.
 pub const FORMATOS: &[(&str, &str, &str)] =
     &[("tar.gz", "TarGz", ".tar.gz"), ("zip", "Zip", ".zip")];
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Manifesto {
+    #[serde(rename = "tools")]
     pub ferramentas: Vec<FerramentaDecl>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FerramentaDecl {
+    #[serde(rename = "name")]
     pub nome: String,
+    #[serde(rename = "version")]
     pub versao: String,
+    #[serde(rename = "packages")]
     pub pacotes: Vec<PacoteDecl>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PacoteDecl {
+    #[serde(rename = "platform")]
     pub plataforma: String,
     pub url: String,
     pub sha256: String,
+    #[serde(rename = "format")]
     pub formato: String,
+    #[serde(rename = "member")]
     pub membro: String,
 }
 
@@ -55,33 +62,33 @@ pub fn ler(arquivo: &str, texto: &str) -> Result<Manifesto, String> {
 pub fn validar(m: &Manifesto) -> Result<(), String> {
     let mut nomes = BTreeSet::new();
     for (i, f) in m.ferramentas.iter().enumerate() {
-        let campo = |c: &str| format!("campo `ferramentas[{i}].{c}`");
+        let campo = |c: &str| format!("campo `tools[{i}].{c}`");
         if !nome_valido(&f.nome) {
             return Err(format!(
                 "{}: `{}` não é um nome válido (minúsculas, dígitos e `-`, começando por letra)",
-                campo("nome"),
+                campo("name"),
                 f.nome
             ));
         }
         if !nomes.insert(f.nome.as_str()) {
-            return Err(format!("{}: `{}` repetido", campo("nome"), f.nome));
+            return Err(format!("{}: `{}` repetido", campo("name"), f.nome));
         }
         if !versao_valida(&f.versao) {
             return Err(format!(
                 "{}: `{}` não é uma versão válida (letras, dígitos, `.`, `-` e `+`, sem `..`)",
-                campo("versao"),
+                campo("version"),
                 f.versao
             ));
         }
         if f.pacotes.is_empty() {
-            return Err(format!("{}: lista vazia", campo("pacotes")));
+            return Err(format!("{}: lista vazia", campo("packages")));
         }
         let mut plataformas = BTreeSet::new();
         for (j, p) in f.pacotes.iter().enumerate() {
-            validar_pacote(p).map_err(|e| format!("campo `ferramentas[{i}].pacotes[{j}].{e}"))?;
+            validar_pacote(p).map_err(|e| format!("campo `tools[{i}].packages[{j}].{e}"))?;
             if !plataformas.insert(p.plataforma.as_str()) {
                 return Err(format!(
-                    "campo `ferramentas[{i}].pacotes[{j}].plataforma`: `{}` repetida",
+                    "campo `tools[{i}].packages[{j}].platform`: `{}` repetida",
                     p.plataforma
                 ));
             }
@@ -95,7 +102,7 @@ fn validar_pacote(p: &PacoteDecl) -> Result<(), String> {
     if !PLATAFORMAS.iter().any(|(n, _)| *n == p.plataforma) {
         let aceitas: Vec<&str> = PLATAFORMAS.iter().map(|(n, _)| *n).collect();
         return Err(format!(
-            "plataforma`: `{}` desconhecida; aceitas: {}",
+            "platform`: `{}` desconhecida; aceitas: {}",
             p.plataforma,
             aceitas.join(", ")
         ));
@@ -103,7 +110,7 @@ fn validar_pacote(p: &PacoteDecl) -> Result<(), String> {
     let Some((_, _, sufixo)) = FORMATOS.iter().find(|(n, _, _)| *n == p.formato) else {
         let aceitos: Vec<&str> = FORMATOS.iter().map(|(n, _, _)| *n).collect();
         return Err(format!(
-            "formato`: `{}` desconhecido; aceitos: {}",
+            "format`: `{}` desconhecido; aceitos: {}",
             p.formato,
             aceitos.join(", ")
         ));
@@ -119,7 +126,7 @@ fn validar_pacote(p: &PacoteDecl) -> Result<(), String> {
     }
     if !p.url.ends_with(sufixo) {
         return Err(format!(
-            "formato`: `{}` não combina com a URL `{}` (esperado o sufixo `{sufixo}`)",
+            "format`: `{}` não combina com a URL `{}` (esperado o sufixo `{sufixo}`)",
             p.formato, p.url
         ));
     }
@@ -136,7 +143,7 @@ fn validar_pacote(p: &PacoteDecl) -> Result<(), String> {
     }
     if !membro_valido(&p.membro) {
         return Err(format!(
-            "membro`: `{}` precisa ser um nome de arquivo na raiz do pacote (sem `/`, `\\`, `:` nem `..`)",
+            "member`: `{}` precisa ser um nome de arquivo na raiz do pacote (sem `/`, `\\`, `:` nem `..`)",
             p.membro
         ));
     }
@@ -144,7 +151,7 @@ fn validar_pacote(p: &PacoteDecl) -> Result<(), String> {
     // pelo `cmd.exe`, que o repo-guard nunca usa.
     if p.plataforma.starts_with("windows-") && !p.membro.to_ascii_lowercase().ends_with(".exe") {
         return Err(format!(
-            "membro`: `{}` precisa terminar em `.exe` na plataforma `{}`",
+            "member`: `{}` precisa terminar em `.exe` na plataforma `{}`",
             p.membro, p.plataforma
         ));
     }

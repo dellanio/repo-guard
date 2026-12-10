@@ -439,7 +439,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-Les tests qui exécutent le vrai Gitleaks ne s'exécutent qu'avec `REPOGUARD_TESTES_FERRAMENTAS=1`, après `repoguard doctor --install`. La CI exécute les mêmes étapes sous Windows et Linux, puis analyse ce dépôt avec repo-guard lui-même et publie le rapport dans le résumé de l'exécution. Voir [CONTRIBUTING](CONTRIBUTING.md).
+Les tests qui exécutent le vrai Gitleaks ne s'exécutent qu'avec `REPOGUARD_TEST_TOOLS=1`, après `repoguard doctor --install`. La CI exécute les mêmes étapes sous Windows et Linux, puis analyse ce dépôt avec repo-guard lui-même et publie le rapport dans le résumé de l'exécution. Voir [CONTRIBUTING](CONTRIBUTING.md).
 
 ---
 
