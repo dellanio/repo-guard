@@ -1,10 +1,9 @@
 //! Validadores próprios do repo-guard.
 
-mod higiene;
 mod ignores_soltos;
 
 pub use crate::conectores::ArquivosProibidos;
-pub use higiene::Higiene;
+pub use crate::conectores::Higiene;
 pub use ignores_soltos::IgnoresSoltos;
 
 use crate::validador::Validador;

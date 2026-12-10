@@ -2,5 +2,7 @@
 
 #[path = "arquivos-proibidos/mod.rs"]
 mod arquivos_proibidos;
+mod higiene;
 
 pub use arquivos_proibidos::ArquivosProibidos;
+pub use higiene::Higiene;
