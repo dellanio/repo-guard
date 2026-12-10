@@ -679,3 +679,69 @@ fn scan_limpo_nao_imprime_linha_generica_de_panico() {
     let err = String::from_utf8_lossy(&saida.stderr);
     assert!(!err.contains("erro interno do repoguard"), "{err}");
 }
+
+/// Situação de cada validador esperado segundo o `detect`: o texto depois de `id: `.
+fn situacoes_do_detect(r: &RepoTeste) -> std::collections::BTreeMap<String, String> {
+    let saida = rg(r.caminho()).arg("detect").output().unwrap();
+    assert_eq!(saida.status.code(), Some(0));
+    let texto = String::from_utf8_lossy(&saida.stdout).to_string();
+    let depois = texto.split("Validadores:").nth(1).unwrap();
+    depois
+        .lines()
+        .filter_map(|l| l.trim().split_once(": "))
+        .map(|(id, s)| (id.to_string(), s.to_string()))
+        .collect()
+}
+
+#[test]
+fn detect_e_scan_concordam_na_aplicabilidade() {
+    let r = repo(true);
+    r.escrever(
+        "app/src/main/AndroidManifest.xml",
+        "<manifest package=\"a.b\"/>\n",
+    );
+    r.escrever(
+        "build.gradle.kts",
+        "plugins { id(\"com.android.application\") }\n",
+    );
+    r.escrever(
+        ".repoguard.yml",
+        "visibilidade: privada\ndesligados:\n  - higiene\n  - android-build\n",
+    );
+    r.commit("android");
+    let detect = situacoes_do_detect(&r);
+    let (_, v) = json(&r, &[]);
+    for val in v["validadores"].as_array().unwrap() {
+        let id = val["id"].as_str().unwrap();
+        let sit = detect
+            .get(id)
+            .unwrap_or_else(|| panic!("detect não lista {id}"));
+        if val["estado"] == "pulado" {
+            let motivo = val["motivo"].as_str().unwrap_or("");
+            assert!(
+                sit.starts_with("desligado") && motivo.contains("desligado"),
+                "{id}: detect '{sit}' x scan '{motivo}'"
+            );
+        } else {
+            assert!(
+                sit == "rodaria" || sit == "ainda não disponível",
+                "{id}: detect '{sit}' x scan {}",
+                val["estado"]
+            );
+        }
+    }
+    // Quem o scan não lista (só público ou fora da stack) o detect diz que não se aplica.
+    let listados: Vec<&str> = v["validadores"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["id"].as_str().unwrap())
+        .collect();
+    for (id, sit) in &detect {
+        if !listados.contains(&id.as_str()) {
+            assert!(sit.starts_with("não se aplica"), "{id}: {sit}");
+        }
+    }
+    assert!(detect["autores"].starts_with("não se aplica"));
+    assert!(detect["higiene"].starts_with("desligado"));
+}

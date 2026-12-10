@@ -1,0 +1,54 @@
+//! Subcomandos da linha de comando. Cada módulo traz os argumentos `clap` e a execução do seu comando.
+
+pub mod detect;
+pub mod doctor;
+pub mod explain;
+pub mod init;
+pub mod scan;
+pub mod waiver;
+
+use clap::ValueEnum;
+use repoguard::modelo::{Perfil, Visibilidade};
+use repoguard::stack::Stack;
+use std::process::ExitCode;
+
+pub const SAIDA_ERRO: u8 = 3;
+
+#[derive(Clone, Copy, ValueEnum)]
+pub enum PerfilArg {
+    Poc,
+    Padrao,
+    Producao,
+}
+
+impl From<PerfilArg> for Perfil {
+    fn from(p: PerfilArg) -> Self {
+        match p {
+            PerfilArg::Poc => Perfil::Poc,
+            PerfilArg::Padrao => Perfil::Padrao,
+            PerfilArg::Producao => Perfil::Producao,
+        }
+    }
+}
+
+pub fn erro(msg: impl std::fmt::Display) -> ExitCode {
+    eprintln!("erro: {msg}");
+    ExitCode::from(SAIDA_ERRO)
+}
+
+pub fn visibilidade_da_flag(publico: bool, privado: bool) -> Option<Visibilidade> {
+    if publico {
+        Some(Visibilidade::Publica)
+    } else if privado {
+        Some(Visibilidade::Privada)
+    } else {
+        None
+    }
+}
+
+pub fn nome_stack(s: &Stack) -> String {
+    serde_json::to_value(s)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_default()
+}

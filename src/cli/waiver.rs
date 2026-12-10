@@ -1,0 +1,216 @@
+use super::erro;
+use chrono::{Days, NaiveDate};
+use clap::{ArgGroup, Args, Subcommand};
+use repoguard::catalogo;
+use repoguard::config::{
+    AlcanceWaiver, ErroConfig, Waiver, carregar_config, ler_arquivo_do_repo, salvar_config,
+};
+use repoguard::escopo::descobrir_raiz;
+use repoguard::politica::{PRAZO_MAXIMO_WAIVER_DIAS, SituacaoWaiver, situacao_waiver};
+use repoguard::relatorio::uma_linha;
+use repoguard::scan::hoje_utc;
+use repoguard::validador;
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+#[derive(Subcommand)]
+pub enum AcaoWaiver {
+    /// Adiciona um waiver (prazo máximo de 90 dias).
+    Add(ArgsWaiverAdd),
+    /// Lista os waivers e os agentes permitidos.
+    List {
+        #[arg(default_value = ".")]
+        caminho: PathBuf,
+    },
+}
+
+#[derive(Args)]
+#[command(group(ArgGroup::new("alcance").required(true).multiple(false)
+    .args(["arquivo", "alvo_github", "pasta", "escopo_repositorio"])))]
+pub struct ArgsWaiverAdd {
+    #[arg(long)]
+    pub regra: String,
+    #[arg(long)]
+    pub arquivo: Option<String>,
+    #[arg(long)]
+    pub linha: Option<u32>,
+    #[arg(long = "alvo-github")]
+    pub alvo_github: bool,
+    #[arg(long)]
+    pub pasta: Option<String>,
+    #[arg(long = "escopo-repositorio")]
+    pub escopo_repositorio: bool,
+    #[arg(long)]
+    pub motivo: String,
+    #[arg(long)]
+    pub autor: String,
+    #[arg(long = "expira-em", value_parser = parse_data)]
+    pub expira_em: NaiveDate,
+    #[arg(long, default_value = ".")]
+    pub caminho: PathBuf,
+}
+
+pub fn parse_data(s: &str) -> Result<NaiveDate, String> {
+    s.parse::<NaiveDate>()
+        .map_err(|_| format!("data inválida: '{s}' (use AAAA-MM-DD)"))
+}
+
+fn hash_da_linha(linha: &str) -> String {
+    hex::encode(Sha256::digest(linha.trim().as_bytes()))[..12].to_string()
+}
+
+fn caminho_relativo_seguro(c: &str) -> bool {
+    !c.is_empty()
+        && !c.contains('\\')
+        && !c.starts_with('/')
+        && !c.contains(':')
+        && !c.split('/').any(|s| s == "..")
+}
+
+pub fn cmd_waiver_add(a: ArgsWaiverAdd) -> ExitCode {
+    if catalogo::buscar(&a.regra).is_none() && validador::esperado(&a.regra).is_none() {
+        return erro(format!(
+            "regra desconhecida: {} (use um id do catálogo ou de validador)",
+            a.regra
+        ));
+    }
+    if a.motivo.trim().is_empty() || a.autor.trim().is_empty() {
+        return erro("--motivo e --autor não podem ficar em branco");
+    }
+    for caminho in [a.arquivo.as_deref(), a.pasta.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        if !caminho_relativo_seguro(caminho) {
+            return erro(format!(
+                "caminho inválido '{caminho}': use um caminho relativo à raiz, com '/', sem '..'"
+            ));
+        }
+    }
+    if a.linha.is_some() && a.arquivo.is_none() {
+        return erro("--linha exige --arquivo");
+    }
+    let hoje = hoje_utc();
+    let limite = hoje.checked_add_days(Days::new(PRAZO_MAXIMO_WAIVER_DIAS));
+    if a.expira_em < hoje || limite.is_none_or(|l| a.expira_em > l) {
+        return erro(format!(
+            "expira-em deve ser de hoje ({hoje}) até {PRAZO_MAXIMO_WAIVER_DIAS} dias depois"
+        ));
+    }
+    let raiz = match descobrir_raiz(&a.caminho) {
+        Ok(r) => r,
+        Err(e) => return erro(e),
+    };
+    let mut cfg = match carregar_config(&raiz) {
+        Ok(c) => c,
+        Err(e) => return erro(e),
+    };
+    let alcance = if let Some(arquivo) = a.arquivo {
+        let hash_linha = match a.linha {
+            None => None,
+            Some(n) => {
+                let texto = match ler_arquivo_do_repo(&raiz, &arquivo) {
+                    Ok(Some(b)) => String::from_utf8_lossy(&b).into_owned(),
+                    Ok(None) => return erro(format!("não foi possível ler {arquivo}: não existe")),
+                    Err(ErroConfig::Invalida(m)) => return erro(m),
+                    Err(e) => return erro(e),
+                };
+                let Some(linha) = (n as usize)
+                    .checked_sub(1)
+                    .and_then(|i| texto.lines().nth(i))
+                else {
+                    return erro(format!("{arquivo} não tem a linha {n}"));
+                };
+                Some(hash_da_linha(linha))
+            }
+        };
+        AlcanceWaiver::Arquivo {
+            arquivo,
+            linha: a.linha,
+            hash_linha,
+        }
+    } else if a.alvo_github {
+        AlcanceWaiver::Github
+    } else if let Some(p) = a.pasta {
+        AlcanceWaiver::Pasta(p)
+    } else {
+        AlcanceWaiver::Repositorio
+    };
+    cfg.waivers.push(Waiver {
+        id: a.regra,
+        alcance,
+        motivo: Some(a.motivo),
+        autor: Some(a.autor),
+        expira_em: Some(a.expira_em),
+    });
+    if let Err(e) = salvar_config(&raiz, &cfg) {
+        return erro(format!("não foi possível gravar .repoguard.yml: {e}"));
+    }
+    eprintln!("aviso: comentários do .repoguard.yml não são preservados");
+    println!(
+        "Waiver adicionado em {}",
+        raiz.join(".repoguard.yml").display()
+    );
+    ExitCode::SUCCESS
+}
+
+fn descricao_alcance(a: &AlcanceWaiver) -> String {
+    match a {
+        AlcanceWaiver::Arquivo { arquivo, linha, .. } => match linha {
+            Some(l) => format!("arquivo {arquivo}:{l}"),
+            None => format!("arquivo {arquivo}"),
+        },
+        AlcanceWaiver::Github => "alvo github".to_string(),
+        AlcanceWaiver::Pasta(p) => format!("pasta {p}"),
+        AlcanceWaiver::Repositorio => "repositório inteiro".to_string(),
+    }
+}
+
+fn status_waiver(w: &Waiver, hoje: NaiveDate) -> &'static str {
+    match situacao_waiver(w, hoje) {
+        SituacaoWaiver::Valido => "válido",
+        SituacaoWaiver::Vencido => "vencido",
+        SituacaoWaiver::Invalido => "inválido",
+    }
+}
+
+pub fn cmd_waiver_list(caminho: &Path) -> ExitCode {
+    let raiz = match descobrir_raiz(caminho) {
+        Ok(r) => r,
+        Err(e) => return erro(e),
+    };
+    let cfg = match carregar_config(&raiz) {
+        Ok(c) => c,
+        Err(e) => return erro(e),
+    };
+    let hoje = hoje_utc();
+    println!("Waivers:");
+    if cfg.waivers.is_empty() {
+        println!("  nenhum");
+    }
+    // Texto do .repoguard.yml passa pela mesma neutralização do relatório (sem ESC, CR, LF…).
+    for w in &cfg.waivers {
+        println!(
+            "  {} | {} | motivo: {} | autor: {} | expira em: {} | {}",
+            uma_linha(&w.id),
+            uma_linha(&descricao_alcance(&w.alcance)),
+            uma_linha(w.motivo.as_deref().unwrap_or("-")),
+            uma_linha(w.autor.as_deref().unwrap_or("-")),
+            w.expira_em.map_or("-".to_string(), |d| d.to_string()),
+            status_waiver(w, hoje)
+        );
+    }
+    println!("Agentes permitidos:");
+    if cfg.agentes_permitidos.is_empty() {
+        println!("  nenhum");
+    }
+    for g in &cfg.agentes_permitidos {
+        println!(
+            "  {} | motivo: {}",
+            uma_linha(&g.caminho),
+            uma_linha(&g.motivo)
+        );
+    }
+    ExitCode::SUCCESS
+}
