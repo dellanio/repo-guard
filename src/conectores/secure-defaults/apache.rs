@@ -57,7 +57,7 @@ fn avaliar_protocolos(diretiva: &str, args: &[String], linha: u32, saida: &mut V
         saida.push(Achado::critica(
             PROTOCOLO_ANTIGO,
             linha,
-            &[diretiva, &args.join(" "), "(sem TLSv1.3)"],
+            &[diretiva, &args.join(" "), "(no TLSv1.3)"],
         ));
     }
     if tem_externo {

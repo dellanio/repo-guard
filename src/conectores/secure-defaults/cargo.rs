@@ -98,7 +98,7 @@ pub(super) fn analisar(texto: &str) -> Result<Vec<Achado>, String> {
             Achado::critica(
                 RUSTLS,
                 linha,
-                &["rustls", "default-features=false com ring, sem aws_lc_rs"],
+                &["rustls", "default-features=false with ring, no aws_lc_rs"],
             )
         })
         .collect())
