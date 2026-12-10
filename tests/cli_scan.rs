@@ -763,6 +763,8 @@ fn detect_e_scan_concordam_na_aplicabilidade() {
 /// Commits antigos (anteriores à tarefa que montou os valores das fixtures em tempo de execução) cujo
 /// texto ainda dispara o Gitleaks no histórico. Reescrever o histórico fica para antes de publicar;
 /// nessa hora esta lista some e o teste passa a exigir histórico limpo.
+// TEMPORÁRIO: remover esta lista (e a exceção no laço abaixo) quando o histórico for reescrito sem
+// esses commits; depois disso, qualquer crítica de `segredos` na auto-varredura reprova o teste.
 const COMMITS_ANTIGOS_COM_FIXTURE_LITERAL: [&str; 3] = ["fcc3f9d3", "3fb28392", "af7103a0"];
 
 /// Auto-varredura: o próprio repositório, com o Gitleaks real, não tem segredo no código atual nem em

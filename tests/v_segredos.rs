@@ -798,7 +798,7 @@ fn varredura_limpa_e_ok() {
 }
 
 /// Controle positivo: rodado à mão sobre uma pasta com os arquivos na **raiz**, o Gitleaks obedece ao
-/// `.gitleaks.toml`, ao `.gitleaksignore` e ao comentário `gitleaks:allow`. Prova que os vetores dos
+/// `.gitleaks.toml`, ao `.gitleaksignore` e ao comentário de supressão inline. Prova que os vetores dos
 /// testes acima estão armados: se eles não silenciam o conector, é porque a materialização os tira da
 /// raiz, o ignore passado é vazio e `--ignore-gitleaks-allow` está ligado.
 #[test]
@@ -858,7 +858,7 @@ fn controle_positivo_gitleaks_obedece_config_na_raiz() {
     .unwrap();
     assert_eq!(rodar_em(limpa.path()).0, Some(0));
 
-    // Comentário `gitleaks:allow` sem `--ignore-gitleaks-allow`: silencia.
+    // Comentário de supressão inline sem `--ignore-gitleaks-allow`: silencia.
     let allow = tempfile::tempdir().unwrap();
     std::fs::write(
         allow.path().join("config.txt"),

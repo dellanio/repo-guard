@@ -17,6 +17,36 @@ const ESPERADO: &[(&str, Nivel, Categoria, bool)] = &[
         false,
     ),
     (
+        "padrao-seguro.verificacao-tls-desligada",
+        Nivel::Alto,
+        Categoria::Seguranca,
+        false,
+    ),
+    (
+        "padrao-seguro.protocolo-tls-antigo",
+        Nivel::Medio,
+        Categoria::Seguranca,
+        false,
+    ),
+    (
+        "padrao-seguro.lista-fixa-de-grupos",
+        Nivel::Medio,
+        Categoria::Seguranca,
+        false,
+    ),
+    (
+        "padrao-seguro.godebug-enfraquece",
+        Nivel::Medio,
+        Categoria::Seguranca,
+        false,
+    ),
+    (
+        "padrao-seguro.rustls-sem-pos-quantica",
+        Nivel::Baixo,
+        Categoria::Seguranca,
+        false,
+    ),
+    (
         "arquivos-proibidos.chave-de-assinatura",
         Nivel::Critico,
         Categoria::Seguranca,
@@ -621,7 +651,7 @@ const ESPERADO: &[(&str, Nivel, Categoria, bool)] = &[
 
 #[test]
 fn catalogo_bate_com_a_especificacao() {
-    assert_eq!(ESPERADO.len(), 103);
+    assert_eq!(ESPERADO.len(), 108);
     for (id, nivel, categoria, so_publico) in ESPERADO {
         let regra = buscar(id).unwrap_or_else(|| panic!("regra ausente no catálogo: {id}"));
         assert_eq!(regra.nivel, NivelRegra::Fixo(*nivel), "nível de {id}");
