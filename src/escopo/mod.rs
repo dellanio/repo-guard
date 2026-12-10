@@ -1,0 +1,535 @@
+//! O que entra na varredura: arquivos rastreados, não rastreados (não ignorados) e o histórico Git.
+//!
+//! Regra de segurança: nada do repositório avaliado é executado. O acesso ao Git é só por `gix`,
+//! sem o binário `git`, sem hooks, sem fsmonitor e sem filtros (smudge/textconv): blobs são lidos crus
+//! do banco de objetos. Links simbólicos nunca são seguidos.
+
+pub mod historico;
+
+pub use historico::{BlobIntroduzido, CommitInfo, ContagemHistorico, Historico, Nota, TagInfo};
+
+use crate::modelo::ItemFora;
+use crate::padroes_proibidos::nunca_ignoravel;
+use globset::{Glob, GlobSet, GlobSetBuilder};
+use std::collections::{BTreeSet, HashSet};
+use std::fmt;
+use std::fs;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+/// Limite de leitura de conteúdo por arquivo ou blob (decisão do plano).
+pub const LIMITE_BLOB_BYTES: u64 = 5 * 1024 * 1024;
+
+pub(crate) const MOTIVO_GRANDE: &str = "acima do limite de tamanho";
+const MOTIVO_LINK_FORA: &str = "link simbólico para fora do repositório";
+const MOTIVO_IGNORADO: &str = "ignorado em .repoguard.yml";
+const MOTIVO_SUBMODULO: &str = "submódulo não varrido";
+const MOTIVO_REPO_ANINHADO: &str = "repositório Git aninhado não varrido";
+const MSG_BARE: &str = "repositório sem árvore de trabalho (bare) não é suportado";
+
+/// Estado do histórico Git do escopo.
+#[derive(Debug)]
+pub enum EstadoHistorico {
+    /// A pasta não está dentro de um repositório Git.
+    SemGit,
+    /// Clone raso: o histórico está incompleto e não pode ser verificado.
+    Raso,
+    /// Histórico completo (pode ter zero commits).
+    Completo(Historico),
+}
+
+/// Um glob de `ignorados` do `.repoguard.yml` e os caminhos que ele casou.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ignorado {
+    pub glob: String,
+    /// Todos os caminhos casados (árvore atual e histórico), ordenados.
+    pub caminhos: Vec<String>,
+    /// Os caminhos casados que continuaram no escopo por serem de segurança ou rastro de agente.
+    pub nao_ignoraveis: Vec<String>,
+}
+
+/// O que a varredura cobre.
+#[derive(Debug)]
+pub struct Escopo {
+    /// Raiz do repositório (ou a própria pasta pedida, se não houver Git).
+    pub raiz: PathBuf,
+    /// Pasta pedida pelo usuário.
+    pub pedido: PathBuf,
+    /// Arquivos do índice, relativos à raiz, com `/`, ordenados.
+    pub rastreados: Vec<String>,
+    /// Arquivos fora do índice e não ignorados pelo Git, relativos à raiz, com `/`, ordenados.
+    pub nao_rastreados: Vec<String>,
+    pub historico: EstadoHistorico,
+    pub fora: Vec<ItemFora>,
+    pub ignorados: Vec<Ignorado>,
+    /// Caminhos que são links simbólicos (no índice ou no disco): `ler` nunca os segue.
+    links: HashSet<String>,
+}
+
+impl Escopo {
+    /// Lê o conteúdo de um arquivo da árvore de trabalho. Devolve `None` se o caminho sair da raiz,
+    /// passar por um link simbólico, não for arquivo comum ou passar de `LIMITE_BLOB_BYTES`.
+    pub fn ler(&self, rel: &str) -> Option<Vec<u8>> {
+        if self.links.contains(rel) {
+            return None;
+        }
+        let componentes = componentes_seguros(rel)?;
+        let mut atual = self.raiz.clone();
+        let total = componentes.len();
+        for (i, c) in componentes.into_iter().enumerate() {
+            atual.push(c);
+            let meta = fs::symlink_metadata(&atual).ok()?;
+            if meta.file_type().is_symlink() {
+                return None;
+            }
+            let ultimo = i + 1 == total;
+            if ultimo {
+                if !meta.is_file() || meta.len() > LIMITE_BLOB_BYTES {
+                    return None;
+                }
+            } else if !meta.is_dir() {
+                return None;
+            }
+        }
+        let arquivo = fs::File::open(&atual).ok()?;
+        let mut buf = Vec::new();
+        arquivo
+            .take(LIMITE_BLOB_BYTES + 1)
+            .read_to_end(&mut buf)
+            .ok()?;
+        if buf.len() as u64 > LIMITE_BLOB_BYTES {
+            return None;
+        }
+        Some(buf)
+    }
+}
+
+/// Divide um caminho relativo com `/` em componentes, recusando absolutos, `.`, `..`, vazios e,
+/// no Windows, `\` e `:` (que mudariam o sentido do caminho).
+fn componentes_seguros(rel: &str) -> Option<Vec<&str>> {
+    if rel.is_empty() {
+        return None;
+    }
+    let mut v = Vec::new();
+    for c in rel.split('/') {
+        if c.is_empty() || c == "." || c == ".." || c.contains('\0') {
+            return None;
+        }
+        if cfg!(windows) && (c.contains('\\') || c.contains(':')) {
+            return None;
+        }
+        v.push(c);
+    }
+    Some(v)
+}
+
+/// Globs de `ignorados` compilados.
+#[derive(Clone)]
+pub(crate) struct FiltroIgnorados {
+    globs: Vec<String>,
+    conjunto: GlobSet,
+}
+
+impl fmt::Debug for FiltroIgnorados {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FiltroIgnorados")
+            .field("globs", &self.globs)
+            .finish()
+    }
+}
+
+impl FiltroIgnorados {
+    fn novo(globs: &[String]) -> Result<Self, String> {
+        let mut b = GlobSetBuilder::new();
+        for g in globs {
+            let glob = Glob::new(g).map_err(|e| format!("ignorados: glob '{g}' inválido: {e}"))?;
+            b.add(glob);
+        }
+        let conjunto = b
+            .build()
+            .map_err(|e| format!("ignorados: não foi possível compilar os globs: {e}"))?;
+        Ok(Self {
+            globs: globs.to_vec(),
+            conjunto,
+        })
+    }
+
+    fn vazio(&self) -> bool {
+        self.globs.is_empty()
+    }
+
+    /// `true` se o caminho sai do escopo: casa com algum glob e não é nunca ignorável.
+    pub(crate) fn remove(&self, caminho: &str) -> bool {
+        !self.vazio() && self.conjunto.is_match(caminho) && !nunca_ignoravel(caminho)
+    }
+
+    /// Índices dos globs que casam com o caminho.
+    fn casados(&self, caminho: &str) -> Vec<usize> {
+        if self.vazio() {
+            return Vec::new();
+        }
+        self.conjunto.matches(caminho)
+    }
+}
+
+fn texto_erro<E: fmt::Display>(contexto: &'static str) -> impl Fn(E) -> String {
+    move |e| format!("{contexto}: {e}")
+}
+
+/// Monta o escopo a partir da pasta pedida. Se ela estiver dentro de um repositório Git, a raiz é a do
+/// repositório (o `pedido` fica registrado). Sem repositório, lista todos os arquivos da pasta.
+pub fn montar_escopo(pedido: &Path, ignorados: &[String]) -> Result<Escopo, String> {
+    let pedido = std::path::absolute(pedido).map_err(texto_erro("caminho pedido inválido"))?;
+    let meta = fs::metadata(&pedido)
+        .map_err(|e| format!("não foi possível acessar {}: {e}", pedido.display()))?;
+    if !meta.is_dir() {
+        return Err(format!("{} não é uma pasta", pedido.display()));
+    }
+    let filtro = FiltroIgnorados::novo(ignorados)?;
+
+    match gix::discover::upwards(&pedido) {
+        Ok(_) => montar_com_git(pedido, filtro),
+        Err(e) if sem_repositorio(&e) => montar_sem_git(pedido, filtro),
+        Err(e) => Err(format!("não foi possível abrir o repositório Git: {e}")),
+    }
+}
+
+/// `true` se a busca para cima terminou sem achar repositório (e não por outro erro).
+fn sem_repositorio(e: &gix::Error) -> bool {
+    use gix::discover::upwards::Error as E;
+    matches!(
+        e.downcast_any_ref::<E>(),
+        Some(
+            E::NoGitRepository { .. }
+                | E::NoGitRepositoryWithinCeiling { .. }
+                | E::NoGitRepositoryWithinFs { .. }
+        )
+    )
+}
+
+fn abrir_repositorio(pedido: &Path) -> Result<gix::ThreadSafeRepository, String> {
+    // Substituições (`refs/replace`) desligadas: o histórico é lido como foi gravado, sem máscara.
+    gix::ThreadSafeRepository::discover_opts(pedido, Default::default(), |opcoes, _confianca| {
+        opcoes.config_overrides(["core.useReplaceRefs=false"])
+    })
+    .map_err(texto_erro("não foi possível abrir o repositório Git"))
+}
+
+fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, String> {
+    let seguro = abrir_repositorio(&pedido)?;
+    let repo = seguro.to_thread_local();
+    let raiz = match repo.workdir() {
+        Some(w) => std::path::absolute(w).map_err(texto_erro("raiz do repositório inválida"))?,
+        None => return Err(MSG_BARE.to_string()),
+    };
+    let mut fora = Vec::new();
+    let mut links = HashSet::new();
+
+    // Rastreados: entradas do índice.
+    let indice = repo
+        .index_or_empty()
+        .map_err(texto_erro("não foi possível ler o índice"))?;
+    let mut estado: gix::index::State = (**indice).clone().into_parts().0;
+    drop(indice);
+    let mut rastreados = BTreeSet::new();
+    let mut submodulos = BTreeSet::new();
+    for entrada in estado.entries() {
+        let caminho = String::from_utf8_lossy(entrada.path(&estado)).into_owned();
+        let modo = entrada.mode;
+        if modo.is_submodule() {
+            submodulos.insert(caminho);
+        } else if modo.is_sparse() {
+            continue;
+        } else {
+            if modo.contains(gix::index::entry::Mode::SYMLINK) {
+                links.insert(caminho.clone());
+            }
+            rastreados.insert(caminho);
+        }
+    }
+    // O dirwalk só considera rastreada a entrada marcada como em dia; aqui só importa a classificação.
+    for entrada in estado.entries_mut() {
+        entrada.flags.insert(gix::index::entry::Flags::UPTODATE);
+    }
+
+    // Não rastreados: dirwalk do gix, respeitando .gitignore, .git/info/exclude e o excludes global.
+    let opcoes = repo
+        .dirwalk_options()
+        .map_err(texto_erro("opções do dirwalk"))?
+        .emit_untracked(gix::dir::walk::EmissionMode::Matching)
+        .emit_ignored(None)
+        .emit_tracked(false)
+        .emit_pruned(false)
+        .recurse_repositories(false)
+        .emit_empty_directories(false);
+    let interromper = AtomicBool::new(false);
+    let mut coleta = gix::dir::walk::delegate::Collect::default();
+    let resultado = repo
+        .dirwalk(
+            &estado,
+            std::iter::empty::<&gix::bstr::BStr>(),
+            &interromper,
+            opcoes,
+            &mut coleta,
+        )
+        .map_err(texto_erro(
+            "não foi possível percorrer a árvore de trabalho",
+        ))?;
+    let erros_leitura = resultado.dirwalk.read_dir_errors;
+    drop(resultado);
+    let mut nao_rastreados = BTreeSet::new();
+    let mut aninhados = BTreeSet::new();
+    for (entrada, _) in coleta.unorded_entries {
+        if entrada.status != gix::dir::entry::Status::Untracked {
+            continue;
+        }
+        let caminho = String::from_utf8_lossy(&entrada.rela_path).into_owned();
+        match entrada.disk_kind {
+            Some(gix::dir::entry::Kind::File) | Some(gix::dir::entry::Kind::Symlink) => {
+                if !rastreados.contains(&caminho) {
+                    nao_rastreados.insert(caminho);
+                }
+            }
+            Some(gix::dir::entry::Kind::Repository) => {
+                aninhados.insert(caminho);
+            }
+            _ => {}
+        }
+    }
+    if erros_leitura > 0 {
+        fora.push(ItemFora {
+            o_que: "árvore de trabalho".to_string(),
+            motivo: format!("{erros_leitura} pasta(s) não puderam ser lidas"),
+        });
+    }
+
+    let historico = if repo
+        .is_shallow()
+        .map_err(texto_erro("não foi possível verificar se o clone é raso"))?
+    {
+        EstadoHistorico::Raso
+    } else {
+        EstadoHistorico::Completo(Historico::novo(seguro, filtro.clone())?)
+    };
+
+    let mut casados = vec![BTreeSet::new(); filtro.globs.len()];
+    let rastreados = filtrar(rastreados, &filtro, &mut casados);
+    let nao_rastreados = filtrar(nao_rastreados, &filtro, &mut casados);
+    if !filtro.vazio()
+        && let EstadoHistorico::Completo(h) = &historico
+    {
+        for caminho in h.caminhos_brutos()? {
+            for i in filtro.casados(caminho) {
+                casados[i].insert(caminho.clone());
+            }
+        }
+    }
+
+    for s in submodulos.into_iter().filter(|c| !filtro.remove(c)) {
+        fora.push(ItemFora {
+            o_que: s,
+            motivo: MOTIVO_SUBMODULO.to_string(),
+        });
+    }
+    for a in aninhados.into_iter().filter(|c| !filtro.remove(c)) {
+        fora.push(ItemFora {
+            o_que: a,
+            motivo: MOTIVO_REPO_ANINHADO.to_string(),
+        });
+    }
+    let todos: BTreeSet<&String> = rastreados.iter().chain(nao_rastreados.iter()).collect();
+    inspecionar_disco(&raiz, todos, &mut links, &mut fora);
+    let ignorados = montar_ignorados(&filtro, casados, &mut fora);
+
+    Ok(Escopo {
+        raiz,
+        pedido,
+        rastreados,
+        nao_rastreados,
+        historico,
+        fora,
+        ignorados,
+        links,
+    })
+}
+
+fn montar_sem_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, String> {
+    let raiz = pedido.clone();
+    let mut fora = Vec::new();
+    let mut encontrados = BTreeSet::new();
+    let mut pilha = vec![(raiz.clone(), String::new())];
+    let mut erros = 0u32;
+    while let Some((dir, prefixo)) = pilha.pop() {
+        let Ok(leitura) = fs::read_dir(&dir) else {
+            erros += 1;
+            continue;
+        };
+        for e in leitura {
+            let Ok(e) = e else {
+                erros += 1;
+                continue;
+            };
+            let nome = e.file_name().to_string_lossy().into_owned();
+            let rel = if prefixo.is_empty() {
+                nome.clone()
+            } else {
+                format!("{prefixo}/{nome}")
+            };
+            // `file_type` da entrada não segue links simbólicos.
+            let Ok(tipo) = e.file_type() else {
+                erros += 1;
+                continue;
+            };
+            if nome == ".git" {
+                fora.push(ItemFora {
+                    o_que: rel,
+                    motivo: MOTIVO_REPO_ANINHADO.to_string(),
+                });
+            } else if tipo.is_dir() {
+                pilha.push((e.path(), rel));
+            } else if tipo.is_file() || tipo.is_symlink() {
+                encontrados.insert(rel);
+            }
+        }
+    }
+    if erros > 0 {
+        fora.push(ItemFora {
+            o_que: "pasta pedida".to_string(),
+            motivo: format!("{erros} entrada(s) não puderam ser lidas"),
+        });
+    }
+    let mut casados = vec![BTreeSet::new(); filtro.globs.len()];
+    let nao_rastreados = filtrar(encontrados, &filtro, &mut casados);
+    let mut links = HashSet::new();
+    inspecionar_disco(
+        &raiz,
+        nao_rastreados.iter().collect(),
+        &mut links,
+        &mut fora,
+    );
+    let ignorados = montar_ignorados(&filtro, casados, &mut fora);
+    Ok(Escopo {
+        raiz,
+        pedido,
+        rastreados: Vec::new(),
+        nao_rastreados,
+        historico: EstadoHistorico::SemGit,
+        fora,
+        ignorados,
+        links,
+    })
+}
+
+/// Tira os caminhos ignorados (exceto os nunca ignoráveis) e anota quais globs casaram com cada um.
+fn filtrar(
+    caminhos: BTreeSet<String>,
+    filtro: &FiltroIgnorados,
+    casados: &mut [BTreeSet<String>],
+) -> Vec<String> {
+    let mut v = Vec::with_capacity(caminhos.len());
+    for c in caminhos {
+        for i in filtro.casados(&c) {
+            casados[i].insert(c.clone());
+        }
+        if !filtro.remove(&c) {
+            v.push(c);
+        }
+    }
+    v
+}
+
+fn montar_ignorados(
+    filtro: &FiltroIgnorados,
+    casados: Vec<BTreeSet<String>>,
+    fora: &mut Vec<ItemFora>,
+) -> Vec<Ignorado> {
+    filtro
+        .globs
+        .iter()
+        .zip(casados)
+        .map(|(glob, caminhos)| {
+            if !caminhos.is_empty() {
+                fora.push(ItemFora {
+                    o_que: glob.clone(),
+                    motivo: MOTIVO_IGNORADO.to_string(),
+                });
+            }
+            let nao_ignoraveis = caminhos
+                .iter()
+                .filter(|c| nunca_ignoravel(c))
+                .cloned()
+                .collect();
+            Ignorado {
+                glob: glob.clone(),
+                caminhos: caminhos.into_iter().collect(),
+                nao_ignoraveis,
+            }
+        })
+        .collect()
+}
+
+/// Olha cada caminho no disco sem seguir links: registra links simbólicos (e os que saem da raiz)
+/// e arquivos acima do limite de tamanho.
+fn inspecionar_disco(
+    raiz: &Path,
+    caminhos: BTreeSet<&String>,
+    links: &mut HashSet<String>,
+    fora: &mut Vec<ItemFora>,
+) {
+    let raiz_real = fs::canonicalize(raiz).ok();
+    for rel in caminhos {
+        let Some(componentes) = componentes_seguros(rel) else {
+            continue;
+        };
+        let completo = componentes
+            .iter()
+            .fold(raiz.to_path_buf(), |p, c| p.join(c));
+        let Ok(meta) = fs::symlink_metadata(&completo) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            links.insert(rel.clone());
+            if link_sai_da_raiz(raiz, raiz_real.as_deref(), &completo) {
+                fora.push(ItemFora {
+                    o_que: rel.clone(),
+                    motivo: MOTIVO_LINK_FORA.to_string(),
+                });
+            }
+        } else if meta.is_file() && meta.len() > LIMITE_BLOB_BYTES {
+            fora.push(ItemFora {
+                o_que: rel.clone(),
+                motivo: MOTIVO_GRANDE.to_string(),
+            });
+        }
+    }
+}
+
+/// `true` se o alvo do link (resolvido, ou normalizado lexicalmente se não existir) fica fora da raiz.
+fn link_sai_da_raiz(raiz: &Path, raiz_real: Option<&Path>, link: &Path) -> bool {
+    if let (Ok(alvo_real), Some(raiz_real)) = (fs::canonicalize(link), raiz_real) {
+        return !alvo_real.starts_with(raiz_real);
+    }
+    let Ok(alvo) = fs::read_link(link) else {
+        return true;
+    };
+    let base = link.parent().unwrap_or(raiz);
+    let junto = if alvo.is_absolute() {
+        alvo
+    } else {
+        base.join(alvo)
+    };
+    let mut normal = PathBuf::new();
+    for c in junto.components() {
+        match c {
+            Component::ParentDir => {
+                if !normal.pop() {
+                    return true;
+                }
+            }
+            Component::CurDir => {}
+            outro => normal.push(outro.as_os_str()),
+        }
+    }
+    !normal.starts_with(raiz)
+}

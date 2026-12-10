@@ -2,4 +2,6 @@
 
 pub mod catalogo;
 pub mod config;
+pub mod escopo;
 pub mod modelo;
+pub mod padroes_proibidos;
