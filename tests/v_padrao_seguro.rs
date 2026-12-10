@@ -758,3 +758,12 @@ fn sem_candidatos_o_executor_mostra_pulado_com_o_motivo() {
         EstadoValidador::Pulado("nenhuma configuração TLS, go.mod ou Cargo.toml".to_string())
     );
 }
+
+#[test]
+fn nginx_ssl_ecdh_curve_auto_e_o_padrao_e_nao_critica() {
+    sem_criticas(&rodar(&[("nginx.conf", "ssl_ecdh_curve auto;\n")]));
+    sem_criticas(&rodar(&[("nginx.conf", "ssl_ecdh_curve AUTO;\n")]));
+    // lista clássica fixa continua criticada
+    let s = rodar(&[("nginx.conf", "ssl_ecdh_curve X25519:prime256v1;\n")]);
+    assert_eq!(de(&s, GRUPOS).len(), 1, "{:?}", s.criticas);
+}

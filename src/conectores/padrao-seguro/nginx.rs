@@ -132,7 +132,8 @@ pub(super) fn analisar(texto: &str, raiz: &str) -> Vec<Achado> {
             | "grpc_ssl_protocols"
             | "uwsgi_ssl_protocols" => avaliar_protocolos(&t[0], args, linha, &mut saida),
             "ssl_ecdh_curve" => {
-                if let Some(lista) = args.first() {
+                // `auto` é o padrão do nginx (registro §4): escrevê-lo não é regressão.
+                if let Some(lista) = args.first().filter(|l| !l.eq_ignore_ascii_case("auto")) {
                     let itens: Vec<&str> = lista.split(':').collect();
                     avaliar_grupos(&t[0], &itens, ":", linha, &mut saida);
                 }
