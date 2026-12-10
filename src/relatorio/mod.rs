@@ -10,7 +10,7 @@ mod texto;
 use crate::catalogo;
 use crate::config::{AgentePermitido, AlcanceWaiver, ConfigProjeto, Waiver};
 use crate::escopo::{Escopo, EstadoHistorico, Ignorado};
-use crate::modelo::{Categoria, ItemFora, Perfil, Visibilidade};
+use crate::modelo::{Categoria, Evidencia, ItemFora, NaoVerificado, Perfil, Visibilidade};
 use crate::politica::{Avaliacao, CriticaAvaliada, EstadoCritica, Tipo, Veredito};
 use crate::stack::Stack;
 use crate::validador::{EstadoValidador, ResultadoValidador};
@@ -59,6 +59,7 @@ impl CoberturaEscopo {
     }
 }
 
+#[derive(Clone)]
 pub struct Relatorio {
     pub versao_repoguard: String,
     pub perfil: Perfil,
@@ -79,9 +80,103 @@ pub struct Relatorio {
 
 pub fn renderizar(r: &Relatorio, f: Formato) -> String {
     match f {
-        Formato::Texto => texto::renderizar(r),
+        Formato::Texto => texto::renderizar(&neutralizado(r, false)),
         Formato::Json => json::renderizar(r),
-        Formato::Markdown => markdown::renderizar(r),
+        Formato::Markdown => markdown::renderizar(&neutralizado(r, true)),
+    }
+}
+
+/// Cópia do relatório com todo texto vindo do repositório avaliado em uma linha e sem caracteres de
+/// controle (ESC, CR, LF…), para que nome de arquivo ou texto de validador não injete sequências de
+/// terminal nem quebre o Markdown. Com `crase`, troca também a crase por apóstrofo, para que nada
+/// feche um trecho de código. O JSON não passa por aqui: o serde já escapa tudo.
+fn neutralizado(r: &Relatorio, crase: bool) -> Relatorio {
+    let l = |s: &str| {
+        let t = uma_linha(s);
+        if crase { t.replace('`', "'") } else { t }
+    };
+    let mut n = r.clone();
+    n.versao_repoguard = l(&r.versao_repoguard);
+    n.nota_github = l(&r.nota_github);
+    n.observacoes = r.observacoes.iter().map(|s| l(s)).collect();
+    n.conferir_a_mao = r.conferir_a_mao.iter().map(|s| l(s)).collect();
+    n.cobertura.raiz = l(&r.cobertura.raiz);
+    for f in &mut n.cobertura.fora {
+        f.o_que = l(&f.o_que);
+        f.motivo = l(&f.motivo);
+    }
+    for i in &mut n.ignorados {
+        i.glob = l(&i.glob);
+        i.caminhos = i.caminhos.iter().map(|s| l(s)).collect();
+        i.nao_ignoraveis = i.nao_ignoraveis.iter().map(|s| l(s)).collect();
+    }
+    for v in &mut n.resultados {
+        v.id = l(&v.id);
+        v.ferramenta = l(&v.ferramenta);
+        v.versao = v.versao.as_deref().map(l);
+        v.estado = match &v.estado {
+            EstadoValidador::NaoVerificado(nv) => {
+                EstadoValidador::NaoVerificado(nao_verificado(nv, &l))
+            }
+            EstadoValidador::Pulado(m) => EstadoValidador::Pulado(l(m)),
+            e => e.clone(),
+        };
+        v.nao_verificados = v
+            .nao_verificados
+            .iter()
+            .map(|x| nao_verificado(x, &l))
+            .collect();
+    }
+    for c in &mut n.avaliacao.criticas {
+        c.critica.regra = l(&c.critica.regra);
+        c.critica.ferramenta = l(&c.critica.ferramenta);
+        c.critica.evidencia = Evidencia::texto(l(c.critica.evidencia.como_str()));
+        c.critica.local.arquivo = c.critica.local.arquivo.as_deref().map(&l);
+        c.critica.local.commit = c.critica.local.commit.as_deref().map(&l);
+    }
+    n.avaliacao.nao_verificados = r
+        .avaliacao
+        .nao_verificados
+        .iter()
+        .map(|x| nao_verificado(x, &l))
+        .collect();
+    n.avaliacao.nao_verificados_aceitos = r
+        .avaliacao
+        .nao_verificados_aceitos
+        .iter()
+        .map(|x| nao_verificado(x, &l))
+        .collect();
+    for w in &mut n.config.waivers {
+        w.id = l(&w.id);
+        w.motivo = w.motivo.as_deref().map(&l);
+        w.autor = w.autor.as_deref().map(&l);
+        w.alcance = match &w.alcance {
+            AlcanceWaiver::Arquivo {
+                arquivo,
+                linha,
+                hash_linha,
+            } => AlcanceWaiver::Arquivo {
+                arquivo: l(arquivo),
+                linha: *linha,
+                hash_linha: hash_linha.clone(),
+            },
+            AlcanceWaiver::Pasta(p) => AlcanceWaiver::Pasta(l(p)),
+            outro => outro.clone(),
+        };
+    }
+    for g in &mut n.config.agentes_permitidos {
+        g.caminho = l(&g.caminho);
+        g.motivo = l(&g.motivo);
+    }
+    n
+}
+
+fn nao_verificado(n: &NaoVerificado, l: &dyn Fn(&str) -> String) -> NaoVerificado {
+    NaoVerificado {
+        validador: l(&n.validador),
+        o_que: l(&n.o_que),
+        motivo: l(&n.motivo),
+        como_resolver: l(&n.como_resolver),
     }
 }
 
@@ -92,9 +187,10 @@ pub(crate) const MSG_VISIBILIDADE: &str = "visibilidade não informada: assumida
 /// Nome serializado (snake_case ou minúsculo) de um valor com `Serialize`.
 pub(crate) fn nome<T: Serialize>(v: &T) -> String {
     serde_json::to_value(v)
-        .ok()
-        .and_then(|j| j.as_str().map(str::to_string))
-        .unwrap_or_default()
+        .expect("tipo do relatório é serializável")
+        .as_str()
+        .expect("tipo do relatório serializa como texto")
+        .to_string()
 }
 
 pub(crate) fn observacoes(r: &Relatorio) -> Vec<String> {
@@ -256,8 +352,17 @@ pub(crate) fn estado_validador(e: &EstadoValidador) -> (&'static str, Option<Str
 }
 
 /// Texto em uma linha (evidência e afins), sem quebrar a saída.
+///
+/// Também neutraliza caracteres de controle (ESC, CR, LF…), para que nome de arquivo ou texto de
+/// validador não injete sequências de terminal nem quebre o Markdown. É o único caminho do texto
+/// vindo do repositório avaliado até as saídas de texto e Markdown.
 pub(crate) fn uma_linha(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .map(|c| if c.is_control() { '\u{FFFD}' } else { c })
+        .collect()
 }
 
 const MAX_CAMINHOS_LISTADOS: usize = 20;

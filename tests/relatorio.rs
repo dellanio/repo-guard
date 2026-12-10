@@ -418,3 +418,211 @@ fn cobertura_de_escopo_de_repositorio_git() {
     assert_eq!(c.historico, "sem_git");
     assert_eq!(c.commits, 0);
 }
+
+fn nv_texto(validador: &str, o_que: &str) -> NaoVerificado {
+    NaoVerificado {
+        validador: validador.to_string(),
+        o_que: o_que.to_string(),
+        motivo: format!("motivo de {o_que}"),
+        como_resolver: format!("resolva {o_que}"),
+    }
+}
+
+fn waiver_validador(id: &str) -> Waiver {
+    Waiver {
+        id: id.to_string(),
+        alcance: AlcanceWaiver::Repositorio,
+        motivo: Some("aceito".to_string()),
+        autor: Some("dellanio".to_string()),
+        expira_em: Some(NaiveDate::from_ymd_opt(2027, 1, 10).unwrap()),
+    }
+}
+
+fn json_de(r: &Relatorio) -> serde_json::Value {
+    serde_json::from_str(&renderizar(r, Formato::Json)).unwrap()
+}
+
+#[test]
+fn nao_verificado_inteiro_aparece_nas_tres_saidas() {
+    let nv = nv_texto("rastro-ia", "o_que inteiro");
+    let mut rs = todos_ok();
+    rs.retain(|x| x.id != "rastro-ia");
+    rs.push(res("rastro-ia", EstadoValidador::NaoVerificado(nv), vec![]));
+    let r = montar(
+        rs,
+        Perfil::Padrao,
+        Visibilidade::Publica,
+        ConfigProjeto::default(),
+        vec![],
+    );
+    for f in [Formato::Texto, Formato::Markdown] {
+        let t = renderizar(&r, f);
+        for p in [
+            "o_que inteiro",
+            "motivo de o_que inteiro",
+            "resolva o_que inteiro",
+        ] {
+            assert!(t.contains(p), "{f:?} sem {p}:\n{t}");
+        }
+        assert!(!t.contains("aceito por waiver"));
+    }
+    let v = json_de(&r);
+    let n = &v["nao_verificado"][0];
+    assert_eq!(n["validador"], "rastro-ia");
+    assert_eq!(n["o_que"], "o_que inteiro");
+    assert_eq!(n["motivo"], "motivo de o_que inteiro");
+    assert_eq!(n["como_resolver"], "resolva o_que inteiro");
+    assert_eq!(n["aceito"], false);
+}
+
+#[test]
+fn nao_verificado_parcial_e_aceito_aparecem() {
+    // Parcial: validador Ok, mas com item não verificado.
+    let mut ap = res("arquivos-proibidos", EstadoValidador::Ok, vec![]);
+    ap.nao_verificados
+        .push(nv_texto("arquivos-proibidos", "historico raso"));
+    // Parcial aceito por waiver de validador.
+    let mut sg = res("segredos", EstadoValidador::Ok, vec![]);
+    sg.nao_verificados
+        .push(nv_texto("segredos", "notes ilegiveis"));
+    let mut rs = todos_ok();
+    rs.retain(|x| x.id != "arquivos-proibidos" && x.id != "segredos");
+    rs.push(ap);
+    rs.push(sg);
+    let mut cfg = ConfigProjeto::default();
+    cfg.waivers.push(waiver_validador("segredos"));
+    let r = montar(rs, Perfil::Padrao, Visibilidade::Publica, cfg, vec![]);
+    assert_eq!(r.avaliacao.nao_verificados.len(), 1);
+    assert_eq!(r.avaliacao.nao_verificados_aceitos.len(), 1);
+
+    for f in [Formato::Texto, Formato::Markdown] {
+        let t = renderizar(&r, f);
+        for p in [
+            "historico raso",
+            "resolva historico raso",
+            "notes ilegiveis",
+            "resolva notes ilegiveis",
+        ] {
+            assert!(t.contains(p), "{f:?} sem {p}:\n{t}");
+        }
+        let linha_aceita = t.lines().find(|l| l.contains("notes ilegiveis")).unwrap();
+        assert!(linha_aceita.contains("aceito por waiver"), "{linha_aceita}");
+        let linha_ativa = t.lines().find(|l| l.contains("historico raso")).unwrap();
+        assert!(!linha_ativa.contains("aceito"), "{linha_ativa}");
+    }
+    let v = json_de(&r);
+    let lista = v["nao_verificado"].as_array().unwrap();
+    assert_eq!(lista.len(), 2);
+    assert_eq!(lista[0]["o_que"], "historico raso");
+    assert_eq!(lista[0]["aceito"], false);
+    assert_eq!(lista[1]["o_que"], "notes ilegiveis");
+    assert_eq!(lista[1]["aceito"], true);
+}
+
+#[test]
+fn criticas_saem_ordenadas() {
+    let casos: [(&str, &str, u32); 7] = [
+        ("higiene.sem-readme", "README.md", 1),
+        ("dados-pessoais.documento", "a.md", 1),
+        ("arquivos-proibidos.env-versionado", ".env", 1),
+        ("segredos.segredo-no-codigo", "z.txt", 9),
+        ("segredos.segredo-no-codigo", "z.txt", 2),
+        ("segredos.segredo-no-codigo", "a.txt", 7),
+        ("arquivos-proibidos.chave-de-assinatura", "k.pem", 1),
+    ];
+    let criticas: Vec<Critica> = casos
+        .iter()
+        .map(|(rg, a, l)| critica(rg, Evidencia::texto("x"), a, *l))
+        .collect();
+    let r = montar(
+        vec![res("segredos", EstadoValidador::ComCriticas, criticas)],
+        Perfil::Padrao,
+        Visibilidade::Publica,
+        ConfigProjeto::default(),
+        vec![],
+    );
+    let v = json_de(&r);
+    let obtido: Vec<(String, String, u64)> = v["criticas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["regra"].as_str().unwrap().to_string(),
+                c["arquivo"].as_str().unwrap().to_string(),
+                c["linha"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    let esperado: Vec<(String, String, u64)> = [
+        ("arquivos-proibidos.chave-de-assinatura", "k.pem", 1),
+        ("segredos.segredo-no-codigo", "a.txt", 7),
+        ("segredos.segredo-no-codigo", "z.txt", 2),
+        ("segredos.segredo-no-codigo", "z.txt", 9),
+        ("arquivos-proibidos.env-versionado", ".env", 1),
+        ("dados-pessoais.documento", "a.md", 1),
+        ("higiene.sem-readme", "README.md", 1),
+    ]
+    .iter()
+    .map(|(a, b, c)| (a.to_string(), b.to_string(), *c))
+    .collect();
+    assert_eq!(obtido, esperado);
+    let cats: Vec<&str> = v["criticas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["categoria"].as_str().unwrap())
+        .collect();
+    assert_eq!(cats[0], "seguranca");
+    assert_eq!(cats[5], "publicacao");
+    assert_eq!(cats[6], "administrativa");
+}
+
+#[test]
+fn caracteres_de_controle_sao_neutralizados() {
+    let c = critica(
+        "dados-pessoais.documento",
+        Evidencia::texto("ev\x1b[31m\nlinha2"),
+        "pasta/arq\x1b[31m\nnome`x.md",
+        1,
+    );
+    let mut r = montar(
+        vec![res("dados-pessoais", EstadoValidador::ComCriticas, vec![c])],
+        Perfil::Padrao,
+        Visibilidade::Publica,
+        ConfigProjeto::default(),
+        vec![Ignorado {
+            glob: "g\x1b[1m**".to_string(),
+            caminhos: vec!["c\x1bd\r\ne".to_string()],
+            nao_ignoraveis: vec![],
+        }],
+    );
+    r.observacoes.push("obs\x1b]0;titulo\x07fim".to_string());
+    r.conferir_a_mao.push("mao\r\nlinha".to_string());
+    r.cobertura.fora.push(ItemFora {
+        o_que: "fora\x1b[2J".to_string(),
+        motivo: "m\nm".to_string(),
+    });
+    for f in [Formato::Texto, Formato::Markdown] {
+        let t = renderizar(&r, f);
+        assert!(!t.contains('\x1b'), "ESC em {f:?}");
+        assert!(!t.contains('\r'), "CR em {f:?}");
+        assert!(!t.contains('\x07'), "BEL em {f:?}");
+        assert!(t.contains("pasta/arq"), "{t}");
+        assert!(!t.contains("arq\u{FFFD}[31m\nnome"), "LF mantido");
+        // Cada campo de uma linha continua em uma linha.
+        assert!(
+            t.lines()
+                .any(|l| l.contains("pasta/arq") && l.contains("nome"))
+        );
+    }
+    let md = renderizar(&r, Formato::Markdown);
+    assert!(!md.contains("nome`x"), "crase do arquivo escapou");
+    // JSON preserva o dado, escapado pelo serde.
+    let bruto = renderizar(&r, Formato::Json);
+    assert!(!bruto.contains('\x1b'));
+    assert_eq!(
+        json_de(&r)["criticas"][0]["arquivo"],
+        "pasta/arq\x1b[31m\nnome`x.md"
+    );
+}

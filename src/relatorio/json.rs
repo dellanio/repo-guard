@@ -140,7 +140,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         "nao_verificado": nao_verificado,
         "conferir_a_mao": r.conferir_a_mao,
     });
-    let mut s = serde_json::to_string_pretty(&doc).unwrap_or_else(|_| "{}".to_string());
+    let mut s = serde_json::to_string_pretty(&doc).expect("o relatório é serializável em JSON");
     s.push('\n');
     s
 }
