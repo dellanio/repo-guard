@@ -205,7 +205,7 @@ fn file_e_mapeado_em_qualquer_forma() {
         "\\\\?\\C:\\x\\.repoguard-mat\\arvore\\000001\\config.txt",
         "/tmp/.repoguard-mat/arvore/000001/config.txt",
         "./arvore/000001/config.txt",
-        "C:/Users/DELLA~1/AppData/Local/Temp/.repoguard-mat/arvore/000001/config.txt",
+        "C:/Users/USUARI~1/AppData/Local/Temp/.repoguard-mat/arvore/000001/config.txt",
     ] {
         let a = interpretar_relatorio(Some(2), Some(achado_json(file, "r", 7).as_bytes())).unwrap();
         let (crit, nv) = mapear(&a, &origens, Path::new("inexistente"));
