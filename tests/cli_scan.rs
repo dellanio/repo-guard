@@ -633,3 +633,25 @@ fn waiver_add_linha_nao_le_por_pasta_ligada() {
     assert!(tudo.contains("link simbólico"), "{tudo}");
     assert!(!r.caminho().join(".repoguard.yml").exists());
 }
+
+const LINHA_HISTORICO: &str = "conteúdo de arquivos só no histórico (binários grandes, config de cliente cloud) não é avaliado nesta versão";
+
+#[test]
+fn conferir_a_mao_avisa_conteudo_so_no_historico() {
+    let r = repo(true);
+    let (_, v) = json(&r, &[]);
+    let mao = v["conferir_a_mao"].as_array().unwrap();
+    assert!(!mao.iter().any(|x| x == LINHA_HISTORICO), "{v}");
+
+    r.escrever("velho.bin", "x");
+    r.commit("velho");
+    r.remover("velho.bin");
+    r.commit("remove");
+    let (_, v) = json(&r, &[]);
+    let mao = v["conferir_a_mao"].as_array().unwrap();
+    assert!(
+        mao.iter().any(|x| x == LINHA_HISTORICO),
+        "{}",
+        v["conferir_a_mao"]
+    );
+}

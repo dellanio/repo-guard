@@ -539,3 +539,44 @@ fn dsn_ficticio() -> String {
     ]
     .concat()
 }
+
+#[test]
+fn config_cliente_cloud_so_no_historico_e_critica_de_historico() {
+    let r = base();
+    r.escrever("app/google-services.json", "{\"client_type\": 3}");
+    r.escrever("ios/GoogleService-Info.plist", "<plist/>");
+    r.commit("cloud");
+    r.remover("app/google-services.json");
+    r.remover("ios/GoogleService-Info.plist");
+    r.commit("remove");
+    let s = rodar(&r);
+    let c = da_regra(&s, "arquivos-proibidos.config-cliente-cloud");
+    let mut nomes: Vec<_> = c
+        .iter()
+        .map(|c| {
+            assert_eq!(c.local.grupo, Grupo::Historico);
+            c.local.arquivo.clone().unwrap()
+        })
+        .collect();
+    nomes.sort();
+    assert_eq!(
+        nomes,
+        vec!["app/google-services.json", "ios/GoogleService-Info.plist"],
+        "{:?}",
+        s.criticas
+    );
+    // A chave de servidor não é avaliada no histórico: fica como não verificado parcial, sem silêncio.
+    assert!(da_regra(&s, "arquivos-proibidos.google-services-chave-servidor").is_empty());
+    let nv: Vec<_> = s
+        .nao_verificados
+        .iter()
+        .filter(|n| n.motivo == "conteúdo só no histórico não avaliado nesta versão")
+        .collect();
+    assert_eq!(nv.len(), 1, "{:?}", s.nao_verificados);
+    assert_eq!(nv[0].validador, "arquivos-proibidos");
+    assert!(
+        nv[0].o_que.contains("app/google-services.json"),
+        "{:?}",
+        nv[0]
+    );
+}

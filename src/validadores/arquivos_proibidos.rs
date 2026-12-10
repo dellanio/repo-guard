@@ -25,6 +25,7 @@ use std::sync::LazyLock;
 
 const ID: &str = "arquivos-proibidos";
 const LIMITE_GRANDE: u64 = 5 * 1024 * 1024;
+const MOTIVO_SO_HISTORICO: &str = "conteúdo só no histórico não avaliado nesta versão";
 
 pub struct ArquivosProibidos;
 
@@ -355,6 +356,17 @@ impl Validador for ArquivosProibidos {
                     Evidencia::mascarada("denylist"),
                 ));
             }
+            if grupo == Grupo::Historico && GOOGLE.casa(caminho).is_some() {
+                // O conteúdo de um blob só do histórico não é lido nesta versão: fica registrado.
+                saida.nao_verificados.push(NaoVerificado {
+                    validador: ID.to_string(),
+                    o_que: format!("chave de servidor em {caminho} (só no histórico)"),
+                    motivo: MOTIVO_SO_HISTORICO.to_string(),
+                    como_resolver: "confira o arquivo no histórico e, se tiver chave de servidor, \
+                                    revogue a chave e reescreva o histórico"
+                        .to_string(),
+                });
+            }
             if let Some(p) = GOOGLE.casa(caminho)
                 && grupo != Grupo::Historico
                 && ler_texto(escopo, caminho).is_some_and(|t| tem_chave_de_servidor(&t))
@@ -395,7 +407,16 @@ impl Validador for ArquivosProibidos {
                 None => {}
             }
 
-            if grupo != Grupo::Rastreado {
+            if grupo == Grupo::Historico {
+                // Só pelo nome (§4.4): o conteúdo do histórico não é avaliado nesta versão.
+                if let Some(p) = CLOUD.casa(caminho) {
+                    acc.push(critica(
+                        "arquivos-proibidos.config-cliente-cloud",
+                        grupo,
+                        caminho,
+                        Evidencia::texto(p),
+                    ));
+                }
                 continue; // o resto é só de rastreados
             }
 

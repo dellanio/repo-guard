@@ -1,7 +1,7 @@
 //! Orquestração do `scan`: junta configuração, escopo, stacks, validadores e política num relatório.
 
 use crate::config::{ErroConfig, carregar_config, carregar_denylist};
-use crate::escopo::{descobrir_raiz, montar_escopo};
+use crate::escopo::{Escopo, EstadoHistorico, descobrir_raiz, montar_escopo};
 use crate::modelo::{Perfil, Visibilidade};
 use crate::politica::{LimiteFalha, avaliar};
 use crate::relatorio::{CoberturaEscopo, Relatorio};
@@ -9,6 +9,7 @@ use crate::stack::{self, Stack};
 use crate::validador::{Contexto, VALIDADORES_ESPERADOS, executar_todos};
 use crate::validadores;
 use chrono::NaiveDate;
+use std::collections::HashSet;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -90,6 +91,24 @@ pub fn stacks_sem_validador(stacks: &[Stack]) -> Vec<Stack> {
         .collect()
 }
 
+/// Linha fixa de `conferir_a_mao` quando há arquivo que só existe no histórico.
+pub const CONFERIR_HISTORICO: &str = "conteúdo de arquivos só no histórico (binários grandes, config de cliente cloud) não é avaliado nesta versão";
+
+/// `true` se algum caminho do histórico não está mais entre os rastreados. Se a lista do histórico
+/// falhar, o validador já registra o não verificado; aqui a dúvida conta como "sim".
+fn tem_caminho_so_no_historico(escopo: &Escopo) -> bool {
+    let EstadoHistorico::Completo(h) = &escopo.historico else {
+        return false;
+    };
+    match h.caminhos_historicos() {
+        Ok(c) => {
+            let rastreados: HashSet<&str> = escopo.rastreados.iter().map(String::as_str).collect();
+            c.iter().any(|x| !rastreados.contains(x.as_str()))
+        }
+        Err(_) => true,
+    }
+}
+
 pub fn executar_scan(o: &OpcoesScan, hoje: NaiveDate) -> Result<Relatorio, ErroScan> {
     let raiz = descobrir_raiz(&o.caminho).map_err(ErroScan::Escopo)?;
     let cfg = carregar_config(&raiz)?;
@@ -113,6 +132,11 @@ pub fn executar_scan(o: &OpcoesScan, hoje: NaiveDate) -> Result<Relatorio, ErroS
             nome_perfil(configurado),
             nome_perfil(flag)
         ));
+    }
+
+    let mut conferir_a_mao = Vec::new();
+    if tem_caminho_so_no_historico(&escopo) {
+        conferir_a_mao.push(CONFERIR_HISTORICO.to_string());
     }
 
     let cobertura = CoberturaEscopo::de(&escopo);
@@ -140,7 +164,7 @@ pub fn executar_scan(o: &OpcoesScan, hoje: NaiveDate) -> Result<Relatorio, ErroS
         resultados,
         avaliacao,
         nota_github: "GitHub não validado: não informado".to_string(),
-        conferir_a_mao: vec![],
+        conferir_a_mao,
         observacoes,
         config: cfg,
     })
