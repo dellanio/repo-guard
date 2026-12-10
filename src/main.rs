@@ -11,7 +11,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-/// Orquestra scanners de segurança locais e emite um relatório sobre um repositório.
+/// Runs local security scanners and reports on a repository.
 #[derive(Parser)]
 #[command(name = "repoguard", version)]
 struct Cli {
@@ -21,25 +21,30 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Comando {
-    /// Varre o repositório e emite o relatório.
+    /// Scan the repository and print the report.
     Scan(ArgsScan),
-    /// Cria o `.repoguard.yml`.
+    /// Create `.repoguard.yml`.
     Init(ArgsInit),
-    /// Mostra as stacks detectadas e os validadores que rodariam.
+    /// Show the detected stacks and the validators that would run.
     Detect {
-        #[arg(default_value = ".")]
+        /// Repository folder.
+        #[arg(value_name = "PATH", default_value = ".")]
         caminho: PathBuf,
     },
-    /// Explica uma regra do catálogo.
-    Explain { regra: String },
-    /// Gerencia waivers (exceções com prazo).
+    /// Explain a rule from the catalog.
+    Explain {
+        /// Rule id.
+        #[arg(value_name = "RULE")]
+        regra: String,
+    },
+    /// Manage waivers (exceptions with an expiry date).
     Waiver {
         #[command(subcommand)]
         acao: AcaoWaiver,
     },
-    /// Mostra o estado da denylist, das ferramentas externas e o perfil e a visibilidade efetivos.
+    /// Show the state of the denylist and the external tools, and the effective profile and visibility.
     Doctor {
-        /// Baixa e instala, conferindo o SHA-256 do manifesto, as ferramentas ausentes nesta plataforma.
+        /// Download and install the tools missing on this platform, checking the manifest SHA-256.
         #[arg(long)]
         install: bool,
     },

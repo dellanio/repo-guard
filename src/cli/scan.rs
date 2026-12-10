@@ -18,9 +18,13 @@ pub enum FormatoArg {
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum FailOnArg {
+    #[value(name = "critical")]
     Critico,
+    #[value(name = "high")]
     Alto,
+    #[value(name = "medium")]
     Medio,
+    #[value(name = "low")]
     Baixo,
     Never,
 }
@@ -40,22 +44,26 @@ impl From<FailOnArg> for LimiteFalha {
 #[derive(Args)]
 #[command(group(ArgGroup::new("vis").args(["publico", "privado"])))]
 pub struct ArgsScan {
-    #[arg(default_value = ".")]
+    /// Repository folder to scan.
+    #[arg(value_name = "PATH", default_value = ".")]
     pub caminho: PathBuf,
-    #[arg(long = "profile", value_enum)]
+    /// Profile that sets how strict the verdict is.
+    #[arg(long = "profile", value_name = "PROFILE", value_enum)]
     pub perfil: Option<PerfilArg>,
-    /// Repositório público.
-    #[arg(long, visible_alias = "public")]
+    /// Treat the repository as public.
+    #[arg(long = "public")]
     pub publico: bool,
-    /// Repositório privado.
-    #[arg(long)]
+    /// Treat the repository as private.
+    #[arg(long = "private")]
     pub privado: bool,
-    #[arg(long, value_enum, default_value = "text")]
+    /// Report format.
+    #[arg(long, value_name = "FORMAT", value_enum, default_value = "text")]
     pub format: FormatoArg,
-    /// Grava o relatório neste arquivo e imprime só o resumo.
-    #[arg(long)]
+    /// Write the report to this file and print only the summary.
+    #[arg(long, value_name = "FILE")]
     pub out: Option<PathBuf>,
-    #[arg(long = "fail-on", value_enum)]
+    /// Lowest severity that makes the scan fail; `never` always exits 0.
+    #[arg(long = "fail-on", value_name = "LEVEL", value_enum)]
     pub fail_on: Option<FailOnArg>,
 }
 

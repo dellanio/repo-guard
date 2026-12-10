@@ -17,7 +17,9 @@ pub const SAIDA_ERRO: u8 = 3;
 #[derive(Clone, Copy, ValueEnum)]
 pub enum PerfilArg {
     Poc,
+    #[value(name = "standard")]
     Padrao,
+    #[value(name = "production")]
     Producao,
 }
 

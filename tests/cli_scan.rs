@@ -73,7 +73,7 @@ fn scan_com_claude_commitado_sai_1_em_padrao() {
     let r = repo(true);
     r.escrever(".claude/settings.json", "{}");
     r.commit("claude");
-    let (codigo, v) = json(&r, &["--profile", "padrao"]);
+    let (codigo, v) = json(&r, &["--profile", "standard"]);
     assert_eq!(codigo, 1, "{v}");
     assert!(tem_regra(&v, "forbidden-files.agent-trace"));
 }
@@ -115,21 +115,48 @@ fn scan_ignorados_listados() {
 #[test]
 fn scan_publico_lista_regras_pub() {
     let r = repo(false);
-    let (_, publico) = json(&r, &["--publico"]);
+    let (_, publico) = json(&r, &["--public"]);
     assert!(tem_regra(&publico, "hygiene.missing-contributing"));
     let (_, privado) = json(&r, &[]);
     assert!(!tem_regra(&privado, "hygiene.missing-contributing"));
 }
 
 #[test]
-fn public_e_sinonimo() {
-    let r = repo(false);
-    let (c1, a) = json(&r, &["--publico"]);
-    let (c2, b) = json(&r, &["--public"]);
-    assert_eq!(c1, c2);
-    assert_eq!(a["visibility"], "public");
-    assert_eq!(b["visibility"], "public");
-    assert!(tem_regra(&b, "hygiene.missing-contributing"));
+fn opcoes_antigas_sao_erro_de_uso() {
+    let r = repo(true);
+    for args in [
+        vec!["scan", "--fail-on", "critico"],
+        vec!["scan", "--profile", "padrao"],
+        vec!["scan", "--publico"],
+        vec!["scan", "--privado"],
+        vec!["init", "--forcar"],
+        vec!["waiver", "add", "--regra", "x"],
+    ] {
+        let s = rg(r.caminho()).args(&args).output().unwrap();
+        assert_eq!(s.status.code(), Some(3), "{args:?}");
+    }
+}
+
+#[test]
+fn opcoes_novas_funcionam() {
+    let r = repo(true);
+    let s = rg(r.caminho())
+        .args([
+            "scan",
+            "--public",
+            "--profile",
+            "production",
+            "--fail-on",
+            "never",
+            "--format",
+            "json",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(s.status.code(), Some(0));
+    let v: Value = serde_json::from_slice(&s.stdout).unwrap();
+    assert_eq!(v["profile"], "production");
+    assert_eq!(v["visibility"], "public");
 }
 
 #[test]
@@ -195,8 +222,8 @@ fn init_nao_interativo_cria_arquivo() {
         .args([
             "init",
             "--profile",
-            "producao",
-            "--privado",
+            "production",
+            "--private",
             "--github",
             "dono/repo",
         ])
@@ -227,7 +254,7 @@ fn init_recusa_sobrescrever() {
         "perfil: poc\n"
     );
     rg(r.caminho())
-        .args(["init", "--forcar", "--profile", "producao"])
+        .args(["init", "--force", "--profile", "production"])
         .assert()
         .code(0);
     let texto = std::fs::read_to_string(r.caminho().join(".repoguard.yml")).unwrap();
@@ -241,9 +268,9 @@ fn data_em(dias: i64) -> String {
 
 fn waiver_add(r: &RepoTeste, regra: &str, extra: &[&str], dias: i64) -> assert_cmd::assert::Assert {
     rg(r.caminho())
-        .args(["waiver", "add", "--regra", regra])
+        .args(["waiver", "add", "--rule", regra])
         .args(extra)
-        .args(["--motivo", "teste", "--autor", "dono", "--expira-em"])
+        .args(["--reason", "teste", "--author", "dono", "--expires-on"])
         .arg(data_em(dias))
         .assert()
 }
@@ -254,7 +281,7 @@ fn waiver_add_com_100_dias_recusa() {
     waiver_add(
         &r,
         "forbidden-files.agent-trace",
-        &["--escopo-repositorio"],
+        &["--repository-scope"],
         100,
     )
     .code(3);
@@ -269,7 +296,7 @@ fn waiver_add_valido_aparece_no_topo() {
     waiver_add(
         &r,
         "forbidden-files.agent-trace",
-        &["--escopo-repositorio"],
+        &["--repository-scope"],
         30,
     )
     .code(0)
@@ -293,7 +320,7 @@ fn waiver_add_valido_aparece_no_topo() {
 #[test]
 fn waiver_add_aceita_id_de_validador() {
     let r = repo(true);
-    waiver_add(&r, "dependencies", &["--escopo-repositorio"], 10).code(0);
+    waiver_add(&r, "dependencies", &["--repository-scope"], 10).code(0);
     let texto = std::fs::read_to_string(r.caminho().join(".repoguard.yml")).unwrap();
     assert!(texto.contains("dependencies"), "{texto}");
 }
@@ -301,7 +328,7 @@ fn waiver_add_aceita_id_de_validador() {
 #[test]
 fn waiver_add_regra_desconhecida_sai_3() {
     let r = repo(true);
-    waiver_add(&r, "nao.existe", &["--escopo-repositorio"], 10).code(3);
+    waiver_add(&r, "nao.existe", &["--repository-scope"], 10).code(3);
 }
 
 #[test]
@@ -312,7 +339,7 @@ fn waiver_add_com_linha_grava_hash() {
     waiver_add(
         &r,
         "personal-data.email",
-        &["--arquivo", "src/a.txt", "--linha", "2"],
+        &["--file", "src/a.txt", "--line", "2"],
         10,
     )
     .code(0);
@@ -321,14 +348,14 @@ fn waiver_add_com_linha_grava_hash() {
     waiver_add(
         &r,
         "personal-data.email",
-        &["--arquivo", "src/a.txt", "--linha", "9"],
+        &["--file", "src/a.txt", "--line", "9"],
         10,
     )
     .code(3);
     waiver_add(
         &r,
         "personal-data.email",
-        &["--escopo-repositorio", "--linha", "2"],
+        &["--repository-scope", "--line", "2"],
         10,
     )
     .code(3);
@@ -423,11 +450,11 @@ fn denylist_malformada_nao_vaza_valor_no_doctor_nem_no_scan() {
 fn waiver_add_recusa_caminhos_inseguros_e_campos_em_branco() {
     let r = repo(true);
     for extra in [
-        vec!["--arquivo", "../fora.txt"],
-        vec!["--arquivo", r"a\b.txt"],
-        vec!["--arquivo", "/etc/passwd"],
-        vec!["--pasta", "../x"],
-        vec!["--pasta", "C:/x"],
+        vec!["--file", "../fora.txt"],
+        vec!["--file", r"a\b.txt"],
+        vec!["--file", "/etc/passwd"],
+        vec!["--folder", "../x"],
+        vec!["--folder", "C:/x"],
     ] {
         waiver_add(&r, "personal-data.email", &extra, 10).code(3);
     }
@@ -435,11 +462,11 @@ fn waiver_add_recusa_caminhos_inseguros_e_campos_em_branco() {
         .args([
             "waiver",
             "add",
-            "--regra",
+            "--rule",
             "dependencies",
-            "--escopo-repositorio",
+            "--repository-scope",
         ])
-        .args(["--motivo", "  ", "--autor", "dono", "--expira-em"])
+        .args(["--reason", "  ", "--author", "dono", "--expires-on"])
         .arg(data_em(10))
         .assert()
         .code(3);
@@ -447,11 +474,11 @@ fn waiver_add_recusa_caminhos_inseguros_e_campos_em_branco() {
         .args([
             "waiver",
             "add",
-            "--regra",
+            "--rule",
             "dependencies",
-            "--escopo-repositorio",
+            "--repository-scope",
         ])
-        .args(["--motivo", "x", "--autor", "", "--expira-em"])
+        .args(["--reason", "x", "--author", "", "--expires-on"])
         .arg(data_em(10))
         .assert()
         .code(3);
@@ -489,7 +516,7 @@ fn perfil_rebaixado_aparece_na_saida() {
 fn cabecalho_usa_visibilidade_com_acento() {
     let r = repo(true);
     rg(r.caminho())
-        .args(["scan", "--publico"])
+        .args(["scan", "--public"])
         .assert()
         .stdout(predicate::str::contains("visibilidade: pública"));
 }
@@ -607,9 +634,9 @@ fn config_por_link_simbolico_sai_3_sem_ler_nem_gravar_o_alvo() {
     assert!(!stderr.contains(VALOR_CFG), "{stderr}");
     assert!(stderr.contains("link simbólico"), "{stderr}");
 
-    waiver_add(&r, "dependencies", &["--escopo-repositorio"], 10).code(3);
+    waiver_add(&r, "dependencies", &["--repository-scope"], 10).code(3);
     rg(r.caminho())
-        .args(["init", "--forcar", "--profile", "padrao", "--privado"])
+        .args(["init", "--force", "--profile", "standard", "--private"])
         .args(["--github", "a/b"])
         .assert()
         .code(3);
@@ -625,9 +652,9 @@ fn waiver_add_linha_nao_le_por_pasta_ligada() {
         return;
     }
     let o = rg(r.caminho())
-        .args(["waiver", "add", "--regra", "personal-data.email"])
-        .args(["--arquivo", "ligada/a.txt", "--linha", "1"])
-        .args(["--motivo", "m", "--autor", "a", "--expira-em"])
+        .args(["waiver", "add", "--rule", "personal-data.email"])
+        .args(["--file", "ligada/a.txt", "--line", "1"])
+        .args(["--reason", "m", "--author", "a", "--expires-on"])
         .arg(data_em(10))
         .output()
         .unwrap();
@@ -773,14 +800,7 @@ fn auto_varredura_sem_segredos() {
         return;
     }
     let saida = rg(Path::new(env!("CARGO_MANIFEST_DIR")))
-        .args([
-            "scan",
-            "--publico",
-            "--format",
-            "json",
-            "--fail-on",
-            "never",
-        ])
+        .args(["scan", "--public", "--format", "json", "--fail-on", "never"])
         .output()
         .unwrap();
     let v: Value = serde_json::from_slice(&saida.stdout).unwrap_or_else(|e| {

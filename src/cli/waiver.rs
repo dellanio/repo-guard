@@ -16,11 +16,12 @@ use std::process::ExitCode;
 
 #[derive(Subcommand)]
 pub enum AcaoWaiver {
-    /// Adiciona um waiver (prazo máximo de 90 dias).
+    /// Add a waiver (90 days at most).
     Add(ArgsWaiverAdd),
-    /// Lista os waivers e os agentes permitidos.
+    /// List the waivers and the allowed agents.
     List {
-        #[arg(default_value = ".")]
+        /// Repository folder.
+        #[arg(value_name = "PATH", default_value = ".")]
         caminho: PathBuf,
     },
 }
@@ -29,25 +30,35 @@ pub enum AcaoWaiver {
 #[command(group(ArgGroup::new("alcance").required(true).multiple(false)
     .args(["arquivo", "alvo_github", "pasta", "escopo_repositorio"])))]
 pub struct ArgsWaiverAdd {
-    #[arg(long)]
+    /// Rule id to waive.
+    #[arg(long = "rule", value_name = "RULE")]
     pub regra: String,
-    #[arg(long)]
+    /// Scope: a file, as a path relative to the repository root.
+    #[arg(long = "file", value_name = "FILE")]
     pub arquivo: Option<String>,
-    #[arg(long)]
+    /// Line number in `--file`; the waiver is tied to that line's content.
+    #[arg(long = "line", value_name = "LINE")]
     pub linha: Option<u32>,
-    #[arg(long = "alvo-github")]
+    /// Scope: the GitHub settings target.
+    #[arg(long = "github-target")]
     pub alvo_github: bool,
-    #[arg(long)]
+    /// Scope: a folder, as a path relative to the repository root.
+    #[arg(long = "folder", value_name = "FOLDER")]
     pub pasta: Option<String>,
-    #[arg(long = "escopo-repositorio")]
+    /// Scope: the whole repository.
+    #[arg(long = "repository-scope")]
     pub escopo_repositorio: bool,
-    #[arg(long)]
+    /// Why the waiver is acceptable.
+    #[arg(long = "reason", value_name = "TEXT")]
     pub motivo: String,
-    #[arg(long)]
+    /// Who approved the waiver.
+    #[arg(long = "author", value_name = "NAME")]
     pub autor: String,
-    #[arg(long = "expira-em", value_parser = parse_data)]
+    /// Expiry date (YYYY-MM-DD), at most 90 days from today.
+    #[arg(long = "expires-on", value_name = "DATE", value_parser = parse_data)]
     pub expira_em: NaiveDate,
-    #[arg(long, default_value = ".")]
+    /// Repository folder.
+    #[arg(long = "path", value_name = "PATH", default_value = ".")]
     pub caminho: PathBuf,
 }
 
@@ -76,7 +87,7 @@ pub fn cmd_waiver_add(a: ArgsWaiverAdd) -> ExitCode {
         ));
     }
     if a.motivo.trim().is_empty() || a.autor.trim().is_empty() {
-        return erro("--motivo e --autor não podem ficar em branco");
+        return erro("--reason e --author não podem ficar em branco");
     }
     for caminho in [a.arquivo.as_deref(), a.pasta.as_deref()]
         .into_iter()
@@ -89,13 +100,13 @@ pub fn cmd_waiver_add(a: ArgsWaiverAdd) -> ExitCode {
         }
     }
     if a.linha.is_some() && a.arquivo.is_none() {
-        return erro("--linha exige --arquivo");
+        return erro("--line exige --file");
     }
     let hoje = hoje_utc();
     let limite = hoje.checked_add_days(Days::new(PRAZO_MAXIMO_WAIVER_DIAS));
     if a.expira_em < hoje || limite.is_none_or(|l| a.expira_em > l) {
         return erro(format!(
-            "expira-em deve ser de hoje ({hoje}) até {PRAZO_MAXIMO_WAIVER_DIAS} dias depois"
+            "--expires-on deve ser de hoje ({hoje}) até {PRAZO_MAXIMO_WAIVER_DIAS} dias depois"
         ));
     }
     let raiz = match descobrir_raiz(&a.caminho) {

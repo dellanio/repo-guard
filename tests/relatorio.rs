@@ -933,14 +933,7 @@ fn json_v3_chaves_em_ingles() {
             "REPOGUARD_DENYLIST",
             r.caminho().join("nao-existe-denylist.yml"),
         )
-        .args([
-            "scan",
-            "--publico",
-            "--format",
-            "json",
-            "--fail-on",
-            "never",
-        ])
+        .args(["scan", "--public", "--format", "json", "--fail-on", "never"])
         .output()
         .unwrap();
     let v: serde_json::Value = serde_json::from_slice(&saida.stdout).unwrap();

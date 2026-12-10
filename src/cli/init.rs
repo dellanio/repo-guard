@@ -10,19 +10,23 @@ use std::process::ExitCode;
 #[derive(Args)]
 #[command(group(ArgGroup::new("vis").args(["publico", "privado"])))]
 pub struct ArgsInit {
-    #[arg(default_value = ".")]
+    /// Repository folder where `.repoguard.yml` is created.
+    #[arg(value_name = "PATH", default_value = ".")]
     pub caminho: PathBuf,
-    #[arg(long = "profile", value_enum)]
+    /// Profile to write into the config.
+    #[arg(long = "profile", value_name = "PROFILE", value_enum)]
     pub perfil: Option<PerfilArg>,
-    #[arg(long, visible_alias = "public")]
+    /// Mark the repository as public.
+    #[arg(long = "public")]
     pub publico: bool,
-    #[arg(long)]
+    /// Mark the repository as private.
+    #[arg(long = "private")]
     pub privado: bool,
-    /// Repositório no GitHub, no formato DONO/REPO.
-    #[arg(long)]
+    /// GitHub repository, as OWNER/REPO.
+    #[arg(long, value_name = "OWNER/REPO")]
     pub github: Option<String>,
-    /// Sobrescreve um `.repoguard.yml` existente.
-    #[arg(long)]
+    /// Overwrite an existing `.repoguard.yml`.
+    #[arg(long = "force")]
     pub forcar: bool,
 }
 
@@ -43,7 +47,7 @@ pub fn cmd_init(a: ArgsInit) -> ExitCode {
     let destino = raiz.join(".repoguard.yml");
     if std::fs::symlink_metadata(&destino).is_ok() && !a.forcar {
         return erro(format!(
-            "{} já existe; use --forcar para sobrescrever",
+            "{} já existe; use --force para sobrescrever",
             destino.display()
         ));
     }
@@ -53,10 +57,12 @@ pub fn cmd_init(a: ArgsInit) -> ExitCode {
     let falta_flag = perfil.is_none() || vis.is_none() || github.is_none();
     if falta_flag && std::io::stdin().is_terminal() {
         if perfil.is_none() {
-            perfil = match perguntar("Perfil (poc/padrao/producao) [vazio = padrao]: ").as_deref() {
+            perfil = match perguntar("Perfil (poc/standard/production) [vazio = standard]: ")
+                .as_deref()
+            {
                 Some("poc") => Some(Perfil::Poc),
-                Some("producao") => Some(Perfil::Producao),
-                Some("padrao") | None => None,
+                Some("production") => Some(Perfil::Producao),
+                Some("standard") | None => None,
                 Some(outro) => return erro(format!("perfil desconhecido: {outro}")),
             };
         }
