@@ -14,12 +14,12 @@
 use crate::escopo::{Escopo, EstadoHistorico};
 use crate::modelo::{Cobertura, Critica, Evidencia, Grupo, Local, NaoVerificado};
 use crate::padroes_proibidos::{
-    PADROES_ARTEFATO_BUILD, PADROES_CHAVE_ASSINATURA, PADROES_CONFIG_CLIENTE_CLOUD,
+    Agente, PADROES_ARTEFATO_BUILD, PADROES_CHAVE_ASSINATURA, PADROES_CONFIG_CLIENTE_CLOUD,
     PADROES_DENYLIST, PADROES_ENV, PADROES_GOOGLE_SERVICES, PADROES_LOCAL_PROPERTIES,
-    PADROES_RASTRO_AGENTE, compilar, e_env_exemplo, em_gradle_wrapper,
+    classificar_agente, compilar, e_env_exemplo, em_gradle_wrapper,
 };
 use crate::validador::{Contexto, SaidaValidador, Validador};
-use globset::{GlobBuilder, GlobMatcher, GlobSet};
+use globset::GlobSet;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::LazyLock;
 
@@ -64,55 +64,6 @@ static ARTEFATO: LazyLock<ConjuntoRegra> =
     LazyLock::new(|| ConjuntoRegra::novo(PADROES_ARTEFATO_BUILD));
 static CLOUD: LazyLock<ConjuntoRegra> =
     LazyLock::new(|| ConjuntoRegra::novo(PADROES_CONFIG_CLIENTE_CLOUD));
-static AGENTE: LazyLock<ConjuntoRegra> =
-    LazyLock::new(|| ConjuntoRegra::novo(PADROES_RASTRO_AGENTE));
-
-/// Para cada padrão de agente terminado em `/**`, o glob da própria pasta (sem o `/**`).
-static PASTAS_AGENTE: LazyLock<Vec<Option<GlobMatcher>>> = LazyLock::new(|| {
-    PADROES_RASTRO_AGENTE
-        .iter()
-        .map(|p| {
-            p.strip_suffix("/**").map(|pasta| {
-                GlobBuilder::new(pasta)
-                    .literal_separator(true)
-                    .build()
-                    .expect("padrão fixo deve ser válido")
-                    .compile_matcher()
-            })
-        })
-        .collect()
-});
-
-/// Rastro de agente de um caminho: `(raiz da pasta com "/" no fim, ou o próprio arquivo, é_pasta,
-/// evidência do arquivo solto)`.
-enum Agente {
-    Pasta(String),
-    Arquivo(String),
-}
-
-fn classificar_agente(caminho: &str) -> Option<Agente> {
-    let todos = AGENTE.conjunto.matches(caminho);
-    // Padrão de pasta tem preferência: o arquivo entra no agregado da pasta.
-    let i = todos
-        .iter()
-        .copied()
-        .filter(|&i| PASTAS_AGENTE[i].is_some())
-        .min()
-        .or_else(|| todos.iter().copied().min())?;
-    let Some(matcher) = &PASTAS_AGENTE[i] else {
-        return Some(Agente::Arquivo(sem_prefixo(PADROES_RASTRO_AGENTE[i])));
-    };
-    // A raiz é o menor prefixo de componentes que casa com o glob da pasta.
-    let comps: Vec<&str> = caminho.split('/').collect();
-    for k in 1..comps.len() {
-        let prefixo = comps[..k].join("/");
-        if matcher.is_match(&prefixo) {
-            return Some(Agente::Pasta(format!("{prefixo}/")));
-        }
-    }
-    None
-}
-
 fn critica(regra: &str, grupo: Grupo, arquivo: &str, evidencia: Evidencia) -> Critica {
     Critica {
         regra: regra.to_string(),

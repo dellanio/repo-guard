@@ -1,0 +1,436 @@
+mod comum;
+
+use comum::RepoTeste;
+use repoguard::config::ConfigProjeto;
+use repoguard::escopo::montar_escopo;
+use repoguard::modelo::{Critica, Grupo, Perfil, Visibilidade};
+use repoguard::stack;
+use repoguard::validador::{Contexto, SaidaValidador, Validador};
+use repoguard::validadores::{Higiene, todos};
+
+fn ctx(r: &RepoTeste) -> Contexto {
+    let escopo = montar_escopo(r.caminho(), &[]).unwrap();
+    let stacks = stack::detectar(&escopo);
+    Contexto {
+        escopo,
+        stacks,
+        perfil: Perfil::Padrao,
+        visibilidade: Visibilidade::Publica,
+        config: ConfigProjeto::default(),
+        denylist: None,
+    }
+}
+
+fn rodar(r: &RepoTeste) -> SaidaValidador {
+    Higiene.executar(&ctx(r)).unwrap()
+}
+
+fn da_regra<'a>(s: &'a SaidaValidador, regra: &str) -> Vec<&'a Critica> {
+    s.criticas.iter().filter(|c| c.regra == regra).collect()
+}
+
+fn tem(s: &SaidaValidador, regra: &str) -> bool {
+    !da_regra(s, regra).is_empty()
+}
+
+const GITIGNORE_COMPLETO: &str =
+    ".env\n.env.*\n!.env.example\ntarget/\nnode_modules/\n*.log\n.idea/\n.DS_Store\ntmp/\n";
+
+const WORKFLOW_PR: &str = "name: ci\non:\n  pull_request:\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo oi\n";
+
+fn base() -> RepoTeste {
+    let r = RepoTeste::novo();
+    r.escrever("README.md", "# Projeto\n");
+    r.escrever(".gitignore", GITIGNORE_COMPLETO);
+    r.commit("base");
+    r
+}
+
+#[test]
+fn registrado_em_todos() {
+    let ids: Vec<&str> = todos().iter().map(|v| v.id()).collect();
+    assert!(ids.contains(&"higiene"));
+    assert!(ids.contains(&"ignores-soltos"));
+}
+
+#[test]
+fn repo_minimo_sem_readme_security_dependabot_ci() {
+    let r = RepoTeste::novo();
+    r.escrever("src/main.rs", "fn main() {}\n");
+    r.commit("c");
+    let s = rodar(&r);
+    for regra in [
+        "higiene.sem-readme",
+        "higiene.sem-security-md",
+        "higiene.sem-dependabot",
+        "higiene.sem-ci-em-pr",
+    ] {
+        let c = da_regra(&s, regra);
+        assert_eq!(c.len(), 1, "{regra}: {:?}", s.criticas);
+        assert_eq!(c[0].local.grupo, Grupo::Rastreado);
+        assert_eq!(c[0].local.arquivo, None);
+    }
+    assert!(s.cobertura.itens_varridos > 0);
+}
+
+#[test]
+fn repo_vazio_ainda_emite_ausencias() {
+    let r = RepoTeste::novo();
+    let s = rodar(&r);
+    assert!(tem(&s, "higiene.sem-readme"));
+    assert!(tem(&s, "higiene.gitignore-sem-segredos"));
+    assert!(tem(&s, "higiene.gitignore-incompleto"));
+}
+
+#[test]
+fn readme_security_e_ci_presentes_nao_geram_critica() {
+    let r = base();
+    r.escrever(
+        "security.md",
+        "Use https://github.com/x/y/security/advisories/new\n",
+    );
+    r.escrever(".github/workflows/ci.yml", WORKFLOW_PR);
+    r.escrever(
+        ".github/dependabot.yml",
+        "version: 2\nupdates:\n  - package-ecosystem: \"github-actions\"\n    directory: \"/\"\n",
+    );
+    r.commit("mais");
+    let s = rodar(&r);
+    for regra in [
+        "higiene.sem-readme",
+        "higiene.sem-security-md",
+        "higiene.sem-dependabot",
+        "higiene.sem-ci-em-pr",
+        "higiene.security-md-sem-pvr",
+    ] {
+        assert!(!tem(&s, regra), "{regra}: {:?}", s.criticas);
+    }
+}
+
+#[test]
+fn gitignore_sem_env_e_critica() {
+    let r = RepoTeste::novo();
+    r.escrever("README.md", "x");
+    r.escrever(".gitignore", "target/\n*.log\n.idea/\ntmp/\n");
+    r.commit("c");
+    let s = rodar(&r);
+    assert!(tem(&s, "higiene.gitignore-sem-segredos"));
+    assert!(!tem(&s, "higiene.gitignore-incompleto"), "{:?}", s.criticas);
+}
+
+#[test]
+fn gitignore_completo_sem_criticas_de_gitignore() {
+    let s = rodar(&base());
+    assert!(!tem(&s, "higiene.gitignore-sem-segredos"));
+    assert!(!tem(&s, "higiene.gitignore-incompleto"));
+}
+
+fn incompleto_sem(linha_faltante_bloco: &str, conteudo: &str) {
+    let r = RepoTeste::novo();
+    r.escrever("README.md", "x");
+    r.escrever(".gitignore", conteudo);
+    r.commit("c");
+    let s = rodar(&r);
+    let c = da_regra(&s, "higiene.gitignore-incompleto");
+    assert_eq!(c.len(), 1, "{:?}", s.criticas);
+    assert!(
+        c[0].evidencia.como_str().contains(linha_faltante_bloco),
+        "{}",
+        c[0].evidencia.como_str()
+    );
+    assert!(!tem(&s, "higiene.gitignore-sem-segredos"));
+}
+
+#[test]
+fn gitignore_sem_bloco_build() {
+    incompleto_sem("build", ".env\n*.log\n.idea\ntmp\n");
+}
+
+#[test]
+fn gitignore_sem_bloco_dados_locais() {
+    incompleto_sem("dados locais", ".env\ntarget\n.idea\ntmp\n");
+}
+
+#[test]
+fn gitignore_sem_bloco_ide() {
+    incompleto_sem("IDE", ".env\ntarget\n*.log\ntmp\n");
+}
+
+#[test]
+fn gitignore_sem_bloco_capturas() {
+    incompleto_sem("capturas", ".env\ntarget\n*.log\n.idea\n");
+}
+
+#[test]
+fn gitignore_aceita_variantes_de_barra_e_asteriscos() {
+    let r = RepoTeste::novo();
+    r.escrever("README.md", "x");
+    r.escrever(
+        ".gitignore",
+        "# comentário\n/.env\n**/target/\n/logs/\n**/.vscode\n  screenshots/  \n",
+    );
+    r.commit("c");
+    let s = rodar(&r);
+    assert!(
+        !tem(&s, "higiene.gitignore-sem-segredos"),
+        "{:?}",
+        s.criticas
+    );
+    assert!(!tem(&s, "higiene.gitignore-incompleto"), "{:?}", s.criticas);
+}
+
+#[test]
+fn bloco_build_depende_da_stack() {
+    // Projeto Node: `target` não satisfaz, `node_modules` satisfaz.
+    let r = RepoTeste::novo();
+    r.escrever("README.md", "x");
+    r.escrever("package.json", "{}");
+    r.escrever(".gitignore", ".env\ntarget\n*.log\n.idea\ntmp\n");
+    r.commit("c");
+    let s = rodar(&r);
+    let c = da_regra(&s, "higiene.gitignore-incompleto");
+    assert_eq!(c.len(), 1, "{:?}", s.criticas);
+    assert!(c[0].evidencia.como_str().contains("build"));
+
+    let r = RepoTeste::novo();
+    r.escrever("README.md", "x");
+    r.escrever("package.json", "{}");
+    r.escrever(".gitignore", ".env\nnode_modules\n*.log\n.idea\ntmp\n");
+    r.commit("c");
+    assert!(!tem(&rodar(&r), "higiene.gitignore-incompleto"));
+}
+
+#[test]
+fn claude_local_nao_ignorado_e_agente_sem_gitignore() {
+    let r = base();
+    r.escrever(".claude/settings.local.json", "{}");
+    r.escrever(".claude/outro.md", "x");
+    r.escrever("AGENTS.md", "x");
+    let s = rodar(&r);
+    let c = da_regra(&s, "higiene.agente-sem-gitignore");
+    assert_eq!(c.len(), 2, "{:?}", s.criticas);
+    assert!(c.iter().all(|x| x.local.grupo == Grupo::NaoRastreado));
+    let arquivos: Vec<_> = c
+        .iter()
+        .filter_map(|x| x.local.arquivo.as_deref())
+        .collect();
+    assert!(arquivos.contains(&".claude/"), "{arquivos:?}");
+    assert!(arquivos.contains(&"AGENTS.md"), "{arquivos:?}");
+}
+
+#[test]
+fn claude_local_ignorado_nao_gera_critica() {
+    let r = base();
+    r.escrever(".gitignore", format!("{GITIGNORE_COMPLETO}.claude/\n"));
+    r.escrever(".claude/settings.local.json", "{}");
+    let s = rodar(&r);
+    assert!(!tem(&s, "higiene.agente-sem-gitignore"), "{:?}", s.criticas);
+}
+
+#[test]
+fn agente_rastreado_nao_e_agente_sem_gitignore() {
+    let r = base();
+    r.escrever(".claude/x.md", "x");
+    r.commit("agente");
+    let s = rodar(&r);
+    assert!(!tem(&s, "higiene.agente-sem-gitignore"));
+}
+
+#[test]
+fn dependabot_sem_github_actions_com_workflows() {
+    let r = base();
+    r.escrever(".github/workflows/ci.yml", WORKFLOW_PR);
+    r.escrever(
+        ".github/dependabot.yml",
+        "version: 2\nupdates:\n  - package-ecosystem: cargo\n    directory: /\n",
+    );
+    r.commit("c");
+    let s = rodar(&r);
+    let c = da_regra(&s, "higiene.sem-dependabot");
+    assert_eq!(c.len(), 1);
+    assert_eq!(
+        c[0].evidencia.como_str(),
+        "dependabot sem o ecossistema github-actions"
+    );
+}
+
+#[test]
+fn renovate_satisfaz_dependabot() {
+    let r = base();
+    r.escrever("renovate.json", "{}");
+    r.commit("c");
+    assert!(!tem(&rodar(&r), "higiene.sem-dependabot"));
+}
+
+fn ci_com_on(on: &str) -> SaidaValidador {
+    let r = base();
+    r.escrever(
+        ".github/workflows/ci.yml",
+        format!("name: ci\n{on}\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n"),
+    );
+    r.commit("c");
+    rodar(&r)
+}
+
+#[test]
+fn workflow_on_em_varias_formas() {
+    assert!(!tem(&ci_com_on("on: pull_request"), "higiene.sem-ci-em-pr"));
+    assert!(!tem(
+        &ci_com_on("on: [push, pull_request]"),
+        "higiene.sem-ci-em-pr"
+    ));
+    assert!(!tem(
+        &ci_com_on("on:\n  push:\n  pull_request:\n    branches: [main]"),
+        "higiene.sem-ci-em-pr"
+    ));
+    assert!(tem(&ci_com_on("on: push"), "higiene.sem-ci-em-pr"));
+    assert!(tem(
+        &ci_com_on("on:\n  push:\n    branches: [main]"),
+        "higiene.sem-ci-em-pr"
+    ));
+}
+
+#[test]
+fn workflow_com_yaml_invalido_e_nao_verificado() {
+    let s = ci_com_on("on: [pull_request");
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+    let n = &s.nao_verificados[0];
+    assert_eq!(n.validador, "higiene");
+    assert_eq!(n.o_que, ".github/workflows/ci.yml");
+    assert_eq!(n.motivo, "workflow com YAML inválido");
+}
+
+#[test]
+fn regras_pub_sao_emitidas_e_politica_filtra() {
+    let s = rodar(&base());
+    assert!(tem(&s, "higiene.sem-contributing"));
+    assert!(tem(&s, "higiene.sem-gitattributes"));
+    assert!(tem(&s, "higiene.readme-incompleto"));
+}
+
+#[test]
+fn contributing_e_gitattributes_presentes() {
+    let r = base();
+    r.escrever(".github/CONTRIBUTING.md", "x");
+    r.escrever(".gitattributes", "* text=auto eol=lf\n");
+    r.commit("c");
+    let s = rodar(&r);
+    assert!(!tem(&s, "higiene.sem-contributing"));
+    assert!(!tem(&s, "higiene.sem-gitattributes"));
+}
+
+#[test]
+fn gitattributes_sem_normalizacao() {
+    let r = base();
+    r.escrever(".gitattributes", "*.png binary\n");
+    r.commit("c");
+    let s = rodar(&r);
+    let c = da_regra(&s, "higiene.sem-gitattributes");
+    assert_eq!(c.len(), 1);
+    assert_eq!(
+        c[0].evidencia.como_str(),
+        "sem normalização de fim de linha"
+    );
+}
+
+#[test]
+fn readme_completo_nao_e_incompleto_e_incompleto_lista_faltas() {
+    let r = base();
+    r.escrever(
+        "README.md",
+        "# P\n## Instalação\nx\n## Build\nx\n## Testes\nx\n## Limitações\nx\n",
+    );
+    r.commit("c");
+    assert!(!tem(&rodar(&r), "higiene.readme-incompleto"));
+
+    let r = base();
+    r.escrever("README.md", "# P\n## Install\nx\n## Build\nx\n");
+    r.commit("c");
+    let s = rodar(&r);
+    let c = da_regra(&s, "higiene.readme-incompleto");
+    assert_eq!(c.len(), 1);
+    let ev = c[0].evidencia.como_str();
+    assert!(ev.contains("testes") && ev.contains("limitações"), "{ev}");
+    assert!(!ev.contains("instalação"), "{ev}");
+}
+
+#[test]
+fn caminho_fixo_em_build_gradle() {
+    let r = base();
+    r.escrever(
+        "local/build.gradle",
+        "ok=1\nsdk.dir=C:\\\\Users\\\\fulano\\\\Android\n",
+    );
+    r.escrever("Makefile", "X=/home/fulano/bin\nY=/Users/ana/x\nZ=ok\n");
+    r.commit("c");
+    let s = rodar(&r);
+    let c = da_regra(&s, "higiene.caminho-fixo-no-build");
+    assert_eq!(c.len(), 3, "{:?}", s.criticas);
+    let g = c
+        .iter()
+        .find(|x| x.local.arquivo.as_deref() == Some("local/build.gradle"))
+        .unwrap();
+    assert_eq!(g.local.linha, Some(2));
+    assert_eq!(g.evidencia.como_str(), "[MASCARADO:caminho]");
+    assert!(!format!("{:?}", s.criticas).contains("fulano"));
+}
+
+#[test]
+fn security_md_com_email_e_critica() {
+    let r = base();
+    r.escrever("SECURITY.md", "Reporte para seg@exemplo.com\n");
+    r.commit("c");
+    let s = rodar(&r);
+    let c = da_regra(&s, "higiene.security-md-sem-pvr");
+    assert_eq!(c.len(), 1);
+    assert_eq!(c[0].evidencia.como_str(), "[MASCARADO:email]");
+    assert!(!format!("{:?}", s.criticas).contains("seg@exemplo.com"));
+}
+
+#[test]
+fn security_md_sem_pvr_e_critica() {
+    let r = base();
+    r.escrever(".github/SECURITY.md", "Avise-nos.\n");
+    r.commit("c");
+    let s = rodar(&r);
+    assert!(tem(&s, "higiene.security-md-sem-pvr"));
+    assert!(!tem(&s, "higiene.sem-security-md"));
+}
+
+#[test]
+fn env_example_incoerente_lista_so_nomes() {
+    let r = base();
+    r.escrever(
+        "src/main.rs",
+        "fn main(){ let _ = std::env::var(\"API_TOKEN\"); let _ = env::var(\"OUTRA\"); }\n",
+    );
+    r.escrever(
+        "app.py",
+        "import os\nos.environ[\"PY_VAR\"]\nos.getenv(\"PY2\")\n",
+    );
+    r.escrever("web.js", "const a = process.env.JS_VAR;\n");
+    r.escrever("K.kt", "System.getenv(\"KT_VAR\")\n");
+    r.escrever(".env.example", "API_TOKEN=valor-de-exemplo\nPY_VAR=\n");
+    r.commit("c");
+    let s = rodar(&r);
+    let c = da_regra(&s, "higiene.env-example-incoerente");
+    assert_eq!(c.len(), 1, "{:?}", s.criticas);
+    let ev = c[0].evidencia.como_str();
+    for n in ["OUTRA", "PY2", "JS_VAR", "KT_VAR"] {
+        assert!(ev.contains(n), "{ev}");
+    }
+    assert!(!ev.contains("API_TOKEN") && !ev.contains("PY_VAR"), "{ev}");
+    assert!(!ev.contains("valor-secreto"), "{ev}");
+}
+
+#[test]
+fn env_example_coerente_sem_critica() {
+    let r = base();
+    r.escrever(
+        "src/main.rs",
+        "fn main(){ let _ = std::env::var(\"A\"); }\n",
+    );
+    r.escrever(".env.example", "A=\n");
+    r.commit("c");
+    assert!(!tem(&rodar(&r), "higiene.env-example-incoerente"));
+}

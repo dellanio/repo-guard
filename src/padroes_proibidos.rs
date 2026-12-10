@@ -7,7 +7,7 @@
 //! `literal_separator(true)` e diferenciando maiúsculas de minúsculas: `*` não atravessa `/`; `**/` casa
 //! com qualquer profundidade, inclusive a raiz. Artefatos de build **não** são "nunca ignoráveis".
 
-use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+use globset::{GlobBuilder, GlobMatcher, GlobSet, GlobSetBuilder};
 use std::sync::LazyLock;
 
 // ---- Segurança, por regra -------------------------------------------------------------------------
@@ -115,6 +115,61 @@ pub fn nunca_ignoravel(caminho: &str) -> bool {
         return false;
     }
     CONJUNTO_SEGURANCA.is_match(caminho) || CONJUNTO_AGENTE.is_match(caminho)
+}
+
+// ---- Classificação de rastro de agente (compartilhada por arquivos-proibidos e higiene) ----
+
+static AGENTE_CONJ: LazyLock<GlobSet> = LazyLock::new(|| compilar(PADROES_RASTRO_AGENTE));
+
+/// Para cada padrão de agente terminado em `/**`, o glob da própria pasta (sem o `/**`).
+static PASTAS_AGENTE: LazyLock<Vec<Option<GlobMatcher>>> = LazyLock::new(|| {
+    PADROES_RASTRO_AGENTE
+        .iter()
+        .map(|p| {
+            p.strip_suffix("/**").map(|pasta| {
+                GlobBuilder::new(pasta)
+                    .literal_separator(true)
+                    .build()
+                    .expect("padrão fixo deve ser válido")
+                    .compile_matcher()
+            })
+        })
+        .collect()
+});
+
+/// Rastro de agente de um caminho: `(raiz da pasta com "/" no fim, ou o próprio arquivo, é_pasta,
+/// evidência do arquivo solto)`.
+pub enum Agente {
+    Pasta(String),
+    Arquivo(String),
+}
+
+pub fn classificar_agente(caminho: &str) -> Option<Agente> {
+    let todos = AGENTE_CONJ.matches(caminho);
+    // Padrão de pasta tem preferência: o arquivo entra no agregado da pasta.
+    let i = todos
+        .iter()
+        .copied()
+        .filter(|&i| PASTAS_AGENTE[i].is_some())
+        .min()
+        .or_else(|| todos.iter().copied().min())?;
+    let Some(matcher) = &PASTAS_AGENTE[i] else {
+        return Some(Agente::Arquivo(
+            PADROES_RASTRO_AGENTE[i]
+                .strip_prefix("**/")
+                .unwrap_or(PADROES_RASTRO_AGENTE[i])
+                .to_string(),
+        ));
+    };
+    // A raiz é o menor prefixo de componentes que casa com o glob da pasta.
+    let comps: Vec<&str> = caminho.split('/').collect();
+    for k in 1..comps.len() {
+        let prefixo = comps[..k].join("/");
+        if matcher.is_match(&prefixo) {
+            return Some(Agente::Pasta(format!("{prefixo}/")));
+        }
+    }
+    None
 }
 
 #[cfg(test)]

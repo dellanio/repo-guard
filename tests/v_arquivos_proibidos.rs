@@ -39,8 +39,7 @@ fn base() -> RepoTeste {
 #[test]
 fn registrado_em_todos() {
     let v = todos();
-    assert_eq!(v.len(), 1);
-    assert_eq!(v[0].id(), "arquivos-proibidos");
+    assert!(v.iter().any(|x| x.id() == "arquivos-proibidos"));
 }
 
 #[test]
