@@ -149,7 +149,7 @@ fn json_tem_chaves_da_especificacao() {
             hash_linha: None,
         },
         motivo: Some("fixture".to_string()),
-        autor: Some("dellanio".to_string()),
+        autor: Some("fulano".to_string()),
         expira_em: Some(NaiveDate::from_ymd_opt(2027, 1, 10).unwrap()),
     });
     cfg.agentes_permitidos.push(AgentePermitido {
@@ -230,7 +230,7 @@ fn json_tem_chaves_da_especificacao() {
     }
     assert_eq!(c["tipo"], "aceito");
     assert_eq!(c["tipo_que_teria"], "erro");
-    assert_eq!(c["waiver"]["autor"], "dellanio");
+    assert_eq!(c["waiver"]["autor"], "fulano");
     assert_eq!(c["evidencia"], "[MASCARADO:cpf]");
     assert_eq!(v["waivers_ativos"][0]["alcance"], "arquivo:docs/a.md:3");
     assert_eq!(v["agentes_permitidos"].as_array().unwrap().len(), 0);
@@ -437,7 +437,7 @@ fn waiver_validador(id: &str) -> Waiver {
         id: id.to_string(),
         alcance: AlcanceWaiver::Repositorio,
         motivo: Some("aceito".to_string()),
-        autor: Some("dellanio".to_string()),
+        autor: Some("fulano".to_string()),
         expira_em: Some(NaiveDate::from_ymd_opt(2027, 1, 10).unwrap()),
     }
 }

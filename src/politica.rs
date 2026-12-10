@@ -129,7 +129,7 @@ fn waiver_casa(w: &Waiver, c: &Critica) -> bool {
             linha,
             hash_linha,
         } => {
-            // `hash_linha` não é conferido no Plano 1: a crítica não carrega o texto da linha.
+            // `hash_linha` não é conferido nesta versão: a crítica não carrega o texto da linha.
             // Fail closed: com `hash_linha` e sem `linha` não há como casar; não vale o arquivo todo.
             let sem_ancora = hash_linha.is_some() && linha.is_none();
             !sem_ancora

@@ -15,7 +15,7 @@ O binário fica em `target/release/repoguard`. Para conferir a versão: `repogua
 
 ## Auto-varredura no CI
 
-O CI roda o próprio `repoguard` sobre este repositório (`scan --publico --format markdown`) e publica o relatório no resumo da execução. Esse passo usa `--fail-on never` até o Plano 3, quando o repositório já poderá sair com `pode_publicar: sim`; até lá ele informa, mas não reprova o build.
+O CI roda o próprio `repoguard` sobre este repositório (`scan --publico --format markdown`) e publica o relatório no resumo da execução. Esse passo usa `--fail-on never` até o repositório atender aos próprios critérios de publicação (`pode_publicar: sim`); até lá ele informa, mas não reprova o build.
 
 ## Licença
 

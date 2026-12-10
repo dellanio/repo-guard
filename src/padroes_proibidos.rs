@@ -1,7 +1,7 @@
 //! Padrões de arquivos de segurança e de rastro de agente (§4.4 do desenho).
 //!
-//! Fica num módulo próprio para que o escopo (Tarefa 4), o validador `arquivos-proibidos` (Tarefa 9) e
-//! `higiene` (Tarefa 10) usem a mesma lista sem dependência circular.
+//! Fica num módulo próprio para que o escopo, o validador `arquivos-proibidos` e o validador `higiene`
+//! usem a mesma lista sem dependência circular.
 //!
 //! Todos os globs são casados contra caminhos relativos à raiz, normalizados para `/`, com
 //! `literal_separator(true)` e **sem** diferenciar maiúsculas de minúsculas (`.ENV`, `release.JKS` e
@@ -118,7 +118,7 @@ pub fn em_gradle_wrapper(caminho: &str) -> bool {
 
 /// `true` se o caminho (relativo à raiz, com `/`) é de segurança ou rastro de agente e, por isso,
 /// não sai do escopo mesmo que um glob de `ignorados` case com ele.
-/// `.env.example` e `.env.sample` ficam de fora (decisão do controlador).
+/// `.env.example` e `.env.sample` ficam de fora: são modelos, não arquivos de segredo.
 pub fn nunca_ignoravel(caminho: &str) -> bool {
     if e_env_exemplo(caminho) {
         return false;

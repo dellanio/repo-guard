@@ -4,7 +4,7 @@
 //! Todas as regras são emitidas independente da visibilidade; a política descarta as `so_publico` em
 //! repositório privado. Críticas de ausência de arquivo usam `Local { Rastreado, arquivo: None }`.
 //!
-//! Heurísticas (decisões do builder):
+//! Heurísticas:
 //! - O `.gitignore` é o da raiz; compara linhas aparadas, sem comentários e sem negações, aceitando
 //!   variantes com ou sem `/` inicial, `/` final e `**/` inicial.
 //! - O bloco "build" depende das stacks detectadas; sem marcador de stack, vale qualquer pasta de build comum.

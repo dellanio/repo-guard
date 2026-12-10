@@ -18,7 +18,8 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-/// Limite de leitura de conteúdo por arquivo ou blob (decisão do plano).
+/// Limite de leitura de conteúdo por arquivo ou blob. Acima dele o conteúdo não é lido e o caminho
+/// entra em `fora`.
 pub const LIMITE_BLOB_BYTES: u64 = 5 * 1024 * 1024;
 
 pub(crate) const MOTIVO_GRANDE: &str = "acima do limite de tamanho";

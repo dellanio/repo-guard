@@ -27,8 +27,8 @@ jobs:
       - name: Instalar rustfmt e clippy
         run: rustup component add rustfmt clippy
       - run: cargo fmt --check
-      - run: cargo clippy -- -D warnings
-      - run: cargo test
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --locked
       - name: Auto-varredura do repo-guard
         if: ${{ runner.os == 'Linux' }}
         shell: bash
@@ -48,5 +48,5 @@ jobs:
       - name: Instalar rustfmt e clippy
         run: rustup component add rustfmt clippy
       - run: cargo fmt --check
-      - run: cargo clippy -- -D warnings
-      - run: cargo test
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test --locked
