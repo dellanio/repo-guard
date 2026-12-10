@@ -36,7 +36,7 @@ commands. Without `REPOGUARD_TEST_TOOLS=1`, the tests that need the real Gitleak
 
 ## Commits
 
-- Short message, in Portuguese, in the format `type: what changed` (`feat`, `fix`, `test`, `docs`, `ci`,
+- Short message, in English (Portuguese is also accepted), in the format `type: what changed` (`feat`, `fix`, `test`, `docs`, `ci`,
   `refactor`).
 - Small commits, each with its own code and tests.
 - No agent signatures: no `Co-Authored-By` and no "Generated with" in the commit message.

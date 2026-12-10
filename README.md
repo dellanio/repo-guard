@@ -416,7 +416,7 @@ repoguard doctor
 
 ### Report language
 
-The report, the rule texts and the CLI messages are in **Brazilian Portuguese** today. English as the default language, with Portuguese, Spanish, French and Simplified Chinese as options, is on the roadmap.
+The report, the rule texts and the CLI messages are in **Brazilian Portuguese** today; the `--help` text is in English. English as the default language, with Portuguese, Spanish, French and Simplified Chinese as options, is on the roadmap.
 
 ---
 

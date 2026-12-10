@@ -416,7 +416,7 @@ repoguard doctor
 
 ### Idioma del informe
 
-Hoy el informe, los textos de las reglas y los mensajes de la CLI están en **portugués de Brasil**. En la hoja de ruta está el inglés como idioma por defecto, con portugués, español, francés y chino simplificado como opciones.
+Hoy el informe, los textos de las reglas y los mensajes de la CLI están en **portugués de Brasil**; el texto de `--help` está en inglés. En la hoja de ruta está el inglés como idioma por defecto, con portugués, español, francés y chino simplificado como opciones.
 
 ---
 

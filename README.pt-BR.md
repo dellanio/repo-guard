@@ -416,7 +416,7 @@ O `1` vale mais que o `2`.
 
 ### Idioma do relatório
 
-Hoje, o relatório, os textos das regras e as mensagens da CLI estão em **português do Brasil**. No roteiro está ter o inglês como idioma padrão, com português, espanhol, francês e chinês simplificado como opções.
+Hoje, o relatório, os textos das regras e as mensagens da CLI estão em **português do Brasil**; o texto do `--help` está em inglês. No roteiro está ter o inglês como idioma padrão, com português, espanhol, francês e chinês simplificado como opções.
 
 ---
 

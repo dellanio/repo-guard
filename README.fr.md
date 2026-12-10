@@ -416,7 +416,7 @@ repoguard doctor
 
 ### Langue du rapport
 
-Le rapport, les textes des règles et les messages de la CLI sont aujourd'hui en **portugais brésilien**. L'anglais comme langue par défaut, avec le portugais, l'espagnol, le français et le chinois simplifié en option, figure sur la feuille de route.
+Le rapport, les textes des règles et les messages de la CLI sont aujourd'hui en **portugais brésilien** ; le texte de `--help` est en anglais. L'anglais comme langue par défaut, avec le portugais, l'espagnol, le français et le chinois simplifié en option, figure sur la feuille de route.
 
 ---
 
