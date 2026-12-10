@@ -15,6 +15,7 @@ use crate::modelo::{Cobertura, Critica, Evidencia, Grupo, ItemFora, Local, NaoVe
 use crate::padroes_proibidos::{Agente, classificar_agente};
 use crate::stack::Stack;
 use crate::validador::{Contexto, SaidaValidador, Validador};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 const ID: &str = "higiene";
@@ -50,6 +51,14 @@ fn ausencia(regra: &str, motivo: &str) -> Critica {
         None,
         Evidencia::texto(motivo),
     )
+}
+
+fn motivo_nao_lido(raiz: &std::path::Path, rel: &str) -> &'static str {
+    match std::fs::symlink_metadata(raiz.join(rel)) {
+        Ok(m) if m.file_type().is_symlink() => "link simbólico",
+        Ok(m) if m.len() > crate::escopo::LIMITE_BLOB_BYTES => "acima do limite de tamanho",
+        _ => "ilegível",
+    }
 }
 
 fn binario(b: &[u8]) -> bool {
@@ -372,7 +381,8 @@ impl Validador for Higiene {
         let escopo = &ctx.escopo;
         let mut saida = SaidaValidador::default();
         let mut crit: Vec<Critica> = Vec::new();
-        let mut varridos: BTreeSet<&str> = BTreeSet::new();
+        let varridos: RefCell<BTreeSet<String>> = RefCell::new(BTreeSet::new());
+        let falhas: RefCell<BTreeMap<String, &'static str>> = RefCell::new(BTreeMap::new());
 
         let todos: Vec<&str> = escopo
             .rastreados
@@ -382,19 +392,20 @@ impl Validador for Higiene {
             .collect();
         let existe = |rel: &str| todos.contains(&rel);
         let existe_ci = |rel: &str| todos.iter().any(|c| c.eq_ignore_ascii_case(rel));
+        // Lê um arquivo de texto. Se existe mas não pode ser lido, registra a falha (vira item `fora` e
+        // `nao_verificado`) e devolve `None`: quem chama não decide nada sobre aquele arquivo.
         let ler_texto = |rel: &str| -> Option<String> {
-            let b = escopo.ler(rel)?;
-            if binario(&b) {
-                return None;
-            }
-            Some(String::from_utf8_lossy(&b).into_owned())
+            let motivo = match escopo.ler(rel) {
+                Some(b) if binario(&b) => "binário",
+                Some(b) => {
+                    varridos.borrow_mut().insert(rel.to_string());
+                    return Some(String::from_utf8_lossy(&b).into_owned());
+                }
+                None => motivo_nao_lido(&escopo.raiz, rel),
+            };
+            falhas.borrow_mut().insert(rel.to_string(), motivo);
+            None
         };
-
-        for c in &todos {
-            if !c.contains('/') {
-                varridos.insert(c);
-            }
-        }
 
         // README
         let readme = todos.iter().copied().find(|c| {
@@ -429,7 +440,6 @@ impl Validador for Higiene {
                 "nenhum SECURITY.md na raiz ou em .github/",
             )),
             Some(s) => {
-                varridos.insert(s);
                 if let Some(t) = ler_texto(s) {
                     if tem_email(&t) {
                         crit.push(critica(
@@ -453,12 +463,18 @@ impl Validador for Higiene {
         }
 
         // .gitignore
-        let gi = if existe(".gitignore") {
+        let gi_existe = existe(".gitignore");
+        let gi = if gi_existe {
             ler_texto(".gitignore")
         } else {
             None
         };
-        let (sem_segredos, faltando) = avaliar_gitignore(gi.as_deref(), &ctx.stacks);
+        // `.gitignore` presente mas ilegível: não se conclui nada (nem "sem .gitignore").
+        let (sem_segredos, faltando) = if gi_existe && gi.is_none() {
+            (false, Vec::new())
+        } else {
+            avaliar_gitignore(gi.as_deref(), &ctx.stacks)
+        };
         if sem_segredos {
             let motivo = if gi.is_some() {
                 ".gitignore não cobre .env"
@@ -509,10 +525,7 @@ impl Validador for Higiene {
         let mut algum_pr = false;
         let mut invalido = false;
         for w in &workflows {
-            varridos.insert(w);
-            let texto = escopo
-                .ler(w)
-                .map(|b| String::from_utf8_lossy(&b).into_owned());
+            let texto = ler_texto(w);
             let valor = texto
                 .as_deref()
                 .and_then(|t| serde_yaml_ng::from_str::<serde_yaml_ng::Value>(t).ok());
@@ -520,16 +533,15 @@ impl Validador for Higiene {
                 Some(v) => algum_pr |= on_tem_pull_request(&v),
                 None => {
                     invalido = true;
-                    saida.nao_verificados.push(NaoVerificado {
-                        validador: ID.to_string(),
-                        o_que: (*w).to_string(),
-                        motivo: if texto.is_some() {
-                            "workflow com YAML inválido".to_string()
-                        } else {
-                            "workflow não pôde ser lido".to_string()
-                        },
-                        como_resolver: "Corrija o YAML do workflow e rode de novo.".to_string(),
-                    });
+                    // Ilegível já foi registrado por `ler_texto`; aqui só o YAML inválido.
+                    if texto.is_some() {
+                        saida.nao_verificados.push(NaoVerificado {
+                            validador: ID.to_string(),
+                            o_que: (*w).to_string(),
+                            motivo: "workflow com YAML inválido".to_string(),
+                            como_resolver: "Corrija o YAML do workflow e rode de novo.".to_string(),
+                        });
+                    }
                 }
             }
         }
@@ -554,7 +566,6 @@ impl Validador for Higiene {
                 "sem dependabot.yml nem renovate.json",
             )),
             Some(d) if !renovate && !workflows.is_empty() => {
-                varridos.insert(d);
                 if let Some(t) = ler_texto(d)
                     && !dependabot_tem_actions(&t)
                 {
@@ -599,7 +610,6 @@ impl Validador for Higiene {
                 continue;
             }
             let Some(t) = ler_texto(c) else { continue };
-            varridos.insert(c);
             if build {
                 for (n, l) in t.lines().enumerate() {
                     if tem_caminho_fixo(l) {
@@ -650,9 +660,25 @@ impl Validador for Higiene {
         }
 
         saida.cobertura = Cobertura {
-            itens_varridos: varridos.len() as u64,
-            fora: Vec::<ItemFora>::new(),
+            itens_varridos: varridos.borrow().len() as u64,
+            fora: falhas
+                .borrow()
+                .iter()
+                .map(|(c, m)| ItemFora {
+                    o_que: c.clone(),
+                    motivo: format!("não lido: {m}"),
+                })
+                .collect(),
         };
+        for (c, m) in falhas.borrow().iter() {
+            saida.nao_verificados.push(NaoVerificado {
+                validador: ID.to_string(),
+                o_que: c.clone(),
+                motivo: format!("arquivo não lido: {m}"),
+                como_resolver: "Torne o arquivo legível (texto, até 5 MiB, sem link simbólico)."
+                    .to_string(),
+            });
+        }
         saida.criticas = crit;
         Ok(saida)
     }

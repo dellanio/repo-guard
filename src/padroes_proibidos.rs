@@ -93,6 +93,11 @@ pub fn compilar(padroes: &[&str]) -> GlobSet {
 static CONJUNTO_SEGURANCA: LazyLock<GlobSet> = LazyLock::new(|| compilar(PADROES_SEGURANCA));
 static CONJUNTO_AGENTE: LazyLock<GlobSet> = LazyLock::new(|| compilar(PADROES_RASTRO_AGENTE));
 
+/// O padrão sem o `**/` inicial (é o que vai como evidência).
+pub fn sem_prefixo(p: &str) -> String {
+    p.strip_prefix("**/").unwrap_or(p).to_string()
+}
+
 fn nome_do_arquivo(caminho: &str) -> &str {
     caminho.rsplit('/').next().unwrap_or(caminho)
 }
@@ -154,12 +159,7 @@ pub fn classificar_agente(caminho: &str) -> Option<Agente> {
         .min()
         .or_else(|| todos.iter().copied().min())?;
     let Some(matcher) = &PASTAS_AGENTE[i] else {
-        return Some(Agente::Arquivo(
-            PADROES_RASTRO_AGENTE[i]
-                .strip_prefix("**/")
-                .unwrap_or(PADROES_RASTRO_AGENTE[i])
-                .to_string(),
-        ));
+        return Some(Agente::Arquivo(sem_prefixo(PADROES_RASTRO_AGENTE[i])));
     };
     // A raiz é o menor prefixo de componentes que casa com o glob da pasta.
     let comps: Vec<&str> = caminho.split('/').collect();

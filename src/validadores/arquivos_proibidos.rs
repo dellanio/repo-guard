@@ -16,7 +16,7 @@ use crate::modelo::{Cobertura, Critica, Evidencia, Grupo, Local, NaoVerificado};
 use crate::padroes_proibidos::{
     Agente, PADROES_ARTEFATO_BUILD, PADROES_CHAVE_ASSINATURA, PADROES_CONFIG_CLIENTE_CLOUD,
     PADROES_DENYLIST, PADROES_ENV, PADROES_GOOGLE_SERVICES, PADROES_LOCAL_PROPERTIES,
-    classificar_agente, compilar, e_env_exemplo, em_gradle_wrapper,
+    classificar_agente, compilar, e_env_exemplo, em_gradle_wrapper, sem_prefixo,
 };
 use crate::validador::{Contexto, SaidaValidador, Validador};
 use globset::GlobSet;
@@ -46,10 +46,6 @@ impl ConjuntoRegra {
         let i = self.conjunto.matches(caminho).into_iter().min()?;
         Some(sem_prefixo(self.padroes[i]))
     }
-}
-
-fn sem_prefixo(p: &str) -> String {
-    p.strip_prefix("**/").unwrap_or(p).to_string()
 }
 
 static CHAVE: LazyLock<ConjuntoRegra> =

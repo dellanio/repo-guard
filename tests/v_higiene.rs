@@ -434,3 +434,55 @@ fn env_example_coerente_sem_critica() {
     r.commit("c");
     assert!(!tem(&rodar(&r), "higiene.env-example-incoerente"));
 }
+
+fn nao_lido(s: &SaidaValidador, arq: &str) -> bool {
+    s.nao_verificados.iter().any(|n| n.o_que == arq)
+        && s.cobertura.fora.iter().any(|f| f.o_que == arq)
+}
+
+#[test]
+fn gitignore_gigante_nao_vira_ausencia() {
+    let r = RepoTeste::novo();
+    r.escrever("README.md", "x");
+    r.escrever(".gitignore", vec![b'a'; 5 * 1024 * 1024 + 10]);
+    r.commit("c");
+    let s = rodar(&r);
+    assert!(
+        !tem(&s, "higiene.gitignore-sem-segredos"),
+        "{:?}",
+        s.criticas
+    );
+    assert!(!tem(&s, "higiene.gitignore-incompleto"), "{:?}", s.criticas);
+    assert!(nao_lido(&s, ".gitignore"), "{:?}", s.nao_verificados);
+}
+
+#[test]
+fn readme_binario_nao_e_incompleto() {
+    let r = base();
+    r.escrever("README.md", [0u8, 1, 2, 3]);
+    r.commit("c");
+    let s = rodar(&r);
+    assert!(!tem(&s, "higiene.readme-incompleto"));
+    assert!(!tem(&s, "higiene.sem-readme"));
+    assert!(nao_lido(&s, "README.md"));
+}
+
+#[test]
+fn security_e_gitattributes_ilegiveis_nao_geram_critica() {
+    let r = base();
+    r.escrever("SECURITY.md", [0u8, 1]);
+    r.escrever(".gitattributes", [0u8, 1]);
+    r.commit("c");
+    let s = rodar(&r);
+    assert!(!tem(&s, "higiene.security-md-sem-pvr"));
+    assert!(!tem(&s, "higiene.sem-gitattributes"));
+    assert!(nao_lido(&s, "SECURITY.md") && nao_lido(&s, ".gitattributes"));
+}
+
+#[test]
+fn itens_varridos_so_conta_o_que_foi_lido() {
+    let r = RepoTeste::novo();
+    r.escrever("README.md", [0u8, 1]);
+    r.commit("c");
+    assert_eq!(rodar(&r).cobertura.itens_varridos, 0);
+}
