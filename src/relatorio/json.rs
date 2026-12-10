@@ -1,4 +1,4 @@
-//! Saída JSON (`schema_version` 1). Os nomes das chaves são contrato com agentes e ferramentas.
+//! Saída JSON (`schema_version` 2). Os nomes das chaves são contrato com agentes e ferramentas.
 
 use super::*;
 use serde_json::{Value, json};
@@ -110,7 +110,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
 
     let c = &r.cobertura;
     let doc = json!({
-        "schema_version": 1,
+        "schema_version": 2,
         "versao_repoguard": r.versao_repoguard,
         "veredito": nome(&a.veredito),
         "perfil": nome(&r.perfil),

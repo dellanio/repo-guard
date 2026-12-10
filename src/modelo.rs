@@ -99,6 +99,19 @@ pub struct NaoVerificado {
     pub como_resolver: String,
 }
 
+/// Id do "validador" que o núcleo usa para itens de `conferir_a_mao` que não vêm de um conector.
+pub const VALIDADOR_ESCOPO: &str = "escopo";
+
+/// Algo que o repo-guard não enxerga e precisa de olho humano (`conferir_a_mao[]`, §4.9).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ConferirAMao {
+    pub validador: String,
+    pub o_que: String,
+    pub motivo: String,
+    pub arquivo: Option<String>,
+    pub linha: Option<u32>,
+}
+
 /// Item deixado fora da varredura, com o motivo.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct ItemFora {

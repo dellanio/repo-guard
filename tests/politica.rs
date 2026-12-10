@@ -21,6 +21,7 @@ fn res(id: &str, estado: EstadoValidador, criticas: Vec<Critica>) -> ResultadoVa
         cobertura: Cobertura::default(),
         nao_verificados: vec![],
         criticas,
+        conferir_a_mao: vec![],
     }
 }
 
@@ -759,4 +760,49 @@ fn fail_on_conta_publicacao_em_repositorio_publico() {
     // Sem a flag, nada muda.
     let a = aval(&r, Perfil::Padrao, Visibilidade::Publica, &cfg());
     assert_eq!(a.codigo_saida, 0);
+}
+
+fn mao_de(validador: &str) -> repoguard::modelo::ConferirAMao {
+    repoguard::modelo::ConferirAMao {
+        validador: validador.to_string(),
+        o_que: "valor vem de variável de ambiente".to_string(),
+        motivo: "não dá para conferir daqui".to_string(),
+        arquivo: Some("config.yml".to_string()),
+        linha: Some(3),
+    }
+}
+
+fn com_mao(id: &str, item: repoguard::modelo::ConferirAMao) -> Vec<ResultadoValidador> {
+    let mut r = res(id, EstadoValidador::Ok, vec![]);
+    r.conferir_a_mao.push(item);
+    com(todos_ok(), r)
+}
+
+#[test]
+fn conferir_de_seguranca_impede_seguro() {
+    let id = VALIDADORES_ESPERADOS
+        .iter()
+        .find(|e| e.stack.is_none() && e.categoria == Categoria::Seguranca)
+        .expect("há validador universal de segurança")
+        .id;
+    let a = aval(
+        &com_mao(id, mao_de(id)),
+        Perfil::Padrao,
+        Visibilidade::Privada,
+        &cfg(),
+    );
+    assert_eq!(a.veredito, Veredito::ComRessalvas);
+    let sem = aval(&todos_ok(), Perfil::Padrao, Visibilidade::Privada, &cfg());
+    assert_eq!(sem.veredito, Veredito::Seguro);
+}
+
+#[test]
+fn conferir_do_escopo_nao_muda_veredito() {
+    let a = aval(
+        &com_mao("higiene", mao_de("escopo")),
+        Perfil::Padrao,
+        Visibilidade::Privada,
+        &cfg(),
+    );
+    assert_eq!(a.veredito, Veredito::Seguro);
 }

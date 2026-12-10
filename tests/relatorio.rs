@@ -4,7 +4,8 @@ use chrono::NaiveDate;
 use repoguard::config::{AgentePermitido, AlcanceWaiver, ConfigProjeto, Waiver};
 use repoguard::escopo::{Ignorado, montar_escopo};
 use repoguard::modelo::{
-    Cobertura, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Perfil, Visibilidade,
+    Cobertura, ConferirAMao, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Perfil,
+    Visibilidade,
 };
 use repoguard::politica::avaliar;
 use repoguard::relatorio::{CoberturaEscopo, Formato, Relatorio, renderizar};
@@ -27,6 +28,17 @@ fn res(id: &str, estado: EstadoValidador, criticas: Vec<Critica>) -> ResultadoVa
         cobertura: Cobertura::default(),
         nao_verificados: vec![],
         criticas,
+        conferir_a_mao: vec![],
+    }
+}
+
+fn mao(o_que: &str) -> ConferirAMao {
+    ConferirAMao {
+        validador: "escopo".to_string(),
+        o_que: o_que.to_string(),
+        motivo: "m".to_string(),
+        arquivo: None,
+        linha: None,
     }
 }
 
@@ -93,7 +105,7 @@ fn montar(
         resultados,
         avaliacao,
         nota_github: "GitHub não validado: não informado".to_string(),
-        conferir_a_mao: vec!["Restrição de chaves no console do Firebase".to_string()],
+        conferir_a_mao: vec![mao("Restrição de chaves no console do Firebase")],
         observacoes: vec![],
         config,
     }
@@ -196,7 +208,7 @@ fn json_tem_chaves_da_especificacao() {
         assert!(o.contains_key(k), "falta a chave {k}");
     }
     assert_eq!(o.len(), esperadas.len(), "chaves extras: {:?}", o.keys());
-    assert_eq!(v["schema_version"], 1);
+    assert_eq!(v["schema_version"], 2);
     for k in [
         "seguranca",
         "ressalva",
@@ -604,7 +616,7 @@ fn caracteres_de_controle_sao_neutralizados() {
         }],
     );
     r.observacoes.push("obs\x1b]0;titulo\x07fim".to_string());
-    r.conferir_a_mao.push("mao\r\nlinha".to_string());
+    r.conferir_a_mao.push(mao("mao\r\nlinha"));
     r.cobertura.fora.push(ItemFora {
         o_que: "fora\x1b[2J".to_string(),
         motivo: "m\nm".to_string(),
@@ -783,7 +795,8 @@ fn com_caminhos(
     });
     r.observacoes
         .push(usar(&format!("config em {r_str}\\.repoguard.yml")));
-    r.conferir_a_mao.push(usar(&format!("veja \\\\?\\{r_str}")));
+    r.conferir_a_mao
+        .push(mao(&usar(&format!("veja \\\\?\\{r_str}"))));
     r
 }
 
@@ -836,5 +849,71 @@ fn neutralizar_caminhos_cobre_barras_prefixo_verbatim_e_nao_toca_irmaos() {
     assert_eq!(
         neutralizar_caminhos(&t, &raiz, Some(&home)),
         format!("~/a e {h}2/b")
+    );
+}
+
+fn mao_completa(arquivo: &str, motivo: &str) -> ConferirAMao {
+    ConferirAMao {
+        validador: "tls".to_string(),
+        o_que: "valor externo".to_string(),
+        motivo: motivo.to_string(),
+        arquivo: Some(arquivo.to_string()),
+        linha: Some(12),
+    }
+}
+
+#[test]
+fn json_v2_conferir_a_mao_e_objeto() {
+    let mut r = limpo(Perfil::Padrao);
+    r.conferir_a_mao = vec![mao_completa("cfg/app.yml", "vem de $TLS_CA")];
+    let v: serde_json::Value = serde_json::from_str(&renderizar(&r, Formato::Json)).unwrap();
+    assert_eq!(v["schema_version"], 2);
+    let o = &v["conferir_a_mao"][0];
+    assert_eq!(o["validador"], "tls");
+    assert_eq!(o["o_que"], "valor externo");
+    assert_eq!(o["motivo"], "vem de $TLS_CA");
+    assert_eq!(o["arquivo"], "cfg/app.yml");
+    assert_eq!(o["linha"], 12);
+    assert_eq!(o.as_object().unwrap().len(), 5);
+    for f in [Formato::Texto, Formato::Markdown] {
+        let t = renderizar(&r, f);
+        assert!(
+            t.contains("cfg/app.yml:12 — valor externo (vem de $TLS_CA)"),
+            "{f:?}\n{t}"
+        );
+    }
+}
+
+#[test]
+fn conferir_a_mao_neutraliza_todos_os_campos() {
+    let d = tempfile::tempdir().unwrap();
+    let raiz = d.path().join("repo-alvo");
+    std::fs::create_dir(&raiz).unwrap();
+    let raiz_s = raiz.display().to_string();
+    let mut r = limpo(Perfil::Padrao);
+    r.cobertura.raiz = "repo-alvo".to_string();
+    r.cobertura.raiz_absoluta = raiz.clone();
+    r.conferir_a_mao = vec![ConferirAMao {
+        validador: format!("v\x1b[31m{raiz_s}"),
+        o_que: format!("o\x1b[2J{raiz_s}/x"),
+        motivo: format!("mot\r\nivo `{raiz_s}/y`"),
+        arquivo: Some(format!("{raiz_s}/a\x07b.yml")),
+        linha: Some(1),
+    }];
+    for f in [Formato::Texto, Formato::Json, Formato::Markdown] {
+        let s = renderizar(&r, f);
+        assert!(!s.contains(&raiz_s), "{f:?}: caminho absoluto\n{s}");
+        assert!(!s.contains(&raiz_s.replace('\\', "\\\\")), "{f:?}");
+        if f != Formato::Json {
+            assert!(
+                !s.contains('\x1b') && !s.contains('\r') && !s.contains('\x07'),
+                "{f:?}"
+            );
+        }
+    }
+    let md = renderizar(&r, Formato::Markdown);
+    assert!(
+        !md.contains("`repo-alvo/y`"),
+        "crase não neutralizada\n{md}"
     );
 }

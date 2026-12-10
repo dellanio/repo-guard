@@ -106,6 +106,7 @@ impl Validador for Falso {
                 criticas: vec![],
                 cobertura: Cobertura::default(),
                 nao_verificados: vec![],
+                conferir_a_mao: vec![],
             }),
             Comportamento::Erro(m) => Err((*m).to_string()),
             Comportamento::Panico => panic!("explodiu"),
@@ -120,6 +121,7 @@ impl Validador for Falso {
                     fora: vec![],
                 },
                 nao_verificados: vec![nv(self.id)],
+                conferir_a_mao: vec![],
             }),
         }
     }
@@ -359,7 +361,9 @@ fn historico_lento_falha_fechado() {
         &mut obs,
     );
     assert!(ini.elapsed() < Duration::from_secs(3));
-    assert_eq!(conferir, vec![CONFERIR_HISTORICO.to_string()]);
+    assert_eq!(conferir.len(), 1);
+    assert_eq!(conferir[0].o_que, CONFERIR_HISTORICO);
+    assert_eq!(conferir[0].validador, "escopo");
     assert_eq!(obs, vec![OBS_HISTORICO_ESGOTADO.to_string()]);
 }
 
@@ -414,6 +418,7 @@ impl Validador for Emissor {
                 fora: vec![],
             },
             nao_verificados: vec![],
+            conferir_a_mao: vec![],
         })
     }
 }

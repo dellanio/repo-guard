@@ -11,3 +11,4 @@ pub mod relatorio;
 pub mod scan;
 pub mod stack;
 pub mod validador;
+pub mod valor_externo;

@@ -641,7 +641,7 @@ fn conferir_a_mao_avisa_conteudo_so_no_historico() {
     let r = repo(true);
     let (_, v) = json(&r, &[]);
     let mao = v["conferir_a_mao"].as_array().unwrap();
-    assert!(!mao.iter().any(|x| x == LINHA_HISTORICO), "{v}");
+    assert!(!mao.iter().any(|x| x["o_que"] == LINHA_HISTORICO), "{v}");
 
     r.escrever("velho.bin", "x");
     r.commit("velho");
@@ -650,7 +650,7 @@ fn conferir_a_mao_avisa_conteudo_so_no_historico() {
     let (_, v) = json(&r, &[]);
     let mao = v["conferir_a_mao"].as_array().unwrap();
     assert!(
-        mao.iter().any(|x| x == LINHA_HISTORICO),
+        mao.iter().any(|x| x["o_que"] == LINHA_HISTORICO),
         "{}",
         v["conferir_a_mao"]
     );

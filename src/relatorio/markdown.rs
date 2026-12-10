@@ -227,7 +227,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         let _ = writeln!(o, "nada");
     }
     for c in &r.conferir_a_mao {
-        let _ = writeln!(o, "- {}", md(c));
+        let _ = writeln!(o, "- {}", linha_conferir(c, md));
     }
 
     // 8. GitHub

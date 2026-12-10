@@ -3,7 +3,7 @@
 use crate::conectores;
 use crate::config::{ErroConfig, carregar_config, carregar_denylist};
 use crate::escopo::{Escopo, EstadoHistorico, descobrir_raiz, montar_escopo};
-use crate::modelo::{Perfil, Visibilidade};
+use crate::modelo::{ConferirAMao, Perfil, VALIDADOR_ESCOPO, Visibilidade};
 use crate::politica::{LimiteFalha, avaliar};
 use crate::relatorio::{CoberturaEscopo, Relatorio};
 use crate::stack::{self, Stack};
@@ -94,6 +94,17 @@ pub fn stacks_sem_validador(stacks: &[Stack]) -> Vec<Stack> {
 /// Linha fixa de `conferir_a_mao` quando há arquivo que só existe no histórico.
 pub const CONFERIR_HISTORICO: &str = "conteúdo de arquivos só no histórico (binários grandes, config de cliente cloud) não é avaliado nesta versão";
 
+/// O item de `conferir_a_mao` do histórico, emitido pelo próprio núcleo (validador `"escopo"`).
+pub fn conferir_historico() -> ConferirAMao {
+    ConferirAMao {
+        validador: VALIDADOR_ESCOPO.to_string(),
+        o_que: CONFERIR_HISTORICO.to_string(),
+        motivo: "o histórico guarda arquivos que já não estão na árvore".to_string(),
+        arquivo: None,
+        linha: None,
+    }
+}
+
 /// `true` se algum caminho do histórico não está mais entre os rastreados. Se a lista do histórico
 /// falhar, o validador já registra o não verificado; aqui a dúvida conta como "sim".
 fn tem_caminho_so_no_historico(escopo: &Escopo) -> bool {
@@ -118,7 +129,7 @@ pub const OBS_HISTORICO_ESGOTADO: &str = "verificação do histórico não concl
 pub fn etapa_historico(
     checa: impl FnOnce() -> bool + Send + 'static,
     limite: Duration,
-    conferir_a_mao: &mut Vec<String>,
+    conferir_a_mao: &mut Vec<ConferirAMao>,
     observacoes: &mut Vec<String>,
 ) {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -143,7 +154,7 @@ pub fn etapa_historico(
         }
     };
     if so_historico {
-        conferir_a_mao.push(CONFERIR_HISTORICO.to_string());
+        conferir_a_mao.push(conferir_historico());
     }
 }
 
@@ -192,6 +203,11 @@ pub fn executar_scan(o: &OpcoesScan, hoje: NaiveDate) -> Result<Relatorio, ErroS
     );
     let resultados = executar_todos(conectores::todos(), ctx, TEMPO_LIMITE);
     let avaliacao = avaliar(&resultados, perfil, visibilidade, &cfg, o.fail_on, hoje);
+    conferir_a_mao.extend(
+        resultados
+            .iter()
+            .flat_map(|r| r.conferir_a_mao.iter().cloned()),
+    );
 
     Ok(Relatorio {
         versao_repoguard: env!("CARGO_PKG_VERSION").to_string(),

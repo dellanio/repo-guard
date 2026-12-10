@@ -4,7 +4,9 @@
 use crate::catalogo;
 use crate::config::{ConfigProjeto, Denylist};
 use crate::escopo::Escopo;
-use crate::modelo::{Categoria, Cobertura, Critica, NaoVerificado, Perfil, Visibilidade};
+use crate::modelo::{
+    Categoria, Cobertura, ConferirAMao, Critica, NaoVerificado, Perfil, Visibilidade,
+};
 use crate::stack::Stack;
 use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -28,6 +30,7 @@ pub struct SaidaValidador {
     pub criticas: Vec<Critica>,
     pub cobertura: Cobertura,
     pub nao_verificados: Vec<NaoVerificado>,
+    pub conferir_a_mao: Vec<ConferirAMao>,
 }
 
 pub trait Validador: Send + Sync {
@@ -60,6 +63,7 @@ pub struct ResultadoValidador {
     pub cobertura: Cobertura,
     pub nao_verificados: Vec<NaoVerificado>,
     pub criticas: Vec<Critica>,
+    pub conferir_a_mao: Vec<ConferirAMao>,
 }
 
 /// Estado de um conector no `conector.yml`.
@@ -251,6 +255,7 @@ fn resultado_base(ident: Ident, estado: EstadoValidador, ini: Instant) -> Result
         cobertura: Cobertura::default(),
         nao_verificados: vec![],
         criticas: vec![],
+        conferir_a_mao: vec![],
     }
 }
 
@@ -264,6 +269,7 @@ fn pulado(id: &str, motivo: &str) -> ResultadoValidador {
         cobertura: Cobertura::default(),
         nao_verificados: vec![],
         criticas: vec![],
+        conferir_a_mao: vec![],
     }
 }
 
@@ -311,6 +317,7 @@ fn aplicar_mensagem(ident: Ident, msg: Mensagem, ini: Instant) -> ResultadoValid
             r.nao_verificados = s.nao_verificados;
             r.nao_verificados.extend(fora_do_dono);
             r.criticas = s.criticas;
+            r.conferir_a_mao = s.conferir_a_mao;
             r
         }
     }

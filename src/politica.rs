@@ -5,7 +5,8 @@
 use crate::catalogo::{self, NivelRegra};
 use crate::config::{AlcanceWaiver, ConfigProjeto, Waiver};
 use crate::modelo::{
-    Categoria, Critica, Evidencia, Grupo, Local, NaoVerificado, Nivel, Perfil, Visibilidade,
+    Categoria, Critica, Evidencia, Grupo, Local, NaoVerificado, Nivel, Perfil, VALIDADOR_ESCOPO,
+    Visibilidade,
 };
 use crate::validador::{EstadoValidador, ResultadoValidador, esperado};
 use chrono::{Days, NaiveDate};
@@ -383,6 +384,16 @@ pub fn avaliar(
         EstadoAdministrativo::Ok
     };
 
+    // Item de `conferir_a_mao` de validador de segurança impede `seguro`. A linha do núcleo
+    // (validador "escopo") não entra nessa regra.
+    let conferir_de_seguranca = resultados
+        .iter()
+        .flat_map(|r| r.conferir_a_mao.iter())
+        .any(|c| {
+            c.validador != VALIDADOR_ESCOPO
+                && categoria_do_validador(&c.validador) == Categoria::Seguranca
+        });
+
     // Veredito (só segurança).
     let veredito = if avaliadas
         .iter()
@@ -400,6 +411,7 @@ pub fn avaliar(
     }) || nao_verificados_aceitos
         .iter()
         .any(|nv| categoria_do_validador(&nv.validador) == Categoria::Seguranca)
+        || conferir_de_seguranca
     {
         Veredito::ComRessalvas
     } else {

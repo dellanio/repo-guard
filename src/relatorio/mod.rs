@@ -10,7 +10,9 @@ mod texto;
 use crate::catalogo;
 use crate::config::{AgentePermitido, AlcanceWaiver, ConfigProjeto, Waiver};
 use crate::escopo::{Escopo, EstadoHistorico, Ignorado};
-use crate::modelo::{Categoria, Evidencia, ItemFora, NaoVerificado, Perfil, Visibilidade};
+use crate::modelo::{
+    Categoria, ConferirAMao, Evidencia, ItemFora, NaoVerificado, Perfil, Visibilidade,
+};
 use crate::politica::{Avaliacao, CriticaAvaliada, EstadoCritica, Tipo, Veredito};
 use crate::stack::Stack;
 use crate::validador::{EstadoValidador, ResultadoValidador};
@@ -143,7 +145,7 @@ pub struct Relatorio {
     pub resultados: Vec<ResultadoValidador>,
     pub avaliacao: Avaliacao,
     pub nota_github: String,
-    pub conferir_a_mao: Vec<String>,
+    pub conferir_a_mao: Vec<ConferirAMao>,
     /// Avisos de contexto, mostrados logo após o resumo (rebaixe de perfil, visibilidade assumida…).
     pub observacoes: Vec<String>,
     pub config: ConfigProjeto,
@@ -183,7 +185,7 @@ fn mapear_textos(r: &Relatorio, l: &dyn Fn(&str) -> String) -> Relatorio {
     n.versao_repoguard = l(&r.versao_repoguard);
     n.nota_github = l(&r.nota_github);
     n.observacoes = r.observacoes.iter().map(|s| l(s)).collect();
-    n.conferir_a_mao = r.conferir_a_mao.iter().map(|s| l(s)).collect();
+    n.conferir_a_mao = r.conferir_a_mao.iter().map(|c| conferir(c, &l)).collect();
     n.cobertura.raiz = l(&r.cobertura.raiz);
     n.cobertura.pedido = r.cobertura.pedido.as_deref().map(&l);
     for f in &mut n.cobertura.fora {
@@ -215,6 +217,7 @@ fn mapear_textos(r: &Relatorio, l: &dyn Fn(&str) -> String) -> Relatorio {
             .iter()
             .map(|x| nao_verificado(x, &l))
             .collect();
+        v.conferir_a_mao = v.conferir_a_mao.iter().map(|c| conferir(c, &l)).collect();
     }
     for c in &mut n.avaliacao.criticas {
         c.critica.regra = l(&c.critica.regra);
@@ -348,6 +351,27 @@ fn limite_de_nome(resto: &str) -> bool {
         Some('.') => !cs.next().is_some_and(caractere_de_nome),
         Some(_) => true,
     }
+}
+
+/// Aplica `l` a todo texto de um item de `conferir_a_mao`.
+fn conferir(c: &ConferirAMao, l: &dyn Fn(&str) -> String) -> ConferirAMao {
+    ConferirAMao {
+        validador: l(&c.validador),
+        o_que: l(&c.o_que),
+        motivo: l(&c.motivo),
+        arquivo: c.arquivo.as_deref().map(l),
+        linha: c.linha,
+    }
+}
+
+/// `arquivo:linha — o_que (motivo)`; sem arquivo, `o_que (motivo)`. `f` escapa cada trecho.
+fn linha_conferir(c: &ConferirAMao, f: impl Fn(&str) -> String) -> String {
+    let local = match (&c.arquivo, c.linha) {
+        (Some(a), Some(n)) => format!("{}:{n} — ", f(a)),
+        (Some(a), None) => format!("{} — ", f(a)),
+        _ => String::new(),
+    };
+    format!("{local}{} ({})", f(&c.o_que), f(&c.motivo))
 }
 
 fn nao_verificado(n: &NaoVerificado, l: &dyn Fn(&str) -> String) -> NaoVerificado {
