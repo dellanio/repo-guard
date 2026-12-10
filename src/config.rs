@@ -79,6 +79,7 @@ impl Default for ConfigProjeto {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Denylist {
+    #[serde(rename = "literals")]
     pub literais: Vec<String>,
     pub regex: Vec<String>,
     pub allowed_git_emails: Vec<String>,
@@ -121,8 +122,9 @@ struct GithubBruto {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AgenteBruto {
+    #[serde(rename = "path")]
     caminho: String,
-    #[serde(default)]
+    #[serde(default, rename = "reason")]
     motivo: String,
 }
 
@@ -130,47 +132,119 @@ struct AgenteBruto {
 #[serde(deny_unknown_fields)]
 struct WaiverBruto {
     id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, rename = "file", skip_serializing_if = "Option::is_none")]
     arquivo: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, rename = "line", skip_serializing_if = "Option::is_none")]
     linha: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, rename = "line_hash", skip_serializing_if = "Option::is_none")]
     hash_linha: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, rename = "target", skip_serializing_if = "Option::is_none")]
     alvo: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, rename = "folder", skip_serializing_if = "Option::is_none")]
     pasta: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, rename = "scope", skip_serializing_if = "Option::is_none")]
     escopo: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, rename = "reason", skip_serializing_if = "Option::is_none")]
     motivo: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, rename = "author", skip_serializing_if = "Option::is_none")]
     autor: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "expires_on",
+        skip_serializing_if = "Option::is_none"
+    )]
     expira_em: Option<NaiveDate>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 struct ConfigBruta {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "profile", skip_serializing_if = "Option::is_none")]
     perfil: Option<Perfil>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "visibility", skip_serializing_if = "Option::is_none")]
     visibilidade: Option<Visibilidade>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "public", skip_serializing_if = "Option::is_none")]
     publico: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "public_releases", skip_serializing_if = "Option::is_none")]
     releases_publicos: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     github: Option<GithubBruto>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(rename = "disabled", skip_serializing_if = "Vec::is_empty")]
     desligados: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(rename = "ignored", skip_serializing_if = "Vec::is_empty")]
     ignorados: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(rename = "allowed_agents", skip_serializing_if = "Vec::is_empty")]
     agentes_permitidos: Vec<AgenteBruto>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     waivers: Vec<WaiverBruto>,
+}
+
+/// Chaves de topo do `.repoguard.yml` que mudaram de nome: `(antiga, nova)`.
+const CHAVES_TOPO_RENOMEADAS: &[(&str, &str)] = &[
+    ("perfil", "profile"),
+    ("visibilidade", "visibility"),
+    ("publico", "public"),
+    ("releases_publicos", "public_releases"),
+    ("desligados", "disabled"),
+    ("ignorados", "ignored"),
+    ("agentes_permitidos", "allowed_agents"),
+];
+
+/// Chaves de cada item de `agentes_permitidos` que mudaram de nome.
+const CHAVES_AGENTE_RENOMEADAS: &[(&str, &str)] = &[("caminho", "path"), ("motivo", "reason")];
+
+/// Chaves de cada item de `waivers` que mudaram de nome (`id` não muda).
+const CHAVES_WAIVER_RENOMEADAS: &[(&str, &str)] = &[
+    ("arquivo", "file"),
+    ("linha", "line"),
+    ("hash_linha", "line_hash"),
+    ("alvo", "target"),
+    ("pasta", "folder"),
+    ("escopo", "scope"),
+    ("motivo", "reason"),
+    ("autor", "author"),
+    ("expira_em", "expires_on"),
+];
+
+/// Chaves da denylist que mudaram de nome.
+const CHAVES_DENYLIST_RENOMEADAS: &[(&str, &str)] = &[("literais", "literals")];
+
+/// Procura no mapa uma chave antiga; devolve só a mensagem com os dois nomes, nunca um valor do arquivo.
+fn chave_antiga_em(mapa: &serde_yaml_ng::Mapping, renomeadas: &[(&str, &str)]) -> Option<String> {
+    mapa.keys().filter_map(|k| k.as_str()).find_map(|k| {
+        renomeadas
+            .iter()
+            .find(|(antiga, _)| *antiga == k)
+            .map(|(antiga, nova)| format!("chave '{antiga}' agora se chama '{nova}'"))
+    })
+}
+
+/// Confere, antes do parse tipado, se o texto usa um nome de chave antigo (em português) e devolve a
+/// explicação. Olha só os nomes das chaves; nenhum valor é lido para a mensagem.
+fn explicar_chave_antiga(texto: &str) -> Option<String> {
+    let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(texto).ok()?;
+    let topo = doc.as_mapping()?;
+    if let Some(m) = chave_antiga_em(topo, CHAVES_TOPO_RENOMEADAS) {
+        return Some(m);
+    }
+    for (lista, renomeadas) in [
+        ("agentes_permitidos", CHAVES_AGENTE_RENOMEADAS),
+        ("allowed_agents", CHAVES_AGENTE_RENOMEADAS),
+        ("waivers", CHAVES_WAIVER_RENOMEADAS),
+    ] {
+        let Some(itens) = topo.get(lista).and_then(|v| v.as_sequence()) else {
+            continue;
+        };
+        for item in itens {
+            if let Some(m) = item
+                .as_mapping()
+                .and_then(|m| chave_antiga_em(m, renomeadas))
+            {
+                return Some(m);
+            }
+        }
+    }
+    None
 }
 
 /// Mensagem do erro de YAML sem nenhum valor lido do arquivo: só o tipo do problema e, quando o serde a
@@ -227,6 +301,14 @@ fn parse_yaml_sem_valores<T: serde::de::DeserializeOwned + Default>(
     arquivo: &Path,
     texto: &str,
 ) -> Result<T, ErroConfig> {
+    if let Some(m) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(texto)
+        .ok()
+        .as_ref()
+        .and_then(|v| v.as_mapping())
+        .and_then(|m| chave_antiga_em(m, CHAVES_DENYLIST_RENOMEADAS))
+    {
+        return Err(ErroConfig::Invalida(m));
+    }
     parse_yaml(arquivo, texto).map_err(|e| match e {
         ErroConfig::Yaml { arquivo, linha, .. } => ErroConfig::Yaml {
             arquivo,
@@ -275,25 +357,25 @@ fn ler(arquivo: &Path) -> Result<Option<String>, ErroConfig> {
 fn agente_valido(a: &AgenteBruto) -> Result<(), String> {
     let c = &a.caminho;
     if c.contains(['*', '?', '[']) {
-        return Err(format!("agentes_permitidos: '{c}' não pode ter curinga"));
+        return Err(format!("allowed_agents: '{c}' não pode ter curinga"));
     }
     if c.starts_with('/') || c.contains('\\') || c.split('/').any(|seg| seg == "..") {
         return Err(format!(
-            "agentes_permitidos: '{c}' deve ser um caminho relativo com '/', sem '..'"
+            "allowed_agents: '{c}' deve ser um caminho relativo com '/', sem '..'"
         ));
     }
     if c.ends_with('/') {
-        return Err(format!("agentes_permitidos: '{c}' é uma pasta"));
+        return Err(format!("allowed_agents: '{c}' é uma pasta"));
     }
     let nome = c.rsplit('/').next().unwrap_or("");
     if !NOMES_AGENTE_PERMITIVEIS.contains(&nome) {
         return Err(format!(
-            "agentes_permitidos: '{c}' não é um arquivo de agente permitido ({})",
+            "allowed_agents: '{c}' não é um arquivo de agente permitido ({})",
             NOMES_AGENTE_PERMITIVEIS.join(", ")
         ));
     }
     if a.motivo.trim().is_empty() {
-        return Err(format!("agentes_permitidos: '{c}' exige um motivo"));
+        return Err(format!("allowed_agents: '{c}' exige um motivo"));
     }
     Ok(())
 }
@@ -302,9 +384,7 @@ fn waiver_de(w: WaiverBruto) -> Result<Waiver, String> {
     let id = w.id.clone();
     let tem_arquivo = w.arquivo.is_some();
     if !tem_arquivo && (w.linha.is_some() || w.hash_linha.is_some()) {
-        return Err(format!(
-            "waiver '{id}': 'linha' e 'hash_linha' exigem 'arquivo'"
-        ));
+        return Err(format!("waiver '{id}': 'line' e 'line_hash' exigem 'file'"));
     }
     let n = [
         tem_arquivo,
@@ -317,7 +397,7 @@ fn waiver_de(w: WaiverBruto) -> Result<Waiver, String> {
     .count();
     if n != 1 {
         return Err(format!(
-            "waiver '{id}': informe exatamente um alcance entre arquivo, alvo, pasta e escopo (achei {n})"
+            "waiver '{id}': informe exatamente um alcance entre file, target, folder e scope (achei {n})"
         ));
     }
     let alcance = if let Some(arquivo) = w.arquivo {
@@ -328,15 +408,15 @@ fn waiver_de(w: WaiverBruto) -> Result<Waiver, String> {
         }
     } else if let Some(alvo) = w.alvo {
         if alvo != "github" {
-            return Err(format!("waiver '{id}': 'alvo' só aceita 'github'"));
+            return Err(format!("waiver '{id}': 'target' só aceita 'github'"));
         }
         AlcanceWaiver::Github
     } else if let Some(pasta) = w.pasta {
         AlcanceWaiver::Pasta(pasta)
     } else {
         let escopo = w.escopo.unwrap_or_default();
-        if escopo != "repositorio" {
-            return Err(format!("waiver '{id}': 'escopo' só aceita 'repositorio'"));
+        if escopo != "repository" {
+            return Err(format!("waiver '{id}': 'scope' só aceita 'repository'"));
         }
         AlcanceWaiver::Repositorio
     };
@@ -349,10 +429,17 @@ fn waiver_de(w: WaiverBruto) -> Result<Waiver, String> {
     })
 }
 
+/// Todo id de conector do catálogo: os validadores esperados (ativos e planejados) e os donos de
+/// núcleo (`github`, `waivers`), que aparecem como dono de regra.
+fn conector_conhecido(id: &str) -> bool {
+    crate::validador::esperado(id).is_some()
+        || crate::catalogo::todas().iter().any(|r| r.dono == id)
+}
+
 fn converter(b: ConfigBruta) -> Result<ConfigProjeto, String> {
     let visibilidade = match (b.visibilidade, b.publico) {
         (Some(_), Some(_)) => {
-            return Err("use 'visibilidade' ou 'publico', não os dois".into());
+            return Err("use 'visibility' ou 'public', não os dois".into());
         }
         (Some(v), None) => Some(v),
         (None, Some(true)) => Some(Visibilidade::Publica),
@@ -360,11 +447,16 @@ fn converter(b: ConfigBruta) -> Result<ConfigProjeto, String> {
         (None, None) => None,
     };
     for g in &b.ignorados {
-        let glob = Glob::new(g).map_err(|e| format!("ignorados: glob '{g}' inválido: {e}"))?;
+        let glob = Glob::new(g).map_err(|e| format!("ignored: glob '{g}' inválido: {e}"))?;
         if glob.compile_matcher().is_match(NOME_CONFIG) {
             return Err(format!(
-                "ignorados: '{g}' casaria com {NOME_CONFIG}, que não pode ser ignorado"
+                "ignored: '{g}' casaria com {NOME_CONFIG}, que não pode ser ignorado"
             ));
+        }
+    }
+    for d in &b.desligados {
+        if !conector_conhecido(d) {
+            return Err(format!("disabled: conector desconhecido '{d}'"));
         }
     }
     for a in &b.agentes_permitidos {
@@ -402,6 +494,9 @@ pub fn carregar_config(raiz: &Path) -> Result<ConfigProjeto, ErroConfig> {
     };
     let texto = String::from_utf8(bytes)
         .map_err(|_| ErroConfig::Invalida(format!("{NOME_CONFIG} não é UTF-8 válido")))?;
+    if let Some(m) = explicar_chave_antiga(&texto) {
+        return Err(ErroConfig::Invalida(m));
+    }
     let bruta: ConfigBruta = parse_yaml(&arquivo, &texto)?;
     converter(bruta).map_err(ErroConfig::Invalida)
 }
@@ -484,7 +579,7 @@ fn texto_config(cfg: &ConfigProjeto) -> io::Result<String> {
                     }
                     AlcanceWaiver::Github => b.alvo = Some("github".into()),
                     AlcanceWaiver::Pasta(p) => b.pasta = Some(p.clone()),
-                    AlcanceWaiver::Repositorio => b.escopo = Some("repositorio".into()),
+                    AlcanceWaiver::Repositorio => b.escopo = Some("repository".into()),
                 }
                 b
             })

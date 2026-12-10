@@ -24,11 +24,11 @@ fn sem_arquivo_usa_padrao() {
 
 #[test]
 fn publico_true_equivale_a_visibilidade_publica() {
-    let (_d, r) = com_yaml("publico: true\n");
+    let (_d, r) = com_yaml("public: true\n");
     assert_eq!(r.unwrap().visibilidade, Some(Visibilidade::Publica));
-    let (_d, r) = com_yaml("publico: false\n");
+    let (_d, r) = com_yaml("public: false\n");
     assert_eq!(r.unwrap().visibilidade, Some(Visibilidade::Privada));
-    let (_d, r) = com_yaml("visibilidade: private\nperfil: production\ngithub:\n  repo: a/b\n");
+    let (_d, r) = com_yaml("visibility: private\nprofile: production\ngithub:\n  repo: a/b\n");
     let c = r.unwrap();
     assert_eq!(c.visibilidade, Some(Visibilidade::Privada));
     assert_eq!(c.perfil, Some(Perfil::Producao));
@@ -37,7 +37,7 @@ fn publico_true_equivale_a_visibilidade_publica() {
 
 #[test]
 fn chave_desconhecida_e_erro() {
-    let (_d, r) = com_yaml("perfil: standard\nperfill: x\n");
+    let (_d, r) = com_yaml("profile: standard\nperfill: x\n");
     match r {
         Err(ErroConfig::Yaml { linha, arquivo, .. }) => {
             assert_eq!(linha, 2);
@@ -49,7 +49,7 @@ fn chave_desconhecida_e_erro() {
 
 #[test]
 fn yaml_quebrado_informa_linha() {
-    let (_d, r) = com_yaml("perfil: [");
+    let (_d, r) = com_yaml("profile: [");
     match r {
         Err(e @ ErroConfig::Yaml { .. }) => {
             if let ErroConfig::Yaml { linha, .. } = &e {
@@ -63,16 +63,15 @@ fn yaml_quebrado_informa_linha() {
 
 #[test]
 fn agente_permitido_com_curinga_e_invalido() {
-    let (_d, r) = com_yaml("agentes_permitidos:\n  - caminho: \"*.md\"\n    motivo: x\n");
+    let (_d, r) = com_yaml("allowed_agents:\n  - path: \"*.md\"\n    reason: x\n");
     assert!(matches!(r, Err(ErroConfig::Invalida(_))));
 }
 
 #[test]
 fn agente_permitido_pasta_e_invalido() {
-    let (_d, r) = com_yaml("agentes_permitidos:\n  - caminho: \".claude/\"\n    motivo: x\n");
+    let (_d, r) = com_yaml("allowed_agents:\n  - path: \".claude/\"\n    reason: x\n");
     assert!(matches!(r, Err(ErroConfig::Invalida(_))));
-    let (_d, r) =
-        com_yaml("agentes_permitidos:\n  - caminho: docs/superpowers/plano.md\n    motivo: x\n");
+    let (_d, r) = com_yaml("allowed_agents:\n  - path: docs/superpowers/plano.md\n    reason: x\n");
     assert!(matches!(r, Err(ErroConfig::Invalida(_))));
 }
 
@@ -85,9 +84,9 @@ fn agente_permitido_caminho_inseguro_e_invalido() {
         "a\\AGENTS.md",
     ] {
         let (_d, r) = com_yaml(&format!(
-            "agentes_permitidos:
-  - caminho: '{c}'
-    motivo: x
+            "allowed_agents:
+  - path: '{c}'
+    reason: x
 "
         ));
         assert!(matches!(r, Err(ErroConfig::Invalida(_))), "{c}");
@@ -96,16 +95,16 @@ fn agente_permitido_caminho_inseguro_e_invalido() {
 
 #[test]
 fn agente_permitido_sem_motivo_e_invalido() {
-    let (_d, r) = com_yaml("agentes_permitidos:\n  - caminho: AGENTS.md\n    motivo: \"  \"\n");
+    let (_d, r) = com_yaml("allowed_agents:\n  - path: AGENTS.md\n    reason: \"  \"\n");
     assert!(matches!(r, Err(ErroConfig::Invalida(_))));
 }
 
 #[test]
 fn agente_permitido_valido() {
-    let (_d, r) = com_yaml("agentes_permitidos:\n  - caminho: AGENTS.md\n    motivo: \"x\"\n");
+    let (_d, r) = com_yaml("allowed_agents:\n  - path: AGENTS.md\n    reason: \"x\"\n");
     let c = r.unwrap();
     assert_eq!(c.agentes_permitidos[0].caminho, "AGENTS.md");
-    let (_d, r) = com_yaml("agentes_permitidos:\n  - caminho: sub/AGENTS.md\n    motivo: \"x\"\n");
+    let (_d, r) = com_yaml("allowed_agents:\n  - path: sub/AGENTS.md\n    reason: \"x\"\n");
     assert!(r.is_ok());
 }
 
@@ -113,18 +112,18 @@ fn agente_permitido_valido() {
 fn waiver_alcances() {
     let yaml = "waivers:
   - id: a
-    arquivo: src/x.rs
-    linha: 3
-    hash_linha: abc
-    motivo: m
-    autor: dono
-    expira_em: 2027-01-31
+    file: src/x.rs
+    line: 3
+    line_hash: abc
+    reason: m
+    author: dono
+    expires_on: 2027-01-31
   - id: b
-    alvo: github
+    target: github
   - id: c
-    pasta: vendor
+    folder: vendor
   - id: d
-    escopo: repositorio
+    scope: repository
 ";
     let (_d, r) = com_yaml(yaml);
     let c = r.unwrap();
@@ -147,10 +146,10 @@ fn waiver_alcances() {
 fn waiver_com_alcance_ambiguo_ou_ausente_e_invalido() {
     for w in [
         "  - id: z\n",
-        "  - id: z\n    arquivo: a\n    pasta: b\n",
-        "  - id: z\n    alvo: gitlab\n",
-        "  - id: z\n    escopo: tudo\n",
-        "  - id: z\n    linha: 3\n    pasta: b\n",
+        "  - id: z\n    file: a\n    folder: b\n",
+        "  - id: z\n    target: gitlab\n",
+        "  - id: z\n    scope: tudo\n",
+        "  - id: z\n    line: 3\n    folder: b\n",
     ] {
         let (_d, r) = com_yaml(&format!("waivers:\n{w}"));
         match r {
@@ -166,7 +165,7 @@ fn denylist_de_caminho() {
     let p = d.path().join("owner-denylist.yml");
     fs::write(
         &p,
-        "literais: [segredo1, segredo2]\nallowed_git_emails: [eu@users.noreply.github.com]\n",
+        "literals: [segredo1, segredo2]\nallowed_git_emails: [eu@users.noreply.github.com]\n",
     )
     .unwrap();
     let dl = carregar_denylist_de(&p).unwrap().unwrap();
@@ -198,11 +197,11 @@ fn denylist_com_chave_desconhecida_e_erro() {
 
 #[test]
 fn ignorar_repoguard_yml_e_invalido() {
-    let (_d, r) = com_yaml("ignorados: [\"*.yml\"]\n");
+    let (_d, r) = com_yaml("ignored: [\"*.yml\"]\n");
     assert!(matches!(r, Err(ErroConfig::Invalida(_))));
-    let (_d, r) = com_yaml("ignorados: [\"[\"]\n");
+    let (_d, r) = com_yaml("ignored: [\"[\"]\n");
     assert!(matches!(r, Err(ErroConfig::Invalida(_))));
-    let (_d, r) = com_yaml("ignorados: [\"vendor/**\"]\n");
+    let (_d, r) = com_yaml("ignored: [\"vendor/**\"]\n");
     assert!(r.is_ok());
 }
 
@@ -214,7 +213,7 @@ fn salvar_e_recarregar_preserva_valores() {
         visibilidade: Some(Visibilidade::Publica),
         releases_publicos: 7,
         github_repo: Some("dono/repo".into()),
-        desligados: vec!["REGRA-X".into()],
+        desligados: vec!["hygiene".into()],
         ignorados: vec!["vendor/**".into()],
         agentes_permitidos: vec![AgentePermitido {
             caminho: "AGENTS.md".into(),
@@ -264,13 +263,13 @@ const VALOR: &str = "segredo-super-123";
 #[test]
 fn erro_de_yaml_nao_ecoa_valores() {
     for yaml in [
-        format!("perfil: {VALOR} abc\n"),
-        format!("releases_publicos: \"{VALOR} abc\"\n"),
-        format!("perfil: standard\n{VALOR}: 1\n"),
-        format!("waivers:\n  - id: z\n    escopo: repositorio\n    linha: {VALOR}\n"),
-        format!("waivers:\n  - id: z\n    alvo: {VALOR}\n"),
-        format!("waivers:\n  - id: z\n    escopo: {VALOR}\n"),
-        format!("visibilidade: [{VALOR}\n"),
+        format!("profile: {VALOR} abc\n"),
+        format!("public_releases: \"{VALOR} abc\"\n"),
+        format!("profile: standard\n{VALOR}: 1\n"),
+        format!("waivers:\n  - id: z\n    scope: repository\n    line: {VALOR}\n"),
+        format!("waivers:\n  - id: z\n    target: {VALOR}\n"),
+        format!("waivers:\n  - id: z\n    scope: {VALOR}\n"),
+        format!("visibility: [{VALOR}\n"),
     ] {
         let (_d, r) = com_yaml(&yaml);
         let e = r.expect_err(&yaml);
@@ -281,7 +280,7 @@ fn erro_de_yaml_nao_ecoa_valores() {
 
 #[test]
 fn erro_de_yaml_mantem_arquivo_linha_e_tipo() {
-    let (_d, r) = com_yaml(&format!("perfil: standard\nvisibilidade: {VALOR}\n"));
+    let (_d, r) = com_yaml(&format!("profile: standard\nvisibility: {VALOR}\n"));
     let e = r.unwrap_err();
     let m = e.to_string();
     assert!(m.contains(".repoguard.yml:2:"), "{m}");
@@ -317,7 +316,7 @@ fn config_por_link_simbolico_nao_e_lida_nem_gravada() {
     let d = tempdir().unwrap();
     let alvo_dir = tempdir().unwrap();
     let alvo = alvo_dir.path().join("alvo.yml");
-    let conteudo = format!("perfil: {VALOR}\n");
+    let conteudo = format!("profile: {VALOR}\n");
     fs::write(&alvo, &conteudo).unwrap();
     if !comum::link_arquivo(&alvo, &d.path().join(".repoguard.yml")) {
         return;
@@ -348,12 +347,36 @@ fn salvar_nao_deixa_temporario() {
 #[test]
 fn erro_de_tipo_no_yml_nao_ecoa_valor_que_contem_expected() {
     for yaml in [
-        "perfil: \"x, expected segredo-falso-123\"\n",
-        "perfil: \"x, expected one of segredo-falso-123\"\n",
+        "profile: \"x, expected segredo-falso-123\"\n",
+        "profile: \"x, expected one of segredo-falso-123\"\n",
         "segredo-falso-123, expected y: 1\n",
     ] {
         let (_d, r) = com_yaml(yaml);
         let m = r.expect_err(yaml).to_string();
         assert!(!m.contains("segredo-falso-123"), "{yaml:?} -> {m}");
+    }
+}
+
+#[test]
+fn denylist_com_chave_antiga_explica_a_nova_sem_valor() {
+    let d = tempdir().unwrap();
+    let p = d.path().join("d.yml");
+    fs::write(&p, "literais: [valor-secreto-9]\n").unwrap();
+    let m = carregar_denylist_de(&p).unwrap_err().to_string();
+    assert!(
+        m.contains("chave 'literais' agora se chama 'literals'"),
+        "{m}"
+    );
+    assert!(!m.contains("valor-secreto-9"), "{m}");
+}
+
+#[test]
+fn escopo_antigo_repositorio_e_invalido() {
+    let (_d, r) = com_yaml("waivers:\n  - id: w\n    scope: repositorio\n");
+    match r {
+        Err(ErroConfig::Invalida(m)) => {
+            assert!(m.contains("'scope' só aceita 'repository'"), "{m}")
+        }
+        outro => panic!("esperava Invalida, veio {outro:?}"),
     }
 }

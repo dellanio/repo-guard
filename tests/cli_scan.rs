@@ -99,7 +99,7 @@ fn scan_com_claude_commitado_sai_2_em_poc() {
 #[test]
 fn scan_ignorados_listados() {
     let r = repo(true);
-    r.escrever(".repoguard.yml", "ignorados:\n  - \"fixtures/**\"\n");
+    r.escrever(".repoguard.yml", "ignored:\n  - \"fixtures/**\"\n");
     r.escrever("fixtures/a.txt", "x\n");
     r.commit("cfg");
     let (_, v) = json(&r, &[]);
@@ -162,12 +162,129 @@ fn opcoes_novas_funcionam() {
 #[test]
 fn config_invalida_sai_3() {
     let r = repo(true);
-    r.escrever(".repoguard.yml", "perfil: standard\nchave_inventada: 1\n");
+    r.escrever(".repoguard.yml", "profile: standard\nchave_inventada: 1\n");
     rg(r.caminho())
         .arg("scan")
         .assert()
         .code(3)
         .stderr(predicate::str::contains(".repoguard.yml"));
+}
+
+#[test]
+fn chave_antiga_explica_a_nova() {
+    let r = repo(true);
+    r.escrever(
+        ".repoguard.yml",
+        "perfil: padrao\nwaivers:\n  - id: w1\n    escopo: repositorio\n    motivo: segredo-que-nao-deve-aparecer\n",
+    );
+    let s = rg(r.caminho()).arg("scan").output().unwrap();
+    assert_eq!(s.status.code(), Some(3));
+    let err = String::from_utf8_lossy(&s.stderr);
+    assert!(
+        err.contains("chave 'perfil' agora se chama 'profile'"),
+        "{err}"
+    );
+    assert!(!err.contains("segredo-que-nao-deve-aparecer"), "{err}");
+    assert!(!err.contains("padrao"), "{err}");
+}
+
+#[test]
+fn chave_antiga_de_waiver_e_de_agente_explica_a_nova() {
+    for (yaml, antiga, nova) in [
+        (
+            "waivers:\n  - id: w1\n    scope: repository\n    motivo: valor-secreto-1\n",
+            "motivo",
+            "reason",
+        ),
+        (
+            "waivers:\n  - id: w1\n    expira_em: 2030-01-01\n",
+            "expira_em",
+            "expires_on",
+        ),
+        (
+            "allowed_agents:\n  - caminho: valor-secreto-1\n",
+            "caminho",
+            "path",
+        ),
+        ("desligados: [valor-secreto-1]\n", "desligados", "disabled"),
+    ] {
+        let r = repo(true);
+        r.escrever(".repoguard.yml", yaml);
+        let s = rg(r.caminho()).arg("scan").output().unwrap();
+        assert_eq!(s.status.code(), Some(3), "{yaml}");
+        let err = String::from_utf8_lossy(&s.stderr);
+        assert!(
+            err.contains(&format!("chave '{antiga}' agora se chama '{nova}'")),
+            "{err}"
+        );
+        assert!(!err.contains("valor-secreto-1"), "{err}");
+    }
+}
+
+#[test]
+fn waiver_com_id_antigo_e_invalido() {
+    let r = repo(true);
+    r.escrever(
+        ".repoguard.yml",
+        format!(
+            "waivers:\n  - id: segredos.segredo-no-codigo\n    scope: repository\n    reason: x\n    author: y\n    expires_on: {}\n",
+            data_em(30)
+        ),
+    );
+    let (_, v) = json(&r, &["--fail-on", "never"]);
+    assert!(
+        v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["rule"] == "waivers.invalid"),
+        "{v}"
+    );
+}
+
+#[test]
+fn conector_desconhecido_em_disabled_e_erro() {
+    for id in ["segredos", "inexistente"] {
+        let r = repo(true);
+        r.escrever(".repoguard.yml", format!("disabled: [{id}]\n"));
+        let s = rg(r.caminho()).arg("scan").output().unwrap();
+        assert_eq!(s.status.code(), Some(3), "{id}");
+        let err = String::from_utf8_lossy(&s.stderr);
+        assert!(
+            err.contains(&format!("disabled: conector desconhecido '{id}'")),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn disabled_aceita_conector_do_catalogo_ativo_planejado_e_de_nucleo() {
+    let r = repo(true);
+    r.escrever(
+        ".repoguard.yml",
+        "disabled: [hygiene, android-build, github, waivers]\n",
+    );
+    let s = rg(r.caminho()).arg("scan").output().unwrap();
+    assert_ne!(
+        s.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&s.stderr)
+    );
+}
+
+#[test]
+fn init_escreve_chaves_novas() {
+    let r = repo(true);
+    rg(r.caminho())
+        .args(["init", "--profile", "standard", "--private", "--force"])
+        .assert()
+        .code(0);
+    let texto = std::fs::read_to_string(r.caminho().join(".repoguard.yml")).unwrap();
+    assert!(texto.contains("profile: standard"), "{texto}");
+    assert!(texto.contains("visibility: private"), "{texto}");
+    assert!(!texto.contains("perfil"), "{texto}");
+    assert!(!texto.contains("visibilidade"), "{texto}");
 }
 
 #[test]
@@ -230,7 +347,7 @@ fn init_nao_interativo_cria_arquivo() {
         .assert()
         .code(0);
     let texto = std::fs::read_to_string(r.caminho().join(".repoguard.yml")).unwrap();
-    assert!(texto.contains("perfil: production"), "{texto}");
+    assert!(texto.contains("profile: production"), "{texto}");
     assert!(texto.contains("private"), "{texto}");
     assert!(texto.contains("dono/repo"), "{texto}");
 }
@@ -240,25 +357,25 @@ fn init_sem_flags_grava_perfil_padrao_sem_visibilidade() {
     let r = repo(true);
     rg(r.caminho()).arg("init").assert().code(0);
     let texto = std::fs::read_to_string(r.caminho().join(".repoguard.yml")).unwrap();
-    assert!(texto.contains("perfil: standard"), "{texto}");
-    assert!(!texto.contains("visibilidade"), "{texto}");
+    assert!(texto.contains("profile: standard"), "{texto}");
+    assert!(!texto.contains("visibility"), "{texto}");
 }
 
 #[test]
 fn init_recusa_sobrescrever() {
     let r = repo(true);
-    r.escrever(".repoguard.yml", "perfil: poc\n");
+    r.escrever(".repoguard.yml", "profile: poc\n");
     rg(r.caminho()).arg("init").assert().code(3);
     assert_eq!(
         std::fs::read_to_string(r.caminho().join(".repoguard.yml")).unwrap(),
-        "perfil: poc\n"
+        "profile: poc\n"
     );
     rg(r.caminho())
         .args(["init", "--force", "--profile", "production"])
         .assert()
         .code(0);
     let texto = std::fs::read_to_string(r.caminho().join(".repoguard.yml")).unwrap();
-    assert!(texto.contains("perfil: production"), "{texto}");
+    assert!(texto.contains("profile: production"), "{texto}");
 }
 
 fn data_em(dias: i64) -> String {
@@ -344,7 +461,7 @@ fn waiver_add_com_linha_grava_hash() {
     )
     .code(0);
     let texto = std::fs::read_to_string(r.caminho().join(".repoguard.yml")).unwrap();
-    assert!(texto.contains("hash_linha"), "{texto}");
+    assert!(texto.contains("line_hash"), "{texto}");
     waiver_add(
         &r,
         "personal-data.email",
@@ -367,7 +484,7 @@ fn doctor_le_denylist_da_variavel() {
     let arq = r.caminho().join("..").join("denylist-doctor-teste.yml");
     std::fs::write(
         &arq,
-        "literais:\n  - SEGREDO-UM\n  - SEGREDO-DOIS\nregex:\n  - 'ZZ[0-9]+'\n",
+        "literals:\n  - SEGREDO-UM\n  - SEGREDO-DOIS\nregex:\n  - 'ZZ[0-9]+'\n",
     )
     .unwrap();
     let mut c = rg(r.caminho());
@@ -430,7 +547,7 @@ fn detect_lista_stacks_e_validadores() {
 fn denylist_malformada_nao_vaza_valor_no_doctor_nem_no_scan() {
     let r = repo(true);
     let arq = r.caminho().join("..").join("denylist-vaza-teste.yml");
-    std::fs::write(&arq, "literais: SEGREDO-X\n").unwrap();
+    std::fs::write(&arq, "literals: SEGREDO-X\n").unwrap();
     for args in [vec!["doctor"], vec!["scan"]] {
         let mut c = rg(r.caminho());
         c.env("REPOGUARD_DENYLIST", &arq).args(&args);
@@ -490,7 +607,7 @@ fn waiver_list_marca_vencido() {
     let r = repo(true);
     r.escrever(
         ".repoguard.yml",
-        "waivers:\n  - id: dependencies\n    escopo: repositorio\n    motivo: m\n    autor: a\n    expira_em: 2020-01-01\n",
+        "waivers:\n  - id: dependencies\n    scope: repository\n    reason: m\n    author: a\n    expires_on: 2020-01-01\n",
     );
     rg(r.caminho())
         .args(["waiver", "list"])
@@ -502,7 +619,7 @@ fn waiver_list_marca_vencido() {
 #[test]
 fn perfil_rebaixado_aparece_na_saida() {
     let r = repo(true);
-    r.escrever(".repoguard.yml", "perfil: standard\n");
+    r.escrever(".repoguard.yml", "profile: standard\n");
     r.commit("cfg");
     rg(r.caminho())
         .args(["scan", "--profile", "poc"])
@@ -606,7 +723,7 @@ const VALOR_CFG: &str = "segredo-super-123";
 #[test]
 fn config_com_valor_invalido_nao_ecoa_no_stderr() {
     let r = repo(true);
-    r.escrever(".repoguard.yml", format!("perfil: {VALOR_CFG} abc\n"));
+    r.escrever(".repoguard.yml", format!("profile: {VALOR_CFG} abc\n"));
     let o = rg(r.caminho()).arg("scan").output().unwrap();
     assert_eq!(o.status.code(), Some(3));
     let tudo = format!(
@@ -695,7 +812,7 @@ fn waiver_list_neutraliza_caracteres_de_controle() {
     let r = repo(true);
     r.escrever(
         ".repoguard.yml",
-        "waivers:\n  - id: dependencies\n    escopo: repositorio\n    motivo: \"a\\e[31mb\\rc\"\n    autor: \"x\\ey\"\n    expira_em: 2020-01-01\nagentes_permitidos:\n  - caminho: AGENTS.md\n    motivo: \"g\\e]0;t\\u0007h\"\n",
+        "waivers:\n  - id: dependencies\n    scope: repository\n    reason: \"a\\e[31mb\\rc\"\n    author: \"x\\ey\"\n    expires_on: 2020-01-01\nallowed_agents:\n  - path: AGENTS.md\n    reason: \"g\\e]0;t\\u0007h\"\n",
     );
     let o = rg(r.caminho()).args(["waiver", "list"]).output().unwrap();
     assert_eq!(o.status.code(), Some(0));
@@ -740,7 +857,7 @@ fn detect_e_scan_concordam_na_aplicabilidade() {
     );
     r.escrever(
         ".repoguard.yml",
-        "visibilidade: private\ndesligados:\n  - hygiene\n  - android-build\n",
+        "visibility: private\ndisabled:\n  - hygiene\n  - android-build\n",
     );
     r.commit("android");
     let detect = situacoes_do_detect(&r);

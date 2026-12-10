@@ -100,7 +100,7 @@ fn nv_limite(o_que: &str, grupo: &str) -> NaoVerificado {
     nv(
         o_que,
         &format!("{grupo} acima do limite de materialização"),
-        "Reduza o escopo com `ignorados` no .repoguard.yml (arquivos de segurança continuam no escopo) \
+        "Reduza o escopo com `ignored` no .repoguard.yml (arquivos de segurança continuam no escopo) \
          ou limpe o histórico; o limite é de 1 GiB por varredura.",
     )
 }
@@ -361,7 +361,7 @@ pub fn materializar_ate(
         nao_verificados.push(nv(
             "escopo materializado",
             MOTIVO_TEMPO,
-            "Reduza o escopo com `ignorados` no .repoguard.yml (arquivos de segurança continuam no              escopo) ou limpe o histórico, e rode de novo.",
+            "Reduza o escopo com `ignored` no .repoguard.yml (arquivos de segurança continuam no              escopo) ou limpe o histórico, e rode de novo.",
         ));
     }
     let cobertura = Cobertura {

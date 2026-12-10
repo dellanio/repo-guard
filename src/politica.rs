@@ -116,6 +116,10 @@ fn preenchido(s: &Option<String>) -> bool {
 
 /// Situação de um waiver em `hoje`: válido, vencido ou inválido (campos faltando ou prazo > 90 dias).
 pub fn situacao_waiver(w: &Waiver, hoje: NaiveDate) -> SituacaoWaiver {
+    // Waiver de id que não existe (inclusive um id antigo, já renomeado) nunca é aceito nem ignorado calado.
+    if catalogo::buscar(&w.id).is_none() && esperado(&w.id).is_none() {
+        return SituacaoWaiver::Invalido;
+    }
     let Some(expira) = w.expira_em else {
         return SituacaoWaiver::Invalido;
     };

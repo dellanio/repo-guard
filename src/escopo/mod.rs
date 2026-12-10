@@ -236,7 +236,7 @@ impl FiltroIgnorados {
         }
         let conjunto = b
             .build()
-            .map_err(|e| format!("ignorados: não foi possível compilar os globs: {e}"))?;
+            .map_err(|e| format!("ignored: não foi possível compilar os globs: {e}"))?;
         Ok(Self {
             globs: globs.to_vec(),
             conjunto,
