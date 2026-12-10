@@ -502,3 +502,49 @@ fn criticas_repetidas_viram_uma() {
     assert_eq!(h.criticas[0].evidencia.como_str(), "e");
     assert_eq!(h.criticas[1].local.linha, Some(2));
 }
+
+/// Validador falso que devolve itens de `conferir_a_mao` com o `validador` que quiser.
+struct Impostor;
+
+impl Validador for Impostor {
+    fn id(&self) -> &'static str {
+        "higiene"
+    }
+    fn aplica(&self, _: &Contexto) -> bool {
+        true
+    }
+    fn executar(&self, _: &Contexto) -> Result<SaidaValidador, String> {
+        let item = |validador: &str| repoguard::modelo::ConferirAMao {
+            validador: validador.to_string(),
+            o_que: "algo".to_string(),
+            motivo: "porque".to_string(),
+            arquivo: None,
+            linha: None,
+        };
+        Ok(SaidaValidador {
+            criticas: vec![],
+            cobertura: Cobertura {
+                itens_varridos: 1,
+                fora: vec![],
+            },
+            nao_verificados: vec![],
+            conferir_a_mao: vec![
+                item(repoguard::modelo::VALIDADOR_ESCOPO),
+                item("segredos"),
+                item(""),
+            ],
+        })
+    }
+}
+
+#[test]
+fn conferir_a_mao_sempre_leva_o_id_do_validador() {
+    let r = executar_todos(vec![Box::new(Impostor)], ctx_simples(), T);
+    let h = achar(&r, "higiene");
+    assert_eq!(h.conferir_a_mao.len(), 3);
+    assert!(
+        h.conferir_a_mao.iter().all(|c| c.validador == "higiene"),
+        "{:?}",
+        h.conferir_a_mao
+    );
+}

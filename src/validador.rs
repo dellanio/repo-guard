@@ -299,6 +299,11 @@ fn aplicar_mensagem(ident: Ident, msg: Mensagem, ini: Instant) -> ResultadoValid
             ini,
         ),
         Mensagem::Saida(Ok(mut s)) => {
+            // O item de `conferir_a_mao` é sempre do validador que o emitiu: nenhum conector pode se
+            // passar pelo núcleo (`"escopo"`) e escapar do teto do veredito.
+            for c in &mut s.conferir_a_mao {
+                c.validador = id.to_string();
+            }
             let fora_do_dono = separar_criticas_alheias(id, &mut s.criticas);
             deduplicar(&mut s.criticas);
             let estado = if !s.criticas.is_empty() {
