@@ -1,26 +1,46 @@
 //! Lê `src/conectores/*/conector.yml` (pula pastas que começam com `_`), valida com o mesmo esquema da
 //! biblioteca e gera `$OUT_DIR/catalogo_gerado.rs` com o catálogo de regras e os validadores esperados.
-//! Uma declaração inválida quebra o build, nunca o scan.
+//! Lê também `src/ferramentas/manifesto.yml` e gera `$OUT_DIR/ferramentas_gerado.rs` (`FERRAMENTAS`).
+//! Uma declaração inválida, ou um conector que cita ferramenta fora do manifesto, quebra o build, nunca
+//! o scan.
 
 #[allow(dead_code)]
 #[path = "src/conectores/esquema.rs"]
 mod esquema;
+
+#[allow(dead_code)]
+#[path = "src/ferramentas/manifesto.rs"]
+mod manifesto;
 
 use esquema::{Categoria, Declaracao, Estado, Nivel};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 fn main() {
-    let manifesto =
+    let dir_pacote =
         PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let raiz = manifesto.join("src/conectores");
+    let raiz = dir_pacote.join("src/conectores");
     println!("cargo:rerun-if-changed=src/conectores");
     println!("cargo:rerun-if-changed=src/conectores/esquema.rs");
+    println!("cargo:rerun-if-changed=src/ferramentas/manifesto.yml");
+    println!("cargo:rerun-if-changed=src/ferramentas/manifesto.rs");
+
+    let arquivo_manifesto = "src/ferramentas/manifesto.yml";
+    let texto_manifesto = std::fs::read_to_string(dir_pacote.join(arquivo_manifesto))
+        .unwrap_or_else(|e| panic!("{arquivo_manifesto}: não foi possível ler ({e})"));
+    let ferramentas = match manifesto::ler(arquivo_manifesto, &texto_manifesto) {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("\nmanifesto de ferramentas inválido:\n{e}\n");
+            std::process::exit(1);
+        }
+    };
 
     let (decls, mut erros) = ler_todas(&raiz);
     if let Err(e) = esquema::validar_conjunto(&decls) {
         erros.push(e);
     }
+    erros.extend(ferramentas_fora_do_manifesto(&decls, &ferramentas));
     if !erros.is_empty() {
         eprintln!("\nconector.yml inválido:\n{}\n", erros.join("\n"));
         std::process::exit(1);
@@ -29,6 +49,67 @@ fn main() {
     let saida = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
     std::fs::write(saida.join("catalogo_gerado.rs"), gerar(&decls))
         .expect("falha ao gravar catalogo_gerado.rs");
+    std::fs::write(
+        saida.join("ferramentas_gerado.rs"),
+        gerar_ferramentas(&ferramentas),
+    )
+    .expect("falha ao gravar ferramentas_gerado.rs");
+}
+
+/// Toda ferramenta citada num `conector.yml` precisa estar no manifesto (nome exato).
+fn ferramentas_fora_do_manifesto(
+    decls: &[(String, Declaracao)],
+    m: &manifesto::Manifesto,
+) -> Vec<String> {
+    let mut erros = Vec::new();
+    for (arquivo, d) in decls {
+        for (i, f) in d.ferramentas.iter().flatten().enumerate() {
+            if !m.ferramentas.iter().any(|x| x.nome == *f) {
+                erros.push(format!(
+                    "{arquivo}: campo `ferramentas[{i}]`: `{f}` não está em src/ferramentas/manifesto.yml"
+                ));
+            }
+        }
+    }
+    erros
+}
+
+fn gerar_ferramentas(m: &manifesto::Manifesto) -> String {
+    let mut s = String::new();
+    s.push_str("// Gerado pelo build.rs a partir de src/ferramentas/manifesto.yml. Não edite.\n\n");
+    s.push_str("pub static FERRAMENTAS: &[Ferramenta] = &[\n");
+    for f in &m.ferramentas {
+        let _ = writeln!(
+            s,
+            "    Ferramenta {{ nome: {}, versao: {}, pacotes: &[",
+            lit(&f.nome),
+            lit(&f.versao)
+        );
+        for p in &f.pacotes {
+            // O manifesto já foi validado: plataforma e formato estão nas listas.
+            let plataforma = manifesto::PLATAFORMAS
+                .iter()
+                .find(|(n, _)| *n == p.plataforma)
+                .map(|(_, v)| *v)
+                .expect("plataforma validada");
+            let formato = manifesto::FORMATOS
+                .iter()
+                .find(|(n, _, _)| *n == p.formato)
+                .map(|(_, v, _)| *v)
+                .expect("formato validado");
+            let _ = writeln!(
+                s,
+                "        Pacote {{ plataforma: Plataforma::{plataforma}, url: {}, sha256: {}, \
+                 formato: FormatoPacote::{formato}, membro: {} }},",
+                lit(&p.url),
+                lit(&p.sha256),
+                lit(&p.membro),
+            );
+        }
+        s.push_str("    ] },\n");
+    }
+    s.push_str("];\n");
+    s
 }
 
 /// Lê e valida cada declaração; devolve as válidas e as mensagens de erro (arquivo e campo).

@@ -37,8 +37,12 @@ enum Comando {
         #[command(subcommand)]
         acao: AcaoWaiver,
     },
-    /// Mostra o estado da denylist e o perfil e a visibilidade efetivos.
-    Doctor,
+    /// Mostra o estado da denylist, das ferramentas externas e o perfil e a visibilidade efetivos.
+    Doctor {
+        /// Baixa e instala, conferindo o SHA-256 do manifesto, as ferramentas ausentes nesta plataforma.
+        #[arg(long)]
+        install: bool,
+    },
 }
 
 /// Troca a mensagem padrão de pânico (que traz o texto do pânico, às vezes com dado do repositório) por
@@ -92,6 +96,6 @@ fn executar() -> ExitCode {
             AcaoWaiver::Add(a) => cmd_waiver_add(a),
             AcaoWaiver::List { caminho } => cmd_waiver_list(&caminho),
         },
-        Comando::Doctor => cli::doctor::cmd_doctor(),
+        Comando::Doctor { install } => cli::doctor::cmd_doctor(install),
     }
 }

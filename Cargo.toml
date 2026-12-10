@@ -19,6 +19,7 @@ path = "src/main.rs"
 chrono = { version = "0.4.45", default-features = false, features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
 dirs = "7.0.0"
+flate2 = "1.1.11"
 gix = { version = "0.91", default-features = false, features = ["sha1", "index", "excludes", "dirwalk", "parallel"] }
 globset = "0.4.22"
 hex = "0.4.3"
@@ -26,6 +27,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml_ng = "0.10"
 sha2 = "0.11.3"
+tar = "0.4.46"
+tempfile = "3.27.0"
+ureq = "3.6.0"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
 [build-dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -34,4 +39,3 @@ serde_yaml_ng = "0.10"
 [dev-dependencies]
 assert_cmd = "2"
 predicates = "3"
-tempfile = "3.27.0"
