@@ -18,10 +18,13 @@
 use crate::escopo::Escopo;
 use crate::ferramentas::executar::{LIMITE_SAIDA_BYTES, TIMEOUT_FERRAMENTA, rodar};
 use crate::ferramentas::{self, Ferramenta};
-use crate::materializar::{LIMITE_MATERIALIZACAO_BYTES, Origem, materializar};
+use crate::materializar::{
+    LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, Origem, materializar,
+};
 use crate::modelo::{Critica, Evidencia, Grupo, NaoVerificado};
 use crate::validador::{Contexto, SaidaValidador, Validador, depuracao};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::Read;
@@ -144,7 +147,7 @@ pub fn varrer(escopo: &Escopo, bin: Option<&Path>) -> Result<SaidaValidador, Str
             e
         }
     })?;
-    let (criticas, nao_verificados) = mapear(&achados, &m.origens);
+    let (criticas, nao_verificados) = mapear(&achados, &m.origens, m.pasta.path());
     saida.criticas = criticas;
     saida.nao_verificados.extend(nao_verificados);
     Ok(saida)
@@ -224,6 +227,30 @@ fn regra_segura(r: &str) -> String {
     if s.is_empty() { "_".to_string() } else { s }
 }
 
+/// SHA-256 da linha `linha` (1-based) do arquivo materializado `relativo`, só para a chave de
+/// agrupamento: os bytes da linha são lidos, resumidos e descartados aqui, nunca guardados nem
+/// mostrados. `None` se a linha não existir ou o arquivo não puder ser lido.
+fn hash_da_linha(pasta: &Path, relativo: &str, linha: u32) -> Option<[u8; 32]> {
+    if linha == 0 {
+        return None;
+    }
+    let caminho = relativo
+        .split('/')
+        .fold(pasta.to_path_buf(), |p, c| p.join(c));
+    let mut bytes = Vec::new();
+    std::fs::File::open(caminho)
+        .ok()?
+        .take(LIMITE_ARQUIVO_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let hash = bytes
+        .split(|&b| b == b'\n')
+        .nth(linha as usize - 1)
+        .map(|l| Sha256::digest(l).into());
+    drop(bytes);
+    hash
+}
+
 /// Acha a origem de um `File` do Gitleaks: separadores normalizados para `/` e o caminho aceito
 /// absoluto (inclusive `\\?\` e nomes curtos do Windows) ou relativo à pasta varrida. Basta um sufixo,
 /// a partir de uma fronteira de `/`, ser exatamente um `relativo_na_pasta` da tabela: cada um tem uma
@@ -242,12 +269,15 @@ fn achar_origem<'a>(
 }
 
 /// Leva os achados às origens. Achado sem origem conhecida nunca some: vira `nao_verificado`, um por
-/// regra. No histórico, o mesmo `(arquivo, regra, linha)` em várias versões vira uma crítica só, no
-/// commit mais antigo (a materialização vai dos pais para os filhos). O resultado sai na ordem das
-/// origens, depois por linha e regra.
+/// regra. No histórico, achados com o mesmo `(arquivo, regra, linha)` **e a mesma linha, byte a byte,**
+/// em várias versões viram uma crítica só, no commit mais antigo (a materialização vai dos pais para os
+/// filhos). Um segredo trocado na mesma linha (girado e commitado de novo) tem outra linha e aparece.
+/// Se a linha não puder ser lida em `pasta` (a pasta materializada), o achado não é agrupado. O
+/// resultado sai na ordem das origens, depois por linha e regra.
 pub fn mapear(
     achados: &[AchadoGitleaks],
     origens: &[Origem],
+    pasta: &Path,
 ) -> (Vec<Critica>, Vec<NaoVerificado>) {
     let tabela: HashMap<&str, (usize, &Origem)> = origens
         .iter()
@@ -268,13 +298,15 @@ pub fn mapear(
     }
     mapeados.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
 
-    let mut vistos_historico: HashSet<(String, String, u32)> = HashSet::new();
+    let mut vistos_historico: HashSet<(String, String, u32, [u8; 32])> = HashSet::new();
     let mut criticas = Vec::new();
     for (_, linha, regra, o) in mapeados {
         let grupo = o.local.grupo;
-        if grupo == Grupo::Historico {
+        if grupo == Grupo::Historico
+            && let Some(hash) = hash_da_linha(pasta, &o.relativo_na_pasta, linha)
+        {
             let arquivo = o.local.arquivo.clone().unwrap_or_default();
-            if !vistos_historico.insert((arquivo, regra.clone(), linha)) {
+            if !vistos_historico.insert((arquivo, regra.clone(), linha, hash)) {
                 continue;
             }
         }

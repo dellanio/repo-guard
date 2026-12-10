@@ -17,7 +17,7 @@ use repoguard::materializar::Origem;
 use repoguard::modelo::{Critica, Grupo, Local, Nivel};
 use repoguard::validador::{SaidaValidador, Validador};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 // ---------------------------------------------------------------------------------------------------
 // Apoio
@@ -153,7 +153,7 @@ fn parser_ignora_campos_extras_e_nunca_le_secret() {
         );
     }
 
-    let (crit, nv) = mapear(&achados, &origens_exemplo());
+    let (crit, nv) = mapear(&achados, &origens_exemplo(), Path::new("inexistente"));
     assert!(nv.is_empty(), "{nv:?}");
     assert_eq!(crit.len(), 3);
     let tudo = format!("{crit:?}");
@@ -208,7 +208,7 @@ fn file_e_mapeado_em_qualquer_forma() {
         "C:/Users/DELLA~1/AppData/Local/Temp/.repoguard-mat/arvore/000001/config.txt",
     ] {
         let a = interpretar_relatorio(Some(2), Some(achado_json(file, "r", 7).as_bytes())).unwrap();
-        let (crit, nv) = mapear(&a, &origens);
+        let (crit, nv) = mapear(&a, &origens, Path::new("inexistente"));
         assert!(nv.is_empty(), "{file}: {nv:?}");
         assert_eq!(crit.len(), 1, "{file}");
         assert_eq!(crit[0].local.arquivo.as_deref(), Some("app/config.txt"));
@@ -228,7 +228,7 @@ fn achado_sem_origem_vira_nao_verificado() {
     ] {
         let a = interpretar_relatorio(Some(2), Some(achado_json(file, "github-pat", 1).as_bytes()))
             .unwrap();
-        let (crit, nv) = mapear(&a, &origens);
+        let (crit, nv) = mapear(&a, &origens, Path::new("inexistente"));
         assert!(crit.is_empty(), "{file}");
         assert_eq!(nv.len(), 1, "{file}");
         assert_eq!(nv[0].validador, "segredos");
@@ -251,7 +251,7 @@ fn rule_id_estranho_e_neutralizado_na_evidencia() {
         Some(achado_json("arvore/000001/config.txt", "x]\n\u{1b}[31m<b>", 1).as_bytes()),
     )
     .unwrap();
-    let (crit, _) = mapear(&a, &origens_exemplo());
+    let (crit, _) = mapear(&a, &origens_exemplo(), Path::new("inexistente"));
     let ev = crit[0].evidencia.como_str();
     assert!(
         ev.strip_prefix("[MASCARADO:gitleaks:")
@@ -263,10 +263,43 @@ fn rule_id_estranho_e_neutralizado_na_evidencia() {
     );
 }
 
+/// Monta uma pasta como a materializada: `(relativo_na_pasta, conteúdo)`.
+fn pasta_com(arquivos: &[(&str, String)]) -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    for (rel, conteudo) in arquivos {
+        let p = rel
+            .split('/')
+            .fold(d.path().to_path_buf(), |p, c| p.join(c));
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, conteudo).unwrap();
+    }
+    d
+}
+
+fn resumo(crit: &[Critica]) -> Vec<(&str, Option<u32>, &str)> {
+    crit.iter()
+        .map(|c| {
+            (
+                c.local.arquivo.as_deref().unwrap(),
+                c.local.linha,
+                c.local.commit.as_deref().unwrap(),
+            )
+        })
+        .collect()
+}
+
 #[test]
 fn historico_repetido_fica_no_commit_mais_antigo() {
-    // O mesmo segredo, na mesma linha do mesmo arquivo, em três versões do histórico: uma crítica só,
-    // no commit mais antigo (a primeira origem, porque a materialização vai dos pais para os filhos).
+    // O mesmo segredo, na mesma linha (byte a byte) do mesmo arquivo, em três versões do histórico: uma
+    // crítica só, no commit mais antigo (a primeira origem: a materialização vai dos pais para os filhos).
+    let t = token(10);
+    let v = |extra: &str| format!("A=1\nK={t}\n{extra}");
+    let pasta = pasta_com(&[
+        ("historico/000001/a.env", v("")),
+        ("historico/000002/a.env", v("B=2\nx\nx\nx\nx\nx\nOUTRO\n")),
+        ("historico/000003/a.env", v("C=3\n")),
+        ("historico/000004/b.env", v("")),
+    ]);
     let origens = vec![
         origem(
             "historico/000001/a.env",
@@ -303,25 +336,95 @@ fn historico_repetido_fica_no_commit_mais_antigo() {
     ])
     .to_string();
     let a = interpretar_relatorio(Some(2), Some(json.as_bytes())).unwrap();
-    let (crit, _) = mapear(&a, &origens);
-    let resumo: Vec<(&str, Option<u32>, &str)> = crit
-        .iter()
-        .map(|c| {
-            (
-                c.local.arquivo.as_deref().unwrap(),
-                c.local.linha,
-                c.local.commit.as_deref().unwrap(),
-            )
-        })
-        .collect();
+    let (crit, _) = mapear(&a, &origens, pasta.path());
     assert_eq!(
-        resumo,
+        resumo(&crit),
         vec![
             ("a.env", Some(2), "c1"),
             ("a.env", Some(9), "c2"),
             ("b.env", Some(2), "c3"),
         ]
     );
+    sem_valor_em(&crit, &t);
+}
+
+#[test]
+fn segredo_girado_na_mesma_linha_nao_some() {
+    // `.env` com a chave A na linha 2 no commit 1; depois de girada, a chave B na mesma linha no commit 5.
+    // Mesmo arquivo, mesma regra, mesma linha, valores diferentes: duas críticas, uma por commit.
+    let (a, b) = (token(11), token(12));
+    let pasta = pasta_com(&[
+        ("historico/000001/.env", format!("A=1\nK={a}\n")),
+        ("historico/000002/.env", format!("A=1\nK={b}\n")),
+    ]);
+    let origens = vec![
+        origem(
+            "historico/000001/.env",
+            Grupo::Historico,
+            ".env",
+            Some("c1"),
+        ),
+        origem(
+            "historico/000002/.env",
+            Grupo::Historico,
+            ".env",
+            Some("c5"),
+        ),
+    ];
+    let json = serde_json::json!([
+        { "RuleID": "github-pat", "File": "historico/000002/.env", "StartLine": 2 },
+        { "RuleID": "github-pat", "File": "historico/000001/.env", "StartLine": 2 },
+    ])
+    .to_string();
+    let achados = interpretar_relatorio(Some(2), Some(json.as_bytes())).unwrap();
+    let (crit, nv) = mapear(&achados, &origens, pasta.path());
+    assert!(nv.is_empty(), "{nv:?}");
+    assert_eq!(
+        resumo(&crit),
+        vec![(".env", Some(2), "c1"), (".env", Some(2), "c5")]
+    );
+    sem_valor_em(&crit, &a);
+    sem_valor_em(&crit, &b);
+}
+
+#[test]
+fn linha_ilegivel_nao_agrupa() {
+    // Sem os arquivos materializados (ou com a linha fora do arquivo), nada é agrupado.
+    let origens = vec![
+        origem(
+            "historico/000001/a.env",
+            Grupo::Historico,
+            "a.env",
+            Some("c1"),
+        ),
+        origem(
+            "historico/000002/a.env",
+            Grupo::Historico,
+            "a.env",
+            Some("c2"),
+        ),
+    ];
+    let json = serde_json::json!([
+        { "RuleID": "r", "File": "historico/000001/a.env", "StartLine": 2 },
+        { "RuleID": "r", "File": "historico/000002/a.env", "StartLine": 2 },
+    ])
+    .to_string();
+    let achados = interpretar_relatorio(Some(2), Some(json.as_bytes())).unwrap();
+    let vazia = tempfile::tempdir().unwrap();
+    let (crit, _) = mapear(&achados, &origens, vazia.path());
+    assert_eq!(crit.len(), 2, "{crit:?}");
+
+    let curta = pasta_com(&[
+        ("historico/000001/a.env", "só uma linha".to_string()),
+        ("historico/000002/a.env", "só uma linha".to_string()),
+    ]);
+    let (crit, _) = mapear(&achados, &origens, curta.path());
+    assert_eq!(crit.len(), 2, "{crit:?}");
+}
+
+fn sem_valor_em(crit: &[Critica], valor: &str) {
+    let tudo = format!("{crit:?}");
+    assert!(!tudo.contains(valor), "o valor do segredo vazou: {tudo}");
 }
 
 #[test]
@@ -495,6 +598,40 @@ fn segredo_so_no_historico_tem_commit() {
     assert_eq!(h[0].local.arquivo.as_deref(), Some("deploy/chave.txt"));
     assert_eq!(h[0].local.commit.as_deref(), Some(c1.as_str()));
     assert_eq!(h[0].local.linha, Some(2));
+}
+
+#[test]
+fn segredo_girado_e_commitado_de_novo_aparece_nos_dois_commits() {
+    let Some(bin) = gitleaks("segredo_girado_e_commitado_de_novo_aparece_nos_dois_commits") else {
+        return;
+    };
+    let (a, b) = (token(13), token(14));
+    let r = RepoTeste::novo();
+    r.escrever("README.md", "# x\n");
+    r.escrever("deploy.env", format!("A=1\nK={a}\n"));
+    let c1 = r.commit("chave A");
+    r.escrever("outro.txt", "y\n");
+    r.commit("outra coisa");
+    r.escrever("deploy.env", format!("A=1\nK={b}\n"));
+    let c3 = r.commit("chave B, girada");
+    r.remover("deploy.env");
+    r.commit("tira o arquivo");
+
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    sem_valor(&s, &a);
+    sem_valor(&s, &b);
+    let mut commits: Vec<&str> = criticas(&s, NO_HISTORICO)
+        .iter()
+        .filter(|c| c.local.arquivo.as_deref() == Some("deploy.env"))
+        .map(|c| {
+            assert_eq!(c.local.linha, Some(2));
+            c.local.commit.as_deref().unwrap()
+        })
+        .collect();
+    commits.sort();
+    let mut esperado = vec![c1.as_str(), c3.as_str()];
+    esperado.sort();
+    assert_eq!(commits, esperado, "{:?}", s.criticas);
 }
 
 #[test]
