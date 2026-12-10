@@ -4,6 +4,7 @@
 //! A ferramenta usada é só a do manifesto: `<pasta>/<nome>/<versao>/<membro>`, dentro da pasta do
 //! repo-guard. Outra versão instalada e cópias no `PATH` não contam.
 
+pub mod checagem;
 pub mod executar;
 pub mod instalar;
 pub mod manifesto;

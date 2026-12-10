@@ -3,11 +3,14 @@
 use crate::conectores;
 use crate::config::{ErroConfig, carregar_config, carregar_denylist};
 use crate::escopo::{Escopo, EstadoHistorico, descobrir_raiz, montar_escopo};
+use crate::ferramentas::checagem::{FerramentaAusente, checar};
 use crate::modelo::{ConferirAMao, Perfil, VALIDADOR_ESCOPO, Visibilidade};
 use crate::politica::{LimiteFalha, avaliar};
 use crate::relatorio::{CoberturaEscopo, Relatorio};
 use crate::stack::{self, Stack};
-use crate::validador::{Contexto, VALIDADORES_ESPERADOS, executar_todos};
+use crate::validador::{
+    Aplicabilidade, Contexto, VALIDADORES_ESPERADOS, aplicabilidade, executar_todos,
+};
 use chrono::NaiveDate;
 use std::collections::HashSet;
 use std::fmt;
@@ -159,6 +162,16 @@ pub fn etapa_historico(
 }
 
 pub fn executar_scan(o: &OpcoesScan, hoje: NaiveDate) -> Result<Relatorio, ErroScan> {
+    executar_scan_com_aviso(o, hoje, &|_| {})
+}
+
+/// Como `executar_scan`, chamando `ao_faltar` com as ferramentas ausentes (lista não vazia) depois de
+/// montar o escopo e detectar as stacks, e antes de rodar os conectores.
+pub fn executar_scan_com_aviso(
+    o: &OpcoesScan,
+    hoje: NaiveDate,
+    ao_faltar: &dyn Fn(&[FerramentaAusente]),
+) -> Result<Relatorio, ErroScan> {
     let raiz = descobrir_raiz(&o.caminho).map_err(ErroScan::Escopo)?;
     let cfg = carregar_config(&raiz)?;
     let denylist = carregar_denylist()?;
@@ -171,6 +184,20 @@ pub fn executar_scan(o: &OpcoesScan, hoje: NaiveDate) -> Result<Relatorio, ErroS
         .or(cfg.visibilidade)
         .unwrap_or(Visibilidade::Privada);
     let perfil = o.perfil.or(cfg.perfil).unwrap_or(Perfil::Padrao);
+
+    let implementados: Vec<&str> = conectores::todos().iter().map(|v| v.id()).collect();
+    let ferramentas_ausentes = checar(VALIDADORES_ESPERADOS, &|e| {
+        aplicabilidade(
+            e,
+            &stacks,
+            visibilidade,
+            &cfg,
+            implementados.contains(&e.id),
+        ) == Aplicabilidade::Roda
+    });
+    if !ferramentas_ausentes.is_empty() {
+        ao_faltar(&ferramentas_ausentes);
+    }
 
     let mut observacoes = Vec::new();
     if let (Some(flag), Some(configurado)) = (o.perfil, cfg.perfil)
@@ -223,6 +250,7 @@ pub fn executar_scan(o: &OpcoesScan, hoje: NaiveDate) -> Result<Relatorio, ErroS
         nota_github: "GitHub não validado: não informado".to_string(),
         conferir_a_mao,
         observacoes,
+        ferramentas_ausentes,
         config: cfg,
     })
 }

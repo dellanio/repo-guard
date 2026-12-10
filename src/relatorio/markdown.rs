@@ -39,6 +39,9 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
     for obs in observacoes(r) {
         let _ = writeln!(o, "- _Observação:_ {}", md(&obs));
     }
+    if let Some(l) = linha_ferramentas_ausentes(r) {
+        let _ = writeln!(o, "- _Ferramentas ausentes:_ {}", md(&l));
+    }
 
     // 2. Exceções e permissões
     let _ = writeln!(o, "\n## Exceções e permissões\n");

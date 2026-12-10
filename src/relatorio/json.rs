@@ -126,6 +126,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
             "administrativo_avisos": a.administrativo_avisos,
         },
         "observacoes": observacoes(r),
+        "ferramentas_ausentes": r.ferramentas_ausentes,
         "cobertura": {
             "rastreados": c.rastreados,
             "nao_rastreados": c.nao_rastreados,

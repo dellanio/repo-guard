@@ -107,6 +107,7 @@ fn montar(
         nota_github: "GitHub não validado: não informado".to_string(),
         conferir_a_mao: vec![mao("Restrição de chaves no console do Firebase")],
         observacoes: vec![],
+        ferramentas_ausentes: vec![],
         config,
     }
 }
@@ -193,6 +194,7 @@ fn json_tem_chaves_da_especificacao() {
         "avaliacao_parcial",
         "resumo",
         "observacoes",
+        "ferramentas_ausentes",
         "cobertura",
         "validadores",
         "criticas",

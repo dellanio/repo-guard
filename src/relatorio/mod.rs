@@ -10,6 +10,7 @@ mod texto;
 use crate::catalogo;
 use crate::config::{AgentePermitido, AlcanceWaiver, ConfigProjeto, Waiver};
 use crate::escopo::{Escopo, EstadoHistorico, Ignorado};
+use crate::ferramentas::checagem::FerramentaAusente;
 use crate::modelo::{
     Categoria, ConferirAMao, Evidencia, ItemFora, NaoVerificado, Perfil, Visibilidade,
 };
@@ -148,6 +149,8 @@ pub struct Relatorio {
     pub conferir_a_mao: Vec<ConferirAMao>,
     /// Avisos de contexto, mostrados logo após o resumo (rebaixe de perfil, visibilidade assumida…).
     pub observacoes: Vec<String>,
+    /// Ferramentas que conectores aplicáveis precisam e não estão instaladas.
+    pub ferramentas_ausentes: Vec<FerramentaAusente>,
     pub config: ConfigProjeto,
 }
 
@@ -185,6 +188,15 @@ fn mapear_textos(r: &Relatorio, l: &dyn Fn(&str) -> String) -> Relatorio {
     n.versao_repoguard = l(&r.versao_repoguard);
     n.nota_github = l(&r.nota_github);
     n.observacoes = r.observacoes.iter().map(|s| l(s)).collect();
+    n.ferramentas_ausentes = r
+        .ferramentas_ausentes
+        .iter()
+        .map(|a| FerramentaAusente {
+            ferramenta: l(&a.ferramenta),
+            versao: l(&a.versao),
+            conectores: a.conectores.iter().map(|c| l(c)).collect(),
+        })
+        .collect();
     n.conferir_a_mao = r.conferir_a_mao.iter().map(|c| conferir(c, &l)).collect();
     n.cobertura.raiz = l(&r.cobertura.raiz);
     n.cobertura.pedido = r.cobertura.pedido.as_deref().map(&l);
@@ -420,6 +432,18 @@ pub(crate) fn observacoes(r: &Relatorio) -> Vec<String> {
         v.insert(0, MSG_VISIBILIDADE.to_string());
     }
     v
+}
+
+/// A linha de ferramentas ausentes para o texto e o Markdown, ou `None` se nada falta.
+pub(crate) fn linha_ferramentas_ausentes(r: &Relatorio) -> Option<String> {
+    if r.ferramentas_ausentes.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "faltam {} ferramentas: {} (rode: repoguard doctor --install)",
+        r.ferramentas_ausentes.len(),
+        crate::ferramentas::checagem::lista_curta(&r.ferramentas_ausentes)
+    ))
 }
 
 pub(crate) fn ressalva(r: &Relatorio) -> String {

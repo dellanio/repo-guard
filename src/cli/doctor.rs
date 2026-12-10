@@ -1,12 +1,14 @@
 use super::{SAIDA_ERRO, erro};
 use repoguard::config::{caminho_denylist, carregar_config, carregar_denylist};
 use repoguard::escopo::descobrir_raiz;
+use repoguard::ferramentas::checagem::conectores_por_ferramenta;
 use repoguard::ferramentas::instalar::baixar_https;
 use repoguard::ferramentas::{
     EstadoFerramenta, FERRAMENTAS, estado_em, instalar, pasta_ferramentas, plataforma_atual,
 };
 use repoguard::modelo::{Perfil, Visibilidade};
 use repoguard::scan::{nome_perfil, nome_visibilidade};
+use repoguard::validador::VALIDADORES_ESPERADOS;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -56,14 +58,21 @@ fn listar_ferramentas() {
         println!("  esta plataforma não tem pacotes no manifesto");
         return;
     };
+    let usos = conectores_por_ferramenta(VALIDADORES_ESPERADOS);
     let mut faltam = false;
     for f in FERRAMENTAS {
+        let usado_por = match usos.get(f.nome) {
+            Some(c) if !c.is_empty() => format!("; usada por: {}", c.join(", ")),
+            _ => "; nenhum conector a usa".to_string(),
+        };
         match estado_em(f, p, &pasta) {
-            EstadoFerramenta::Instalada(_) => println!("  {}: instalada ({})", f.nome, f.versao),
+            EstadoFerramenta::Instalada(_) => {
+                println!("  {}: instalada ({}){usado_por}", f.nome, f.versao)
+            }
             EstadoFerramenta::OutraVersao(outras) => {
                 faltam = true;
                 println!(
-                    "  {}: outra versão instalada, use --install (instalada: {}; manifesto: {})",
+                    "  {}: outra versão instalada, use --install (instalada: {}; manifesto: {}){usado_por}",
                     f.nome,
                     outras.join(", "),
                     f.versao
@@ -71,9 +80,11 @@ fn listar_ferramentas() {
             }
             EstadoFerramenta::Ausente => {
                 faltam = true;
-                println!("  {}: ausente (manifesto: {})", f.nome, f.versao);
+                println!("  {}: ausente (manifesto: {}){usado_por}", f.nome, f.versao);
             }
-            EstadoFerramenta::SemPacote => println!("  {}: sem pacote para {p}", f.nome),
+            EstadoFerramenta::SemPacote => {
+                println!("  {}: sem pacote para {p}{usado_por}", f.nome)
+            }
         }
     }
     if faltam {

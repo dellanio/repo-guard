@@ -61,6 +61,9 @@ pub(super) fn resumo(r: &Relatorio) -> String {
     for obs in observacoes(r) {
         let _ = writeln!(o, "Observação: {obs}");
     }
+    if let Some(l) = linha_ferramentas_ausentes(r) {
+        let _ = writeln!(o, "Ferramentas ausentes: {l}");
+    }
     o
 }
 
