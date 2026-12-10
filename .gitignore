@@ -1,0 +1,58 @@
+# Build
+target/
+
+# Bastidores do projeto (nunca versionar; ver docs/design §4.15)
+docs/superpowers/
+docs/origem/
+docs/revisoes/
+.superpowers/
+
+# Rastro de agentes de IA (lista de §4.4)
+.claude/
+.claude.json
+CLAUDE.md
+CLAUDE.local.md
+.codex/
+codex.json
+CODEX.md
+.gemini/
+GEMINI.md
+/brain/
+.hermes/
+.orca/
+.cursor/
+.cursorrules
+.cursorignore
+.windsurf/
+.windsurfrules
+.continue/
+.roo/
+.cline/
+.aider*
+.specstory/
+.mcp.json
+mcp_config.json
+AGENTS.md
+AGENTS.local.md
+scratch/
+transcript*.jsonl
+chat.md
+conversa*.md
+prompt*.txt
+
+# Segredos e dados locais
+.env
+.env.*
+!.env.example
+!.env.sample
+*.keystore
+*.jks
+*.p12
+owner-denylist.yml
+
+# IDE e sistema
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
