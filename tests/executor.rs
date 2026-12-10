@@ -145,8 +145,9 @@ fn panico_vira_nao_verificado() {
     let r = executar_todos(vec![f("zeta", Comportamento::Panico)], ctx_simples(), T);
     match &achar(&r, "zeta").estado {
         EstadoValidador::NaoVerificado(n) => {
-            assert!(n.motivo.starts_with("pânico"), "{}", n.motivo);
-            assert!(n.motivo.contains("explodiu"), "{}", n.motivo);
+            // O texto do pânico pode carregar dado do repositório: não vai para o relatório.
+            assert_eq!(n.motivo, "pânico no validador");
+            assert!(!format!("{n:?}").contains("explodiu"), "{n:?}");
         }
         e => panic!("{e:?}"),
     }

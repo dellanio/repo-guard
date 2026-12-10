@@ -186,7 +186,29 @@ fn erro(msg: impl std::fmt::Display) -> ExitCode {
     ExitCode::from(SAIDA_ERRO)
 }
 
+/// Troca a mensagem padrão de pânico (que traz o texto do pânico, às vezes com dado do repositório) por
+/// uma linha genérica. O detalhe só sai com `REPOGUARD_DEBUG`.
+fn instalar_gancho_de_panico() {
+    std::panic::set_hook(Box::new(|info| {
+        let mut err = std::io::stderr();
+        let _ = if validador::depuracao() {
+            writeln!(err, "erro interno do repoguard: {info}")
+        } else {
+            writeln!(
+                err,
+                "erro interno do repoguard (pânico); rode com REPOGUARD_DEBUG=1 para ver o detalhe"
+            )
+        };
+    }));
+}
+
 fn main() -> ExitCode {
+    instalar_gancho_de_panico();
+    // Pânico fora dos validadores (que o executor já captura) é erro da ferramenta: código 3.
+    std::panic::catch_unwind(executar).unwrap_or(ExitCode::from(SAIDA_ERRO))
+}
+
+fn executar() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(c) => c,
         Err(e) => {

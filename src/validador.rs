@@ -166,6 +166,21 @@ fn texto_do_panico(p: Box<dyn std::any::Any + Send>) -> String {
     }
 }
 
+/// `true` com a variável `REPOGUARD_DEBUG` preenchida: só então o texto de um pânico é mostrado.
+pub fn depuracao() -> bool {
+    std::env::var_os("REPOGUARD_DEBUG").is_some_and(|v| !v.is_empty())
+}
+
+/// Motivo do não verificado de um validador que entrou em pânico. O texto do pânico pode carregar dado
+/// do repositório (um trecho lido, um caminho), então só entra com `REPOGUARD_DEBUG`.
+fn motivo_do_panico(texto: &str) -> String {
+    if depuracao() {
+        format!("pânico no validador: {texto}")
+    } else {
+        "pânico no validador".to_string()
+    }
+}
+
 fn resultado_base(v: &dyn Validador, estado: EstadoValidador, ini: Instant) -> ResultadoValidador {
     ResultadoValidador {
         id: v.id().to_string(),
@@ -202,7 +217,7 @@ fn aplicar_mensagem(v: &dyn Validador, msg: Mensagem, ini: Instant) -> Resultado
             v,
             EstadoValidador::NaoVerificado(nao_verificado_inteiro(
                 id,
-                &format!("pânico: {m}"),
+                &motivo_do_panico(&m),
                 "Reporte o problema; o validador não concluiu a verificação.",
             )),
             ini,
@@ -293,7 +308,7 @@ pub fn executar_todos(
                 v.as_ref(),
                 EstadoValidador::NaoVerificado(nao_verificado_inteiro(
                     v.id(),
-                    "pânico: thread encerrada sem resultado",
+                    &motivo_do_panico("thread encerrada sem resultado"),
                     "Reporte o problema; o validador não concluiu a verificação.",
                 )),
                 ini,
