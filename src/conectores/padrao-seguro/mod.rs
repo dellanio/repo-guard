@@ -2,11 +2,13 @@
 //! servidores (nginx, Apache, HAProxy, Caddy, Traefik), no `go.mod`/`go.work`/`//go:debug` e no
 //! `Cargo.toml`. Sem configuração vale o padrão do runtime e não há crítica.
 //!
-//! Cada leitor devolve `Achado`s com a linha da diretiva. Valor que vem de fora do repositório
-//! (variável de ambiente, `include` de caminho fora da raiz) nunca vira crítica nem `ok` daquele
-//! item: vai para `conferir_a_mao`. A evidência é só o nome da diretiva e o valor que a torna
-//! crítica, sem caracteres de controle e com tamanho limitado. Os arquivos só são lidos por
-//! `Escopo::ler` (sem seguir link, com limite de tamanho).
+//! Cada leitor devolve `Achado`s com a linha da diretiva. Valor de diretiva de segurança que vem de
+//! fora do repositório (variável de ambiente, modelo) nunca vira crítica nem `ok` daquele item: vai
+//! para `conferir_a_mao`. Um `include` de caminho fora do repositório é limite de escopo, não valor
+//! externo: o alvo vai para `cobertura.fora` ("include fora do repositório: não analisado"). A
+//! evidência é só o nome da diretiva e o valor que a torna crítica, sem caracteres de controle e com
+//! tamanho limitado. Os arquivos só são lidos por `Escopo::ler` (sem seguir link, com limite de
+//! tamanho).
 
 mod apache;
 mod caddy;
@@ -52,7 +54,12 @@ pub(crate) enum Achado {
         motivo: String,
         linha: u32,
     },
+    /// Fora do escopo (vai para `cobertura.fora`).
+    Fora { o_que: String },
 }
+
+/// Motivo do item de cobertura de um `include` fora do repositório.
+pub const MOTIVO_INCLUDE_FORA: &str = "include fora do repositório: não analisado";
 
 impl Achado {
     pub(crate) fn critica(regra: &'static str, linha: u32, partes: &[&str]) -> Self {
@@ -77,12 +84,11 @@ impl Achado {
         }
     }
 
-    /// `include` de caminho fora da raiz: não é seguido.
-    pub(crate) fn include_fora(diretiva: &str, linha: u32) -> Self {
-        Achado::Conferir {
-            o_que: format!("`{}` de caminho fora do repositório", limpar(diretiva)),
-            motivo: "o arquivo incluído não está no repositório e não foi lido".to_string(),
-            linha,
+    /// `include` de caminho fora da raiz: não é seguido nem julgado; é limite de escopo. `alvo` sai
+    /// como escrito, sem aspas, sem caracteres de controle e com tamanho limitado.
+    pub(crate) fn include_fora(alvo: &str) -> Self {
+        Achado::Fora {
+            o_que: limpar(alvo.trim_matches(|c: char| matches!(c, '"' | '\''))),
         }
     }
 }
@@ -391,6 +397,7 @@ impl Validador for PadraoSeguro {
         let mut fora: Vec<ItemFora> = Vec::new();
         let mut vistos: BTreeSet<(String, String, u32, String)> = BTreeSet::new();
         let mut vistos_conferir: BTreeSet<(String, u32, String)> = BTreeSet::new();
+        let mut vistos_fora: BTreeSet<String> = BTreeSet::new();
 
         for (grupo, caminho) in candidatos {
             let tipos = tipos_do_caminho(caminho);
@@ -467,6 +474,14 @@ impl Validador for PadraoSeguro {
                                 motivo,
                                 arquivo: Some(caminho.clone()),
                                 linha: Some(linha),
+                            });
+                        }
+                    }
+                    Achado::Fora { o_que } => {
+                        if vistos_fora.insert(o_que.clone()) {
+                            fora.push(ItemFora {
+                                o_que,
+                                motivo: MOTIVO_INCLUDE_FORA.to_string(),
                             });
                         }
                     }

@@ -159,7 +159,7 @@ pub(super) fn analisar(texto: &str, raiz: &str) -> Vec<Achado> {
                 if let Some(c) = args.first()
                     && caminho_fora_da_raiz(raiz, c)
                 {
-                    saida.push(Achado::include_fora(&t[0], linha));
+                    saida.push(Achado::include_fora(c));
                 }
             }
             _ => {}

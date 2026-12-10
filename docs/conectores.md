@@ -137,9 +137,13 @@ A pasta das ferramentas é `%LOCALAPPDATA%\repoguard\tools` (Windows) ou `~/.loc
 ## Valor que vem de fora do repositório
 
 Quando o conector acha a configuração, mas o valor efetivo vem de fora (`${VAR}`, `$VAR`, `{env.X}`,
-`os.Getenv`, `process.env`, `include` de arquivo fora da raiz), aquele item **nunca** conta como `ok` e nunca
-vira crítica. Ele vai para `conferir_a_mao`, com o arquivo, a linha, o que conferir e o motivo (cada item é
-um objeto no JSON). Se a verificação inteira depende do valor externo, o conector fica `nao_verificado`.
+`os.Getenv`, `process.env`), aquele item **nunca** conta como `ok` e nunca vira crítica. Ele vai para
+`conferir_a_mao`, com o arquivo, a linha, o que conferir e o motivo (cada item é um objeto no JSON). Se a
+verificação inteira depende do valor externo, o conector fica `nao_verificado`.
+
+Um `include` (ou `Include`, `import`) de arquivo fora do repositório é diferente: é limite de escopo, não valor
+externo de uma diretiva. O alvo, como escrito, vai para `cobertura.fora` com o motivo "include fora do
+repositório: não analisado", e não impede o veredito `seguro`.
 
 ## Fontes primárias
 
@@ -176,4 +180,5 @@ Um conector só entra quando cumpre tudo:
   conteúdo do alvo;
 - prefixo de regra igual ao id do conector;
 - só emite as próprias regras; o que é de outro conector fica com ele;
-- valor que vem de fora do repositório vai para `conferir_a_mao`.
+- valor que vem de fora do repositório vai para `conferir_a_mao`; `include` fora do repositório vai para
+  `cobertura.fora`.

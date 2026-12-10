@@ -806,3 +806,31 @@ fn conferir_do_escopo_nao_muda_veredito() {
     );
     assert_eq!(a.veredito, Veredito::Seguro);
 }
+
+#[test]
+fn conferir_de_validador_desconhecido_impede_seguro() {
+    // Validador fora da lista: falha fechada, conta como segurança.
+    let a = aval(
+        &com_mao("higiene", mao_de("validador-que-nao-existe")),
+        Perfil::Padrao,
+        Visibilidade::Privada,
+        &cfg(),
+    );
+    assert_eq!(a.veredito, Veredito::ComRessalvas);
+}
+
+#[test]
+fn conferir_de_validador_que_nao_e_de_seguranca_mantem_seguro() {
+    let id = VALIDADORES_ESPERADOS
+        .iter()
+        .find(|e| e.stack.is_none() && e.categoria != Categoria::Seguranca)
+        .expect("há validador universal que não é de segurança")
+        .id;
+    let a = aval(
+        &com_mao(id, mao_de(id)),
+        Perfil::Padrao,
+        Visibilidade::Privada,
+        &cfg(),
+    );
+    assert_eq!(a.veredito, Veredito::Seguro);
+}

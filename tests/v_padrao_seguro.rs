@@ -200,26 +200,76 @@ fn nginx_externo_misturado_na_lista_de_protocolos() {
     assert_eq!(s.conferir_a_mao.len(), 1);
 }
 
+/// `(o_que, motivo)` dos itens de `cobertura.fora`.
+fn fora(s: &SaidaValidador) -> Vec<(&str, &str)> {
+    s.cobertura
+        .fora
+        .iter()
+        .map(|f| (f.o_que.as_str(), f.motivo.as_str()))
+        .collect()
+}
+
+const INCLUDE_FORA: &str = "include fora do repositório: não analisado";
+
 #[test]
-fn include_absoluto_vai_para_conferir() {
+fn include_fora_do_repositorio_vai_para_cobertura_fora() {
     let s = rodar(&[(
         "nginx.conf",
-        "include /etc/nginx/conf.d/*.conf;\ninclude conf.d/local.conf;\ninclude ../fora.conf;\n",
+        "include /etc/nginx/conf.d/*.conf;\ninclude conf.d/local.conf;\ninclude ../fora.conf;\ninclude \"/etc/nginx/conf.d/*.conf\";\n",
     )]);
     sem_criticas(&s);
-    let linhas: Vec<_> = s.conferir_a_mao.iter().map(|c| c.linha).collect();
-    assert_eq!(linhas, vec![Some(1), Some(3)], "{:?}", s.conferir_a_mao);
+    assert!(s.conferir_a_mao.is_empty(), "{:?}", s.conferir_a_mao);
+    // O alvo como escrito (sem aspas), uma vez só.
+    assert_eq!(
+        fora(&s),
+        vec![
+            ("/etc/nginx/conf.d/*.conf", INCLUDE_FORA),
+            ("../fora.conf", INCLUDE_FORA),
+        ]
+    );
     // Apache e Caddy
     let a = rodar(&[(
         "httpd.conf",
         "Include /etc/httpd/extra/ssl.conf\nIncludeOptional conf/x.conf\n",
     )]);
-    assert_eq!(a.conferir_a_mao.len(), 1);
+    assert!(a.conferir_a_mao.is_empty(), "{:?}", a.conferir_a_mao);
+    assert_eq!(fora(&a), vec![("/etc/httpd/extra/ssl.conf", INCLUDE_FORA)]);
     let c = rodar(&[(
         "Caddyfile",
         "import /etc/caddy/snippets/*\nimport snippet_nome\n",
     )]);
-    assert_eq!(c.conferir_a_mao.len(), 1);
+    assert!(c.conferir_a_mao.is_empty(), "{:?}", c.conferir_a_mao);
+    assert_eq!(fora(&c), vec![("/etc/caddy/snippets/*", INCLUDE_FORA)]);
+}
+
+#[test]
+fn include_fora_leva_o_alvo_sem_caractere_de_controle() {
+    let s = rodar(&[("nginx.conf", "include \"/etc/\u{1b}[31mx.conf\";\n")]);
+    assert_eq!(fora(&s), vec![("/etc/[31mx.conf", INCLUDE_FORA)]);
+}
+
+#[test]
+fn nginx_tipico_com_include_de_mime_types_fica_elegivel_a_seguro() {
+    let s = rodar(&[(
+        "deploy/nginx.conf",
+        "user nginx;\nevents {}\nhttp {\n    include /etc/nginx/mime.types;\n    default_type application/octet-stream;\n    server {\n        listen 443 ssl;\n        ssl_protocols TLSv1.2 TLSv1.3;\n        ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;\n        location /api {\n            proxy_pass https://upstream;\n            proxy_ssl_verify on;\n        }\n    }\n}\n",
+    )]);
+    sem_criticas(&s);
+    // Nenhum `conferir_a_mao` do padrao-seguro: nada limita o veredito a `com_ressalvas`.
+    assert!(s.conferir_a_mao.is_empty(), "{:?}", s.conferir_a_mao);
+    assert_eq!(fora(&s), vec![("/etc/nginx/mime.types", INCLUDE_FORA)]);
+    assert_eq!(s.cobertura.itens_varridos, 1);
+}
+
+#[test]
+fn valor_externo_em_diretiva_de_seguranca_continua_em_conferir() {
+    let s = rodar(&[(
+        "nginx.conf",
+        "include /etc/nginx/mime.types;\nssl_protocols $PROTOCOLOS;\n",
+    )]);
+    assert_eq!(s.conferir_a_mao.len(), 1, "{:?}", s.conferir_a_mao);
+    assert!(s.conferir_a_mao[0].o_que.contains("ssl_protocols"));
+    assert_eq!(fora(&s), vec![("/etc/nginx/mime.types", INCLUDE_FORA)]);
 }
 
 #[test]
@@ -230,6 +280,7 @@ fn include_dentro_da_raiz_nao_vai_para_conferir() {
     let ctx = contexto(&dir, &[("nginx.conf", conf.as_bytes())]);
     let s = PadraoSeguro.executar(&ctx).unwrap();
     assert!(s.conferir_a_mao.is_empty(), "{:?}", s.conferir_a_mao);
+    assert!(s.cobertura.fora.is_empty(), "{:?}", s.cobertura.fora);
 }
 
 #[test]
