@@ -91,7 +91,14 @@ enum Agente {
 }
 
 fn classificar_agente(caminho: &str) -> Option<Agente> {
-    let i = AGENTE.conjunto.matches(caminho).into_iter().min()?;
+    let todos = AGENTE.conjunto.matches(caminho);
+    // Padrão de pasta tem preferência: o arquivo entra no agregado da pasta.
+    let i = todos
+        .iter()
+        .copied()
+        .filter(|&i| PASTAS_AGENTE[i].is_some())
+        .min()
+        .or_else(|| todos.iter().copied().min())?;
     let Some(matcher) = &PASTAS_AGENTE[i] else {
         return Some(Agente::Arquivo(sem_prefixo(PADROES_RASTRO_AGENTE[i])));
     };
@@ -143,6 +150,9 @@ fn tem_chave_de_servidor(s: &str) -> bool {
     });
     client3 || depois_de_campo(s, "\"private_key\"").next().is_some()
 }
+
+/// Espaço dentro da linha: não atravessa `\n`, para que valor vazio não leia a linha seguinte.
+const ESPACO_LINHA: [char; 2] = [' ', '\t'];
 
 fn placeholder(v: &str) -> bool {
     let m = v.to_lowercase();
@@ -197,11 +207,11 @@ fn tem_firebase_config(s: &str) -> bool {
 fn tem_supabase_anon(s: &str) -> bool {
     ["SUPABASE_ANON_KEY", "supabaseAnonKey"].iter().any(|nome| {
         s.match_indices(nome).any(|(i, _)| {
-            let r = s[i + nome.len()..].trim_start();
+            let r = s[i + nome.len()..].trim_start_matches(ESPACO_LINHA);
             let Some(r) = r
                 .strip_prefix('=')
                 .or_else(|| r.strip_prefix(':'))
-                .map(str::trim_start)
+                .map(|x| x.trim_start_matches(ESPACO_LINHA))
             else {
                 return false;
             };
@@ -336,9 +346,13 @@ impl Validador for ArquivosProibidos {
             .collect();
 
         saida.cobertura = Cobertura {
-            itens_varridos: (escopo.rastreados.len()
-                + historicos.len()
-                + escopo.nao_rastreados.len()) as u64,
+            itens_varridos: escopo
+                .rastreados
+                .iter()
+                .chain(escopo.nao_rastreados.iter())
+                .chain(historicos.iter())
+                .collect::<HashSet<_>>()
+                .len() as u64,
             fora: vec![],
         };
 
@@ -455,7 +469,8 @@ impl Validador for ArquivosProibidos {
                         Evidencia::texto(p),
                     ));
                 }
-            } else if let Some(texto) = ler_texto(escopo, caminho)
+            } else if !tem_irmao_example(escopo, caminho)
+                && let Some(texto) = ler_texto(escopo, caminho)
                 && let Some(h) = heuristica_cliente_cloud(&texto)
             {
                 acc.push(critica(

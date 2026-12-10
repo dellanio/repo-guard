@@ -420,14 +420,96 @@ fn cobertura_conta_rastreados_historico_e_nao_rastreados() {
     r.commit("rm");
     r.escrever("solto.txt", "s");
     let c = ctx(&r);
-    let esperado = c.escopo.rastreados.len() as u64
-        + c.escopo.nao_rastreados.len() as u64
-        + match &c.escopo.historico {
-            repoguard::escopo::EstadoHistorico::Completo(h) => {
-                h.caminhos_historicos().unwrap().len() as u64
-            }
-            _ => 0,
-        };
+    let mut uniao: std::collections::BTreeSet<String> = c
+        .escopo
+        .rastreados
+        .iter()
+        .chain(c.escopo.nao_rastreados.iter())
+        .cloned()
+        .collect();
+    if let repoguard::escopo::EstadoHistorico::Completo(h) = &c.escopo.historico {
+        uniao.extend(h.caminhos_historicos().unwrap());
+    }
+    let esperado = uniao.len() as u64;
     let s = ArquivosProibidos.executar(&c).unwrap();
     assert_eq!(s.cobertura.itens_varridos, esperado);
+}
+
+#[test]
+fn supabase_chave_vazia_seguida_de_outra_variavel_nao_e_critica() {
+    let r = base();
+    r.escrever(
+        ".env.example",
+        "SUPABASE_ANON_KEY=
+NEXT_PUBLIC_URL=https://abc.supabase.co/rest/v1/xxxxxxxx
+",
+    );
+    r.escrever(
+        "outro.env.txt",
+        "SUPABASE_ANON_KEY:
+  
+OUTRA=1
+",
+    );
+    r.commit("env");
+    let s = rodar(&r);
+    assert!(
+        da_regra(&s, "arquivos-proibidos.config-cliente-cloud").is_empty(),
+        "{:?}",
+        s.criticas
+    );
+}
+
+#[test]
+fn irmao_example_isenta_heuristica_de_texto() {
+    let r = base();
+    let fb = "const firebaseConfig = {
+  apiKey: \"AIzaSyA1234567890abcdef\",
+};";
+    r.escrever("web/firebase.js", fb);
+    r.escrever("web/firebase.js.example", "const firebaseConfig = {};");
+    r.escrever(
+        ".env.production",
+        "SUPABASE_ANON_KEY=CHAVE_ANONIMA_DE_EXEMPLO
+",
+    );
+    r.escrever(
+        ".env.production.example",
+        "SUPABASE_ANON_KEY=
+",
+    );
+    r.commit("cfg");
+    let s = rodar(&r);
+    assert!(
+        da_regra(&s, "arquivos-proibidos.config-cliente-cloud").is_empty(),
+        "{:?}",
+        s.criticas
+    );
+}
+
+#[test]
+fn arquivo_de_agente_dentro_de_pasta_de_agente_entra_no_agregado() {
+    let r = base();
+    r.escrever("docs/origem/AGENTS.md", "x");
+    r.escrever("docs/origem/b.md", "x");
+    r.escrever(".superpowers/AGENTS.md", "x");
+    r.commit("a");
+    let s = rodar(&r);
+    let mut c: Vec<_> = da_regra(&s, "arquivos-proibidos.rastro-de-agente")
+        .iter()
+        .map(|c| {
+            (
+                c.local.arquivo.clone().unwrap(),
+                c.evidencia.como_str().to_string(),
+            )
+        })
+        .collect();
+    c.sort();
+    assert_eq!(
+        c,
+        vec![
+            (".superpowers/".to_string(), "1 arquivo".to_string()),
+            ("docs/origem/".to_string(), "2 arquivos".to_string())
+        ]
+    );
 }
