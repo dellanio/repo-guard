@@ -52,6 +52,10 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
                 "motivo": motivo,
                 "duracao_ms": v.duracao_ms,
                 "itens_varridos": v.cobertura.itens_varridos,
+                "cobertura": {
+                    "itens_varridos": v.cobertura.itens_varridos,
+                    "fora": v.cobertura.fora,
+                },
             })
         })
         .collect();

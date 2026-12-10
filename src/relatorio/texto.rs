@@ -234,7 +234,12 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         c.rastreados, c.nao_rastreados
     );
     let _ = writeln!(o, "histórico: {}", descricao_historico(c));
-    if c.fora.is_empty() {
+    if c.fora.is_empty() && algum_validador_com_fora(r) {
+        let _ = writeln!(
+            o,
+            "fora da varredura: nada no escopo; o que cada validador deixou de fora está abaixo"
+        );
+    } else if c.fora.is_empty() {
         let _ = writeln!(o, "fora da varredura: nada");
     } else {
         let _ = writeln!(o, "fora da varredura:");
@@ -259,6 +264,9 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
             v.cobertura.itens_varridos,
             v.duracao_ms
         );
+        for f in &v.cobertura.fora {
+            let _ = writeln!(o, "      fora: {}: {}", f.o_que, f.motivo);
+        }
     }
 
     // 7. Conferir à mão

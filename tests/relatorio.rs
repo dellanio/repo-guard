@@ -603,6 +603,10 @@ fn caracteres_de_controle_sao_neutralizados() {
         o_que: "fora\x1b[2J".to_string(),
         motivo: "m\nm".to_string(),
     });
+    r.resultados[0].cobertura.fora.push(ItemFora {
+        o_que: "vfora\x1b[2J".to_string(),
+        motivo: "vm\x07\nvm".to_string(),
+    });
     for f in [Formato::Texto, Formato::Markdown] {
         let t = renderizar(&r, f);
         assert!(!t.contains('\x1b'), "ESC em {f:?}");

@@ -486,3 +486,34 @@ fn cabecalho_usa_visibilidade_com_acento() {
         .assert()
         .stdout(predicate::str::contains("visibilidade: pública"));
 }
+
+fn saida(r: &RepoTeste, formato: &str) -> String {
+    let o = rg(r.caminho())
+        .args(["scan", "--format", formato])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+#[test]
+fn fora_de_validador_aparece_nos_tres_formatos() {
+    let r = repo(true);
+    r.escrever("solto.bin", b"abc\0def");
+    let (_, v) = json(&r, &[]);
+    let ign = v["validadores"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "ignores-soltos")
+        .unwrap();
+    let fora = ign["cobertura"]["fora"].as_array().unwrap();
+    assert!(
+        fora.iter()
+            .any(|f| f["motivo"] == "binário: conteúdo não lido" && f["o_que"].is_string()),
+        "{ign}"
+    );
+    for formato in ["text", "markdown"] {
+        let s = saida(&r, formato);
+        assert!(s.contains("binário: conteúdo não lido"), "{formato}: {s}");
+    }
+}

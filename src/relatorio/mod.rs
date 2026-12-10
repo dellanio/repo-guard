@@ -121,6 +121,10 @@ fn neutralizado(r: &Relatorio, crase: bool) -> Relatorio {
             EstadoValidador::Pulado(m) => EstadoValidador::Pulado(l(m)),
             e => e.clone(),
         };
+        for f in &mut v.cobertura.fora {
+            f.o_que = l(&f.o_que);
+            f.motivo = l(&f.motivo);
+        }
         v.nao_verificados = v
             .nao_verificados
             .iter()
@@ -377,6 +381,11 @@ pub(crate) fn uma_linha(s: &str) -> String {
         .chars()
         .map(|c| if c.is_control() { '\u{FFFD}' } else { c })
         .collect()
+}
+
+/// `true` se algum validador deixou algo de fora da própria varredura.
+pub(crate) fn algum_validador_com_fora(r: &Relatorio) -> bool {
+    r.resultados.iter().any(|v| !v.cobertura.fora.is_empty())
 }
 
 const MAX_CAMINHOS_LISTADOS: usize = 20;
