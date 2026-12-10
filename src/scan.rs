@@ -1,5 +1,6 @@
 //! Orquestração do `scan`: junta configuração, escopo, stacks, validadores e política num relatório.
 
+use crate::conectores;
 use crate::config::{ErroConfig, carregar_config, carregar_denylist};
 use crate::escopo::{Escopo, EstadoHistorico, descobrir_raiz, montar_escopo};
 use crate::modelo::{Perfil, Visibilidade};
@@ -7,7 +8,6 @@ use crate::politica::{LimiteFalha, avaliar};
 use crate::relatorio::{CoberturaEscopo, Relatorio};
 use crate::stack::{self, Stack};
 use crate::validador::{Contexto, VALIDADORES_ESPERADOS, executar_todos};
-use crate::validadores;
 use chrono::NaiveDate;
 use std::collections::HashSet;
 use std::fmt;
@@ -190,7 +190,7 @@ pub fn executar_scan(o: &OpcoesScan, hoje: NaiveDate) -> Result<Relatorio, ErroS
         &mut conferir_a_mao,
         &mut observacoes,
     );
-    let resultados = executar_todos(validadores::todos(), ctx, TEMPO_LIMITE);
+    let resultados = executar_todos(conectores::todos(), ctx, TEMPO_LIMITE);
     let avaliacao = avaliar(&resultados, perfil, visibilidade, &cfg, o.fail_on, hoje);
 
     Ok(Relatorio {

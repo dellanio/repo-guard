@@ -1,12 +1,12 @@
 mod comum;
 
 use comum::RepoTeste;
+use repoguard::conectores::IgnoresSoltos;
 use repoguard::config::ConfigProjeto;
 use repoguard::escopo::montar_escopo;
 use repoguard::modelo::{Perfil, Visibilidade};
 use repoguard::stack;
 use repoguard::validador::{Contexto, SaidaValidador, Validador};
-use repoguard::validadores::IgnoresSoltos;
 
 fn rodar(r: &RepoTeste) -> SaidaValidador {
     let escopo = montar_escopo(r.caminho(), &[]).unwrap();

@@ -1,12 +1,12 @@
 mod comum;
 
 use comum::RepoTeste;
+use repoguard::conectores::{Higiene, todos};
 use repoguard::config::ConfigProjeto;
 use repoguard::escopo::montar_escopo;
 use repoguard::modelo::{Critica, Grupo, Perfil, Visibilidade};
 use repoguard::stack;
 use repoguard::validador::{Contexto, SaidaValidador, Validador};
-use repoguard::validadores::{Higiene, todos};
 
 fn ctx(r: &RepoTeste) -> Contexto {
     let escopo = montar_escopo(r.caminho(), &[]).unwrap();

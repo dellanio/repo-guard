@@ -1,11 +1,11 @@
 use super::{erro, nome_stack};
+use repoguard::conectores;
 use repoguard::config::carregar_config;
 use repoguard::escopo::{descobrir_raiz, montar_escopo};
 use repoguard::modelo::Visibilidade;
 use repoguard::scan::stacks_sem_validador;
 use repoguard::stack;
 use repoguard::validador::{Aplicabilidade, VALIDADORES_ESPERADOS, aplicabilidade};
-use repoguard::validadores;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -35,7 +35,7 @@ pub fn cmd_detect(caminho: &Path) -> ExitCode {
         println!("Sem validador esperado para: {}", l.join(", "));
     }
     let visibilidade = cfg.visibilidade.unwrap_or(Visibilidade::Privada);
-    let implementados: Vec<&str> = validadores::todos().iter().map(|v| v.id()).collect();
+    let implementados: Vec<&str> = conectores::todos().iter().map(|v| v.id()).collect();
     println!(
         "
 Validadores:"
