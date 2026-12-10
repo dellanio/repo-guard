@@ -1,0 +1,269 @@
+//! Relatório (§4.9 do desenho) em texto, JSON e Markdown.
+//!
+//! Regra de ouro: a evidência de uma crítica só sai por `Evidencia::como_str()`, que já vem
+//! mascarada quando o valor é sensível. Nenhum renderizador tem outro caminho até o valor.
+
+mod json;
+mod markdown;
+mod texto;
+
+use crate::catalogo;
+use crate::config::{AgentePermitido, AlcanceWaiver, ConfigProjeto, Waiver};
+use crate::escopo::{Escopo, EstadoHistorico, Ignorado};
+use crate::modelo::{Categoria, ItemFora, Perfil, Visibilidade};
+use crate::politica::{Avaliacao, CriticaAvaliada, EstadoCritica, Tipo, Veredito};
+use crate::stack::Stack;
+use crate::validador::{EstadoValidador, ResultadoValidador};
+use serde::Serialize;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Formato {
+    Texto,
+    Json,
+    Markdown,
+}
+
+/// O que a varredura cobriu.
+#[derive(Clone, Debug)]
+pub struct CoberturaEscopo {
+    pub rastreados: u64,
+    pub nao_rastreados: u64,
+    pub commits: u64,
+    pub refs: u64,
+    pub notas: u64,
+    /// `"completo"`, `"raso"` ou `"sem_git"`.
+    pub historico: &'static str,
+    pub raiz: String,
+    pub fora: Vec<ItemFora>,
+}
+
+impl CoberturaEscopo {
+    pub fn de(escopo: &Escopo) -> Self {
+        let (historico, c) = match &escopo.historico {
+            EstadoHistorico::SemGit => ("sem_git", None),
+            EstadoHistorico::Raso => ("raso", None),
+            EstadoHistorico::Completo(h) => ("completo", Some(h.contagem())),
+        };
+        let raiz = escopo.raiz.display().to_string().replace('\\', "/");
+        let raiz = raiz.strip_prefix("//?/").unwrap_or(&raiz).to_string();
+        Self {
+            rastreados: escopo.rastreados.len() as u64,
+            nao_rastreados: escopo.nao_rastreados.len() as u64,
+            commits: c.map_or(0, |c| c.commits),
+            refs: c.map_or(0, |c| c.refs),
+            notas: c.map_or(0, |c| c.notas),
+            historico,
+            raiz,
+            fora: escopo.fora.clone(),
+        }
+    }
+}
+
+pub struct Relatorio {
+    pub versao_repoguard: String,
+    pub perfil: Perfil,
+    pub visibilidade: Visibilidade,
+    pub visibilidade_informada: bool,
+    pub stacks: Vec<Stack>,
+    pub avaliacao_parcial: Vec<Stack>,
+    pub cobertura: CoberturaEscopo,
+    pub ignorados: Vec<Ignorado>,
+    pub resultados: Vec<ResultadoValidador>,
+    pub avaliacao: Avaliacao,
+    pub nota_github: String,
+    pub conferir_a_mao: Vec<String>,
+    /// Avisos de contexto, mostrados logo após o resumo (rebaixe de perfil, visibilidade assumida…).
+    pub observacoes: Vec<String>,
+    pub config: ConfigProjeto,
+}
+
+pub fn renderizar(r: &Relatorio, f: Formato) -> String {
+    match f {
+        Formato::Texto => texto::renderizar(r),
+        Formato::Json => json::renderizar(r),
+        Formato::Markdown => markdown::renderizar(r),
+    }
+}
+
+// ---- Helpers compartilhados pelos três formatos ----
+
+pub(crate) const MSG_VISIBILIDADE: &str = "visibilidade não informada: assumida privada";
+
+/// Nome serializado (snake_case ou minúsculo) de um valor com `Serialize`.
+pub(crate) fn nome<T: Serialize>(v: &T) -> String {
+    serde_json::to_value(v)
+        .ok()
+        .and_then(|j| j.as_str().map(str::to_string))
+        .unwrap_or_default()
+}
+
+pub(crate) fn observacoes(r: &Relatorio) -> Vec<String> {
+    let mut v = r.observacoes.clone();
+    if !r.visibilidade_informada
+        && !v
+            .iter()
+            .any(|o| o.starts_with("visibilidade não informada"))
+    {
+        v.insert(0, MSG_VISIBILIDADE.to_string());
+    }
+    v
+}
+
+pub(crate) fn ressalva(r: &Relatorio) -> String {
+    let mut partes = Vec::new();
+    if r.avaliacao.veredito == Veredito::Seguro {
+        partes.push(format!(
+            "segundo a régua `{}` e os validadores listados; não é garantia de segurança",
+            nome(&r.perfil)
+        ));
+    }
+    if r.perfil == Perfil::Poc {
+        partes.push("perfil poc: não é para produção".to_string());
+    }
+    partes.join("; ")
+}
+
+fn ordem_categoria(c: Categoria) -> u8 {
+    match c {
+        Categoria::Seguranca => 0,
+        Categoria::Publicacao => 1,
+        Categoria::Administrativa => 2,
+    }
+}
+
+pub(crate) const CATEGORIAS: [(Categoria, &str); 3] = [
+    (Categoria::Seguranca, "Segurança"),
+    (Categoria::Publicacao, "Publicação"),
+    (Categoria::Administrativa, "Administrativa"),
+];
+
+/// Críticas ordenadas: categoria, nível (maior primeiro), regra, arquivo, linha.
+pub(crate) fn criticas_ordenadas(r: &Relatorio) -> Vec<&CriticaAvaliada> {
+    let mut v: Vec<&CriticaAvaliada> = r.avaliacao.criticas.iter().collect();
+    v.sort_by(|a, b| {
+        ordem_categoria(a.categoria)
+            .cmp(&ordem_categoria(b.categoria))
+            .then(b.nivel.cmp(&a.nivel))
+            .then(a.critica.regra.cmp(&b.critica.regra))
+            .then(a.critica.local.arquivo.cmp(&b.critica.local.arquivo))
+            .then(a.critica.local.linha.cmp(&b.critica.local.linha))
+    });
+    v
+}
+
+/// `(tipo, tipo_que_teria)` de uma crítica.
+pub(crate) fn tipo_de(e: &EstadoCritica) -> (&'static str, Option<&'static str>) {
+    fn t(t: Tipo) -> &'static str {
+        match t {
+            Tipo::Erro => "erro",
+            Tipo::Aviso => "aviso",
+            Tipo::Info => "info",
+        }
+    }
+    match e {
+        EstadoCritica::Ativa(x) => (t(*x), None),
+        EstadoCritica::Aceita { tipo_que_teria, .. } => ("aceito", Some(t(*tipo_que_teria))),
+        EstadoCritica::Permitida { tipo_que_teria } => ("permitido", Some(t(*tipo_que_teria))),
+    }
+}
+
+pub(crate) fn waiver_da<'a>(r: &'a Relatorio, c: &CriticaAvaliada) -> Option<&'a Waiver> {
+    match c.estado {
+        EstadoCritica::Aceita { waiver, .. } => r.config.waivers.get(waiver),
+        _ => None,
+    }
+}
+
+pub(crate) fn waivers_ativos(r: &Relatorio) -> Vec<&Waiver> {
+    r.avaliacao
+        .waivers_ativos
+        .iter()
+        .filter_map(|&i| r.config.waivers.get(i))
+        .collect()
+}
+
+pub(crate) fn agentes_usados(r: &Relatorio) -> Vec<&AgentePermitido> {
+    r.avaliacao
+        .permitidos
+        .iter()
+        .filter_map(|&i| r.config.agentes_permitidos.get(i))
+        .collect()
+}
+
+pub(crate) fn alcance_str(a: &AlcanceWaiver) -> String {
+    match a {
+        AlcanceWaiver::Arquivo { arquivo, linha, .. } => match linha {
+            Some(l) => format!("arquivo:{arquivo}:{l}"),
+            None => format!("arquivo:{arquivo}"),
+        },
+        AlcanceWaiver::Github => "github".to_string(),
+        AlcanceWaiver::Pasta(p) => format!("pasta:{p}"),
+        AlcanceWaiver::Repositorio => "repositorio".to_string(),
+    }
+}
+
+pub(crate) fn expira_str(w: &Waiver) -> Option<String> {
+    w.expira_em.map(|d| d.to_string())
+}
+
+/// Onde está o achado, em uma linha.
+pub(crate) fn local_str(c: &CriticaAvaliada) -> String {
+    let l = &c.critica.local;
+    let mut s = match (&l.arquivo, l.linha) {
+        (Some(a), Some(n)) => format!("{a}:{n}"),
+        (Some(a), None) => a.clone(),
+        (None, _) => nome(&l.grupo),
+    };
+    if let Some(commit) = &l.commit {
+        let curto: String = commit.chars().take(8).collect();
+        s.push_str(&format!(" @{curto}"));
+    }
+    s
+}
+
+pub(crate) struct Textos {
+    pub titulo: String,
+    pub por_que: String,
+    pub como_corrigir: String,
+    pub como_verificar: String,
+}
+
+pub(crate) fn textos(regra: &str) -> Textos {
+    match catalogo::buscar(regra) {
+        Some(i) => Textos {
+            titulo: i.titulo.to_string(),
+            por_que: i.por_que.to_string(),
+            como_corrigir: i.como_corrigir.to_string(),
+            como_verificar: i.como_verificar.to_string(),
+        },
+        None => Textos {
+            titulo: regra.to_string(),
+            por_que: String::new(),
+            como_corrigir: String::new(),
+            como_verificar: String::new(),
+        },
+    }
+}
+
+/// `(estado, motivo)` de um validador.
+pub(crate) fn estado_validador(e: &EstadoValidador) -> (&'static str, Option<String>) {
+    match e {
+        EstadoValidador::Ok => ("ok", None),
+        EstadoValidador::ComCriticas => ("com_criticas", None),
+        EstadoValidador::NaoVerificado(nv) => ("nao_verificado", Some(nv.motivo.clone())),
+        EstadoValidador::Pulado(m) => ("pulado", Some(m.clone())),
+    }
+}
+
+/// Texto em uma linha (evidência e afins), sem quebrar a saída.
+pub(crate) fn uma_linha(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+const MAX_CAMINHOS_LISTADOS: usize = 20;
+
+/// Primeiros caminhos de um ignorado e o resto como contagem.
+pub(crate) fn caminhos_listados(i: &Ignorado) -> (&[String], usize) {
+    let n = i.caminhos.len().min(MAX_CAMINHOS_LISTADOS);
+    (&i.caminhos[..n], i.caminhos.len() - n)
+}

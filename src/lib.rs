@@ -6,5 +6,6 @@ pub mod escopo;
 pub mod modelo;
 pub mod padroes_proibidos;
 pub mod politica;
+pub mod relatorio;
 pub mod stack;
 pub mod validador;
