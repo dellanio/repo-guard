@@ -8,18 +8,18 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 
 /// Donos de regra que não são validadores do `scan`: `github` (comando `github check`, §4.5) e `waivers`
-/// (política de exceções do núcleo, §4.10). Declaram-se com `tipo: nucleo`, entram no catálogo e nunca
+/// (política de exceções do núcleo, §4.10). Declaram-se com `kind: core`, entram no catálogo e nunca
 /// na lista de validadores esperados. Aumentar esta lista é mudança do núcleo, revisada à parte.
 pub const DONOS_DO_NUCLEO: &[&str] = &["github", "waivers"];
 
 /// Regras cujo id não começa pelo id do conector dono: `(id da regra, conector dono)`. O id de regra é
 /// contrato público (`explain`, waivers), então mover o dono não o renomeia. A regra precisa também
-/// declarar `fora_do_prefixo` com a justificativa no `conector.yml`.
+/// declarar `outside_prefix` com a justificativa no `conector.yml`.
 ///
-/// - `dados-pessoais.termo-privado`: decisão do Plano 2a. A denylist versionada é presença de arquivo,
-///   não conteúdo, e o `arquivos-proibidos` já a emite. Custo se errado: mover a regra no Plano 3.
+/// - `personal-data.private-term`: decisão do Plano 2a. A denylist versionada é presença de arquivo,
+///   não conteúdo, e o `forbidden-files` já a emite. Custo se errado: mover a regra no Plano 3.
 pub const EXCECOES_DE_PREFIXO: &[(&str, &str)] =
-    &[("dados-pessoais.termo-privado", "arquivos-proibidos")];
+    &[("personal-data.private-term", "forbidden-files")];
 
 /// Stacks aceitas em `stacks:` e a variante de `Stack` que cada uma gera; `universal` é `None`.
 pub const STACKS: &[(&str, Option<&str>)] = &[
@@ -32,7 +32,7 @@ pub const STACKS: &[(&str, Option<&str>)] = &[
     ("android", Some("Android")),
     ("rust", Some("Rust")),
     ("go", Some("Go")),
-    ("conteineres", Some("Conteineres")),
+    ("containers", Some("Conteineres")),
     ("iac", Some("Iac")),
     ("github-actions", Some("GithubActions")),
     ("firebase", Some("Firebase")),
@@ -43,27 +43,37 @@ pub const STACKS: &[(&str, Option<&str>)] = &[
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Categoria {
+    #[serde(rename = "security")]
     Seguranca,
+    #[serde(rename = "publication")]
     Publicacao,
+    #[serde(rename = "administrative")]
     Administrativa,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Nivel {
+    #[serde(rename = "critical")]
     Critico,
+    #[serde(rename = "high")]
     Alto,
+    #[serde(rename = "medium")]
     Medio,
+    #[serde(rename = "low")]
     Baixo,
     Info,
     /// Famílias de scanner: o nível vem da ferramenta de origem.
+    #[serde(rename = "from_source")]
     DaOrigem,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Estado {
+    #[serde(rename = "active")]
     Ativo,
+    #[serde(rename = "planned")]
     Planejado,
 }
 
@@ -72,6 +82,7 @@ pub enum Estado {
 pub enum Sabor {
     Rust,
     /// Sem código; o executor genérico entra no Plano 2b.
+    #[serde(rename = "declarative")]
     Declarativo,
 }
 
@@ -80,8 +91,10 @@ pub enum Sabor {
 pub enum Tipo {
     /// Validador do `scan` (o caso normal).
     #[default]
+    #[serde(rename = "validator")]
     Validador,
     /// Dono de regra fora do `scan` (só os de `DONOS_DO_NUCLEO`).
+    #[serde(rename = "core")]
     Nucleo,
 }
 
@@ -90,16 +103,23 @@ pub enum Tipo {
 #[serde(deny_unknown_fields)]
 pub struct Declaracao {
     pub id: String,
-    #[serde(default)]
+    #[serde(default, rename = "kind")]
     pub tipo: Tipo,
+    #[serde(rename = "category")]
     pub categoria: Categoria,
     pub stacks: Option<Vec<String>>,
+    #[serde(rename = "public_only")]
     pub so_publico: Option<bool>,
+    #[serde(rename = "status")]
     pub estado: Option<Estado>,
+    #[serde(rename = "flavor")]
     pub sabor: Option<Sabor>,
+    #[serde(rename = "tools")]
     pub ferramentas: Option<Vec<String>>,
     /// Posição na lista de validadores (relatório e `detect`); sem ela, vai para o fim, por id.
+    #[serde(rename = "order")]
     pub ordem: Option<u32>,
+    #[serde(rename = "rules")]
     pub regras: Vec<Regra>,
 }
 
@@ -108,17 +128,25 @@ pub struct Declaracao {
 #[serde(deny_unknown_fields)]
 pub struct Regra {
     pub id: String,
+    #[serde(rename = "level")]
     pub nivel: Nivel,
     /// Quando ausente, vale a categoria do conector.
+    #[serde(rename = "category")]
     pub categoria: Option<Categoria>,
+    #[serde(rename = "public_only")]
     pub so_publico: bool,
+    #[serde(rename = "title")]
     pub titulo: String,
+    #[serde(rename = "why")]
     pub por_que: String,
+    #[serde(rename = "how_to_fix")]
     pub como_corrigir: String,
+    #[serde(rename = "how_to_verify")]
     pub como_verificar: String,
-    #[serde(default)]
+    #[serde(default, rename = "sources")]
     pub fontes: Vec<String>,
     /// Justificativa de uma regra listada em `EXCECOES_DE_PREFIXO`.
+    #[serde(rename = "outside_prefix")]
     pub fora_do_prefixo: Option<String>,
 }
 
@@ -156,7 +184,7 @@ fn id_de_conector_valido(id: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-/// `a-b.c-d`, com `*` só no fim, depois de um ponto (família: `padroes.*`).
+/// `a-b.c-d`, com `*` só no fim, depois de um ponto (família: `patterns.*`).
 fn id_de_regra_valido(id: &str) -> bool {
     let (corpo, minimo) = match id.strip_suffix(".*") {
         Some(c) => (c, 1),
@@ -196,7 +224,7 @@ fn validar(d: &Declaracao, pasta: &str) -> Result<(), String> {
         validar_regra(d, i, r)?;
         if let Some(j) = vistos.insert(r.id.as_str(), i) {
             return Err(format!(
-                "campo `regras[{i}].id`: `{}` repetido (já em `regras[{j}]`)",
+                "campo `rules[{i}].id`: `{}` repetido (já em `rules[{j}]`)",
                 r.id
             ));
         }
@@ -207,13 +235,13 @@ fn validar(d: &Declaracao, pasta: &str) -> Result<(), String> {
 fn validar_validador(d: &Declaracao) -> Result<(), String> {
     let ausente = |campo: &str| format!("campo `{campo}`: obrigatório e ausente");
     let stacks = d.stacks.as_ref().ok_or_else(|| ausente("stacks"))?;
-    d.so_publico.ok_or_else(|| ausente("so_publico"))?;
-    d.estado.ok_or_else(|| ausente("estado"))?;
-    let sabor = d.sabor.ok_or_else(|| ausente("sabor"))?;
+    d.so_publico.ok_or_else(|| ausente("public_only"))?;
+    d.estado.ok_or_else(|| ausente("status"))?;
+    let sabor = d.sabor.ok_or_else(|| ausente("flavor"))?;
     if sabor == Sabor::Declarativo {
         return Err(
-            "campo `sabor`: `declarativo` ainda não é aceito; o executor genérico entra no \
-                    Plano 2b. Use `sabor: rust`"
+            "campo `flavor`: `declarative` ainda não é aceito; o executor genérico entra no \
+                    Plano 2b. Use `flavor: rust`"
                 .to_string(),
         );
     }
@@ -235,7 +263,7 @@ fn validar_validador(d: &Declaracao) -> Result<(), String> {
     }
     for (i, f) in d.ferramentas.iter().flatten().enumerate() {
         if f.trim().is_empty() {
-            return Err(format!("campo `ferramentas[{i}]`: nome vazio"));
+            return Err(format!("campo `tools[{i}]`: nome vazio"));
         }
     }
     Ok(())
@@ -244,27 +272,27 @@ fn validar_validador(d: &Declaracao) -> Result<(), String> {
 fn validar_nucleo(d: &Declaracao) -> Result<(), String> {
     if !DONOS_DO_NUCLEO.contains(&d.id.as_str()) {
         return Err(format!(
-            "campo `tipo`: `nucleo` só vale para {}; um conector novo é `tipo: validador`",
+            "campo `kind`: `core` só vale para {}; um conector novo é `kind: validator`",
             DONOS_DO_NUCLEO.join(", ")
         ));
     }
     let proibidos = [
         ("stacks", d.stacks.is_some()),
-        ("so_publico", d.so_publico.is_some()),
-        ("sabor", d.sabor.is_some()),
-        ("ferramentas", d.ferramentas.is_some()),
-        ("ordem", d.ordem.is_some()),
+        ("public_only", d.so_publico.is_some()),
+        ("flavor", d.sabor.is_some()),
+        ("tools", d.ferramentas.is_some()),
+        ("order", d.ordem.is_some()),
     ];
     if let Some((campo, _)) = proibidos.iter().find(|(_, presente)| *presente) {
         return Err(format!(
-            "campo `{campo}`: não se aplica a `tipo: nucleo` (não é validador do scan)"
+            "campo `{campo}`: não se aplica a `kind: core` (não é validador do scan)"
         ));
     }
     Ok(())
 }
 
 fn validar_regra(d: &Declaracao, i: usize, r: &Regra) -> Result<(), String> {
-    let campo = |nome: &str| format!("campo `regras[{i}].{nome}`");
+    let campo = |nome: &str| format!("campo `rules[{i}].{nome}`");
     if !id_de_regra_valido(&r.id) {
         return Err(format!(
             "{}: `{}` não é um id de regra válido (`conector.nome`, minúsculas, dígitos e `-`)",
@@ -282,14 +310,14 @@ fn validar_regra(d: &Declaracao, i: usize, r: &Regra) -> Result<(), String> {
         if r.fora_do_prefixo.is_some() {
             return Err(format!(
                 "{}: a regra `{}` já começa por `{prefixo}`; retire o campo",
-                campo("fora_do_prefixo"),
+                campo("outside_prefix"),
                 r.id
             ));
         }
     } else if !listada {
         let dica = if r.fora_do_prefixo.is_some() {
             format!(
-                " (`fora_do_prefixo` só vale para a lista do núcleo em `src/conectores/esquema.rs`, \
+                " (`outside_prefix` só vale para a lista do núcleo em `src/conectores/esquema.rs`, \
                  e `{}` não está nela)",
                 r.id
             )
@@ -305,16 +333,16 @@ fn validar_regra(d: &Declaracao, i: usize, r: &Regra) -> Result<(), String> {
     } else if !justificada {
         return Err(format!(
             "{}: a regra `{}` está fora do prefixo `{prefixo}` e precisa da justificativa em \
-             `fora_do_prefixo`",
-            campo("fora_do_prefixo"),
+             `outside_prefix`",
+            campo("outside_prefix"),
             r.id
         ));
     }
     for (nome, valor) in [
-        ("titulo", &r.titulo),
-        ("por_que", &r.por_que),
-        ("como_corrigir", &r.como_corrigir),
-        ("como_verificar", &r.como_verificar),
+        ("title", &r.titulo),
+        ("why", &r.por_que),
+        ("how_to_fix", &r.como_corrigir),
+        ("how_to_verify", &r.como_verificar),
     ] {
         if valor.trim().is_empty() {
             return Err(format!("{}: texto vazio", campo(nome)));
@@ -323,7 +351,7 @@ fn validar_regra(d: &Declaracao, i: usize, r: &Regra) -> Result<(), String> {
     for (k, f) in r.fontes.iter().enumerate() {
         if !f.starts_with("https://") || f.len() <= "https://".len() {
             return Err(format!(
-                "campo `regras[{i}].fontes[{k}]`: `{f}` precisa começar por `https://`"
+                "campo `rules[{i}].sources[{k}]`: `{f}` precisa começar por `https://`"
             ));
         }
     }
@@ -346,7 +374,7 @@ pub fn validar_conjunto(decls: &[(String, Declaracao)]) -> Result<(), String> {
         for (i, r) in d.regras.iter().enumerate() {
             if let Some(outro) = regras.insert(r.id.as_str(), arquivo.as_str()) {
                 erros.push(format!(
-                    "{arquivo}: campo `regras[{i}].id`: regra `{}` repetida, já declarada em {outro}",
+                    "{arquivo}: campo `rules[{i}].id`: regra `{}` repetida, já declarada em {outro}",
                     r.id
                 ));
             }

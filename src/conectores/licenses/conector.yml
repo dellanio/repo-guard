@@ -1,0 +1,57 @@
+id: licenses
+category: publication
+stacks: [universal]
+public_only: false
+status: planned
+flavor: rust
+tools: []
+order: 90
+rules:
+  - id: licenses.missing-license
+    level: high
+    public_only: false
+    title: "Repositório sem licença"
+    why: "Sem licença, ninguém tem permissão legal para usar, copiar ou contribuir com o código."
+    how_to_fix: "Adicione um arquivo `LICENSE` com uma licença SPDX escolhida por você."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `licenses.missing-license`)"
+    sources: []
+  - id: licenses.incompatible-dependency
+    level: high
+    public_only: false
+    title: "Dependência de licença incompatível"
+    why: "Copyleft forte (GPL, AGPL) num projeto permissivo cria conflito legal."
+    how_to_fix: "Troque a dependência, ou adote uma licença compatível para o projeto."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `licenses.incompatible-dependency`)"
+    sources: []
+  - id: licenses.cc-by-sa-without-attribution
+    level: medium
+    public_only: true
+    title: "Trecho CC-BY-SA sem atribuição"
+    why: "A licença exige atribuição e que derivados mantenham a mesma licença."
+    how_to_fix: "Adicione a atribuição devida ou remova o trecho."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `licenses.cc-by-sa-without-attribution`)"
+    sources: []
+  - id: licenses.assets-without-notice
+    level: medium
+    public_only: true
+    title: "Assets sem `NOTICE`"
+    why: "Fontes, ícones, áudio e modelos de terceiros exigem avisos de licença e atribuição."
+    how_to_fix: "Crie `THIRD_PARTY_NOTICES` ou `NOTICE` listando origem e licença de cada asset."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `licenses.assets-without-notice`)"
+    sources: []
+  - id: licenses.non-spdx
+    level: medium
+    public_only: false
+    title: "Licença não reconhecida como SPDX"
+    why: "Uma licença fora do padrão SPDX dificulta a leitura por pessoas e ferramentas."
+    how_to_fix: "Use o texto oficial de uma licença SPDX no arquivo `LICENSE`."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `licenses.non-spdx`)"
+    sources: []
+  - id: licenses.asset-without-origin
+    level: low
+    public_only: false
+    title: "Asset sem origem declarada"
+    why: "Sem saber de onde veio uma fonte, ícone ou imagem, não dá para confirmar a licença."
+    how_to_fix: "Documente a origem e a licença do asset ou substitua-o."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `licenses.asset-without-origin`)"
+    sources: []

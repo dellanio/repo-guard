@@ -114,14 +114,14 @@ fn montar(
 
 fn com_cpf() -> Relatorio {
     let c = critica(
-        "dados-pessoais.documento",
+        "personal-data.tax-id",
         Evidencia::mascarada("cpf"),
         "docs/a.md",
         3,
     );
     let mut r = todos_ok();
-    r.retain(|x| x.id != "dados-pessoais");
-    r.push(res("dados-pessoais", EstadoValidador::ComCriticas, vec![c]));
+    r.retain(|x| x.id != "personal-data");
+    r.push(res("personal-data", EstadoValidador::ComCriticas, vec![c]));
     montar(
         r,
         Perfil::Padrao,
@@ -157,7 +157,7 @@ fn ignorado() -> Ignorado {
 fn json_tem_chaves_da_especificacao() {
     let mut cfg = ConfigProjeto::default();
     cfg.waivers.push(Waiver {
-        id: "dados-pessoais.documento".to_string(),
+        id: "personal-data.tax-id".to_string(),
         alcance: AlcanceWaiver::Arquivo {
             arquivo: "docs/a.md".to_string(),
             linha: Some(3),
@@ -292,9 +292,9 @@ fn ordem_das_secoes_no_texto() {
     });
     r.ignorados = vec![ignorado()];
     let mut res_nv = res(
-        "rastro-ia",
+        "ai-traces",
         EstadoValidador::NaoVerificado(NaoVerificado {
-            validador: "rastro-ia".to_string(),
+            validador: "ai-traces".to_string(),
             o_que: "validador inteiro".to_string(),
             motivo: "teste".to_string(),
             como_resolver: "rode de novo".to_string(),
@@ -302,7 +302,7 @@ fn ordem_das_secoes_no_texto() {
         vec![],
     );
     res_nv.nao_verificados.clear();
-    r.resultados.retain(|x| x.id != "rastro-ia");
+    r.resultados.retain(|x| x.id != "ai-traces");
     r.resultados.push(res_nv);
     r.avaliacao = avaliar(
         &r.resultados,
@@ -349,7 +349,7 @@ fn markdown_e_tabela_valida() {
     let t = renderizar(&com_cpf(), Formato::Markdown);
     let linhas: Vec<&str> = t
         .lines()
-        .filter(|l| l.contains("dados-pessoais.documento"))
+        .filter(|l| l.contains("personal-data.tax-id"))
         .collect();
     assert!(!linhas.is_empty(), "{t}");
     for l in &linhas {
@@ -361,14 +361,9 @@ fn markdown_e_tabela_valida() {
 
 #[test]
 fn markdown_escapa_barra_vertical() {
-    let c = critica(
-        "dados-pessoais.documento",
-        Evidencia::texto("a|b"),
-        "x|y.md",
-        1,
-    );
+    let c = critica("personal-data.tax-id", Evidencia::texto("a|b"), "x|y.md", 1);
     let r = montar(
-        vec![res("dados-pessoais", EstadoValidador::ComCriticas, vec![c])],
+        vec![res("personal-data", EstadoValidador::ComCriticas, vec![c])],
         Perfil::Padrao,
         Visibilidade::Publica,
         ConfigProjeto::default(),
@@ -464,10 +459,10 @@ fn json_de(r: &Relatorio) -> serde_json::Value {
 
 #[test]
 fn nao_verificado_inteiro_aparece_nas_tres_saidas() {
-    let nv = nv_texto("rastro-ia", "o_que inteiro");
+    let nv = nv_texto("ai-traces", "o_que inteiro");
     let mut rs = todos_ok();
-    rs.retain(|x| x.id != "rastro-ia");
-    rs.push(res("rastro-ia", EstadoValidador::NaoVerificado(nv), vec![]));
+    rs.retain(|x| x.id != "ai-traces");
+    rs.push(res("ai-traces", EstadoValidador::NaoVerificado(nv), vec![]));
     let r = montar(
         rs,
         Perfil::Padrao,
@@ -488,7 +483,7 @@ fn nao_verificado_inteiro_aparece_nas_tres_saidas() {
     }
     let v = json_de(&r);
     let n = &v["nao_verificado"][0];
-    assert_eq!(n["validador"], "rastro-ia");
+    assert_eq!(n["validador"], "ai-traces");
     assert_eq!(n["o_que"], "o_que inteiro");
     assert_eq!(n["motivo"], "motivo de o_que inteiro");
     assert_eq!(n["como_resolver"], "resolva o_que inteiro");
@@ -498,19 +493,19 @@ fn nao_verificado_inteiro_aparece_nas_tres_saidas() {
 #[test]
 fn nao_verificado_parcial_e_aceito_aparecem() {
     // Parcial: validador Ok, mas com item não verificado.
-    let mut ap = res("arquivos-proibidos", EstadoValidador::Ok, vec![]);
+    let mut ap = res("forbidden-files", EstadoValidador::Ok, vec![]);
     ap.nao_verificados
-        .push(nv_texto("arquivos-proibidos", "historico raso"));
+        .push(nv_texto("forbidden-files", "historico raso"));
     // Parcial aceito por waiver de validador.
-    let mut sg = res("segredos", EstadoValidador::Ok, vec![]);
+    let mut sg = res("secrets", EstadoValidador::Ok, vec![]);
     sg.nao_verificados
-        .push(nv_texto("segredos", "notes ilegiveis"));
+        .push(nv_texto("secrets", "notes ilegiveis"));
     let mut rs = todos_ok();
-    rs.retain(|x| x.id != "arquivos-proibidos" && x.id != "segredos");
+    rs.retain(|x| x.id != "forbidden-files" && x.id != "secrets");
     rs.push(ap);
     rs.push(sg);
     let mut cfg = ConfigProjeto::default();
-    cfg.waivers.push(waiver_validador("segredos"));
+    cfg.waivers.push(waiver_validador("secrets"));
     let r = montar(rs, Perfil::Padrao, Visibilidade::Publica, cfg, vec![]);
     assert_eq!(r.avaliacao.nao_verificados.len(), 1);
     assert_eq!(r.avaliacao.nao_verificados_aceitos.len(), 1);
@@ -542,20 +537,20 @@ fn nao_verificado_parcial_e_aceito_aparecem() {
 #[test]
 fn criticas_saem_ordenadas() {
     let casos: [(&str, &str, u32); 7] = [
-        ("higiene.sem-readme", "README.md", 1),
-        ("dados-pessoais.documento", "a.md", 1),
-        ("arquivos-proibidos.env-versionado", ".env", 1),
-        ("segredos.segredo-no-codigo", "z.txt", 9),
-        ("segredos.segredo-no-codigo", "z.txt", 2),
-        ("segredos.segredo-no-codigo", "a.txt", 7),
-        ("arquivos-proibidos.chave-de-assinatura", "k.pem", 1),
+        ("hygiene.missing-readme", "README.md", 1),
+        ("personal-data.tax-id", "a.md", 1),
+        ("forbidden-files.committed-env", ".env", 1),
+        ("secrets.secret-in-code", "z.txt", 9),
+        ("secrets.secret-in-code", "z.txt", 2),
+        ("secrets.secret-in-code", "a.txt", 7),
+        ("forbidden-files.signing-key", "k.pem", 1),
     ];
     let criticas: Vec<Critica> = casos
         .iter()
         .map(|(rg, a, l)| critica(rg, Evidencia::texto("x"), a, *l))
         .collect();
     let r = montar(
-        vec![res("segredos", EstadoValidador::ComCriticas, criticas)],
+        vec![res("secrets", EstadoValidador::ComCriticas, criticas)],
         Perfil::Padrao,
         Visibilidade::Publica,
         ConfigProjeto::default(),
@@ -575,13 +570,13 @@ fn criticas_saem_ordenadas() {
         })
         .collect();
     let esperado: Vec<(String, String, u64)> = [
-        ("arquivos-proibidos.chave-de-assinatura", "k.pem", 1),
-        ("segredos.segredo-no-codigo", "a.txt", 7),
-        ("segredos.segredo-no-codigo", "z.txt", 2),
-        ("segredos.segredo-no-codigo", "z.txt", 9),
-        ("arquivos-proibidos.env-versionado", ".env", 1),
-        ("dados-pessoais.documento", "a.md", 1),
-        ("higiene.sem-readme", "README.md", 1),
+        ("forbidden-files.signing-key", "k.pem", 1),
+        ("secrets.secret-in-code", "a.txt", 7),
+        ("secrets.secret-in-code", "z.txt", 2),
+        ("secrets.secret-in-code", "z.txt", 9),
+        ("forbidden-files.committed-env", ".env", 1),
+        ("personal-data.tax-id", "a.md", 1),
+        ("hygiene.missing-readme", "README.md", 1),
     ]
     .iter()
     .map(|(a, b, c)| (a.to_string(), b.to_string(), *c))
@@ -601,13 +596,13 @@ fn criticas_saem_ordenadas() {
 #[test]
 fn caracteres_de_controle_sao_neutralizados() {
     let c = critica(
-        "dados-pessoais.documento",
+        "personal-data.tax-id",
         Evidencia::texto("ev\x1b[31m\nlinha2"),
         "pasta/arq\x1b[31m\nnome`x.md",
         1,
     );
     let mut r = montar(
-        vec![res("dados-pessoais", EstadoValidador::ComCriticas, vec![c])],
+        vec![res("personal-data", EstadoValidador::ComCriticas, vec![c])],
         Perfil::Padrao,
         Visibilidade::Publica,
         ConfigProjeto::default(),
@@ -680,21 +675,21 @@ fn caminho_local_troca_home_por_til() {
 #[test]
 fn json_da_critica_traz_commit() {
     let mut com = critica(
-        "dados-pessoais.documento",
+        "personal-data.tax-id",
         Evidencia::mascarada("cpf"),
         "a.md",
         1,
     );
     com.local.commit = Some("0123456789abcdef".to_string());
     let sem = critica(
-        "dados-pessoais.documento",
+        "personal-data.tax-id",
         Evidencia::mascarada("cpf"),
         "b.md",
         1,
     );
     let r = montar(
         vec![res(
-            "dados-pessoais",
+            "personal-data",
             EstadoValidador::ComCriticas,
             vec![com, sem],
         )],
@@ -735,15 +730,15 @@ fn desligados_aparecem_no_topo() {
 fn markdown_escapa_html_fora_de_codigo() {
     let mut cfg = ConfigProjeto::default();
     cfg.waivers.push(Waiver {
-        id: "dependencias".to_string(),
+        id: "dependencies".to_string(),
         alcance: AlcanceWaiver::Repositorio,
         motivo: Some("<script>m</script>".to_string()),
         autor: Some("<img src=x>".to_string()),
         expira_em: Some(NaiveDate::from_ymd_opt(2027, 1, 10).unwrap()),
     });
     let mut res_nv = res(
-        "dependencias",
-        EstadoValidador::NaoVerificado(nv_texto("dependencias", "<b>o</b>")),
+        "dependencies",
+        EstadoValidador::NaoVerificado(nv_texto("dependencies", "<b>o</b>")),
         vec![],
     );
     res_nv.cobertura.fora.push(ItemFora {
@@ -782,7 +777,7 @@ fn com_caminhos(
     let r_str = raiz.display().to_string();
     let h_str = home.display().to_string();
     let nv = NaoVerificado {
-        validador: "higiene".to_string(),
+        validador: "hygiene".to_string(),
         o_que: "historico".to_string(),
         motivo: usar(&format!(
             "falha ao abrir {r_str}/.git/objects/pack: acesso negado"

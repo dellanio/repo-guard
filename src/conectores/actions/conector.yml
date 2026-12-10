@@ -1,73 +1,73 @@
 id: actions
-categoria: seguranca
+category: security
 stacks: [github-actions]
-so_publico: false
-estado: planejado
-sabor: rust
-ferramentas: []
-ordem: 60
-regras:
-  - id: actions.runner-self-hosted
-    nivel: critico
-    so_publico: true
-    titulo: "Runner self-hosted em repositório público"
-    por_que: "Em repositório público, um PR externo pode executar código na máquina do runner."
-    como_corrigir: "Use runners hospedados pelo GitHub, ou mova o workflow para um repositório privado."
-    como_verificar: "repoguard scan --format json (filtrar a regra `actions.runner-self-hosted`)"
-    fontes: []
-  - id: actions.injecao-de-script
-    nivel: alto
-    so_publico: false
-    titulo: "Injeção de script em workflow"
-    por_que: "Expressões `${{ }}` com dados controlados por terceiros dentro de `run:` permitem executar comandos arbitrários."
-    como_corrigir: "Passe o valor por variável de ambiente (`env:`) e use-o entre aspas no script."
-    como_verificar: "repoguard scan --format json (filtrar a regra `actions.injecao-de-script`)"
-    fontes: []
-  - id: actions.pull-request-target
-    nivel: alto
-    so_publico: false
-    titulo: "`pull_request_target` inseguro"
-    por_que: "O gatilho roda com segredos e permissão de escrita, e fazer checkout do código do PR externo abre a porta para execução de código."
-    como_corrigir: "Prefira `pull_request`. Se precisar do alvo, não faça checkout nem execute código vindo do fork."
-    como_verificar: "repoguard scan --format json (filtrar a regra `actions.pull-request-target`)"
-    fontes: []
-  - id: actions.workflow-run-inseguro
-    nivel: alto
-    so_publico: false
-    titulo: "`workflow_run` inseguro"
-    por_que: "O workflow disparado roda com privilégios e pode confiar em artefatos ou código de um PR não confiável."
-    como_corrigir: "Valide a origem do evento, não execute artefatos do fork e limite as permissões."
-    como_verificar: "repoguard scan --format json (filtrar a regra `actions.workflow-run-inseguro`)"
-    fontes: []
-  - id: actions.permissoes-amplas
-    nivel: medio
-    so_publico: false
-    titulo: "Permissões amplas no workflow"
-    por_que: "Um token com permissões demais amplia o estrago se o workflow for comprometido."
-    como_corrigir: "Reduza `permissions:` ao mínimo necessário por job, sem `write-all`."
-    como_verificar: "repoguard scan --format json (filtrar a regra `actions.permissoes-amplas`)"
-    fontes: []
-  - id: actions.action-sem-hash
-    nivel: medio
-    so_publico: false
-    titulo: "Action não fixada por hash"
-    por_que: "Uma tag ou branch pode ser reescrita e trocar o código executado sem aviso."
-    como_corrigir: "Fixe cada action pelo hash SHA de 40 caracteres do commit, deixando a versão em comentário."
-    como_verificar: "repoguard scan --format json (filtrar a regra `actions.action-sem-hash`)"
-    fontes: []
-  - id: actions.checkout-persiste-credenciais
-    nivel: medio
-    so_publico: false
-    titulo: "Checkout persiste credenciais"
-    por_que: "Sem `persist-credentials: false`, o token fica gravado no `.git` e pode vazar para passos seguintes."
-    como_corrigir: "Adicione `persist-credentials: false` ao `actions/checkout`."
-    como_verificar: "repoguard scan --format json (filtrar a regra `actions.checkout-persiste-credenciais`)"
-    fontes: []
-  - id: actions.sem-permissions-no-topo
-    nivel: baixo
-    so_publico: false
-    titulo: "Workflow sem `permissions:` no topo"
-    por_que: "Sem o bloco, o token usa as permissões padrão do repositório, em geral maiores que o necessário."
-    como_corrigir: "Declare `permissions: contents: read` no topo e eleve só nos jobs que precisam."
-    como_verificar: "repoguard scan --format json (filtrar a regra `actions.sem-permissions-no-topo`)"
-    fontes: []
+public_only: false
+status: planned
+flavor: rust
+tools: []
+order: 60
+rules:
+  - id: actions.self-hosted-runner
+    level: critical
+    public_only: true
+    title: "Runner self-hosted em repositório público"
+    why: "Em repositório público, um PR externo pode executar código na máquina do runner."
+    how_to_fix: "Use runners hospedados pelo GitHub, ou mova o workflow para um repositório privado."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `actions.self-hosted-runner`)"
+    sources: []
+  - id: actions.script-injection
+    level: high
+    public_only: false
+    title: "Injeção de script em workflow"
+    why: "Expressões `${{ }}` com dados controlados por terceiros dentro de `run:` permitem executar comandos arbitrários."
+    how_to_fix: "Passe o valor por variável de ambiente (`env:`) e use-o entre aspas no script."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `actions.script-injection`)"
+    sources: []
+  - id: actions.unsafe-pull-request-target
+    level: high
+    public_only: false
+    title: "`pull_request_target` inseguro"
+    why: "O gatilho roda com segredos e permissão de escrita, e fazer checkout do código do PR externo abre a porta para execução de código."
+    how_to_fix: "Prefira `pull_request`. Se precisar do alvo, não faça checkout nem execute código vindo do fork."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `actions.unsafe-pull-request-target`)"
+    sources: []
+  - id: actions.unsafe-workflow-run
+    level: high
+    public_only: false
+    title: "`workflow_run` inseguro"
+    why: "O workflow disparado roda com privilégios e pode confiar em artefatos ou código de um PR não confiável."
+    how_to_fix: "Valide a origem do evento, não execute artefatos do fork e limite as permissões."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `actions.unsafe-workflow-run`)"
+    sources: []
+  - id: actions.broad-permissions
+    level: medium
+    public_only: false
+    title: "Permissões amplas no workflow"
+    why: "Um token com permissões demais amplia o estrago se o workflow for comprometido."
+    how_to_fix: "Reduza `permissions:` ao mínimo necessário por job, sem `write-all`."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `actions.broad-permissions`)"
+    sources: []
+  - id: actions.unpinned-action
+    level: medium
+    public_only: false
+    title: "Action não fixada por hash"
+    why: "Uma tag ou branch pode ser reescrita e trocar o código executado sem aviso."
+    how_to_fix: "Fixe cada action pelo hash SHA de 40 caracteres do commit, deixando a versão em comentário."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `actions.unpinned-action`)"
+    sources: []
+  - id: actions.checkout-persists-credentials
+    level: medium
+    public_only: false
+    title: "Checkout persiste credenciais"
+    why: "Sem `persist-credentials: false`, o token fica gravado no `.git` e pode vazar para passos seguintes."
+    how_to_fix: "Adicione `persist-credentials: false` ao `actions/checkout`."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `actions.checkout-persists-credentials`)"
+    sources: []
+  - id: actions.missing-top-level-permissions
+    level: low
+    public_only: false
+    title: "Workflow sem `permissions:` no topo"
+    why: "Sem o bloco, o token usa as permissões padrão do repositório, em geral maiores que o necessário."
+    how_to_fix: "Declare `permissions: contents: read` no topo e eleve só nos jobs que precisam."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `actions.missing-top-level-permissions`)"
+    sources: []

@@ -75,7 +75,7 @@ pub fn conectores_por_ferramenta(
     m
 }
 
-/// A linha de resumo, sem a dica de instalação: `gitleaks (segredos), opengrep (sast, padrao-seguro)`.
+/// A linha de resumo, sem a dica de instalação: `gitleaks (secrets), opengrep (sast, secure-defaults)`.
 pub fn lista_curta(ausentes: &[FerramentaAusente]) -> String {
     ausentes
         .iter()

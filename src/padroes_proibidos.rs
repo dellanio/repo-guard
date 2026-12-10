@@ -1,6 +1,6 @@
 //! Padrões de arquivos de segurança e de rastro de agente (§4.4 do desenho).
 //!
-//! Fica num módulo próprio para que o escopo, o validador `arquivos-proibidos` e o validador `higiene`
+//! Fica num módulo próprio para que o escopo, o validador `forbidden-files` e o validador `hygiene`
 //! usem a mesma lista sem dependência circular.
 //!
 //! Todos os globs são casados contra caminhos relativos à raiz, normalizados para `/`, com
@@ -126,7 +126,7 @@ pub fn nunca_ignoravel(caminho: &str) -> bool {
     CONJUNTO_SEGURANCA.is_match(caminho) || CONJUNTO_AGENTE.is_match(caminho)
 }
 
-// ---- Classificação de rastro de agente (compartilhada por arquivos-proibidos e higiene) ----
+// ---- Classificação de rastro de agente (compartilhada por forbidden-files e hygiene) ----
 
 static AGENTE_CONJ: LazyLock<GlobSet> = LazyLock::new(|| compilar(PADROES_RASTRO_AGENTE));
 

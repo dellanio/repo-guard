@@ -1,0 +1,25 @@
+id: dependencies
+category: security
+stacks: [universal]
+public_only: false
+status: planned
+flavor: rust
+tools: []
+order: 40
+rules:
+  - id: dependencies.outdated-database
+    level: low
+    public_only: false
+    title: "Base de vulnerabilidades desatualizada"
+    why: "Com a base offline velha, vulnerabilidades novas deixam de ser detectadas."
+    how_to_fix: "Rode `repoguard doctor --update-db` para atualizar a base."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `dependencies.outdated-database`)"
+    sources: []
+  - id: dependencies.cve
+    level: from_source
+    public_only: false
+    title: "Dependência com vulnerabilidade conhecida"
+    why: "Uma dependência tem CVE publicado na base do OSV."
+    how_to_fix: "Atualize para a versão corrigida ou troque a dependência."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `dependencies.cve`)"
+    sources: []

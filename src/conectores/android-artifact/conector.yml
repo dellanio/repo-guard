@@ -1,0 +1,58 @@
+id: android-artifact
+category: security
+stacks: [android]
+public_only: false
+status: planned
+flavor: rust
+tools: []
+order: 190
+rules:
+  - id: android-artifact.debug-certificate
+    level: critical
+    public_only: false
+    title: "Artefato assinado com certificado de debug"
+    why: "Qualquer pessoa pode gerar um APK com a mesma chave de debug e se passar pelo app."
+    how_to_fix: "Assine o release com a chave de produção e republique o artefato."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `android-artifact.debug-certificate`)"
+    sources: []
+  - id: android-artifact.debuggable
+    level: critical
+    public_only: false
+    title: "Artefato `debuggable`"
+    why: "O artefato publicado permite depuração e extração de dados em aparelhos de usuários."
+    how_to_fix: "Gere o release sem `debuggable` e substitua o artefato publicado."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `android-artifact.debuggable`)"
+    sources: []
+  - id: android-artifact.missing-v2-v3-signature
+    level: high
+    public_only: false
+    title: "APK sem assinatura v2 ou v3"
+    why: "Só a assinatura v1 é frágil e indica APK antigo ou de debug."
+    how_to_fix: "Assine o APK com esquema v2 ou v3 (`apksigner` ou Gradle recente)."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `android-artifact.missing-v2-v3-signature`)"
+    sources: []
+  - id: android-artifact.allow-backup
+    level: medium
+    public_only: false
+    title: "Artefato com `allowBackup`"
+    why: "O APK ou AAB publicado permite backup dos dados do app."
+    how_to_fix: "Desligue `allowBackup` no manifesto e gere o artefato de novo."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `android-artifact.allow-backup`)"
+    sources: []
+  - id: android-artifact.outdated
+    level: low
+    public_only: false
+    title: "Artefato defasado em relação ao código"
+    why: "O Release difere do código atual, então o usuário instala algo que ninguém revisou."
+    how_to_fix: "Gere e publique um novo Release a partir do HEAD."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `android-artifact.outdated`)"
+    sources: []
+  - id: android-artifact.insecure-old-release
+    level: high
+    category: publication
+    public_only: true
+    title: "Release antigo inseguro publicado"
+    why: "Releases públicos antigos com debug ou assinatura fraca continuam disponíveis para instalação."
+    how_to_fix: "Apague ou republique os Releases listados com artefatos corrigidos."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `android-artifact.insecure-old-release`)"
+    sources: []

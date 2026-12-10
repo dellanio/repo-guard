@@ -108,11 +108,8 @@ fn tipo_de(a: &Avaliacao, regra: &str) -> Option<Tipo> {
 
 #[test]
 fn limite_por_perfil() {
-    let r = com_critica(
-        "arquivos-proibidos",
-        crit("arquivos-proibidos.env-versionado"),
-    );
-    let regra = "arquivos-proibidos.env-versionado";
+    let r = com_critica("forbidden-files", crit("forbidden-files.committed-env"));
+    let regra = "forbidden-files.committed-env";
     let t = |p| tipo_de(&aval(&r, p, Visibilidade::Publica, &cfg()), regra);
     assert_eq!(t(Perfil::Poc), Some(Tipo::Aviso));
     assert_eq!(t(Perfil::Padrao), Some(Tipo::Erro));
@@ -143,19 +140,16 @@ fn nivel_da_origem_e_info() {
 
 #[test]
 fn publicacao_em_privado_e_aviso() {
-    let r = com_critica("dados-pessoais", crit("dados-pessoais.documento"));
+    let r = com_critica("personal-data", crit("personal-data.tax-id"));
     let priv_ = aval(&r, Perfil::Producao, Visibilidade::Privada, &cfg());
-    assert_eq!(
-        tipo_de(&priv_, "dados-pessoais.documento"),
-        Some(Tipo::Aviso)
-    );
+    assert_eq!(tipo_de(&priv_, "personal-data.tax-id"), Some(Tipo::Aviso));
     let pub_ = aval(&r, Perfil::Producao, Visibilidade::Publica, &cfg());
-    assert_eq!(tipo_de(&pub_, "dados-pessoais.documento"), Some(Tipo::Erro));
+    assert_eq!(tipo_de(&pub_, "personal-data.tax-id"), Some(Tipo::Erro));
 }
 
 #[test]
 fn regra_pub_some_em_privado() {
-    let r = com_critica("actions", crit("actions.runner-self-hosted"));
+    let r = com_critica("actions", crit("actions.self-hosted-runner"));
     let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &cfg());
     assert!(a.criticas.is_empty());
     let a = aval(&r, Perfil::Padrao, Visibilidade::Publica, &cfg());
@@ -166,7 +160,7 @@ fn regra_pub_some_em_privado() {
 fn regra_pub_pesa_na_publicacao() {
     let r = com_critica(
         "actions",
-        critica("github.pvr-desligado", None, Grupo::Github, None),
+        critica("github.pvr-disabled", None, Grupo::Github, None),
     );
     let a = aval(&r, Perfil::Padrao, Visibilidade::Publica, &cfg());
     assert_eq!(a.pode_publicar, Some(PodePublicar::Nao));
@@ -175,7 +169,7 @@ fn regra_pub_pesa_na_publicacao() {
 
 #[test]
 fn critico_de_seguranca_impede_publicar() {
-    let r = com_critica("segredos", crit("segredos.segredo-no-codigo"));
+    let r = com_critica("secrets", crit("secrets.secret-in-code"));
     let a = aval(&r, Perfil::Poc, Visibilidade::Publica, &cfg());
     assert_eq!(a.pode_publicar, Some(PodePublicar::Nao));
     assert_eq!(a.veredito, Veredito::Inseguro);
@@ -183,7 +177,7 @@ fn critico_de_seguranca_impede_publicar() {
 
 #[test]
 fn administrativo_alto_e_erro_em_padrao_e_aviso_em_poc() {
-    let r = com_critica("rastro-ia", crit("rastro-ia.dialogo"));
+    let r = com_critica("ai-traces", crit("ai-traces.dialogue"));
     let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &cfg());
     assert_eq!(a.codigo_saida, 1);
     assert_eq!(a.administrativo, EstadoAdministrativo::ComCriticas);
@@ -196,10 +190,10 @@ fn administrativo_alto_e_erro_em_padrao_e_aviso_em_poc() {
 
 #[test]
 fn waiver_valido_aceita_e_aparece() {
-    let r = com_critica("segredos", crit("segredos.segredo-no-codigo"));
+    let r = com_critica("secrets", crit("secrets.secret-in-code"));
     let mut c = cfg();
     c.waivers.push(waiver_repo(
-        "segredos.segredo-no-codigo",
+        "secrets.secret-in-code",
         Some(hoje() + Days::new(30)),
     ));
     let a = aval(&r, Perfil::Padrao, Visibilidade::Publica, &c);
@@ -219,11 +213,11 @@ fn waiver_valido_aceita_e_aparece() {
 
 #[test]
 fn waiver_expirando_hoje_ou_em_90_dias_vale() {
-    let r = com_critica("segredos", crit("segredos.segredo-no-codigo"));
+    let r = com_critica("secrets", crit("secrets.secret-in-code"));
     for d in [hoje(), hoje() + Days::new(90)] {
         let mut c = cfg();
         c.waivers
-            .push(waiver_repo("segredos.segredo-no-codigo", Some(d)));
+            .push(waiver_repo("secrets.secret-in-code", Some(d)));
         let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
         assert_eq!(a.waivers_ativos, vec![0]);
         assert_eq!(a.criticas.len(), 1);
@@ -232,25 +226,25 @@ fn waiver_expirando_hoje_ou_em_90_dias_vale() {
 
 #[test]
 fn waiver_com_91_dias_e_invalido() {
-    let r = com_critica("segredos", crit("segredos.segredo-no-codigo"));
+    let r = com_critica("secrets", crit("secrets.secret-in-code"));
     let mut c = cfg();
     c.waivers.push(waiver_repo(
-        "segredos.segredo-no-codigo",
+        "secrets.secret-in-code",
         Some(hoje() + Days::new(91)),
     ));
     let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
     assert!(a.waivers_ativos.is_empty());
-    assert_eq!(tipo_de(&a, "segredos.segredo-no-codigo"), Some(Tipo::Erro));
+    assert_eq!(tipo_de(&a, "secrets.secret-in-code"), Some(Tipo::Erro));
     let orig = a
         .criticas
         .iter()
-        .find(|c| c.critica.regra == "segredos.segredo-no-codigo")
+        .find(|c| c.critica.regra == "secrets.secret-in-code")
         .unwrap();
     assert!(matches!(orig.estado, EstadoCritica::Ativa(_)));
     let inv: Vec<_> = a
         .criticas
         .iter()
-        .filter(|c| c.critica.regra == "waivers.invalido")
+        .filter(|c| c.critica.regra == "waivers.invalid")
         .collect();
     assert_eq!(inv.len(), 1);
     assert_eq!(
@@ -259,16 +253,16 @@ fn waiver_com_91_dias_e_invalido() {
     );
     assert_eq!(
         inv[0].critica.evidencia.como_str(),
-        "segredos.segredo-no-codigo"
+        "secrets.secret-in-code"
     );
     assert_eq!(inv[0].categoria, Categoria::Administrativa);
 }
 
 #[test]
 fn waiver_sem_motivo_e_invalido() {
-    let r = com_critica("segredos", crit("segredos.segredo-no-codigo"));
+    let r = com_critica("secrets", crit("secrets.secret-in-code"));
     for mexer in 0..3 {
-        let mut w = waiver_repo("segredos.segredo-no-codigo", Some(hoje() + Days::new(10)));
+        let mut w = waiver_repo("secrets.secret-in-code", Some(hoje() + Days::new(10)));
         match mexer {
             0 => w.motivo = Some("   ".into()),
             1 => w.autor = None,
@@ -281,12 +275,12 @@ fn waiver_sem_motivo_e_invalido() {
         assert!(
             a.criticas
                 .iter()
-                .any(|c| c.critica.regra == "waivers.invalido")
+                .any(|c| c.critica.regra == "waivers.invalid")
         );
         assert!(
             a.criticas
                 .iter()
-                .any(|c| c.critica.regra == "segredos.segredo-no-codigo"
+                .any(|c| c.critica.regra == "secrets.secret-in-code"
                     && matches!(c.estado, EstadoCritica::Ativa(Tipo::Erro)))
         );
     }
@@ -294,10 +288,10 @@ fn waiver_sem_motivo_e_invalido() {
 
 #[test]
 fn waiver_vencido_volta_a_critica() {
-    let r = com_critica("segredos", crit("segredos.segredo-no-codigo"));
+    let r = com_critica("secrets", crit("secrets.secret-in-code"));
     let mut c = cfg();
     c.waivers.push(waiver_repo(
-        "segredos.segredo-no-codigo",
+        "secrets.secret-in-code",
         Some(hoje() - Days::new(1)),
     ));
     let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
@@ -305,13 +299,13 @@ fn waiver_vencido_volta_a_critica() {
     assert!(
         a.criticas
             .iter()
-            .any(|c| c.critica.regra == "segredos.segredo-no-codigo"
+            .any(|c| c.critica.regra == "secrets.secret-in-code"
                 && matches!(c.estado, EstadoCritica::Ativa(Tipo::Erro)))
     );
     assert_eq!(
         a.criticas
             .iter()
-            .filter(|c| c.critica.regra == "waivers.vencido")
+            .filter(|c| c.critica.regra == "waivers.expired")
             .count(),
         1
     );
@@ -319,8 +313,8 @@ fn waiver_vencido_volta_a_critica() {
 
 #[test]
 fn waiver_github_casa_so_grupo_github() {
-    let gh = critica("github.pvr-desligado", None, Grupo::Github, None);
-    let arq = critica("github.pvr-desligado", None, Grupo::Rastreado, Some("x"));
+    let gh = critica("github.pvr-disabled", None, Grupo::Github, None);
+    let arq = critica("github.pvr-disabled", None, Grupo::Rastreado, Some("x"));
     let r = com(
         todos_ok(),
         res("actions", EstadoValidador::ComCriticas, vec![gh, arq]),
@@ -328,7 +322,7 @@ fn waiver_github_casa_so_grupo_github() {
     let mut c = cfg();
     c.waivers.push(Waiver {
         alcance: AlcanceWaiver::Github,
-        ..waiver_repo("github.pvr-desligado", Some(hoje() + Days::new(5)))
+        ..waiver_repo("github.pvr-disabled", Some(hoje() + Days::new(5)))
     });
     let a = aval(&r, Perfil::Padrao, Visibilidade::Publica, &c);
     assert!(matches!(
@@ -341,31 +335,31 @@ fn waiver_github_casa_so_grupo_github() {
 #[test]
 fn waiver_arquivo_e_pasta() {
     let c1 = critica(
-        "rastro-ia.dialogo",
+        "ai-traces.dialogue",
         None,
         Grupo::Rastreado,
         Some("fixtures/a.md"),
     );
     let c2 = critica(
-        "rastro-ia.dialogo",
+        "ai-traces.dialogue",
         None,
         Grupo::Rastreado,
         Some("fixturesx/b.md"),
     );
     let c3 = critica(
-        "rastro-ia.dialogo",
+        "ai-traces.dialogue",
         None,
         Grupo::Rastreado,
         Some("src/c.md"),
     );
     let r = com(
         todos_ok(),
-        res("rastro-ia", EstadoValidador::ComCriticas, vec![c1, c2, c3]),
+        res("ai-traces", EstadoValidador::ComCriticas, vec![c1, c2, c3]),
     );
     let mut c = cfg();
     c.waivers.push(Waiver {
         alcance: AlcanceWaiver::Pasta("fixtures".into()),
-        ..waiver_repo("rastro-ia.dialogo", Some(hoje() + Days::new(5)))
+        ..waiver_repo("ai-traces.dialogue", Some(hoje() + Days::new(5)))
     });
     c.waivers.push(Waiver {
         alcance: AlcanceWaiver::Arquivo {
@@ -373,7 +367,7 @@ fn waiver_arquivo_e_pasta() {
             linha: Some(3),
             hash_linha: None,
         },
-        ..waiver_repo("rastro-ia.dialogo", Some(hoje() + Days::new(5)))
+        ..waiver_repo("ai-traces.dialogue", Some(hoje() + Days::new(5)))
     });
     let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
     assert!(matches!(
@@ -387,10 +381,10 @@ fn waiver_arquivo_e_pasta() {
 
 #[test]
 fn waiver_aceita_nao_verificado() {
-    let r = com(todos_ok(), sem_nv("segredos"));
+    let r = com(todos_ok(), sem_nv("secrets"));
     let mut c = cfg();
     c.waivers
-        .push(waiver_repo("segredos", Some(hoje() + Days::new(5))));
+        .push(waiver_repo("secrets", Some(hoje() + Days::new(5))));
     let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
     assert!(a.nao_verificados.is_empty());
     assert_eq!(a.nao_verificados_aceitos.len(), 1);
@@ -400,17 +394,15 @@ fn waiver_aceita_nao_verificado() {
 
 #[test]
 fn waiver_de_validador_aceita_parcial() {
-    let mut ap = res("arquivos-proibidos", EstadoValidador::Ok, vec![]);
+    let mut ap = res("forbidden-files", EstadoValidador::Ok, vec![]);
     ap.nao_verificados.push(NaoVerificado {
         o_que: "histórico raso".into(),
-        ..nv("arquivos-proibidos")
+        ..nv("forbidden-files")
     });
     let r = com(todos_ok(), ap);
     let mut c = cfg();
-    c.waivers.push(waiver_repo(
-        "arquivos-proibidos",
-        Some(hoje() + Days::new(5)),
-    ));
+    c.waivers
+        .push(waiver_repo("forbidden-files", Some(hoje() + Days::new(5))));
     let a = aval(&r, Perfil::Padrao, Visibilidade::Publica, &c);
     assert!(a.nao_verificados.is_empty());
     assert_eq!(a.nao_verificados_aceitos.len(), 1);
@@ -422,12 +414,12 @@ fn waiver_de_validador_aceita_parcial() {
 #[test]
 fn permitido_so_em_privado() {
     let c1 = critica(
-        "arquivos-proibidos.rastro-de-agente",
+        "forbidden-files.agent-trace",
         None,
         Grupo::Rastreado,
         Some("AGENTS.md"),
     );
-    let r = com_critica("arquivos-proibidos", c1);
+    let r = com_critica("forbidden-files", c1);
     let mut c = cfg();
     c.agentes_permitidos.push(AgentePermitido {
         caminho: "AGENTS.md".into(),
@@ -450,7 +442,7 @@ fn permitido_so_em_privado() {
 
 #[test]
 fn nao_verificado_obrigatorio_em_padrao() {
-    let r = com(todos_ok(), sem_nv("segredos"));
+    let r = com(todos_ok(), sem_nv("secrets"));
     let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &cfg());
     assert_eq!(a.veredito, Veredito::NaoVerificado);
     assert_eq!(a.codigo_saida, 2);
@@ -458,14 +450,14 @@ fn nao_verificado_obrigatorio_em_padrao() {
 
 #[test]
 fn nao_obrigatorio_so_aparece() {
-    // poc: só segredos e arquivos-proibidos são obrigatórios
+    // poc: só secrets e forbidden-files são obrigatórios
     let r = com(todos_ok(), sem_nv("sast"));
     let a = aval(&r, Perfil::Poc, Visibilidade::Privada, &cfg());
     assert_eq!(a.nao_verificados.len(), 1);
     assert_eq!(a.veredito, Veredito::Seguro);
     assert_eq!(a.codigo_saida, 0);
-    // padrao: android-artefato não é obrigatório
-    let r = com(todos_ok(), sem_nv("android-artefato"));
+    // padrao: android-artifact não é obrigatório
+    let r = com(todos_ok(), sem_nv("android-artifact"));
     let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &cfg());
     assert_eq!(a.veredito, Veredito::Seguro);
     assert_eq!(a.codigo_saida, 0);
@@ -476,7 +468,7 @@ fn nao_obrigatorio_so_aparece() {
 #[test]
 fn um_vence_dois() {
     let r = com(
-        com_critica("segredos", crit("segredos.segredo-no-codigo")),
+        com_critica("secrets", crit("secrets.secret-in-code")),
         sem_nv("sast"),
     );
     let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &cfg());
@@ -487,11 +479,8 @@ fn um_vence_dois() {
 #[test]
 fn fail_on_nunca_zera_codigo_sem_mascarar() {
     let r = com(
-        com_critica(
-            "arquivos-proibidos",
-            crit("arquivos-proibidos.env-versionado"),
-        ),
-        sem_nv("segredos"),
+        com_critica("forbidden-files", crit("forbidden-files.committed-env")),
+        sem_nv("secrets"),
     );
     let base = aval(&r, Perfil::Padrao, Visibilidade::Privada, &cfg());
     let nunca = avaliar(
@@ -507,7 +496,7 @@ fn fail_on_nunca_zera_codigo_sem_mascarar() {
     assert_eq!(base.veredito, Veredito::Inseguro);
     assert_eq!(nunca.criticas, base.criticas);
 
-    let r = com(todos_ok(), sem_nv("segredos"));
+    let r = com(todos_ok(), sem_nv("secrets"));
     let nunca = avaliar(
         &r,
         Perfil::Padrao,
@@ -522,10 +511,7 @@ fn fail_on_nunca_zera_codigo_sem_mascarar() {
 
 #[test]
 fn fail_on_nivel_muda_so_o_codigo() {
-    let r = com_critica(
-        "arquivos-proibidos",
-        crit("arquivos-proibidos.env-versionado"),
-    );
+    let r = com_critica("forbidden-files", crit("forbidden-files.committed-env"));
     let f = |p, n| {
         avaliar(
             &r,
@@ -550,7 +536,7 @@ fn fail_on_nivel_muda_so_o_codigo() {
 
 #[test]
 fn pode_publicar_em_poc_usa_nivel() {
-    let r = com_critica("dados-pessoais", crit("dados-pessoais.email"));
+    let r = com_critica("personal-data", crit("personal-data.email"));
     let a = aval(&r, Perfil::Poc, Visibilidade::Publica, &cfg());
     assert_eq!(a.criticas[0].estado, EstadoCritica::Ativa(Tipo::Aviso));
     assert_eq!(a.pode_publicar, Some(PodePublicar::Nao));
@@ -567,7 +553,7 @@ fn pode_publicar_e_none_em_privado() {
 
 #[test]
 fn denylist_ausente_nao_muda_veredito() {
-    let r = com(todos_ok(), sem_nv("dados-pessoais"));
+    let r = com(todos_ok(), sem_nv("personal-data"));
     let a = aval(&r, Perfil::Padrao, Visibilidade::Publica, &cfg());
     assert_eq!(a.veredito, Veredito::Seguro);
     assert_eq!(a.pode_publicar, Some(PodePublicar::NaoVerificado));
@@ -576,7 +562,7 @@ fn denylist_ausente_nao_muda_veredito() {
 
 #[test]
 fn rastro_ia_nao_verificado_e_administrativo() {
-    let r = com(todos_ok(), sem_nv("rastro-ia"));
+    let r = com(todos_ok(), sem_nv("ai-traces"));
     let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &cfg());
     assert_eq!(a.veredito, Veredito::Seguro);
     assert_eq!(a.administrativo, EstadoAdministrativo::NaoVerificado);
@@ -585,10 +571,10 @@ fn rastro_ia_nao_verificado_e_administrativo() {
 
 #[test]
 fn parcial_raso_pesa() {
-    let mut ap = res("arquivos-proibidos", EstadoValidador::ComCriticas, vec![]);
+    let mut ap = res("forbidden-files", EstadoValidador::ComCriticas, vec![]);
     ap.nao_verificados.push(NaoVerificado {
         o_que: "histórico raso".into(),
-        ..nv("arquivos-proibidos")
+        ..nv("forbidden-files")
     });
     let r = com(todos_ok(), ap);
     let a = aval(&r, Perfil::Padrao, Visibilidade::Publica, &cfg());
@@ -599,7 +585,7 @@ fn parcial_raso_pesa() {
 
 #[test]
 fn id_estavel_e_deterministico() {
-    let r = com_critica("segredos", crit("segredos.segredo-no-codigo"));
+    let r = com_critica("secrets", crit("secrets.secret-in-code"));
     let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &cfg());
     let b = aval(&r, Perfil::Padrao, Visibilidade::Privada, &cfg());
     assert_eq!(a.criticas[0].id_estavel, b.criticas[0].id_estavel);
@@ -611,19 +597,19 @@ fn id_estavel_e_deterministico() {
             .all(|c| c.is_ascii_hexdigit())
     );
     let outra = critica(
-        "segredos.segredo-no-codigo",
+        "secrets.secret-in-code",
         None,
         Grupo::Rastreado,
         Some("b.txt"),
     );
-    let r2 = com_critica("segredos", outra);
+    let r2 = com_critica("secrets", outra);
     let c = aval(&r2, Perfil::Padrao, Visibilidade::Privada, &cfg());
     assert_ne!(a.criticas[0].id_estavel, c.criticas[0].id_estavel);
 }
 
 #[test]
 fn waiver_de_validador_com_arquivo_ou_pasta_nao_aceita_nada() {
-    let r = com(todos_ok(), sem_nv("segredos"));
+    let r = com(todos_ok(), sem_nv("secrets"));
     for alcance in [
         AlcanceWaiver::Arquivo {
             arquivo: "x.txt".into(),
@@ -635,7 +621,7 @@ fn waiver_de_validador_com_arquivo_ou_pasta_nao_aceita_nada() {
         let mut c = cfg();
         c.waivers.push(Waiver {
             alcance,
-            ..waiver_repo("segredos", Some(hoje() + Days::new(5)))
+            ..waiver_repo("secrets", Some(hoje() + Days::new(5)))
         });
         let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
         assert_eq!(a.nao_verificados.len(), 1);
@@ -647,11 +633,11 @@ fn waiver_de_validador_com_arquivo_ou_pasta_nao_aceita_nada() {
 
 #[test]
 fn waiver_github_so_aceita_nao_verificado_do_github() {
-    let r = com(todos_ok(), sem_nv("segredos"));
+    let r = com(todos_ok(), sem_nv("secrets"));
     let mut c = cfg();
     c.waivers.push(Waiver {
         alcance: AlcanceWaiver::Github,
-        ..waiver_repo("segredos", Some(hoje() + Days::new(5)))
+        ..waiver_repo("secrets", Some(hoje() + Days::new(5)))
     });
     let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
     assert_eq!(a.codigo_saida, 2);
@@ -659,13 +645,13 @@ fn waiver_github_so_aceita_nao_verificado_do_github() {
 
 #[test]
 fn waiver_de_validador_invalido_ou_vencido_gera_critica() {
-    let r = com(todos_ok(), sem_nv("segredos"));
+    let r = com(todos_ok(), sem_nv("secrets"));
     for (exp, regra) in [
-        (Some(hoje() + Days::new(91)), "waivers.invalido"),
-        (Some(hoje() - Days::new(1)), "waivers.vencido"),
+        (Some(hoje() + Days::new(91)), "waivers.invalid"),
+        (Some(hoje() - Days::new(1)), "waivers.expired"),
     ] {
         let mut c = cfg();
-        c.waivers.push(waiver_repo("segredos", exp));
+        c.waivers.push(waiver_repo("secrets", exp));
         let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
         assert!(a.nao_verificados_aceitos.is_empty());
         assert_eq!(a.veredito, Veredito::NaoVerificado);
@@ -682,9 +668,9 @@ fn waiver_de_validador_invalido_ou_vencido_gera_critica() {
 #[test]
 fn waiver_arquivo_com_hash_sem_linha_nao_casa_nada() {
     let r = com_critica(
-        "segredos",
+        "secrets",
         critica(
-            "segredos.segredo-no-codigo",
+            "secrets.secret-in-code",
             None,
             Grupo::Rastreado,
             Some("a.txt"),
@@ -697,7 +683,7 @@ fn waiver_arquivo_com_hash_sem_linha_nao_casa_nada() {
             linha: None,
             hash_linha: Some("abcdef123456".into()),
         },
-        ..waiver_repo("segredos.segredo-no-codigo", Some(hoje() + Days::new(5)))
+        ..waiver_repo("secrets.secret-in-code", Some(hoje() + Days::new(5)))
     });
     let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
     assert!(matches!(
@@ -709,7 +695,7 @@ fn waiver_arquivo_com_hash_sem_linha_nao_casa_nada() {
 #[test]
 fn waiver_arquivo_com_linha_casa_na_linha_certa() {
     let mut c1 = critica(
-        "segredos.segredo-no-codigo",
+        "secrets.secret-in-code",
         None,
         Grupo::Rastreado,
         Some("a.txt"),
@@ -719,7 +705,7 @@ fn waiver_arquivo_com_linha_casa_na_linha_certa() {
     c2.local.linha = Some(4);
     let r = com(
         todos_ok(),
-        res("segredos", EstadoValidador::ComCriticas, vec![c1, c2]),
+        res("secrets", EstadoValidador::ComCriticas, vec![c1, c2]),
     );
     let mut c = cfg();
     c.waivers.push(Waiver {
@@ -728,7 +714,7 @@ fn waiver_arquivo_com_linha_casa_na_linha_certa() {
             linha: Some(3),
             hash_linha: None,
         },
-        ..waiver_repo("segredos.segredo-no-codigo", Some(hoje() + Days::new(5)))
+        ..waiver_repo("secrets.secret-in-code", Some(hoje() + Days::new(5)))
     });
     let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
     assert!(matches!(
@@ -740,7 +726,7 @@ fn waiver_arquivo_com_linha_casa_na_linha_certa() {
 
 #[test]
 fn fail_on_conta_publicacao_em_repositorio_publico() {
-    let r = com_critica("dados-pessoais", crit("dados-pessoais.ip-privado"));
+    let r = com_critica("personal-data", crit("personal-data.private-ip"));
     let f = |v| {
         avaliar(
             &r,
@@ -799,7 +785,7 @@ fn conferir_de_seguranca_impede_seguro() {
 #[test]
 fn conferir_do_escopo_nao_muda_veredito() {
     let a = aval(
-        &com_mao("higiene", mao_de("escopo")),
+        &com_mao("hygiene", mao_de("escopo")),
         Perfil::Padrao,
         Visibilidade::Privada,
         &cfg(),
@@ -811,7 +797,7 @@ fn conferir_do_escopo_nao_muda_veredito() {
 fn conferir_de_validador_desconhecido_impede_seguro() {
     // Validador fora da lista: falha fechada, conta como segurança.
     let a = aval(
-        &com_mao("higiene", mao_de("validador-que-nao-existe")),
+        &com_mao("hygiene", mao_de("validador-que-nao-existe")),
         Perfil::Padrao,
         Visibilidade::Privada,
         &cfg(),

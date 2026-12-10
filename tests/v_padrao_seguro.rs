@@ -1,4 +1,4 @@
-//! Validador `padrao-seguro` (Tarefa 10): leitores de nginx, Apache, HAProxy, Caddy, Traefik,
+//! Validador `secure-defaults` (Tarefa 10): leitores de nginx, Apache, HAProxy, Caddy, Traefik,
 //! `go.mod`/`go.work`/`//go:debug` e `Cargo.toml`.
 
 use repoguard::conectores::{PadraoSeguro, todos};
@@ -9,11 +9,11 @@ use repoguard::validador::{Contexto, SaidaValidador, Validador};
 use std::fs;
 use tempfile::TempDir;
 
-const TLS_OFF: &str = "padrao-seguro.verificacao-tls-desligada";
-const ANTIGO: &str = "padrao-seguro.protocolo-tls-antigo";
-const GRUPOS: &str = "padrao-seguro.lista-fixa-de-grupos";
-const GODEBUG: &str = "padrao-seguro.godebug-enfraquece";
-const RUSTLS: &str = "padrao-seguro.rustls-sem-pos-quantica";
+const TLS_OFF: &str = "secure-defaults.tls-verification-disabled";
+const ANTIGO: &str = "secure-defaults.legacy-tls-protocol";
+const GRUPOS: &str = "secure-defaults.fixed-key-exchange-groups";
+const GODEBUG: &str = "secure-defaults.weakening-godebug";
+const RUSTLS: &str = "secure-defaults.rustls-without-post-quantum";
 
 fn contexto(dir: &TempDir, arquivos: &[(&str, &[u8])]) -> Contexto {
     let mut rastreados = Vec::new();
@@ -255,7 +255,7 @@ fn nginx_tipico_com_include_de_mime_types_fica_elegivel_a_seguro() {
         "user nginx;\nevents {}\nhttp {\n    include /etc/nginx/mime.types;\n    default_type application/octet-stream;\n    server {\n        listen 443 ssl;\n        ssl_protocols TLSv1.2 TLSv1.3;\n        ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;\n        location /api {\n            proxy_pass https://upstream;\n            proxy_ssl_verify on;\n        }\n    }\n}\n",
     )]);
     sem_criticas(&s);
-    // Nenhum `conferir_a_mao` do padrao-seguro: nada limita o veredito a `com_ressalvas`.
+    // Nenhum `conferir_a_mao` do secure-defaults: nada limita o veredito a `com_ressalvas`.
     assert!(s.conferir_a_mao.is_empty(), "{:?}", s.conferir_a_mao);
     assert_eq!(fora(&s), vec![("/etc/nginx/mime.types", INCLUDE_FORA)]);
     assert_eq!(s.cobertura.itens_varridos, 1);
@@ -287,7 +287,7 @@ fn include_dentro_da_raiz_nao_vai_para_conferir() {
 fn nginx_fixture_tem_tres_criticas() {
     let s = rodar(&[(
         "deploy/nginx/nginx.conf",
-        include_str!("../src/conectores/padrao-seguro/fixtures/nginx.conf.fixture"),
+        include_str!("../src/conectores/secure-defaults/fixtures/nginx.conf.fixture"),
     )]);
     assert_eq!(de(&s, ANTIGO).len(), 1, "{:?}", s.criticas);
     assert_eq!(de(&s, GRUPOS).len(), 1);
@@ -548,7 +548,7 @@ fn traefik_modelo_externo_vai_para_conferir() {
 fn gomod_godebug_tlsmlkem_0_e_medio() {
     let s = rodar(&[(
         "go.mod",
-        include_str!("../src/conectores/padrao-seguro/fixtures/go.mod.fixture"),
+        include_str!("../src/conectores/secure-defaults/fixtures/go.mod.fixture"),
     )]);
     let c = de(&s, GODEBUG);
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
@@ -781,14 +781,14 @@ fn caminhos_candidatos() {
 
 #[test]
 fn registrado_em_todos() {
-    assert!(todos().iter().any(|v| v.id() == "padrao-seguro"));
+    assert!(todos().iter().any(|v| v.id() == "secure-defaults"));
 }
 
 #[test]
 fn conferir_a_mao_nao_depende_do_validador_e_sai_uma_vez() {
     let s = rodar(&[("nginx.conf", "ssl_ecdh_curve $A:$B;\n")]);
     assert_eq!(s.conferir_a_mao.len(), 1);
-    assert_eq!(s.conferir_a_mao[0].validador, "padrao-seguro");
+    assert_eq!(s.conferir_a_mao[0].validador, "secure-defaults");
 }
 
 #[test]
@@ -803,7 +803,7 @@ fn sem_candidatos_o_executor_mostra_pulado_com_o_motivo() {
         Arc::new(ctx),
         Duration::from_secs(10),
     );
-    let me = r.iter().find(|r| r.id == "padrao-seguro").unwrap();
+    let me = r.iter().find(|r| r.id == "secure-defaults").unwrap();
     assert_eq!(
         me.estado,
         EstadoValidador::Pulado("nenhuma configuração TLS, go.mod ou Cargo.toml".to_string())

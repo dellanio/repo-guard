@@ -22,7 +22,7 @@ fn rodar(r: &RepoTeste) -> SaidaValidador {
     IgnoresSoltos.executar(&ctx).unwrap()
 }
 
-const REGRA: &str = "ignores-soltos.comentario-de-supressao";
+const REGRA: &str = "loose-suppressions.suppression-comment";
 
 #[test]
 fn nosemgrep_e_gitleaks_allow_com_linha() {

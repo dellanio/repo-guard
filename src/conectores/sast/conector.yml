@@ -1,17 +1,17 @@
 id: sast
-categoria: seguranca
+category: security
 stacks: [universal]
-so_publico: false
-estado: planejado
-sabor: rust
-ferramentas: []
-ordem: 50
-regras:
+public_only: false
+status: planned
+flavor: rust
+tools: []
+order: 50
+rules:
   - id: sast.*
-    nivel: da_origem
-    so_publico: false
-    titulo: "Achado do Opengrep"
-    por_que: "A análise estática encontrou um padrão de vulnerabilidade no código."
-    como_corrigir: "Corrija o trecho indicado pela regra do Opengrep ou registre um waiver justificado."
-    como_verificar: "repoguard scan --format json (filtrar a regra `sast.*`)"
-    fontes: []
+    level: from_source
+    public_only: false
+    title: "Achado do Opengrep"
+    why: "A análise estática encontrou um padrão de vulnerabilidade no código."
+    how_to_fix: "Corrija o trecho indicado pela regra do Opengrep ou registre um waiver justificado."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `sast.*`)"
+    sources: []

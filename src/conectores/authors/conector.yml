@@ -1,0 +1,17 @@
+id: authors
+category: publication
+stacks: [universal]
+public_only: true
+status: planned
+flavor: rust
+tools: []
+order: 110
+rules:
+  - id: authors.personal-email
+    level: medium
+    public_only: true
+    title: "E-mail pessoal nos commits"
+    why: "Commits públicos com e-mail pessoal expõem o endereço de quem os fez."
+    how_to_fix: "Use o e-mail noreply do GitHub e reescreva o histórico com `git filter-repo --mailmap`."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `authors.personal-email`); conferir com `git log --all --format=%ae`"
+    sources: []

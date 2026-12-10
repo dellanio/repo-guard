@@ -15,6 +15,7 @@ pub enum Stack {
     Android,
     Rust,
     Go,
+    #[serde(rename = "containers")]
     Conteineres,
     Iac,
     GithubActions,

@@ -1,21 +1,21 @@
 id: waivers
-tipo: nucleo
-categoria: administrativa
-estado: ativo
-regras:
-  - id: waivers.vencido
-    nivel: medio
-    so_publico: false
-    titulo: "Waiver vencido"
-    por_que: "O prazo da exceção acabou e o controle voltou a valer."
-    como_corrigir: "Corrija a causa ou renove o waiver com nova justificativa."
-    como_verificar: "repoguard scan --format json (filtrar a regra `waivers.vencido`)"
-    fontes: []
-  - id: waivers.invalido
-    nivel: medio
-    so_publico: false
-    titulo: "Waiver inválido"
-    por_que: "O waiver está incompleto ou não casa com nenhuma crítica."
-    como_corrigir: "Corrija o `.repoguard.yml` com regra, motivo e prazo válidos."
-    como_verificar: "repoguard scan --format json (filtrar a regra `waivers.invalido`)"
-    fontes: []
+kind: core
+category: administrative
+status: active
+rules:
+  - id: waivers.expired
+    level: medium
+    public_only: false
+    title: "Waiver vencido"
+    why: "O prazo da exceção acabou e o controle voltou a valer."
+    how_to_fix: "Corrija a causa ou renove o waiver com nova justificativa."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `waivers.expired`)"
+    sources: []
+  - id: waivers.invalid
+    level: medium
+    public_only: false
+    title: "Waiver inválido"
+    why: "O waiver está incompleto ou não casa com nenhuma crítica."
+    how_to_fix: "Corrija o `.repoguard.yml` com regra, motivo e prazo válidos."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `waivers.invalid`)"
+    sources: []

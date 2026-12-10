@@ -39,7 +39,7 @@ fn base() -> RepoTeste {
 #[test]
 fn registrado_em_todos() {
     let v = todos();
-    assert!(v.iter().any(|x| x.id() == "arquivos-proibidos"));
+    assert!(v.iter().any(|x| x.id() == "forbidden-files"));
 }
 
 #[test]
@@ -50,7 +50,7 @@ fn keystore_no_historico_e_critica_de_historico() {
     r.remover("app/release.jks");
     r.commit("remove");
     let s = rodar(&r);
-    let c = da_regra(&s, "arquivos-proibidos.chave-de-assinatura");
+    let c = da_regra(&s, "forbidden-files.signing-key");
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     assert_eq!(c[0].local.grupo, Grupo::Historico);
     assert_eq!(c[0].local.arquivo.as_deref(), Some("app/release.jks"));
@@ -64,7 +64,7 @@ fn keystore_rastreado_e_critica_rastreada_sem_duplicar() {
     r.escrever("app/release.jks", "x");
     r.commit("chave");
     let s = rodar(&r);
-    let c = da_regra(&s, "arquivos-proibidos.chave-de-assinatura");
+    let c = da_regra(&s, "forbidden-files.signing-key");
     assert_eq!(c.len(), 1);
     assert_eq!(c[0].local.grupo, Grupo::Rastreado);
 }
@@ -74,7 +74,7 @@ fn env_solto_nao_ignorado_e_critica() {
     let r = base();
     r.escrever(".env", "A=1");
     let s = rodar(&r);
-    let c = da_regra(&s, "arquivos-proibidos.env-versionado");
+    let c = da_regra(&s, "forbidden-files.committed-env");
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     assert_eq!(c[0].local.grupo, Grupo::NaoRastreado);
     assert_eq!(c[0].local.arquivo.as_deref(), Some(".env"));
@@ -98,7 +98,7 @@ fn env_example_nao_e_critica() {
     r.commit("exemplos");
     r.escrever(".env.local", "A=1");
     let s = rodar(&r);
-    let c = da_regra(&s, "arquivos-proibidos.env-versionado");
+    let c = da_regra(&s, "forbidden-files.committed-env");
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     assert_eq!(c[0].local.arquivo.as_deref(), Some(".env.local"));
 }
@@ -109,7 +109,7 @@ fn local_properties_rastreado() {
     r.escrever("local.properties", "sdk.dir=/x");
     r.commit("lp");
     let s = rodar(&r);
-    assert_eq!(da_regra(&s, "arquivos-proibidos.local-properties").len(), 1);
+    assert_eq!(da_regra(&s, "forbidden-files.local-properties").len(), 1);
 }
 
 #[test]
@@ -118,7 +118,7 @@ fn claude_rastreado_e_rastro_de_agente() {
     r.escrever(".claude/settings.json", "{}");
     r.commit("claude");
     let s = rodar(&r);
-    let c = da_regra(&s, "arquivos-proibidos.rastro-de-agente");
+    let c = da_regra(&s, "forbidden-files.agent-trace");
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     assert_eq!(c[0].local.grupo, Grupo::Rastreado);
     assert_eq!(c[0].local.arquivo.as_deref(), Some(".claude/"));
@@ -133,7 +133,7 @@ fn pasta_com_muitos_arquivos_vira_uma_critica() {
     }
     r.commit("claude");
     let s = rodar(&r);
-    let c = da_regra(&s, "arquivos-proibidos.rastro-de-agente");
+    let c = da_regra(&s, "forbidden-files.agent-trace");
     assert_eq!(c.len(), 1);
     assert_eq!(c[0].local.arquivo.as_deref(), Some(".claude/"));
     assert_eq!(c[0].evidencia.como_str(), "30 arquivos");
@@ -145,7 +145,7 @@ fn arquivo_de_agente_usa_o_padrao_como_evidencia() {
     r.escrever("sub/AGENTS.md", "x");
     r.commit("agents");
     let s = rodar(&r);
-    let c = da_regra(&s, "arquivos-proibidos.rastro-de-agente");
+    let c = da_regra(&s, "forbidden-files.agent-trace");
     assert_eq!(c.len(), 1);
     assert_eq!(c[0].local.arquivo.as_deref(), Some("sub/AGENTS.md"));
     assert_eq!(c[0].evidencia.como_str(), "AGENTS.md");
@@ -159,7 +159,7 @@ fn claude_no_historico_e_critica_de_historico() {
     r.remover(".claude/a.json");
     r.commit("remove");
     let s = rodar(&r);
-    let c = da_regra(&s, "arquivos-proibidos.rastro-de-agente");
+    let c = da_regra(&s, "forbidden-files.agent-trace");
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     assert_eq!(c[0].local.grupo, Grupo::Historico);
     assert_eq!(c[0].local.commit, None);
@@ -181,7 +181,7 @@ fn claude_local_nao_ignorado_nao_e_desta_regra() {
     r.escrever(".claude/settings.local.json", "{}");
     let s = rodar(&r);
     assert!(
-        da_regra(&s, "arquivos-proibidos.rastro-de-agente").is_empty(),
+        da_regra(&s, "forbidden-files.agent-trace").is_empty(),
         "{:?}",
         s.criticas
     );
@@ -196,7 +196,7 @@ fn brain_so_na_raiz() {
     r.escrever("brain/x.md", "x");
     r.commit("brain");
     let s = rodar(&r);
-    let c = da_regra(&s, "arquivos-proibidos.rastro-de-agente");
+    let c = da_regra(&s, "forbidden-files.agent-trace");
     assert_eq!(c.len(), 1);
     assert_eq!(c[0].local.arquivo.as_deref(), Some("brain/"));
 }
@@ -207,7 +207,7 @@ fn docs_superpowers_commitado_e_critica() {
     r.escrever("docs/superpowers/plano.md", "x");
     r.commit("plano");
     let s = rodar(&r);
-    let c = da_regra(&s, "arquivos-proibidos.rastro-de-agente");
+    let c = da_regra(&s, "forbidden-files.agent-trace");
     assert_eq!(c.len(), 1);
     assert_eq!(c[0].local.arquivo.as_deref(), Some("docs/superpowers/"));
 }
@@ -218,7 +218,7 @@ fn pasta_superpowers_commitada_e_critica() {
     r.escrever(".superpowers/sdd/x.json", "{}");
     r.commit("sdd");
     let s = rodar(&r);
-    let c = da_regra(&s, "arquivos-proibidos.rastro-de-agente");
+    let c = da_regra(&s, "forbidden-files.agent-trace");
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     assert_eq!(c[0].local.arquivo.as_deref(), Some(".superpowers/"));
 }
@@ -230,7 +230,7 @@ fn caminho_com_acento_e_espaco() {
     r.escrever("docs/diário/AGENTS.md", "x");
     r.commit("acentos");
     let s = rodar(&r);
-    let c = da_regra(&s, "arquivos-proibidos.rastro-de-agente");
+    let c = da_regra(&s, "forbidden-files.agent-trace");
     let mut arquivos: Vec<_> = c.iter().map(|c| c.local.arquivo.clone().unwrap()).collect();
     arquivos.sort();
     assert_eq!(
@@ -248,7 +248,7 @@ fn historico_raso_gera_nao_verificado_parcial() {
     let s = rodar(&raso);
     assert_eq!(s.nao_verificados.len(), 1);
     let nv = &s.nao_verificados[0];
-    assert_eq!(nv.validador, "arquivos-proibidos");
+    assert_eq!(nv.validador, "forbidden-files");
     assert_eq!(nv.o_que, "histórico");
     assert_eq!(nv.motivo, "clone raso: o histórico não foi avaliado");
     assert!(nv.como_resolver.contains("fetch-depth: 0"));
@@ -274,7 +274,7 @@ fn pasta_sem_git_gera_nao_verificado_parcial() {
         s.nao_verificados[0].motivo,
         "pasta sem Git: o histórico não foi avaliado"
     );
-    assert_eq!(da_regra(&s, "arquivos-proibidos.env-versionado").len(), 1);
+    assert_eq!(da_regra(&s, "forbidden-files.committed-env").len(), 1);
 }
 
 #[test]
@@ -283,7 +283,7 @@ fn historico_vazio_nao_e_nao_verificado() {
     r.escrever(".env", "A=1");
     let s = rodar(&r);
     assert!(s.nao_verificados.is_empty());
-    assert_eq!(da_regra(&s, "arquivos-proibidos.env-versionado").len(), 1);
+    assert_eq!(da_regra(&s, "forbidden-files.committed-env").len(), 1);
 }
 
 #[test]
@@ -292,11 +292,8 @@ fn google_services_sem_example_e_config_cliente_cloud() {
     r.escrever("app/google-services.json", r#"{"project_info":{}}"#);
     r.commit("gs");
     let s = rodar(&r);
-    assert_eq!(
-        da_regra(&s, "arquivos-proibidos.config-cliente-cloud").len(),
-        1
-    );
-    assert!(da_regra(&s, "arquivos-proibidos.google-services-chave-servidor").is_empty());
+    assert_eq!(da_regra(&s, "forbidden-files.cloud-client-config").len(), 1);
+    assert!(da_regra(&s, "forbidden-files.google-services-server-key").is_empty());
 }
 
 #[test]
@@ -306,7 +303,7 @@ fn google_services_com_example_nao_e_config_cliente_cloud() {
     r.escrever("app/google-services.json.example", "{}");
     r.commit("gs");
     let s = rodar(&r);
-    assert!(da_regra(&s, "arquivos-proibidos.config-cliente-cloud").is_empty());
+    assert!(da_regra(&s, "forbidden-files.cloud-client-config").is_empty());
 }
 
 #[test]
@@ -318,7 +315,7 @@ fn google_services_com_client_type_3_e_chave_de_servidor() {
     );
     r.commit("gs");
     let s = rodar(&r);
-    let c = da_regra(&s, "arquivos-proibidos.google-services-chave-servidor");
+    let c = da_regra(&s, "forbidden-files.google-services-server-key");
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     assert_eq!(
         c[0].local.arquivo.as_deref(),
@@ -332,7 +329,7 @@ fn google_services_client_type_30_nao_conta() {
     r.escrever("google-services.json", "{\"client_type\": 30}");
     r.commit("gs");
     let s = rodar(&r);
-    assert!(da_regra(&s, "arquivos-proibidos.google-services-chave-servidor").is_empty());
+    assert!(da_regra(&s, "forbidden-files.google-services-server-key").is_empty());
 }
 
 #[test]
@@ -340,7 +337,7 @@ fn google_services_com_private_key_e_chave_de_servidor() {
     let r = base();
     r.escrever("google-services.json", "{\"private_key\": \"x\"}");
     let s = rodar(&r);
-    let c = da_regra(&s, "arquivos-proibidos.google-services-chave-servidor");
+    let c = da_regra(&s, "forbidden-files.google-services-server-key");
     assert_eq!(c.len(), 1);
     assert_eq!(c[0].local.grupo, Grupo::NaoRastreado);
 }
@@ -367,7 +364,7 @@ fn heuristicas_de_config_cliente_em_texto() {
     );
     r.commit("cfg");
     let s = rodar(&r);
-    let mut arq: Vec<_> = da_regra(&s, "arquivos-proibidos.config-cliente-cloud")
+    let mut arq: Vec<_> = da_regra(&s, "forbidden-files.cloud-client-config")
         .iter()
         .map(|c| c.local.arquivo.clone().unwrap())
         .collect();
@@ -382,7 +379,7 @@ fn artefato_de_build_fora_do_wrapper() {
     r.escrever("gradle/wrapper/gradle-wrapper.jar", "x");
     r.commit("bin");
     let s = rodar(&r);
-    let c = da_regra(&s, "arquivos-proibidos.artefato-de-build");
+    let c = da_regra(&s, "forbidden-files.build-artifact");
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     assert_eq!(c[0].local.arquivo.as_deref(), Some("app/build/app.apk"));
 }
@@ -394,7 +391,7 @@ fn binario_grande_rastreado() {
     r.escrever("dados/ok.bin", vec![1u8; 1024]);
     r.commit("grande");
     let s = rodar(&r);
-    let c = da_regra(&s, "arquivos-proibidos.binario-grande");
+    let c = da_regra(&s, "forbidden-files.large-binary");
     assert_eq!(c.len(), 1);
     assert_eq!(c[0].local.arquivo.as_deref(), Some("dados/grande.bin"));
 }
@@ -404,7 +401,7 @@ fn owner_denylist_no_projeto_e_dado_pessoal_mascarado() {
     let r = base();
     r.escrever("owner-denylist.yml", "literais: []");
     let s = rodar(&r);
-    let c = da_regra(&s, "dados-pessoais.termo-privado");
+    let c = da_regra(&s, "personal-data.private-term");
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     assert_eq!(c[0].evidencia.como_str(), "[MASCARADO:denylist]");
     assert_eq!(c[0].local.grupo, Grupo::NaoRastreado);
@@ -456,7 +453,7 @@ NEXT_PUBLIC_URL=https://abc.supabase.co/rest/v1/xxxxxxxx
     r.commit("env");
     let s = rodar(&r);
     assert!(
-        da_regra(&s, "arquivos-proibidos.config-cliente-cloud").is_empty(),
+        da_regra(&s, "forbidden-files.cloud-client-config").is_empty(),
         "{:?}",
         s.criticas
     );
@@ -489,7 +486,7 @@ fn irmao_example_isenta_heuristica_de_texto() {
     r.commit("cfg");
     let s = rodar(&r);
     assert!(
-        da_regra(&s, "arquivos-proibidos.config-cliente-cloud").is_empty(),
+        da_regra(&s, "forbidden-files.cloud-client-config").is_empty(),
         "{:?}",
         s.criticas
     );
@@ -503,7 +500,7 @@ fn arquivo_de_agente_dentro_de_pasta_de_agente_entra_no_agregado() {
     r.escrever(".superpowers/AGENTS.md", "x");
     r.commit("a");
     let s = rodar(&r);
-    let mut c: Vec<_> = da_regra(&s, "arquivos-proibidos.rastro-de-agente")
+    let mut c: Vec<_> = da_regra(&s, "forbidden-files.agent-trace")
         .iter()
         .map(|c| {
             (
@@ -553,7 +550,7 @@ fn config_cliente_cloud_so_no_historico_e_critica_de_historico() {
     r.remover("ios/GoogleService-Info.plist");
     r.commit("remove");
     let s = rodar(&r);
-    let c = da_regra(&s, "arquivos-proibidos.config-cliente-cloud");
+    let c = da_regra(&s, "forbidden-files.cloud-client-config");
     let mut nomes: Vec<_> = c
         .iter()
         .map(|c| {
@@ -569,14 +566,14 @@ fn config_cliente_cloud_so_no_historico_e_critica_de_historico() {
         s.criticas
     );
     // A chave de servidor não é avaliada no histórico: fica como não verificado parcial, sem silêncio.
-    assert!(da_regra(&s, "arquivos-proibidos.google-services-chave-servidor").is_empty());
+    assert!(da_regra(&s, "forbidden-files.google-services-server-key").is_empty());
     let nv: Vec<_> = s
         .nao_verificados
         .iter()
         .filter(|n| n.motivo == "conteúdo só no histórico não avaliado nesta versão")
         .collect();
     assert_eq!(nv.len(), 1, "{:?}", s.nao_verificados);
-    assert_eq!(nv[0].validador, "arquivos-proibidos");
+    assert_eq!(nv[0].validador, "forbidden-files");
     assert!(
         nv[0].o_que.contains("app/google-services.json"),
         "{:?}",
@@ -601,7 +598,7 @@ fn pasta_pai_ligada_nao_gera_binario_grande() {
     }
     let s = rodar(&r);
     assert!(
-        da_regra(&s, "arquivos-proibidos.binario-grande").is_empty(),
+        da_regra(&s, "forbidden-files.large-binary").is_empty(),
         "{:?}",
         s.criticas
     );
@@ -616,13 +613,13 @@ fn padroes_de_seguranca_nao_diferenciam_maiusculas() {
     r.escrever(".Claude/settings.json", "{}");
     r.commit("maiusculas");
     let s = rodar(&r);
-    let env = da_regra(&s, "arquivos-proibidos.env-versionado");
+    let env = da_regra(&s, "forbidden-files.committed-env");
     assert_eq!(env.len(), 1, "{:?}", s.criticas);
     assert_eq!(env[0].local.arquivo.as_deref(), Some(".ENV"));
-    let jks = da_regra(&s, "arquivos-proibidos.chave-de-assinatura");
+    let jks = da_regra(&s, "forbidden-files.signing-key");
     assert_eq!(jks.len(), 1, "{:?}", s.criticas);
     assert_eq!(jks[0].local.arquivo.as_deref(), Some("app/release.JKS"));
-    let agente = da_regra(&s, "arquivos-proibidos.rastro-de-agente");
+    let agente = da_regra(&s, "forbidden-files.agent-trace");
     assert!(
         agente
             .iter()

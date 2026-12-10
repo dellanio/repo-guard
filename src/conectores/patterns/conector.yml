@@ -1,0 +1,17 @@
+id: patterns
+category: security
+stacks: [universal]
+public_only: false
+status: planned
+flavor: rust
+tools: []
+order: 30
+rules:
+  - id: patterns.*
+    level: from_source
+    public_only: false
+    title: "Achado do Safe Anything"
+    why: "O scanner encontrou um padrão de risco em código, configuração ou segredo."
+    how_to_fix: "Siga a descrição do achado e corrija ou registre um waiver justificado."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `patterns.*`)"
+    sources: []

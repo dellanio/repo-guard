@@ -66,7 +66,7 @@ fn ferramentas_fora_do_manifesto(
         for (i, f) in d.ferramentas.iter().flatten().enumerate() {
             if !m.ferramentas.iter().any(|x| x.nome == *f) {
                 erros.push(format!(
-                    "{arquivo}: campo `ferramentas[{i}]`: `{f}` não está em src/ferramentas/manifesto.yml"
+                    "{arquivo}: campo `tools[{i}]`: `{f}` não está em src/ferramentas/manifesto.yml"
                 ));
             }
         }
@@ -152,7 +152,7 @@ fn ler_todas(raiz: &Path) -> (Vec<(String, Declaracao)>, Vec<String>) {
             Ok(d) => {
                 if d.rust_ativo() && !caminho.join("mod.rs").is_file() {
                     erros.push(format!(
-                        "{arquivo}: campo `estado`: conector `rust` ativo sem `src/conectores/{pasta}/mod.rs`"
+                        "{arquivo}: campo `status`: conector `rust` ativo sem `src/conectores/{pasta}/mod.rs`"
                     ));
                 }
                 decls.push((arquivo, d));

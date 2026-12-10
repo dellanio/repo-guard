@@ -198,7 +198,7 @@ fn timeout_vira_nao_verificado() {
 
 #[test]
 fn desligado_vira_pulado() {
-    let c = ctx(vec![], Visibilidade::Publica, &["zeta", "segredos"]);
+    let c = ctx(vec![], Visibilidade::Publica, &["zeta", "secrets"]);
     let r = executar_todos(vec![f("zeta", Comportamento::Achados)], c, T);
     assert_eq!(
         achar(&r, "zeta").estado,
@@ -206,7 +206,7 @@ fn desligado_vira_pulado() {
     );
     // esperado e sem implementação, mas desligado: Pulado, não NaoVerificado
     assert_eq!(
-        achar(&r, "segredos").estado,
+        achar(&r, "secrets").estado,
         EstadoValidador::Pulado("desligado na configuração".into())
     );
 }
@@ -223,10 +223,10 @@ fn nao_aplica_vira_pulado() {
 #[test]
 fn esperado_sem_implementacao_vira_nao_verificado() {
     let r = executar_todos(vec![], ctx_simples(), T);
-    match &achar(&r, "segredos").estado {
+    match &achar(&r, "secrets").estado {
         EstadoValidador::NaoVerificado(n) => {
             assert_eq!(n.motivo, "validador ainda não disponível nesta versão");
-            assert_eq!(n.validador, "segredos");
+            assert_eq!(n.validador, "secrets");
         }
         e => panic!("{e:?}"),
     }
@@ -235,7 +235,7 @@ fn esperado_sem_implementacao_vira_nao_verificado() {
 #[test]
 fn esperado_de_stack_ausente_nao_aparece() {
     let r = executar_todos(vec![], ctx_simples(), T);
-    assert!(r.iter().all(|x| x.id != "android-manifesto"));
+    assert!(r.iter().all(|x| x.id != "android-manifest"));
     assert!(r.iter().all(|x| x.id != "actions"));
     let c = ctx(
         vec![Stack::Android, Stack::GithubActions],
@@ -243,36 +243,36 @@ fn esperado_de_stack_ausente_nao_aparece() {
         &[],
     );
     let r = executar_todos(vec![], c, T);
-    assert!(r.iter().any(|x| x.id == "android-manifesto"));
+    assert!(r.iter().any(|x| x.id == "android-manifest"));
     assert!(r.iter().any(|x| x.id == "actions"));
 }
 
 #[test]
 fn autores_so_em_publico() {
     let r = executar_todos(vec![], ctx(vec![], Visibilidade::Privada, &[]), T);
-    assert!(r.iter().all(|x| x.id != "autores"));
+    assert!(r.iter().all(|x| x.id != "authors"));
     let r = executar_todos(vec![], ctx(vec![], Visibilidade::Publica, &[]), T);
-    match &achar(&r, "autores").estado {
+    match &achar(&r, "authors").estado {
         EstadoValidador::NaoVerificado(n) => assert!(n.motivo.contains("ainda não disponível")),
         e => panic!("{e:?}"),
     }
     // implementado e so_publico em scan privado: omitido por inteiro
     let r = executar_todos(
-        vec![f("autores", Comportamento::Achados)],
+        vec![f("authors", Comportamento::Achados)],
         ctx(vec![], Visibilidade::Privada, &[]),
         T,
     );
-    assert!(r.iter().all(|x| x.id != "autores"));
+    assert!(r.iter().all(|x| x.id != "authors"));
 }
 
 #[test]
 fn criticas_e_cobertura_preservadas() {
-    let r = executar_todos(vec![f("higiene", Comportamento::Achados)], ctx_simples(), T);
-    let z = achar(&r, "higiene");
+    let r = executar_todos(vec![f("hygiene", Comportamento::Achados)], ctx_simples(), T);
+    let z = achar(&r, "hygiene");
     assert_eq!(z.estado, EstadoValidador::ComCriticas);
     assert_eq!(z.criticas.len(), 1);
     assert_eq!(z.cobertura.itens_varridos, 7);
-    assert_eq!(z.nao_verificados, vec![nv("higiene")]);
+    assert_eq!(z.nao_verificados, vec![nv("hygiene")]);
     assert_eq!(z.ferramenta, "repo-guard");
 }
 
@@ -282,22 +282,22 @@ fn ordem_esperados_depois_extras_por_id() {
         vec![
             f("zz", Comportamento::Achados),
             f("aa", Comportamento::Achados),
-            f("padroes", Comportamento::Achados),
+            f("patterns", Comportamento::Achados),
         ],
         ctx_simples(),
         T,
     );
     let ids: Vec<&str> = r.iter().map(|x| x.id.as_str()).collect();
     let pos = |i: &str| ids.iter().position(|x| *x == i).unwrap();
-    assert!(pos("segredos") < pos("padroes"));
-    assert!(pos("padroes") < pos("sast"));
+    assert!(pos("secrets") < pos("patterns"));
+    assert!(pos("patterns") < pos("sast"));
     assert_eq!(&ids[ids.len() - 2..], &["aa", "zz"]);
 }
 
 #[test]
 fn tabela_de_esperados() {
     assert_eq!(VALIDADORES_ESPERADOS.len(), 20);
-    let a = esperado("autores").unwrap();
+    let a = esperado("authors").unwrap();
     assert!(a.so_publico);
     assert_eq!(a.categoria, Categoria::Publicacao);
     assert_eq!(
@@ -309,7 +309,7 @@ fn tabela_de_esperados() {
         Some(Stack::Android)
     );
     assert_eq!(
-        esperado("higiene").unwrap().categoria,
+        esperado("hygiene").unwrap().categoria,
         Categoria::Administrativa
     );
     assert!(esperado("segred").is_none());
@@ -320,7 +320,7 @@ fn panico_em_versao_vira_nao_verificado() {
     let r = executar_todos(
         vec![
             f("zeta", Comportamento::PanicoNaVersao),
-            f("ignores-soltos", Comportamento::Achados),
+            f("loose-suppressions", Comportamento::Achados),
         ],
         ctx_simples(),
         T,
@@ -333,7 +333,7 @@ fn panico_em_versao_vira_nao_verificado() {
         e => panic!("esperava NaoVerificado, veio {e:?}"),
     }
     assert_eq!(
-        achar(&r, "ignores-soltos").estado,
+        achar(&r, "loose-suppressions").estado,
         EstadoValidador::ComCriticas
     );
 }
@@ -426,17 +426,17 @@ impl Validador for Emissor {
 #[test]
 fn critica_de_regra_alheia_vira_nao_verificado() {
     let emissor = Emissor {
-        id: "higiene",
+        id: "hygiene",
         criticas: vec![
-            critica_de("segredos.segredo-no-codigo"),
+            critica_de("secrets.secret-in-code"),
             critica_de("nao.existe"),
-            critica_de("higiene.sem-readme"),
+            critica_de("hygiene.missing-readme"),
         ],
     };
     let r = executar_todos(vec![Box::new(emissor)], ctx_simples(), T);
-    let h = achar(&r, "higiene");
+    let h = achar(&r, "hygiene");
     let regras: Vec<&str> = h.criticas.iter().map(|c| c.regra.as_str()).collect();
-    assert_eq!(regras, vec!["higiene.sem-readme"]);
+    assert_eq!(regras, vec!["hygiene.missing-readme"]);
     assert_eq!(h.estado, EstadoValidador::ComCriticas);
     let fora: Vec<&NaoVerificado> = h
         .nao_verificados
@@ -444,25 +444,25 @@ fn critica_de_regra_alheia_vira_nao_verificado() {
         .filter(|n| n.o_que == "crítica fora do dono")
         .collect();
     assert_eq!(fora.len(), 2, "{:?}", h.nao_verificados);
-    assert_eq!(fora[0].validador, "higiene");
+    assert_eq!(fora[0].validador, "hygiene");
     assert_eq!(
         fora[0].motivo,
-        "erro interno: a regra segredos.segredo-no-codigo não pertence a higiene"
+        "erro interno: a regra secrets.secret-in-code não pertence a hygiene"
     );
     assert_eq!(
         fora[1].motivo,
-        "erro interno: a regra nao.existe não pertence a higiene"
+        "erro interno: a regra nao.existe não pertence a hygiene"
     );
 }
 
 #[test]
 fn critica_de_familia_do_dono_e_aceita() {
     let emissor = Emissor {
-        id: "padroes",
-        criticas: vec![critica_de("padroes.regra-do-scanner")],
+        id: "patterns",
+        criticas: vec![critica_de("patterns.regra-do-scanner")],
     };
     let r = executar_todos(vec![Box::new(emissor)], ctx_simples(), T);
-    let p = achar(&r, "padroes");
+    let p = achar(&r, "patterns");
     assert_eq!(p.criticas.len(), 1);
     assert!(p.nao_verificados.is_empty(), "{:?}", p.nao_verificados);
 }
@@ -470,32 +470,32 @@ fn critica_de_familia_do_dono_e_aceita() {
 #[test]
 fn termo_privado_e_aceito_de_arquivos_proibidos() {
     let emissor = Emissor {
-        id: "arquivos-proibidos",
-        criticas: vec![critica_de("dados-pessoais.termo-privado")],
+        id: "forbidden-files",
+        criticas: vec![critica_de("personal-data.private-term")],
     };
     let r = executar_todos(vec![Box::new(emissor)], ctx_simples(), T);
-    let a = achar(&r, "arquivos-proibidos");
+    let a = achar(&r, "forbidden-files");
     assert_eq!(a.criticas.len(), 1);
     assert!(a.nao_verificados.is_empty(), "{:?}", a.nao_verificados);
 }
 
 #[test]
 fn criticas_repetidas_viram_uma() {
-    let mut outra_linha = critica_de("higiene.sem-readme");
+    let mut outra_linha = critica_de("hygiene.missing-readme");
     outra_linha.local.linha = Some(2);
-    let mut outra_evidencia = critica_de("higiene.sem-readme");
+    let mut outra_evidencia = critica_de("hygiene.missing-readme");
     outra_evidencia.evidencia = Evidencia::texto("outra");
     let emissor = Emissor {
-        id: "higiene",
+        id: "hygiene",
         criticas: vec![
-            critica_de("higiene.sem-readme"),
-            critica_de("higiene.sem-readme"),
+            critica_de("hygiene.missing-readme"),
+            critica_de("hygiene.missing-readme"),
             outra_linha,
             outra_evidencia,
         ],
     };
     let r = executar_todos(vec![Box::new(emissor)], ctx_simples(), T);
-    let h = achar(&r, "higiene");
+    let h = achar(&r, "hygiene");
     // Igual em (regra, grupo, arquivo, linha, commit) vira uma, mesmo com evidência diferente;
     // fica a primeira.
     assert_eq!(h.criticas.len(), 2, "{:?}", h.criticas);
@@ -508,7 +508,7 @@ struct Impostor;
 
 impl Validador for Impostor {
     fn id(&self) -> &'static str {
-        "higiene"
+        "hygiene"
     }
     fn aplica(&self, _: &Contexto) -> bool {
         true
@@ -530,7 +530,7 @@ impl Validador for Impostor {
             nao_verificados: vec![],
             conferir_a_mao: vec![
                 item(repoguard::modelo::VALIDADOR_ESCOPO),
-                item("segredos"),
+                item("secrets"),
                 item(""),
             ],
         })
@@ -540,10 +540,10 @@ impl Validador for Impostor {
 #[test]
 fn conferir_a_mao_sempre_leva_o_id_do_validador() {
     let r = executar_todos(vec![Box::new(Impostor)], ctx_simples(), T);
-    let h = achar(&r, "higiene");
+    let h = achar(&r, "hygiene");
     assert_eq!(h.conferir_a_mao.len(), 3);
     assert!(
-        h.conferir_a_mao.iter().all(|c| c.validador == "higiene"),
+        h.conferir_a_mao.iter().all(|c| c.validador == "hygiene"),
         "{:?}",
         h.conferir_a_mao
     );

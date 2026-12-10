@@ -1,0 +1,23 @@
+# Modelo de conector. Copie a pasta para src/conectores/<id>/ e troque `example` pelo id do conector
+# aqui e no mod.rs. O build.rs ignora pastas que começam com `_`; um teste confere que este arquivo
+# continua válido. Campo desconhecido, valor inválido ou regra fora do prefixo quebram o build.
+
+id: example                 # igual ao nome da pasta: minúsculas, dígitos e `-`
+category: security          # security | publication | administrative (pesa o not_verified do conector)
+stacks: [universal]         # uma stack: universal, android, github-actions, python, node...
+public_only: false          # true: só roda em repositório público
+status: active              # active | planned (planned aparece como "ainda não disponível")
+flavor: rust                # rust (mod.rs); declarative só a partir do Plano 2b
+tools: []                   # nomes do manifesto de ferramentas externas
+order: 1000                 # posição no relatório e no `detect`; sem ela, vai para o fim, por id
+rules:
+  - id: example.something-insecure   # sempre `<id do conector>.<nome>`
+    level: high                 # critical | high | medium | low | info | from_source
+    # category: publication     # opcional: só quando difere da categoria do conector
+    public_only: false
+    title: "Algo inseguro versionado"
+    why: "Uma frase sobre o risco, sem estatística que não dê para conferir na fonte."
+    how_to_fix: "O que fazer para corrigir."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `example.something-insecure`)"
+    sources:                    # regra de security: ao menos uma fonte primária https:// conferida
+      - "https://exemplo.invalid/documentacao-oficial"

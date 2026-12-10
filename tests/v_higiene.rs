@@ -49,8 +49,8 @@ fn base() -> RepoTeste {
 #[test]
 fn registrado_em_todos() {
     let ids: Vec<&str> = todos().iter().map(|v| v.id()).collect();
-    assert!(ids.contains(&"higiene"));
-    assert!(ids.contains(&"ignores-soltos"));
+    assert!(ids.contains(&"hygiene"));
+    assert!(ids.contains(&"loose-suppressions"));
 }
 
 #[test]
@@ -60,10 +60,10 @@ fn repo_minimo_sem_readme_security_dependabot_ci() {
     r.commit("c");
     let s = rodar(&r);
     for regra in [
-        "higiene.sem-readme",
-        "higiene.sem-security-md",
-        "higiene.sem-dependabot",
-        "higiene.sem-ci-em-pr",
+        "hygiene.missing-readme",
+        "hygiene.missing-security-md",
+        "hygiene.missing-dependabot",
+        "hygiene.missing-pr-ci",
     ] {
         let c = da_regra(&s, regra);
         assert_eq!(c.len(), 1, "{regra}: {:?}", s.criticas);
@@ -77,9 +77,9 @@ fn repo_minimo_sem_readme_security_dependabot_ci() {
 fn repo_vazio_ainda_emite_ausencias() {
     let r = RepoTeste::novo();
     let s = rodar(&r);
-    assert!(tem(&s, "higiene.sem-readme"));
-    assert!(tem(&s, "higiene.gitignore-sem-segredos"));
-    assert!(tem(&s, "higiene.gitignore-incompleto"));
+    assert!(tem(&s, "hygiene.missing-readme"));
+    assert!(tem(&s, "hygiene.gitignore-without-secrets"));
+    assert!(tem(&s, "hygiene.incomplete-gitignore"));
 }
 
 #[test]
@@ -97,11 +97,11 @@ fn readme_security_e_ci_presentes_nao_geram_critica() {
     r.commit("mais");
     let s = rodar(&r);
     for regra in [
-        "higiene.sem-readme",
-        "higiene.sem-security-md",
-        "higiene.sem-dependabot",
-        "higiene.sem-ci-em-pr",
-        "higiene.security-md-sem-pvr",
+        "hygiene.missing-readme",
+        "hygiene.missing-security-md",
+        "hygiene.missing-dependabot",
+        "hygiene.missing-pr-ci",
+        "hygiene.security-md-without-pvr",
     ] {
         assert!(!tem(&s, regra), "{regra}: {:?}", s.criticas);
     }
@@ -114,15 +114,15 @@ fn gitignore_sem_env_e_critica() {
     r.escrever(".gitignore", "target/\n*.log\n.idea/\ntmp/\n");
     r.commit("c");
     let s = rodar(&r);
-    assert!(tem(&s, "higiene.gitignore-sem-segredos"));
-    assert!(!tem(&s, "higiene.gitignore-incompleto"), "{:?}", s.criticas);
+    assert!(tem(&s, "hygiene.gitignore-without-secrets"));
+    assert!(!tem(&s, "hygiene.incomplete-gitignore"), "{:?}", s.criticas);
 }
 
 #[test]
 fn gitignore_completo_sem_criticas_de_gitignore() {
     let s = rodar(&base());
-    assert!(!tem(&s, "higiene.gitignore-sem-segredos"));
-    assert!(!tem(&s, "higiene.gitignore-incompleto"));
+    assert!(!tem(&s, "hygiene.gitignore-without-secrets"));
+    assert!(!tem(&s, "hygiene.incomplete-gitignore"));
 }
 
 fn incompleto_sem(linha_faltante_bloco: &str, conteudo: &str) {
@@ -131,14 +131,14 @@ fn incompleto_sem(linha_faltante_bloco: &str, conteudo: &str) {
     r.escrever(".gitignore", conteudo);
     r.commit("c");
     let s = rodar(&r);
-    let c = da_regra(&s, "higiene.gitignore-incompleto");
+    let c = da_regra(&s, "hygiene.incomplete-gitignore");
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     assert!(
         c[0].evidencia.como_str().contains(linha_faltante_bloco),
         "{}",
         c[0].evidencia.como_str()
     );
-    assert!(!tem(&s, "higiene.gitignore-sem-segredos"));
+    assert!(!tem(&s, "hygiene.gitignore-without-secrets"));
 }
 
 #[test]
@@ -172,11 +172,11 @@ fn gitignore_aceita_variantes_de_barra_e_asteriscos() {
     r.commit("c");
     let s = rodar(&r);
     assert!(
-        !tem(&s, "higiene.gitignore-sem-segredos"),
+        !tem(&s, "hygiene.gitignore-without-secrets"),
         "{:?}",
         s.criticas
     );
-    assert!(!tem(&s, "higiene.gitignore-incompleto"), "{:?}", s.criticas);
+    assert!(!tem(&s, "hygiene.incomplete-gitignore"), "{:?}", s.criticas);
 }
 
 #[test]
@@ -188,7 +188,7 @@ fn bloco_build_depende_da_stack() {
     r.escrever(".gitignore", ".env\ntarget\n*.log\n.idea\ntmp\n");
     r.commit("c");
     let s = rodar(&r);
-    let c = da_regra(&s, "higiene.gitignore-incompleto");
+    let c = da_regra(&s, "hygiene.incomplete-gitignore");
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     assert!(c[0].evidencia.como_str().contains("build"));
 
@@ -197,7 +197,7 @@ fn bloco_build_depende_da_stack() {
     r.escrever("package.json", "{}");
     r.escrever(".gitignore", ".env\nnode_modules\n*.log\n.idea\ntmp\n");
     r.commit("c");
-    assert!(!tem(&rodar(&r), "higiene.gitignore-incompleto"));
+    assert!(!tem(&rodar(&r), "hygiene.incomplete-gitignore"));
 }
 
 #[test]
@@ -207,7 +207,7 @@ fn claude_local_nao_ignorado_e_agente_sem_gitignore() {
     r.escrever(".claude/outro.md", "x");
     r.escrever("AGENTS.md", "x");
     let s = rodar(&r);
-    let c = da_regra(&s, "higiene.agente-sem-gitignore");
+    let c = da_regra(&s, "hygiene.agent-folder-not-ignored");
     assert_eq!(c.len(), 2, "{:?}", s.criticas);
     assert!(c.iter().all(|x| x.local.grupo == Grupo::NaoRastreado));
     let arquivos: Vec<_> = c
@@ -224,7 +224,11 @@ fn claude_local_ignorado_nao_gera_critica() {
     r.escrever(".gitignore", format!("{GITIGNORE_COMPLETO}.claude/\n"));
     r.escrever(".claude/settings.local.json", "{}");
     let s = rodar(&r);
-    assert!(!tem(&s, "higiene.agente-sem-gitignore"), "{:?}", s.criticas);
+    assert!(
+        !tem(&s, "hygiene.agent-folder-not-ignored"),
+        "{:?}",
+        s.criticas
+    );
 }
 
 #[test]
@@ -233,7 +237,7 @@ fn agente_rastreado_nao_e_agente_sem_gitignore() {
     r.escrever(".claude/x.md", "x");
     r.commit("agente");
     let s = rodar(&r);
-    assert!(!tem(&s, "higiene.agente-sem-gitignore"));
+    assert!(!tem(&s, "hygiene.agent-folder-not-ignored"));
 }
 
 #[test]
@@ -246,7 +250,7 @@ fn dependabot_sem_github_actions_com_workflows() {
     );
     r.commit("c");
     let s = rodar(&r);
-    let c = da_regra(&s, "higiene.sem-dependabot");
+    let c = da_regra(&s, "hygiene.missing-dependabot");
     assert_eq!(c.len(), 1);
     assert_eq!(
         c[0].evidencia.como_str(),
@@ -259,7 +263,7 @@ fn renovate_satisfaz_dependabot() {
     let r = base();
     r.escrever("renovate.json", "{}");
     r.commit("c");
-    assert!(!tem(&rodar(&r), "higiene.sem-dependabot"));
+    assert!(!tem(&rodar(&r), "hygiene.missing-dependabot"));
 }
 
 fn ci_com_on(on: &str) -> SaidaValidador {
@@ -274,19 +278,22 @@ fn ci_com_on(on: &str) -> SaidaValidador {
 
 #[test]
 fn workflow_on_em_varias_formas() {
-    assert!(!tem(&ci_com_on("on: pull_request"), "higiene.sem-ci-em-pr"));
+    assert!(!tem(
+        &ci_com_on("on: pull_request"),
+        "hygiene.missing-pr-ci"
+    ));
     assert!(!tem(
         &ci_com_on("on: [push, pull_request]"),
-        "higiene.sem-ci-em-pr"
+        "hygiene.missing-pr-ci"
     ));
     assert!(!tem(
         &ci_com_on("on:\n  push:\n  pull_request:\n    branches: [main]"),
-        "higiene.sem-ci-em-pr"
+        "hygiene.missing-pr-ci"
     ));
-    assert!(tem(&ci_com_on("on: push"), "higiene.sem-ci-em-pr"));
+    assert!(tem(&ci_com_on("on: push"), "hygiene.missing-pr-ci"));
     assert!(tem(
         &ci_com_on("on:\n  push:\n    branches: [main]"),
-        "higiene.sem-ci-em-pr"
+        "hygiene.missing-pr-ci"
     ));
 }
 
@@ -295,7 +302,7 @@ fn workflow_com_yaml_invalido_e_nao_verificado() {
     let s = ci_com_on("on: [pull_request");
     assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
     let n = &s.nao_verificados[0];
-    assert_eq!(n.validador, "higiene");
+    assert_eq!(n.validador, "hygiene");
     assert_eq!(n.o_que, ".github/workflows/ci.yml");
     assert_eq!(n.motivo, "workflow com YAML inválido");
 }
@@ -303,9 +310,9 @@ fn workflow_com_yaml_invalido_e_nao_verificado() {
 #[test]
 fn regras_pub_sao_emitidas_e_politica_filtra() {
     let s = rodar(&base());
-    assert!(tem(&s, "higiene.sem-contributing"));
-    assert!(tem(&s, "higiene.sem-gitattributes"));
-    assert!(tem(&s, "higiene.readme-incompleto"));
+    assert!(tem(&s, "hygiene.missing-contributing"));
+    assert!(tem(&s, "hygiene.missing-gitattributes"));
+    assert!(tem(&s, "hygiene.incomplete-readme"));
 }
 
 #[test]
@@ -315,8 +322,8 @@ fn contributing_e_gitattributes_presentes() {
     r.escrever(".gitattributes", "* text=auto eol=lf\n");
     r.commit("c");
     let s = rodar(&r);
-    assert!(!tem(&s, "higiene.sem-contributing"));
-    assert!(!tem(&s, "higiene.sem-gitattributes"));
+    assert!(!tem(&s, "hygiene.missing-contributing"));
+    assert!(!tem(&s, "hygiene.missing-gitattributes"));
 }
 
 #[test]
@@ -325,7 +332,7 @@ fn gitattributes_sem_normalizacao() {
     r.escrever(".gitattributes", "*.png binary\n");
     r.commit("c");
     let s = rodar(&r);
-    let c = da_regra(&s, "higiene.sem-gitattributes");
+    let c = da_regra(&s, "hygiene.missing-gitattributes");
     assert_eq!(c.len(), 1);
     assert_eq!(
         c[0].evidencia.como_str(),
@@ -341,13 +348,13 @@ fn readme_completo_nao_e_incompleto_e_incompleto_lista_faltas() {
         "# P\n## Instalação\nx\n## Build\nx\n## Testes\nx\n## Limitações\nx\n",
     );
     r.commit("c");
-    assert!(!tem(&rodar(&r), "higiene.readme-incompleto"));
+    assert!(!tem(&rodar(&r), "hygiene.incomplete-readme"));
 
     let r = base();
     r.escrever("README.md", "# P\n## Install\nx\n## Build\nx\n");
     r.commit("c");
     let s = rodar(&r);
-    let c = da_regra(&s, "higiene.readme-incompleto");
+    let c = da_regra(&s, "hygiene.incomplete-readme");
     assert_eq!(c.len(), 1);
     let ev = c[0].evidencia.como_str();
     assert!(ev.contains("testes") && ev.contains("limitações"), "{ev}");
@@ -364,7 +371,7 @@ fn caminho_fixo_em_build_gradle() {
     r.escrever("Makefile", "X=/home/fulano/bin\nY=/Users/ana/x\nZ=ok\n");
     r.commit("c");
     let s = rodar(&r);
-    let c = da_regra(&s, "higiene.caminho-fixo-no-build");
+    let c = da_regra(&s, "hygiene.hardcoded-path-in-build");
     assert_eq!(c.len(), 3, "{:?}", s.criticas);
     let g = c
         .iter()
@@ -381,7 +388,7 @@ fn security_md_com_email_e_critica() {
     r.escrever("SECURITY.md", "Reporte para seg@exemplo.com\n");
     r.commit("c");
     let s = rodar(&r);
-    let c = da_regra(&s, "higiene.security-md-sem-pvr");
+    let c = da_regra(&s, "hygiene.security-md-without-pvr");
     assert_eq!(c.len(), 1);
     assert_eq!(c[0].evidencia.como_str(), "[MASCARADO:email]");
     assert!(!format!("{:?}", s.criticas).contains("seg@exemplo.com"));
@@ -393,8 +400,8 @@ fn security_md_sem_pvr_e_critica() {
     r.escrever(".github/SECURITY.md", "Avise-nos.\n");
     r.commit("c");
     let s = rodar(&r);
-    assert!(tem(&s, "higiene.security-md-sem-pvr"));
-    assert!(!tem(&s, "higiene.sem-security-md"));
+    assert!(tem(&s, "hygiene.security-md-without-pvr"));
+    assert!(!tem(&s, "hygiene.missing-security-md"));
 }
 
 #[test]
@@ -418,7 +425,7 @@ fn env_example_incoerente_lista_so_nomes() {
     );
     r.commit("c");
     let s = rodar(&r);
-    let c = da_regra(&s, "higiene.env-example-incoerente");
+    let c = da_regra(&s, "hygiene.env-example-mismatch");
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     let ev = c[0].evidencia.como_str();
     for n in ["OUTRA", "PY2", "JS_VAR", "KT_VAR"] {
@@ -437,7 +444,7 @@ fn env_example_coerente_sem_critica() {
     );
     r.escrever(".env.example", "A=\n");
     r.commit("c");
-    assert!(!tem(&rodar(&r), "higiene.env-example-incoerente"));
+    assert!(!tem(&rodar(&r), "hygiene.env-example-mismatch"));
 }
 
 fn nao_lido(s: &SaidaValidador, arq: &str) -> bool {
@@ -453,11 +460,11 @@ fn gitignore_gigante_nao_vira_ausencia() {
     r.commit("c");
     let s = rodar(&r);
     assert!(
-        !tem(&s, "higiene.gitignore-sem-segredos"),
+        !tem(&s, "hygiene.gitignore-without-secrets"),
         "{:?}",
         s.criticas
     );
-    assert!(!tem(&s, "higiene.gitignore-incompleto"), "{:?}", s.criticas);
+    assert!(!tem(&s, "hygiene.incomplete-gitignore"), "{:?}", s.criticas);
     assert!(nao_lido(&s, ".gitignore"), "{:?}", s.nao_verificados);
 }
 
@@ -467,8 +474,8 @@ fn readme_binario_nao_e_incompleto() {
     r.escrever("README.md", [0u8, 1, 2, 3]);
     r.commit("c");
     let s = rodar(&r);
-    assert!(!tem(&s, "higiene.readme-incompleto"));
-    assert!(!tem(&s, "higiene.sem-readme"));
+    assert!(!tem(&s, "hygiene.incomplete-readme"));
+    assert!(!tem(&s, "hygiene.missing-readme"));
     assert!(nao_lido(&s, "README.md"));
 }
 
@@ -479,8 +486,8 @@ fn security_e_gitattributes_ilegiveis_nao_geram_critica() {
     r.escrever(".gitattributes", [0u8, 1]);
     r.commit("c");
     let s = rodar(&r);
-    assert!(!tem(&s, "higiene.security-md-sem-pvr"));
-    assert!(!tem(&s, "higiene.sem-gitattributes"));
+    assert!(!tem(&s, "hygiene.security-md-without-pvr"));
+    assert!(!tem(&s, "hygiene.missing-gitattributes"));
     assert!(nao_lido(&s, "SECURITY.md") && nao_lido(&s, ".gitattributes"));
 }
 
@@ -502,11 +509,7 @@ fn env_example_ilegivel_nao_gera_critica() {
     r.escrever(".env.example", [0u8, 1, 2]);
     r.commit("c");
     let s = rodar(&r);
-    assert!(
-        !tem(&s, "higiene.env-example-incoerente"),
-        "{:?}",
-        s.criticas
-    );
+    assert!(!tem(&s, "hygiene.env-example-mismatch"), "{:?}", s.criticas);
     assert_eq!(
         s.nao_verificados
             .iter()
@@ -526,11 +529,7 @@ fn env_example_gigante_nao_gera_critica() {
     r.escrever(".env.example", vec![b'a'; 5 * 1024 * 1024 + 10]);
     r.commit("c");
     let s = rodar(&r);
-    assert!(
-        !tem(&s, "higiene.env-example-incoerente"),
-        "{:?}",
-        s.criticas
-    );
+    assert!(!tem(&s, "hygiene.env-example-mismatch"), "{:?}", s.criticas);
     assert!(nao_lido(&s, ".env.example"));
 }
 
@@ -544,11 +543,11 @@ fn readme_md_tem_preferencia_e_nao_texto_e_ignorado() {
     );
     r.commit("c");
     let s = rodar(&r);
-    assert!(!tem(&s, "higiene.readme-incompleto"), "{:?}", s.criticas);
+    assert!(!tem(&s, "hygiene.incomplete-readme"), "{:?}", s.criticas);
     assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
 
     let r = RepoTeste::novo();
     r.escrever("README.png", [0u8, 1, 2]);
     r.commit("c");
-    assert!(tem(&rodar(&r), "higiene.sem-readme"));
+    assert!(tem(&rodar(&r), "hygiene.missing-readme"));
 }

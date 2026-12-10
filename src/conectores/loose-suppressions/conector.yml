@@ -1,0 +1,17 @@
+id: loose-suppressions
+category: administrative
+stacks: [universal]
+public_only: false
+status: active
+flavor: rust
+tools: []
+order: 140
+rules:
+  - id: loose-suppressions.suppression-comment
+    level: medium
+    public_only: false
+    title: "Comentário de supressão sem waiver"
+    why: "`nosemgrep`, `# nosec` e similares silenciam scanners sem justificativa registrada."
+    how_to_fix: "Corrija o achado ou registre um waiver com motivo e prazo."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `loose-suppressions.suppression-comment`)"
+    sources: []

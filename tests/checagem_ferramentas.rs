@@ -69,22 +69,22 @@ fn aviso_tem_o_formato_do_desenho() {
         checagem::FerramentaAusente {
             ferramenta: "gitleaks".into(),
             versao: "1".into(),
-            conectores: vec!["segredos".into()],
+            conectores: vec!["secrets".into()],
         },
         checagem::FerramentaAusente {
             ferramenta: "opengrep".into(),
             versao: "1".into(),
-            conectores: vec!["sast".into(), "padrao-seguro".into()],
+            conectores: vec!["sast".into(), "secure-defaults".into()],
         },
     ];
     assert_eq!(
         checagem::aviso(&ausentes).unwrap(),
-        "Faltam 2 ferramentas: gitleaks (segredos), opengrep (sast, padrao-seguro)\n→ rode: repoguard doctor --install"
+        "Faltam 2 ferramentas: gitleaks (secrets), opengrep (sast, secure-defaults)\n→ rode: repoguard doctor --install"
     );
     assert!(checagem::aviso(&[]).is_none());
     let uma = checagem::aviso(&ausentes[..1]).unwrap();
     assert!(
-        uma.starts_with("Falta 1 ferramenta: gitleaks (segredos)\n"),
+        uma.starts_with("Falta 1 ferramenta: gitleaks (secrets)\n"),
         "{uma}"
     );
 }
@@ -92,7 +92,7 @@ fn aviso_tem_o_formato_do_desenho() {
 #[test]
 fn checar_com_duas_ferramentas_usa_o_plural() {
     let esperados = [
-        esperado("segredos", Estado::Ativo, &["gitleaks"]),
+        esperado("secrets", Estado::Ativo, &["gitleaks"]),
         esperado("outro", Estado::Ativo, &["gitleaks"]),
     ];
     let mut r = checagem::checar_com(&esperados, &|_| true, &nunca_presente);
@@ -101,7 +101,7 @@ fn checar_com_duas_ferramentas_usa_o_plural() {
     r.push(segunda);
     let a = checagem::aviso(&r).unwrap();
     assert!(
-        a.starts_with("Faltam 2 ferramentas: gitleaks (outro, segredos), opengrep"),
+        a.starts_with("Faltam 2 ferramentas: gitleaks (outro, secrets), opengrep"),
         "{a}"
     );
 }
@@ -146,12 +146,12 @@ fn scan_avisa_no_stderr_e_json_fica_limpo() {
             && a["conectores"]
                 .as_array()
                 .unwrap()
-                .contains(&"segredos".into())
+                .contains(&"secrets".into())
             && a["versao"].is_string()
     }));
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(
-        err.contains("Falta 1 ferramenta: gitleaks (segredos)"),
+        err.contains("Falta 1 ferramenta: gitleaks (secrets)"),
         "{err}"
     );
     assert!(err.contains("repoguard doctor --install"), "{err}");
@@ -169,7 +169,7 @@ fn scan_texto_e_markdown_mostram_a_lista() {
             .unwrap();
         let out = String::from_utf8_lossy(&o.stdout);
         assert!(out.contains("Ferramentas ausentes"), "{formato}: {out}");
-        assert!(out.contains("gitleaks (segredos)"), "{formato}: {out}");
+        assert!(out.contains("gitleaks (secrets)"), "{formato}: {out}");
     }
 }
 
@@ -206,5 +206,5 @@ fn doctor_mostra_conectores_por_ferramenta() {
         .find(|l| l.contains("gitleaks:"))
         .unwrap_or_else(|| panic!("{out}"));
     assert!(linha.contains("ausente"), "{linha}");
-    assert!(linha.contains("usada por: segredos"), "{linha}");
+    assert!(linha.contains("usada por: secrets"), "{linha}");
 }

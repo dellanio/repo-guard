@@ -13,7 +13,7 @@ use chrono::{Days, NaiveDate};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-const REGRA_AGENTE: &str = "arquivos-proibidos.rastro-de-agente";
+const REGRA_AGENTE: &str = "forbidden-files.agent-trace";
 pub const PRAZO_MAXIMO_WAIVER_DIAS: u64 = 90;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -184,8 +184,8 @@ fn limite_do_perfil(p: Perfil) -> Nivel {
 
 fn obrigatorio(perfil: Perfil, validador: &str, presentes: &[&str]) -> bool {
     match perfil {
-        Perfil::Poc => matches!(validador, "segredos" | "arquivos-proibidos"),
-        Perfil::Padrao => validador != "android-artefato" && presentes.contains(&validador),
+        Perfil::Poc => matches!(validador, "secrets" | "forbidden-files"),
+        Perfil::Padrao => validador != "android-artifact" && presentes.contains(&validador),
         Perfil::Producao => true,
     }
 }
@@ -274,8 +274,8 @@ pub fn avaliar(
         .collect();
     for (w, s) in cfg.waivers.iter().zip(&situacoes) {
         match s {
-            SituacaoWaiver::Invalido => brutas.push(critica_de_waiver("waivers.invalido", w)),
-            SituacaoWaiver::Vencido => brutas.push(critica_de_waiver("waivers.vencido", w)),
+            SituacaoWaiver::Invalido => brutas.push(critica_de_waiver("waivers.invalid", w)),
+            SituacaoWaiver::Vencido => brutas.push(critica_de_waiver("waivers.expired", w)),
             SituacaoWaiver::Valido => {}
         }
     }
@@ -435,7 +435,7 @@ pub fn avaliar(
             categoria_do_validador(&nv.validador) == Categoria::Publicacao
                 || matches!(
                     nv.validador.as_str(),
-                    "segredos" | "arquivos-proibidos" | "rastro-ia"
+                    "secrets" | "forbidden-files" | "ai-traces"
                 )
         });
         Some(if impede {

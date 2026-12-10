@@ -75,7 +75,7 @@ fn scan_com_claude_commitado_sai_1_em_padrao() {
     r.commit("claude");
     let (codigo, v) = json(&r, &["--profile", "padrao"]);
     assert_eq!(codigo, 1, "{v}");
-    assert!(tem_regra(&v, "arquivos-proibidos.rastro-de-agente"));
+    assert!(tem_regra(&v, "forbidden-files.agent-trace"));
 }
 
 #[test]
@@ -83,7 +83,7 @@ fn scan_com_claude_commitado_sai_2_em_poc() {
     let r = repo(true);
     r.escrever(".claude/settings.json", "{}");
     r.commit("claude");
-    // Sem o Gitleaks (pasta de ferramentas vazia), `segredos` fica `nao_verificado`, e na `poc` isso pesa;
+    // Sem o Gitleaks (pasta de ferramentas vazia), `secrets` fica `nao_verificado`, e na `poc` isso pesa;
     // o rastro de agente é só aviso. Com o Gitleaks instalado o mesmo repositório sairia 0.
     let ferramentas_vazia = tempfile::tempdir().unwrap();
     let saida = rg(r.caminho())
@@ -93,7 +93,7 @@ fn scan_com_claude_commitado_sai_2_em_poc() {
         .unwrap();
     let v: Value = serde_json::from_slice(&saida.stdout).unwrap();
     assert_eq!(saida.status.code(), Some(2), "{v}");
-    assert!(tem_regra(&v, "arquivos-proibidos.rastro-de-agente"));
+    assert!(tem_regra(&v, "forbidden-files.agent-trace"));
 }
 
 #[test]
@@ -116,9 +116,9 @@ fn scan_ignorados_listados() {
 fn scan_publico_lista_regras_pub() {
     let r = repo(false);
     let (_, publico) = json(&r, &["--publico"]);
-    assert!(tem_regra(&publico, "higiene.sem-contributing"));
+    assert!(tem_regra(&publico, "hygiene.missing-contributing"));
     let (_, privado) = json(&r, &[]);
-    assert!(!tem_regra(&privado, "higiene.sem-contributing"));
+    assert!(!tem_regra(&privado, "hygiene.missing-contributing"));
 }
 
 #[test]
@@ -129,7 +129,7 @@ fn public_e_sinonimo() {
     assert_eq!(c1, c2);
     assert_eq!(a["visibilidade"], "publica");
     assert_eq!(b["visibilidade"], "publica");
-    assert!(tem_regra(&b, "higiene.sem-contributing"));
+    assert!(tem_regra(&b, "hygiene.missing-contributing"));
 }
 
 #[test]
@@ -253,7 +253,7 @@ fn waiver_add_com_100_dias_recusa() {
     let r = repo(true);
     waiver_add(
         &r,
-        "arquivos-proibidos.rastro-de-agente",
+        "forbidden-files.agent-trace",
         &["--escopo-repositorio"],
         100,
     )
@@ -268,7 +268,7 @@ fn waiver_add_valido_aparece_no_topo() {
     r.commit("claude");
     waiver_add(
         &r,
-        "arquivos-proibidos.rastro-de-agente",
+        "forbidden-files.agent-trace",
         &["--escopo-repositorio"],
         30,
     )
@@ -282,22 +282,20 @@ fn waiver_add_valido_aparece_no_topo() {
         .iter()
         .map(|w| w["id"].as_str().unwrap())
         .collect();
-    assert_eq!(ids, ["arquivos-proibidos.rastro-de-agente"]);
+    assert_eq!(ids, ["forbidden-files.agent-trace"]);
     rg(r.caminho())
         .args(["waiver", "list"])
         .assert()
         .code(0)
-        .stdout(predicate::str::contains(
-            "arquivos-proibidos.rastro-de-agente",
-        ));
+        .stdout(predicate::str::contains("forbidden-files.agent-trace"));
 }
 
 #[test]
 fn waiver_add_aceita_id_de_validador() {
     let r = repo(true);
-    waiver_add(&r, "dependencias", &["--escopo-repositorio"], 10).code(0);
+    waiver_add(&r, "dependencies", &["--escopo-repositorio"], 10).code(0);
     let texto = std::fs::read_to_string(r.caminho().join(".repoguard.yml")).unwrap();
-    assert!(texto.contains("dependencias"), "{texto}");
+    assert!(texto.contains("dependencies"), "{texto}");
 }
 
 #[test]
@@ -313,7 +311,7 @@ fn waiver_add_com_linha_grava_hash() {
     r.commit("a");
     waiver_add(
         &r,
-        "dados-pessoais.email",
+        "personal-data.email",
         &["--arquivo", "src/a.txt", "--linha", "2"],
         10,
     )
@@ -322,14 +320,14 @@ fn waiver_add_com_linha_grava_hash() {
     assert!(texto.contains("hash_linha"), "{texto}");
     waiver_add(
         &r,
-        "dados-pessoais.email",
+        "personal-data.email",
         &["--arquivo", "src/a.txt", "--linha", "9"],
         10,
     )
     .code(3);
     waiver_add(
         &r,
-        "dados-pessoais.email",
+        "personal-data.email",
         &["--escopo-repositorio", "--linha", "2"],
         10,
     )
@@ -374,7 +372,7 @@ fn doctor_com_denylist_invalida_sai_3() {
 fn explain_regra_conhecida() {
     let r = repo(true);
     rg(r.caminho())
-        .args(["explain", "higiene.sem-contributing"])
+        .args(["explain", "hygiene.missing-contributing"])
         .assert()
         .code(0)
         .stdout(
@@ -396,7 +394,7 @@ fn detect_lista_stacks_e_validadores() {
     let r = repo(true);
     rg(r.caminho()).arg("detect").assert().code(0).stdout(
         predicate::str::contains("github_actions")
-            .and(predicate::str::contains("higiene"))
+            .and(predicate::str::contains("hygiene"))
             .and(predicate::str::contains("ainda não disponível")),
     );
 }
@@ -431,14 +429,14 @@ fn waiver_add_recusa_caminhos_inseguros_e_campos_em_branco() {
         vec!["--pasta", "../x"],
         vec!["--pasta", "C:/x"],
     ] {
-        waiver_add(&r, "dados-pessoais.email", &extra, 10).code(3);
+        waiver_add(&r, "personal-data.email", &extra, 10).code(3);
     }
     rg(r.caminho())
         .args([
             "waiver",
             "add",
             "--regra",
-            "dependencias",
+            "dependencies",
             "--escopo-repositorio",
         ])
         .args(["--motivo", "  ", "--autor", "dono", "--expira-em"])
@@ -450,7 +448,7 @@ fn waiver_add_recusa_caminhos_inseguros_e_campos_em_branco() {
             "waiver",
             "add",
             "--regra",
-            "dependencias",
+            "dependencies",
             "--escopo-repositorio",
         ])
         .args(["--motivo", "x", "--autor", "", "--expira-em"])
@@ -465,7 +463,7 @@ fn waiver_list_marca_vencido() {
     let r = repo(true);
     r.escrever(
         ".repoguard.yml",
-        "waivers:\n  - id: dependencias\n    escopo: repositorio\n    motivo: m\n    autor: a\n    expira_em: 2020-01-01\n",
+        "waivers:\n  - id: dependencies\n    escopo: repositorio\n    motivo: m\n    autor: a\n    expira_em: 2020-01-01\n",
     );
     rg(r.caminho())
         .args(["waiver", "list"])
@@ -513,7 +511,7 @@ fn fora_de_validador_aparece_nos_tres_formatos() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|x| x["id"] == "ignores-soltos")
+        .find(|x| x["id"] == "loose-suppressions")
         .unwrap();
     let fora = ign["cobertura"]["fora"].as_array().unwrap();
     assert!(
@@ -609,7 +607,7 @@ fn config_por_link_simbolico_sai_3_sem_ler_nem_gravar_o_alvo() {
     assert!(!stderr.contains(VALOR_CFG), "{stderr}");
     assert!(stderr.contains("link simbólico"), "{stderr}");
 
-    waiver_add(&r, "dependencias", &["--escopo-repositorio"], 10).code(3);
+    waiver_add(&r, "dependencies", &["--escopo-repositorio"], 10).code(3);
     rg(r.caminho())
         .args(["init", "--forcar", "--profile", "padrao", "--privado"])
         .args(["--github", "a/b"])
@@ -627,7 +625,7 @@ fn waiver_add_linha_nao_le_por_pasta_ligada() {
         return;
     }
     let o = rg(r.caminho())
-        .args(["waiver", "add", "--regra", "dados-pessoais.email"])
+        .args(["waiver", "add", "--regra", "personal-data.email"])
         .args(["--arquivo", "ligada/a.txt", "--linha", "1"])
         .args(["--motivo", "m", "--autor", "a", "--expira-em"])
         .arg(data_em(10))
@@ -670,7 +668,7 @@ fn waiver_list_neutraliza_caracteres_de_controle() {
     let r = repo(true);
     r.escrever(
         ".repoguard.yml",
-        "waivers:\n  - id: dependencias\n    escopo: repositorio\n    motivo: \"a\\e[31mb\\rc\"\n    autor: \"x\\ey\"\n    expira_em: 2020-01-01\nagentes_permitidos:\n  - caminho: AGENTS.md\n    motivo: \"g\\e]0;t\\u0007h\"\n",
+        "waivers:\n  - id: dependencies\n    escopo: repositorio\n    motivo: \"a\\e[31mb\\rc\"\n    autor: \"x\\ey\"\n    expira_em: 2020-01-01\nagentes_permitidos:\n  - caminho: AGENTS.md\n    motivo: \"g\\e]0;t\\u0007h\"\n",
     );
     let o = rg(r.caminho()).args(["waiver", "list"]).output().unwrap();
     assert_eq!(o.status.code(), Some(0));
@@ -715,7 +713,7 @@ fn detect_e_scan_concordam_na_aplicabilidade() {
     );
     r.escrever(
         ".repoguard.yml",
-        "visibilidade: privada\ndesligados:\n  - higiene\n  - android-build\n",
+        "visibilidade: privada\ndesligados:\n  - hygiene\n  - android-build\n",
     );
     r.commit("android");
     let detect = situacoes_do_detect(&r);
@@ -729,7 +727,7 @@ fn detect_e_scan_concordam_na_aplicabilidade() {
             let motivo = val["motivo"].as_str().unwrap_or("");
             // Pulado por `aplica` (sem candidatos): o `detect` só olha stack e configuração e
             // diz "rodaria"; o validador decide ao ver os arquivos.
-            let sem_candidatos = id == "padrao-seguro"
+            let sem_candidatos = id == "secure-defaults"
                 && sit == "rodaria"
                 && motivo == "nenhuma configuração TLS, go.mod ou Cargo.toml";
             assert!(
@@ -756,8 +754,8 @@ fn detect_e_scan_concordam_na_aplicabilidade() {
             assert!(sit.starts_with("não se aplica"), "{id}: {sit}");
         }
     }
-    assert!(detect["autores"].starts_with("não se aplica"));
-    assert!(detect["higiene"].starts_with("desligado"));
+    assert!(detect["authors"].starts_with("não se aplica"));
+    assert!(detect["hygiene"].starts_with("desligado"));
 }
 
 /// Commits antigos (anteriores à tarefa que montou os valores das fixtures em tempo de execução) cujo
@@ -795,7 +793,7 @@ fn auto_varredura_sem_segredos() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|x| x["id"] == "segredos")
+        .find(|x| x["id"] == "secrets")
         .expect("segredos precisa constar nos validadores");
     assert!(
         matches!(segredos["estado"].as_str(), Some("ok" | "com_criticas")),
@@ -805,7 +803,7 @@ fn auto_varredura_sem_segredos() {
         .as_array()
         .unwrap()
         .iter()
-        .filter(|c| c["regra"].as_str().unwrap_or("").starts_with("segredos."))
+        .filter(|c| c["regra"].as_str().unwrap_or("").starts_with("secrets."))
         .collect();
     assert!(achados.is_empty(), "segredo na auto-varredura: {achados:?}");
     assert_eq!(

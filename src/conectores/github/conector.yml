@@ -1,151 +1,151 @@
 id: github
-tipo: nucleo
-categoria: seguranca
-estado: planejado
-regras:
-  - id: github.runner-self-hosted
-    nivel: critico
-    so_publico: true
-    titulo: "Runner self-hosted em repositório público (GitHub)"
-    por_que: "As configurações do GitHub mostram runners próprios num repositório público, onde PR externo executa código na máquina do runner."
-    como_corrigir: "Remova o runner do repositório público ou use runners hospedados pelo GitHub."
-    como_verificar: "repoguard scan --format json (filtrar a regra `github.runner-self-hosted`)"
-    fontes: []
-  - id: github.sem-protecao-da-branch
-    nivel: alto
-    so_publico: false
-    titulo: "Branch padrão sem proteção"
-    por_que: "Sem proteção, qualquer colaborador pode alterar a branch principal sem revisão."
-    como_corrigir: "Crie uma regra de proteção ou ruleset para a branch padrão, com PR e checks obrigatórios."
-    como_verificar: "repoguard scan --format json (filtrar a regra `github.sem-protecao-da-branch`)"
-    fontes: []
-  - id: github.force-push-permitido
-    nivel: alto
-    so_publico: false
-    titulo: "Force push permitido"
-    por_que: "Um force push reescreve o histórico da branch e pode apagar trabalho ou esconder alterações."
-    como_corrigir: "Desative o force push na regra de proteção da branch."
-    como_verificar: "repoguard scan --format json (filtrar a regra `github.force-push-permitido`)"
-    fontes: []
-  - id: github.secret-scanning-desligado
-    nivel: alto
-    so_publico: false
-    titulo: "Secret scanning desligado"
-    por_que: "Sem o recurso, segredos enviados ao GitHub passam despercebidos."
-    como_corrigir: "Ative o secret scanning nas configurações de segurança do repositório."
-    como_verificar: "repoguard scan --format json (filtrar a regra `github.secret-scanning-desligado`)"
-    fontes: []
-  - id: github.push-protection-desligado
-    nivel: alto
-    so_publico: false
-    titulo: "Push protection desligado"
-    por_que: "Sem ele, o push com segredo conhecido não é bloqueado."
-    como_corrigir: "Ative a push protection nas configurações de segurança do repositório."
-    como_verificar: "repoguard scan --format json (filtrar a regra `github.push-protection-desligado`)"
-    fontes: []
-  - id: github.exclusao-da-branch-permitida
-    nivel: medio
-    so_publico: false
-    titulo: "Exclusão da branch permitida"
-    por_que: "Permitir apagar a branch protegida abre espaço para perda acidental ou maliciosa."
-    como_corrigir: "Desative a exclusão da branch na regra de proteção."
-    como_verificar: "repoguard scan --format json (filtrar a regra `github.exclusao-da-branch-permitida`)"
-    fontes: []
-  - id: github.sem-status-checks
-    nivel: medio
-    so_publico: false
-    titulo: "Sem status checks obrigatórios"
-    por_que: "Sem checks obrigatórios, código que não compila ou não passa nos testes pode ser mesclado."
-    como_corrigir: "Exija os checks de CI na regra de proteção da branch."
-    como_verificar: "repoguard scan --format json (filtrar a regra `github.sem-status-checks`)"
-    fontes: []
-  - id: github.dependabot-desligado
-    nivel: medio
-    so_publico: false
-    titulo: "Dependabot desligado"
-    por_que: "Sem alertas e atualizações de segurança, dependências vulneráveis passam sem aviso."
-    como_corrigir: "Ative os alertas e as atualizações de segurança do Dependabot."
-    como_verificar: "repoguard scan --format json (filtrar a regra `github.dependabot-desligado`)"
-    fontes: []
-  - id: github.actions-token-com-escrita
-    nivel: medio
-    so_publico: false
-    titulo: "Token das Actions com escrita por padrão"
-    por_que: "O `GITHUB_TOKEN` com escrita em todos os workflows amplia o dano de um workflow comprometido."
-    como_corrigir: "Defina o padrão do token como somente leitura nas configurações de Actions."
-    como_verificar: "repoguard scan --format json (filtrar a regra `github.actions-token-com-escrita`)"
-    fontes: []
-  - id: github.fork-pr-sem-aprovacao
-    nivel: medio
-    so_publico: true
-    titulo: "PRs de fork rodam sem aprovação"
-    por_que: "Workflows de PRs externos rodam sem revisão e podem executar código malicioso."
-    como_corrigir: "Exija aprovação para todos os contribuidores externos, o nível mais restrito, nas configurações de Actions."
-    como_verificar: "repoguard scan --format json (filtrar a regra `github.fork-pr-sem-aprovacao`)"
-    fontes: []
-  - id: github.pvr-desligado
-    nivel: medio
-    so_publico: true
-    titulo: "Private Vulnerability Reporting desligado"
-    por_que: "Sem o canal privado, quem acha uma falha não tem como reportá-la sem expô-la."
-    como_corrigir: "Ative o Private Vulnerability Reporting nas configurações de segurança."
-    como_verificar: "repoguard scan --format json (filtrar a regra `github.pvr-desligado`)"
-    fontes: []
-  - id: github.tag-de-release-sem-protecao
-    nivel: medio
-    so_publico: true
-    titulo: "Tags de release sem proteção"
-    por_que: "Tags mutáveis permitem trocar o código de uma versão já publicada."
-    como_corrigir: "Crie uma regra de proteção de tags para o padrão de versão, como `v*`."
-    como_verificar: "repoguard scan --format json (filtrar a regra `github.tag-de-release-sem-protecao`)"
-    fontes: []
-  - id: github.secret-scanning-sem-extras
-    nivel: baixo
-    so_publico: true
-    titulo: "Secret scanning sem padrões extras"
-    por_que: "Sem padrões personalizados e verificação de validade, vazamentos de formato próprio passam despercebidos."
-    como_corrigir: "Ative a verificação de validade e cadastre padrões personalizados do projeto."
-    como_verificar: "repoguard scan --format json (filtrar a regra `github.secret-scanning-sem-extras`)"
-    fontes: []
-  - id: github.releases-mutaveis
-    nivel: baixo
-    so_publico: true
-    titulo: "Releases mutáveis"
-    por_que: "Releases que podem ser editadas depois de publicadas deixam trocar os binários sem rastro."
-    como_corrigir: "Ative a imutabilidade de Releases quando disponível, ou publique novas versões em vez de editar."
-    como_verificar: "repoguard scan --format json (filtrar a regra `github.releases-mutaveis`)"
-    fontes: []
-  - id: github.plano-sem-protecao
-    nivel: medio
-    so_publico: false
-    titulo: "Plano não permite proteção da branch"
-    por_que: "Em repositório privado de conta gratuita, a proteção e os rulesets não são aplicados."
-    como_corrigir: "Migre para um plano que ofereça proteção ou registre um controle compensatório em waiver."
-    como_verificar: "repoguard scan --format json (filtrar a regra `github.plano-sem-protecao`)"
-    fontes: []
-  - id: github.revisao-humana
-    nivel: info
-    so_publico: false
-    titulo: "Revisão humana não obrigatória"
-    por_que: "Sem revisão obrigatória, quem tem escrita mescla sem segunda leitura."
-    como_corrigir: "Exija ao menos uma aprovação de PR na regra de proteção da branch."
-    como_verificar: "repoguard scan --format json (filtrar a regra `github.revisao-humana`)"
-    fontes: []
-  - id: github.historico-fora-do-git
-    nivel: alto
-    categoria: publicacao
-    so_publico: true
-    titulo: "Histórico fora do Git ficaria exposto"
-    por_que: "Tornar o repositório público expõe issues, PRs, comentários e logs de Actions que o Git não guarda."
-    como_corrigir: "Publique a árvore e o histórico já sanitizados num repositório novo."
-    como_verificar: "repoguard scan --format json (filtrar a regra `github.historico-fora-do-git`)"
-    fontes: []
-  - id: github.inventario.*
-    nivel: info
-    categoria: publicacao
-    so_publico: true
-    titulo: "Inventário pré-publicação"
-    por_que: "Execuções de Actions, issues, PRs, wiki e Pages ficam fora do Git e passam a ser públicos junto com o repositório."
-    como_corrigir: "Revise o inventário e apague ou arquive o que não deve ficar público antes de publicar."
-    como_verificar: "repoguard scan --format json (filtrar a regra `github.inventario.*`)"
-    fontes: []
+kind: core
+category: security
+status: planned
+rules:
+  - id: github.self-hosted-runner
+    level: critical
+    public_only: true
+    title: "Runner self-hosted em repositório público (GitHub)"
+    why: "As configurações do GitHub mostram runners próprios num repositório público, onde PR externo executa código na máquina do runner."
+    how_to_fix: "Remova o runner do repositório público ou use runners hospedados pelo GitHub."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `github.self-hosted-runner`)"
+    sources: []
+  - id: github.unprotected-branch
+    level: high
+    public_only: false
+    title: "Branch padrão sem proteção"
+    why: "Sem proteção, qualquer colaborador pode alterar a branch principal sem revisão."
+    how_to_fix: "Crie uma regra de proteção ou ruleset para a branch padrão, com PR e checks obrigatórios."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `github.unprotected-branch`)"
+    sources: []
+  - id: github.force-push-allowed
+    level: high
+    public_only: false
+    title: "Force push permitido"
+    why: "Um force push reescreve o histórico da branch e pode apagar trabalho ou esconder alterações."
+    how_to_fix: "Desative o force push na regra de proteção da branch."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `github.force-push-allowed`)"
+    sources: []
+  - id: github.secret-scanning-disabled
+    level: high
+    public_only: false
+    title: "Secret scanning desligado"
+    why: "Sem o recurso, segredos enviados ao GitHub passam despercebidos."
+    how_to_fix: "Ative o secret scanning nas configurações de segurança do repositório."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `github.secret-scanning-disabled`)"
+    sources: []
+  - id: github.push-protection-disabled
+    level: high
+    public_only: false
+    title: "Push protection desligado"
+    why: "Sem ele, o push com segredo conhecido não é bloqueado."
+    how_to_fix: "Ative a push protection nas configurações de segurança do repositório."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `github.push-protection-disabled`)"
+    sources: []
+  - id: github.branch-deletion-allowed
+    level: medium
+    public_only: false
+    title: "Exclusão da branch permitida"
+    why: "Permitir apagar a branch protegida abre espaço para perda acidental ou maliciosa."
+    how_to_fix: "Desative a exclusão da branch na regra de proteção."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `github.branch-deletion-allowed`)"
+    sources: []
+  - id: github.missing-status-checks
+    level: medium
+    public_only: false
+    title: "Sem status checks obrigatórios"
+    why: "Sem checks obrigatórios, código que não compila ou não passa nos testes pode ser mesclado."
+    how_to_fix: "Exija os checks de CI na regra de proteção da branch."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `github.missing-status-checks`)"
+    sources: []
+  - id: github.dependabot-disabled
+    level: medium
+    public_only: false
+    title: "Dependabot desligado"
+    why: "Sem alertas e atualizações de segurança, dependências vulneráveis passam sem aviso."
+    how_to_fix: "Ative os alertas e as atualizações de segurança do Dependabot."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `github.dependabot-disabled`)"
+    sources: []
+  - id: github.actions-token-write
+    level: medium
+    public_only: false
+    title: "Token das Actions com escrita por padrão"
+    why: "O `GITHUB_TOKEN` com escrita em todos os workflows amplia o dano de um workflow comprometido."
+    how_to_fix: "Defina o padrão do token como somente leitura nas configurações de Actions."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `github.actions-token-write`)"
+    sources: []
+  - id: github.fork-pr-without-approval
+    level: medium
+    public_only: true
+    title: "PRs de fork rodam sem aprovação"
+    why: "Workflows de PRs externos rodam sem revisão e podem executar código malicioso."
+    how_to_fix: "Exija aprovação para todos os contribuidores externos, o nível mais restrito, nas configurações de Actions."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `github.fork-pr-without-approval`)"
+    sources: []
+  - id: github.pvr-disabled
+    level: medium
+    public_only: true
+    title: "Private Vulnerability Reporting desligado"
+    why: "Sem o canal privado, quem acha uma falha não tem como reportá-la sem expô-la."
+    how_to_fix: "Ative o Private Vulnerability Reporting nas configurações de segurança."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `github.pvr-disabled`)"
+    sources: []
+  - id: github.unprotected-release-tags
+    level: medium
+    public_only: true
+    title: "Tags de release sem proteção"
+    why: "Tags mutáveis permitem trocar o código de uma versão já publicada."
+    how_to_fix: "Crie uma regra de proteção de tags para o padrão de versão, como `v*`."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `github.unprotected-release-tags`)"
+    sources: []
+  - id: github.secret-scanning-without-extras
+    level: low
+    public_only: true
+    title: "Secret scanning sem padrões extras"
+    why: "Sem padrões personalizados e verificação de validade, vazamentos de formato próprio passam despercebidos."
+    how_to_fix: "Ative a verificação de validade e cadastre padrões personalizados do projeto."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `github.secret-scanning-without-extras`)"
+    sources: []
+  - id: github.mutable-releases
+    level: low
+    public_only: true
+    title: "Releases mutáveis"
+    why: "Releases que podem ser editadas depois de publicadas deixam trocar os binários sem rastro."
+    how_to_fix: "Ative a imutabilidade de Releases quando disponível, ou publique novas versões em vez de editar."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `github.mutable-releases`)"
+    sources: []
+  - id: github.plan-without-protection
+    level: medium
+    public_only: false
+    title: "Plano não permite proteção da branch"
+    why: "Em repositório privado de conta gratuita, a proteção e os rulesets não são aplicados."
+    how_to_fix: "Migre para um plano que ofereça proteção ou registre um controle compensatório em waiver."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `github.plan-without-protection`)"
+    sources: []
+  - id: github.human-review
+    level: info
+    public_only: false
+    title: "Revisão humana não obrigatória"
+    why: "Sem revisão obrigatória, quem tem escrita mescla sem segunda leitura."
+    how_to_fix: "Exija ao menos uma aprovação de PR na regra de proteção da branch."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `github.human-review`)"
+    sources: []
+  - id: github.history-outside-git
+    level: high
+    category: publication
+    public_only: true
+    title: "Histórico fora do Git ficaria exposto"
+    why: "Tornar o repositório público expõe issues, PRs, comentários e logs de Actions que o Git não guarda."
+    how_to_fix: "Publique a árvore e o histórico já sanitizados num repositório novo."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `github.history-outside-git`)"
+    sources: []
+  - id: github.inventory.*
+    level: info
+    category: publication
+    public_only: true
+    title: "Inventário pré-publicação"
+    why: "Execuções de Actions, issues, PRs, wiki e Pages ficam fora do Git e passam a ser públicos junto com o repositório."
+    how_to_fix: "Revise o inventário e apague ou arquive o que não deve ficar público antes de publicar."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `github.inventory.*`)"
+    sources: []

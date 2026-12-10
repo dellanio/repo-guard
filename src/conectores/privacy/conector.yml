@@ -1,0 +1,17 @@
+id: privacy
+category: publication
+stacks: [universal]
+public_only: false
+status: planned
+flavor: rust
+tools: []
+order: 100
+rules:
+  - id: privacy.missing-policy
+    level: medium
+    public_only: false
+    title: "Sem política de privacidade"
+    why: "Apps sensíveis, com Firebase, ou qualquer projeto público precisam dizer o que gravam e a que se conectam."
+    how_to_fix: "Crie `PRIVACY.md` ou uma seção explícita no README sobre dados gravados e conexões externas."
+    how_to_verify: "repoguard scan --format json (filtrar a regra `privacy.missing-policy`)"
+    sources: []

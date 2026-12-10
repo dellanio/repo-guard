@@ -41,7 +41,7 @@ fn panico_fora_de_validador_sai_3_sem_detalhe() {
 fn explain_mostra_fontes() {
     Command::cargo_bin("repoguard")
         .unwrap()
-        .args(["explain", "arquivos-proibidos.chave-de-assinatura"])
+        .args(["explain", "forbidden-files.signing-key"])
         .assert()
         .success()
         .stdout(predicate::str::contains("Fontes:"))
@@ -54,7 +54,7 @@ fn explain_mostra_fontes() {
 fn explain_sem_fontes_nao_mostra_secao() {
     Command::cargo_bin("repoguard")
         .unwrap()
-        .args(["explain", "arquivos-proibidos.binario-grande"])
+        .args(["explain", "forbidden-files.large-binary"])
         .assert()
         .success()
         .stdout(predicate::str::contains("Fontes:").not());

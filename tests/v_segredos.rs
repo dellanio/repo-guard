@@ -1,4 +1,4 @@
-//! Conector `segredos` (Gitleaks). Os testes do parser e do mapeamento rodam sempre, com JSON fixo; os
+//! Conector `secrets` (Gitleaks). Os testes do parser e do mapeamento rodam sempre, com JSON fixo; os
 //! que rodam o Gitleaks de verdade exigem `REPOGUARD_TESTES_FERRAMENTAS=1` (e o Gitleaks instalado na
 //! pasta de `REPOGUARD_TOOLS_DIR`) e, sem a variável, terminam cedo dizendo por quê.
 //!
@@ -77,8 +77,8 @@ fn sem_valor(s: &SaidaValidador, valor: &str) {
     assert!(!tudo.contains(valor), "o valor do segredo vazou: {tudo}");
 }
 
-const NO_CODIGO: &str = "segredos.segredo-no-codigo";
-const NO_HISTORICO: &str = "segredos.segredo-no-historico";
+const NO_CODIGO: &str = "secrets.secret-in-code";
+const NO_HISTORICO: &str = "secrets.secret-in-history";
 
 // ---------------------------------------------------------------------------------------------------
 // Declaração e identidade (sempre)
@@ -86,17 +86,17 @@ const NO_HISTORICO: &str = "segredos.segredo-no-historico";
 
 #[test]
 fn identidade_e_regras() {
-    assert_eq!(Segredos.id(), "segredos");
+    assert_eq!(Segredos.id(), "secrets");
     assert_eq!(Segredos.ferramenta(), "gitleaks");
     assert_eq!(Segredos.versao().as_deref(), Some("8.30.1"));
     for regra in [NO_CODIGO, NO_HISTORICO] {
         let r = catalogo::buscar(regra).unwrap();
-        assert_eq!(r.dono, "segredos");
+        assert_eq!(r.dono, "secrets");
         assert_eq!(r.nivel, NivelRegra::Fixo(Nivel::Critico), "{regra}");
         assert!(!r.fontes.is_empty(), "{regra} sem fonte");
         assert!(r.fontes.iter().all(|f| f.starts_with("https://")));
     }
-    let e = repoguard::validador::esperado("segredos").unwrap();
+    let e = repoguard::validador::esperado("secrets").unwrap();
     assert_eq!(e.estado, repoguard::validador::Estado::Ativo);
     assert_eq!(e.ferramentas, &["gitleaks"]);
 }
@@ -105,7 +105,7 @@ fn identidade_e_regras() {
 // Parser e mapeamento com JSON fixo (sempre)
 // ---------------------------------------------------------------------------------------------------
 
-const EXEMPLO: &str = include_str!("../src/conectores/segredos/fixtures/relatorio-exemplo.json");
+const EXEMPLO: &str = include_str!("../src/conectores/secrets/fixtures/relatorio-exemplo.json");
 
 fn origem(rel: &str, grupo: Grupo, arquivo: &str, commit: Option<&str>) -> Origem {
     Origem {
@@ -234,7 +234,7 @@ fn achado_sem_origem_vira_nao_verificado() {
         let (crit, nv) = mapear(&a, &origens, Path::new("inexistente"));
         assert!(crit.is_empty(), "{file}");
         assert_eq!(nv.len(), 1, "{file}");
-        assert_eq!(nv[0].validador, "segredos");
+        assert_eq!(nv[0].validador, "secrets");
         assert_eq!(nv[0].o_que, "achado do gitleaks sem origem conhecida");
         assert!(nv[0].motivo.contains("github-pat"), "{}", nv[0].motivo);
         if !file.is_empty() {
@@ -563,7 +563,7 @@ fn sem_gitleaks_e_nao_verificado_com_instrucao() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|x| x["id"] == "segredos")
+        .find(|x| x["id"] == "secrets")
         .unwrap();
     assert_eq!(s["estado"], "nao_verificado", "{s}");
     assert_eq!(s["ferramenta"], "gitleaks");
