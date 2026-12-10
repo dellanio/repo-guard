@@ -1,0 +1,114 @@
+//! Tipos centrais do relatório: níveis, categorias, locais, evidências e críticas.
+
+use serde::{Deserialize, Serialize};
+
+/// Intensidade de uma crítica. A ordem importa: `Info < Baixo < Medio < Alto < Critico`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Nivel {
+    Info,
+    Baixo,
+    Medio,
+    Alto,
+    Critico,
+}
+
+/// Sobre o que a regra fala.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Categoria {
+    Seguranca,
+    Publicacao,
+    Administrativa,
+}
+
+/// Régua aplicada ao repositório.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Perfil {
+    Poc,
+    Padrao,
+    Producao,
+}
+
+/// Visibilidade do repositório avaliado.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Visibilidade {
+    Publica,
+    Privada,
+}
+
+/// De onde vem o achado.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Grupo {
+    Rastreado,
+    NaoRastreado,
+    Historico,
+    Notes,
+    Github,
+    Artefato,
+}
+
+/// Onde o achado está.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Local {
+    pub grupo: Grupo,
+    pub arquivo: Option<String>,
+    pub linha: Option<u32>,
+    pub commit: Option<String>,
+}
+
+/// Evidência de uma crítica. O campo é privado para que valor sensível só entre mascarado.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Evidencia(String);
+
+impl Evidencia {
+    /// Para evidência que NÃO é sensível.
+    pub fn texto(s: impl Into<String>) -> Self {
+        Self(s.into())
+    }
+
+    /// Gera `[MASCARADO:<tipo>]`, sem nunca carregar o valor encontrado.
+    pub fn mascarada(tipo: &str) -> Self {
+        Self(format!("[MASCARADO:{tipo}]"))
+    }
+
+    pub fn como_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Uma crítica emitida por um validador.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Critica {
+    pub regra: String,
+    pub nivel_origem: Option<Nivel>,
+    pub local: Local,
+    pub evidencia: Evidencia,
+    pub ferramenta: String,
+}
+
+/// Algo que um validador não conseguiu verificar.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct NaoVerificado {
+    pub validador: String,
+    pub o_que: String,
+    pub motivo: String,
+    pub como_resolver: String,
+}
+
+/// Item deixado fora da varredura, com o motivo.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ItemFora {
+    pub o_que: String,
+    pub motivo: String,
+}
+
+/// O que a varredura cobriu e o que ficou de fora.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Cobertura {
+    pub itens_varridos: u64,
+    pub fora: Vec<ItemFora>,
+}
