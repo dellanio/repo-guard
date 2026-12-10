@@ -80,7 +80,7 @@ pelo projeto.
 - Saída JSON: sim, `--report-format json` (também csv, junit, sarif, template).
 - Modo offline: o programa não faz acesso à rede ao varrer (não há flag); não há banco a baixar. Comportamento
   inferido do desenho da ferramenta, sem trecho de documentação que o afirme.
-- Desligar a supressão inline: sim, `--ignore-gitleaks-allow` (ignora comentários `gitleaks:allow`).
+- Desligar a supressão inline: sim, `--ignore-gitleaks-allow` (ignora os comentários de supressão inline).
   O arquivo `.gitleaksignore` (impressões digitais) é um mecanismo à parte.
 
 ### Trivy
@@ -216,7 +216,7 @@ padrão seguro, `doctor --install`). Onde um valor do plano divergia da fonte, v
 | `--exit-code <n>` | sim | padrão 1. Erro de execução também sai com 1, então use um valor diferente (por exemplo `--exit-code 2`) para distinguir "achados" de "falha" |
 | `--max-target-megabytes <n>` | sim | arquivos maiores são pulados com aviso; 0 = sem limite |
 | `--gitleaks-ignore-path <caminho>` (`-i`) | sim | padrão `.`; aceita arquivo ou pasta que contenha `.gitleaksignore` |
-| `--ignore-gitleaks-allow` | sim | desliga os comentários `gitleaks:allow` |
+| `--ignore-gitleaks-allow` | sim | desliga os comentários de supressão inline |
 | `--config <arquivo>` (`-c`) | sim | |
 
 - Precedência da configuração (comentário do código e do README): 1. `--config`/`-c`; 2. variável `GITLEAKS_CONFIG`

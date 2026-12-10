@@ -20,7 +20,7 @@ aceite, está em [`docs/conectores.md`](../../../docs/conectores.md). Este arqui
 O build valida cada `conector.yml` (`src/conectores/esquema.rs`) e falha, dizendo arquivo e campo, com:
 campo desconhecido, nível ou categoria inválidos, id diferente do nome da pasta, regra que não começa pelo
 id do conector, id de regra repetido, fonte que não começa por `https://` e `sabor: declarativo` (aceito
-só a partir do Plano 2b).
+só numa versão futura).
 
 ## O que um conector precisa para ser aceito
 

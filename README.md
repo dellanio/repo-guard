@@ -51,8 +51,8 @@ Códigos de saída: `0` seguro ou com ressalvas; `1` inseguro, `pode_publicar = 
 
 ### Conectores novos
 
-- **`segredos`** roda o Gitleaks do manifesto sobre o código atual, o histórico e as Git Notes. O valor do segredo nunca entra em memória no repo-guard: o Gitleaks roda com `--redact`, e a evidência é `[MASCARADO:gitleaks:<regra>]`. Configuração do Gitleaks que vem do repositório avaliado (`.gitleaks.toml`, `.gitleaksignore`, comentário `gitleaks:allow`) não vale. Arquivo acima de 5.000.000 bytes não é varrido e aparece na cobertura, com o motivo.
-- **`padrao-seguro`** procura regressão explícita de padrão seguro em arquivos de configuração: verificação de TLS desligada, protocolo TLS antigo e lista fixa de grupos sem pós-quântico em nginx, Apache, HAProxy, Caddy e Traefik; `GODEBUG` que enfraquece TLS no `go.mod`, `go.work` e `//go:debug`; e `rustls` sem suporte pós-quântico no `Cargo.toml`. Sem configuração, vale o padrão do runtime e não há crítica. Um valor que vem de fora do repositório (variável de ambiente, modelo) não é julgado e vai para `conferir_a_mao`; um `include` de arquivo fora do repositório não é seguido e aparece em `cobertura.fora`. Ainda **não** cobre código-fonte: as regras de código vêm no Plano 2b.
+- **`segredos`** roda o Gitleaks do manifesto sobre o código atual, o histórico e as Git Notes. O valor do segredo nunca entra em memória no repo-guard: o Gitleaks roda com `--redact`, e a evidência é `[MASCARADO:gitleaks:<regra>]`. Configuração do Gitleaks que vem do repositório avaliado (`.gitleaks.toml`, `.gitleaksignore` e os comentários de supressão inline do Gitleaks) não vale. Arquivo acima de 5.000.000 bytes não é varrido e aparece na cobertura, com o motivo.
+- **`padrao-seguro`** procura regressão explícita de padrão seguro em arquivos de configuração: verificação de TLS desligada, protocolo TLS antigo e lista fixa de grupos sem pós-quântico em nginx, Apache, HAProxy, Caddy e Traefik; `GODEBUG` que enfraquece TLS no `go.mod`, `go.work` e `//go:debug`; e `rustls` sem suporte pós-quântico no `Cargo.toml`. Sem configuração, vale o padrão do runtime e não há crítica. Um valor que vem de fora do repositório (variável de ambiente, modelo) não é julgado e vai para `conferir_a_mao`; um `include` de arquivo fora do repositório não é seguido e aparece em `cobertura.fora`. Ainda **não** cobre código-fonte: as regras de código ficam para uma versão futura.
 
 ## JSON, `schema_version` 2
 
@@ -78,7 +78,14 @@ O CI roda o próprio `repoguard` sobre este repositório (`scan --publico --form
 ## Limitações
 
 - Só os conectores `segredos`, `padrao-seguro`, `arquivos-proibidos`, `higiene` e `ignores-soltos` rodam hoje. Os demais aparecem como `nao_verificado` ("ainda não disponível").
-- O `padrao-seguro` não lê código-fonte (Plano 2b).
+- O `padrao-seguro` não lê código-fonte (fica para uma versão futura).
+- O `padrao-seguro` não segue `include` relativo de um arquivo que não é candidato (por exemplo, um
+  `include snippets/tls.inc;` no nginx): esse arquivo não é analisado nem vai para `conferir_a_mao`.
+- Um `include` de arquivo fora do repositório (como `include /etc/nginx/mime.types;`) não é seguido: ele
+  aparece em `cobertura.fora`, com o motivo, e não muda o veredito.
+- O `segredos` varre uma cópia temporária e achatada do escopo (cada arquivo numa pasta numerada). Por isso as
+  listas de pastas que o Gitleaks já ignora por padrão (como `node_modules/` e `vendor/`) não se aplicam e
+  podem aparecer achados a mais; nunca a menos.
 - As stacks detectadas sem validador próprio saem como "avaliação parcial".
 - Conteúdo que só existe no histórico (binários grandes, configuração de cliente cloud) não é avaliado nesta versão e aparece em `conferir_a_mao`.
 

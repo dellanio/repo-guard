@@ -1,7 +1,7 @@
 # Guia de conectores
 
-Este guia é para quem vai acrescentar uma verificação ao repo-guard. O desenho completo está em
-`docs/superpowers/specs/2026-12-10-repo-guard-design.md` (§4.2 e §4.13).
+Este guia é para quem vai acrescentar uma verificação ao repo-guard. Ele é a referência para contribuidores;
+o [README](../README.md) resume o que cada conector faz hoje e as limitações conhecidas.
 
 ## O que é um conector
 
@@ -48,7 +48,7 @@ Campo desconhecido é erro: o esquema recusa qualquer chave que não esteja nest
 | `stacks` | Obrigatório em `validador`, com **exatamente uma** entrada: `universal`, `python`, `node`, `typescript`, `jvm`, `kotlin`, `android`, `rust`, `go`, `conteineres`, `iac`, `github-actions`, `firebase`, `shell` ou `web-frontend`. Use `[universal]` para rodar em todo projeto. |
 | `so_publico` | `true` quando o conector só roda em repositório público. Obrigatório em `validador`. |
 | `estado` | `ativo` ou `planejado`. `planejado` aparece no relatório como `nao_verificado` "ainda não disponível", para que nada suma calado. Obrigatório em `validador`. |
-| `sabor` | `rust` (tem `mod.rs`). `declarativo` (sem código, só a declaração e uma ferramenta do manifesto) vale **a partir do Plano 2b**: hoje o build recusa. Obrigatório em `validador`. |
+| `sabor` | `rust` (tem `mod.rs`). `declarativo` (sem código, só a declaração e uma ferramenta do manifesto) fica para uma versão futura: hoje o build recusa. Obrigatório em `validador`. |
 | `ferramentas` | Nomes de ferramentas do manifesto (`src/ferramentas/manifesto.yml`) que o conector usa, como `[gitleaks]`. Vazio quando o conector só usa código próprio. O `scan` usa essa lista para avisar, no início, quais ferramentas faltam. |
 | `ordem` | Número que fixa a posição do conector no relatório e no `detect`. Sem ele, o conector vai para o fim, por id. |
 | `regras` | A lista de regras do conector (abaixo). |
@@ -76,7 +76,7 @@ texto de regra em código Rust.
 - **`rust`**: o `mod.rs` implementa o trait `Validador` com id, aplicabilidade, execução, críticas e
   cobertura. O registro é uma linha em `todos()`, em `src/conectores/mod.rs`; um teste garante que toda pasta
   `rust` ativa está registrada e vice-versa.
-- **`declarativo`** (a partir do Plano 2b): sem código. A declaração diz qual ferramenta do manifesto rodar, os
+- **`declarativo`** (numa versão futura): sem código. A declaração diz qual ferramenta do manifesto rodar, os
   argumentos (só com marcadores, nunca texto do repositório), o formato da saída e o mapa de níveis e de
   regras. Ainda não existe executor, então o build recusa o valor hoje.
 
@@ -161,6 +161,13 @@ Os testes comuns não usam rede nem ferramenta externa. Os que rodam o Gitleaks 
 ```
 REPOGUARD_TOOLS_DIR=/caminho/absoluto/ferramentas cargo run -- doctor --install
 REPOGUARD_TOOLS_DIR=/caminho/absoluto/ferramentas REPOGUARD_TESTES_FERRAMENTAS=1 cargo test --locked
+```
+
+O teste `instala_gitleaks_real` (em `tests/ferramentas.rs`) baixa o Gitleaks de verdade e por isso fica marcado
+`#[ignore]`: ele só roda quando pedido, com rede:
+
+```
+cargo test --locked -- --ignored instala_gitleaks_real
 ```
 
 No CI a variável está ligada em todos os sistemas. Com a variável ligada e a ferramenta ausente, o teste

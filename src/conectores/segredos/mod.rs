@@ -7,8 +7,8 @@
 //! - roda com ambiente limpo (`ferramentas::executar::rodar`), então `GITLEAKS_CONFIG` e
 //!   `GITLEAKS_CONFIG_TOML` não chegam a ele, e com a pasta atual numa pasta temporária vazia (o Gitleaks
 //!   carrega `./.gitleaksignore` da pasta atual, e no Windows a pasta atual entra na busca de DLLs);
-//! - recebe um arquivo de ignore vazio e `--ignore-gitleaks-allow` (comentários `gitleaks:allow` não
-//!   valem);
+//! - recebe um arquivo de ignore vazio e `--ignore-gitleaks-allow` (os comentários de supressão inline
+//!   do Gitleaks não valem);
 //! - `--redact` e uma struct de leitura sem `Secret`, `Match` nem `Fragment`: o valor nunca entra numa
 //!   estrutura do repo-guard. A evidência é `[MASCARADO:gitleaks:<regra>]`.
 //!
