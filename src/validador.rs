@@ -1,11 +1,12 @@
 //! Contrato dos validadores e o executor que aplica a regra de cobertura: um validador que não
 //! varreu nada, falhou, entrou em pânico ou estourou o tempo é `nao_verificado`, nunca `ok`.
 
+use crate::catalogo;
 use crate::config::{ConfigProjeto, Denylist};
 use crate::escopo::Escopo;
 use crate::modelo::{Categoria, Cobertura, Critica, NaoVerificado, Perfil, Visibilidade};
 use crate::stack::Stack;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -139,6 +140,43 @@ fn nao_verificado_inteiro(id: &str, motivo: &str, como_resolver: &str) -> NaoVer
     }
 }
 
+/// Tira da lista as críticas cuja regra não está no catálogo ou tem outro dono (§4.2, "Dono único").
+/// Nada some calado: cada regra alheia vira um `nao_verificado` do validador, um por regra.
+fn separar_criticas_alheias(id: &str, criticas: &mut Vec<Critica>) -> Vec<NaoVerificado> {
+    let mut alheias: Vec<String> = Vec::new();
+    criticas.retain(|c| {
+        let do_dono = catalogo::buscar(&c.regra).is_some_and(|r| r.dono == id);
+        if !do_dono && !alheias.contains(&c.regra) {
+            alheias.push(c.regra.clone());
+        }
+        do_dono
+    });
+    alheias
+        .into_iter()
+        .map(|regra| NaoVerificado {
+            validador: id.to_string(),
+            o_que: "crítica fora do dono".to_string(),
+            motivo: format!("erro interno: a regra {regra} não pertence a {id}"),
+            como_resolver: "Reporte o problema; o validador emitiu uma regra de que não é dono."
+                .to_string(),
+        })
+        .collect()
+}
+
+/// Críticas iguais em `(regra, grupo, arquivo, linha, commit)` viram uma só; fica a primeira.
+fn deduplicar(criticas: &mut Vec<Critica>) {
+    let mut vistas = HashSet::new();
+    criticas.retain(|c| {
+        vistas.insert((
+            c.regra.clone(),
+            c.local.grupo,
+            c.local.arquivo.clone(),
+            c.local.linha,
+            c.local.commit.clone(),
+        ))
+    });
+}
+
 /// Identidade lida do validador: id, ferramenta e versão.
 type Ident = (String, String, Option<String>);
 
@@ -254,7 +292,9 @@ fn aplicar_mensagem(ident: Ident, msg: Mensagem, ini: Instant) -> ResultadoValid
             )),
             ini,
         ),
-        Mensagem::Saida(Ok(s)) => {
+        Mensagem::Saida(Ok(mut s)) => {
+            let fora_do_dono = separar_criticas_alheias(id, &mut s.criticas);
+            deduplicar(&mut s.criticas);
             let estado = if !s.criticas.is_empty() {
                 EstadoValidador::ComCriticas
             } else if s.cobertura.itens_varridos == 0 {
@@ -269,6 +309,7 @@ fn aplicar_mensagem(ident: Ident, msg: Mensagem, ini: Instant) -> ResultadoValid
             let mut r = resultado_base(ident, estado, ini);
             r.cobertura = s.cobertura;
             r.nao_verificados = s.nao_verificados;
+            r.nao_verificados.extend(fora_do_dono);
             r.criticas = s.criticas;
             r
         }

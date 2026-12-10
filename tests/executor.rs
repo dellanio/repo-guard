@@ -393,3 +393,107 @@ fn ids_implementados_sao_unicos_e_esperados() {
     assert_eq!(ids.len(), unicos.len());
     assert!(ids.iter().all(|id| esperado(id).is_some()));
 }
+/// Validador falso que devolve as críticas dadas, com cobertura.
+struct Emissor {
+    id: &'static str,
+    criticas: Vec<Critica>,
+}
+
+impl Validador for Emissor {
+    fn id(&self) -> &'static str {
+        self.id
+    }
+    fn aplica(&self, _: &Contexto) -> bool {
+        true
+    }
+    fn executar(&self, _: &Contexto) -> Result<SaidaValidador, String> {
+        Ok(SaidaValidador {
+            criticas: self.criticas.clone(),
+            cobertura: Cobertura {
+                itens_varridos: 3,
+                fora: vec![],
+            },
+            nao_verificados: vec![],
+        })
+    }
+}
+
+#[test]
+fn critica_de_regra_alheia_vira_nao_verificado() {
+    let emissor = Emissor {
+        id: "higiene",
+        criticas: vec![
+            critica_de("segredos.segredo-no-codigo"),
+            critica_de("nao.existe"),
+            critica_de("higiene.sem-readme"),
+        ],
+    };
+    let r = executar_todos(vec![Box::new(emissor)], ctx_simples(), T);
+    let h = achar(&r, "higiene");
+    let regras: Vec<&str> = h.criticas.iter().map(|c| c.regra.as_str()).collect();
+    assert_eq!(regras, vec!["higiene.sem-readme"]);
+    assert_eq!(h.estado, EstadoValidador::ComCriticas);
+    let fora: Vec<&NaoVerificado> = h
+        .nao_verificados
+        .iter()
+        .filter(|n| n.o_que == "crítica fora do dono")
+        .collect();
+    assert_eq!(fora.len(), 2, "{:?}", h.nao_verificados);
+    assert_eq!(fora[0].validador, "higiene");
+    assert_eq!(
+        fora[0].motivo,
+        "erro interno: a regra segredos.segredo-no-codigo não pertence a higiene"
+    );
+    assert_eq!(
+        fora[1].motivo,
+        "erro interno: a regra nao.existe não pertence a higiene"
+    );
+}
+
+#[test]
+fn critica_de_familia_do_dono_e_aceita() {
+    let emissor = Emissor {
+        id: "padroes",
+        criticas: vec![critica_de("padroes.regra-do-scanner")],
+    };
+    let r = executar_todos(vec![Box::new(emissor)], ctx_simples(), T);
+    let p = achar(&r, "padroes");
+    assert_eq!(p.criticas.len(), 1);
+    assert!(p.nao_verificados.is_empty(), "{:?}", p.nao_verificados);
+}
+
+#[test]
+fn termo_privado_e_aceito_de_arquivos_proibidos() {
+    let emissor = Emissor {
+        id: "arquivos-proibidos",
+        criticas: vec![critica_de("dados-pessoais.termo-privado")],
+    };
+    let r = executar_todos(vec![Box::new(emissor)], ctx_simples(), T);
+    let a = achar(&r, "arquivos-proibidos");
+    assert_eq!(a.criticas.len(), 1);
+    assert!(a.nao_verificados.is_empty(), "{:?}", a.nao_verificados);
+}
+
+#[test]
+fn criticas_repetidas_viram_uma() {
+    let mut outra_linha = critica_de("higiene.sem-readme");
+    outra_linha.local.linha = Some(2);
+    let mut outra_evidencia = critica_de("higiene.sem-readme");
+    outra_evidencia.evidencia = Evidencia::texto("outra");
+    let emissor = Emissor {
+        id: "higiene",
+        criticas: vec![
+            critica_de("higiene.sem-readme"),
+            critica_de("higiene.sem-readme"),
+            outra_linha,
+            outra_evidencia,
+        ],
+    };
+    let r = executar_todos(vec![Box::new(emissor)], ctx_simples(), T);
+    let h = achar(&r, "higiene");
+    // Igual em (regra, grupo, arquivo, linha, commit) vira uma, mesmo com evidência diferente;
+    // fica a primeira.
+    assert_eq!(h.criticas.len(), 2, "{:?}", h.criticas);
+    assert_eq!(h.criticas[0].evidencia.como_str(), "e");
+    assert_eq!(h.criticas[1].local.linha, Some(2));
+}
