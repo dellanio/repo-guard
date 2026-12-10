@@ -41,10 +41,10 @@
 
 1. **检查 Git 保存的一切内容：** 当前工作树、历史中的每一次提交以及 Git Notes。
 2. **运行原生检查和固定版本的外部扫描器**（目前是 Gitleaks），每个都相互隔离、离线运行并有时间限制。
-3. **应用策略：** 配置档（`poc`、`padrao`、`producao`）、仓库可见性（公开或私有）以及有时限的例外（waiver）。
+3. **应用策略：** 配置档（`poc`、`standard`、`production`）、仓库可见性（公开或私有）以及有时限的例外（waiver）。
 4. **给出结论和退出码**，供 CI 使用，并提供文本、JSON 或 Markdown 格式的报告。
 
-> **失败即关闭（fail closed）：** 无法运行的检查绝不会显示为 `ok`。缺少工具、崩溃或超时都会变成 `nao_verificado`（未验证），结论中会如实说明。
+> **失败即关闭（fail closed）：** 无法运行的检查绝不会显示为 `ok`。缺少工具、崩溃或超时都会变成 `not_verified`（未验证），结论中会如实说明。
 
 ---
 
@@ -54,100 +54,100 @@
 - 🛡️ **从不执行被扫描的仓库：** 不运行构建脚本，不触发钩子，也不调用 `git` 二进制文件。Git 通过 [gix](https://github.com/GitoxideLabs/gitoxide) 在进程内读取。
 - 🔌 **100% 离线扫描：** `scan` 从不访问网络。只有 `doctor --install` 会下载内容。
 - 🔐 **经过验证的外部工具：** 内置清单为每个平台固定了每个工具的版本、URL 和 SHA-256。在打开安装包之前先校验哈希，不匹配则不安装任何内容。
-- 🙈 **密钥不会离开扫描器：** Gitleaks 以 `--redact` 运行，报告中显示 `[MASCARADO:gitleaks:<rule>]` 而不是原始值。
+- 🙈 **密钥不会离开扫描器：** Gitleaks 以 `--redact` 运行，报告中显示 `[REDACTED:gitleaks:<rule>]` 而不是原始值。
 - 🚫 **被扫描的仓库无法关闭检查：** 其 `.gitleaks.toml`、`.gitleaksignore` 以及行内的 Gitleaks 抑制注释都会被忽略。只有带有作者、原因和到期日期（最长 90 天）的 waiver 才有效。
 - 🧭 **区分公开与私有：** 有些检查只有在仓库已经公开或即将公开时才有意义。
-- 🧩 **每项检查一个文件夹：** 每个连接器位于 `src/conectores/<id>/`，规则用 YAML 编写；目录在构建时生成。参见[连接器指南](docs/conectores.md)。
+- 🧩 **每项检查一个文件夹：** 每个连接器位于 `src/conectores/<id>/`，规则用 YAML 编写；目录在构建时生成。参见[连接器指南](docs/connectors.md)。
 - 🧾 **机器可读的输出：** 带有 `schema_version` 的 JSON、稳定的规则 id，以及为 CI 设计的退出码。
 
 ---
 
 ## 🔍 repo-guard 检查什么
 
-每条发现都包含规则 id、严重级别、说明（`por_que`）、修复方法（`como_corrigir`）、确认方法（`como_verificar`）以及主要来源。`repoguard explain <rule>` 会将这些全部打印出来。
+每条发现都包含规则 id、严重级别、说明（`why`）、修复方法（`how_to_fix`）、确认方法（`how_to_verify`）以及主要来源。`repoguard explain <rule>` 会将这些全部打印出来。
 
-**严重级别：** 🔴 严重 · 🟠 高 · 🟡 中 · 🔵 低 · ⚪ 信息 · 🌐 = 仅对公开仓库评估（`--publico`）。
+**严重级别：** 🔴 严重 · 🟠 高 · 🟡 中 · 🔵 低 · ⚪ 信息 · 🌐 = 仅对公开仓库评估（`--public`）。
 
 ### 目前可用
 
-#### `segredos`：密钥（Gitleaks 8.30.1）
+#### `secrets`：密钥（Gitleaks 8.30.1）
 
 在范围（工作树、历史和 notes）的临时副本上运行清单中指定的 Gitleaks，不使用被扫描仓库的任何配置。
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
-| `segredos.segredo-no-codigo` | 🔴 | 查找当前代码中的凭据：任何有权访问仓库的人都可以使用它们。 |
-| `segredos.segredo-no-historico` | 🔴 | 查找过往提交和 Git Notes 中的凭据：在最新提交中删除密钥并不会把它从历史中移除。 |
+| `secrets.secret-in-code` | 🔴 | 查找当前代码中的凭据：任何有权访问仓库的人都可以使用它们。 |
+| `secrets.secret-in-history` | 🔴 | 查找过往提交和 Git Notes 中的凭据：在最新提交中删除密钥并不会把它从历史中移除。 |
 
-#### `arquivos-proibidos`：不应纳入版本控制的文件
+#### `forbidden-files`：不应纳入版本控制的文件
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
-| `arquivos-proibidos.chave-de-assinatura` | 🔴 | 签名密钥和密钥库：持有者可以冒用你的名义签署伪造的发布版本。 |
-| `arquivos-proibidos.env-versionado` | 🟠 | 已提交的 `.env` 文件，通常包含凭据和基础设施地址。 |
-| `arquivos-proibidos.google-services-chave-servidor` | 🟠 | 客户端配置文件中的 Firebase 服务器密钥，他人可借此滥用该项目。 |
-| `arquivos-proibidos.rastro-de-agente` | 🟠 | AI 智能体的目录和文件（`.claude/`、`AGENTS.md`、`docs/superpowers/`……），会暴露对话和内部工作。 |
-| `dados-pessoais.termo-privado` | 🟠 | 你的私有黑名单（保存在所有仓库之外）中的任何词条出现在仓库里。 |
-| `arquivos-proibidos.local-properties` | 🟡 | `local.properties`，包含本机路径，有时还有 API 密钥。 |
-| `arquivos-proibidos.artefato-de-build` | 🟡 | 已提交的 APK、AAB 和 JAR 文件，可能隐藏过时或调试代码，并使仓库膨胀。 |
-| `arquivos-proibidos.config-cliente-cloud` | 🟡 🌐 | `google-services.json`、`GoogleService-Info.plist` 及类似文件，会暴露云项目标识符。 |
-| `arquivos-proibidos.binario-grande` | 🔵 | 大型二进制文件，即使删除后也会让仓库永久膨胀。 |
+| `forbidden-files.signing-key` | 🔴 | 签名密钥和密钥库：持有者可以冒用你的名义签署伪造的发布版本。 |
+| `forbidden-files.committed-env` | 🟠 | 已提交的 `.env` 文件，通常包含凭据和基础设施地址。 |
+| `forbidden-files.google-services-server-key` | 🟠 | 客户端配置文件中的 Firebase 服务器密钥，他人可借此滥用该项目。 |
+| `forbidden-files.agent-trace` | 🟠 | AI 智能体的目录和文件（`.claude/`、`AGENTS.md`、`docs/superpowers/`……），会暴露对话和内部工作。 |
+| `personal-data.private-term` | 🟠 | 你的私有黑名单（保存在所有仓库之外）中的任何词条出现在仓库里。 |
+| `forbidden-files.local-properties` | 🟡 | `local.properties`，包含本机路径，有时还有 API 密钥。 |
+| `forbidden-files.build-artifact` | 🟡 | 已提交的 APK、AAB 和 JAR 文件，可能隐藏过时或调试代码，并使仓库膨胀。 |
+| `forbidden-files.cloud-client-config` | 🟡 🌐 | `google-services.json`、`GoogleService-Info.plist` 及类似文件，会暴露云项目标识符。 |
+| `forbidden-files.large-binary` | 🔵 | 大型二进制文件，即使删除后也会让仓库永久膨胀。 |
 
-#### `padrao-seguro`：安全默认值的退化
+#### `secure-defaults`：安全默认值的退化
 
 读取 nginx、Apache、HAProxy、Caddy 和 Traefik 的配置，`go.mod`、`go.work` 和 `//go:debug`，以及 `Cargo.toml`。没有配置意味着采用运行时默认值，此时不会报告任何内容。
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
-| `padrao-seguro.verificacao-tls-desligada` | 🟠 | 关闭了 TLS 证书验证：网络上的任何一方都可以冒充服务器，读取或篡改流量。 |
-| `padrao-seguro.protocolo-tls-antigo` | 🟡 | 启用了 SSLv3、TLS 1.0 或 TLS 1.1（RFC 8996 和 RFC 9325 已禁止），或排除了 TLS 1.3。 |
-| `padrao-seguro.lista-fixa-de-grupos` | 🟡 | 固定的密钥交换组列表只包含经典曲线，会禁用 `X25519MLKEM768`，使流量暴露在“现在截获，日后解密”的风险之下。 |
-| `padrao-seguro.godebug-enfraquece` | 🟡 | Go 的 `godebug` 设置关闭了混合后量子密钥交换，或重新启用了弱算法。 |
-| `padrao-seguro.rustls-sem-pos-quantica` | 🔵 | `rustls` 仅使用 `ring` 提供者构建，只能协商经典组。 |
+| `secure-defaults.tls-verification-disabled` | 🟠 | 关闭了 TLS 证书验证：网络上的任何一方都可以冒充服务器，读取或篡改流量。 |
+| `secure-defaults.legacy-tls-protocol` | 🟡 | 启用了 SSLv3、TLS 1.0 或 TLS 1.1（RFC 8996 和 RFC 9325 已禁止），或排除了 TLS 1.3。 |
+| `secure-defaults.fixed-key-exchange-groups` | 🟡 | 固定的密钥交换组列表只包含经典曲线，会禁用 `X25519MLKEM768`，使流量暴露在“现在截获，日后解密”的风险之下。 |
+| `secure-defaults.weakening-godebug` | 🟡 | Go 的 `godebug` 设置关闭了混合后量子密钥交换，或重新启用了弱算法。 |
+| `secure-defaults.rustls-without-post-quantum` | 🔵 | `rustls` 仅使用 `ring` 提供者构建，只能协商经典组。 |
 
-#### `higiene`：仓库规范
-
-| 规则 | 严重级别 | 目标 |
-|---|:---:|---|
-| `higiene.agente-sem-gitignore` | 🟡 | 本地智能体目录没有被忽略，下一次 `git add .` 就会把它提交进去。 |
-| `higiene.sem-readme` | 🟡 | 没有 README：没人知道项目是做什么的，也不知道怎么用。 |
-| `higiene.gitignore-sem-segredos` | 🟡 | `.gitignore` 没有忽略 `.env` 文件和密钥。 |
-| `higiene.readme-incompleto` | 🟡 🌐 | README 缺少安装、构建与测试或限制说明章节。 |
-| `higiene.env-example-incoerente` | 🟡 🌐 | 代码读取的变量在 `.env.example` 中缺失。 |
-| `higiene.security-md-sem-pvr` | 🟡 🌐 | `SECURITY.md` 没有指向 GitHub 私密漏洞报告（Private Vulnerability Reporting），或暴露了个人邮箱。 |
-| `higiene.caminho-fixo-no-build` | 🟡 🌐 | 构建脚本中的机器绝对路径，会让其他人无法构建项目。 |
-| `higiene.gitignore-incompleto` | 🔵 | `.gitignore` 缺少针对该技术栈的块（构建输出、IDE、操作系统、截图等）。 |
-| `higiene.sem-security-md` | 🔵 | 没有 `SECURITY.md`：发现漏洞的人不知道如何报告。 |
-| `higiene.sem-dependabot` | 🔵 | 没有用 Dependabot 或 Renovate 来保持依赖和 Actions 为最新。 |
-| `higiene.sem-ci-em-pr` | 🔵 | 没有在拉取请求上运行构建和测试的 CI。 |
-| `higiene.sem-contributing` | 🔵 🌐 | 公开项目中没有 `CONTRIBUTING.md`。 |
-| `higiene.sem-gitattributes` | 🔵 🌐 | 没有 `.gitattributes`，LF 与 CRLF 换行符会在不同系统间造成嘈杂的 diff。 |
-
-#### `ignores-soltos` 和 `waivers`：受控的例外
+#### `hygiene`：仓库规范
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
-| `ignores-soltos.comentario-de-supressao` | 🟡 | 让 Semgrep、Bandit、Gitleaks 等扫描器静默、却没有记录原因的 waiver 的行内注释。 |
-| `waivers.vencido` | 🟡 | 已过期的 waiver：例外已经结束，检查重新生效。 |
-| `waivers.invalido` | 🟡 | 不完整或与任何发现都不匹配的 waiver。 |
+| `hygiene.agent-folder-not-ignored` | 🟡 | 本地智能体目录没有被忽略，下一次 `git add .` 就会把它提交进去。 |
+| `hygiene.missing-readme` | 🟡 | 没有 README：没人知道项目是做什么的，也不知道怎么用。 |
+| `hygiene.gitignore-without-secrets` | 🟡 | `.gitignore` 没有忽略 `.env` 文件和密钥。 |
+| `hygiene.incomplete-readme` | 🟡 🌐 | README 缺少安装、构建与测试或限制说明章节。 |
+| `hygiene.env-example-mismatch` | 🟡 🌐 | 代码读取的变量在 `.env.example` 中缺失。 |
+| `hygiene.security-md-without-pvr` | 🟡 🌐 | `SECURITY.md` 没有指向 GitHub 私密漏洞报告（Private Vulnerability Reporting），或暴露了个人邮箱。 |
+| `hygiene.hardcoded-path-in-build` | 🟡 🌐 | 构建脚本中的机器绝对路径，会让其他人无法构建项目。 |
+| `hygiene.incomplete-gitignore` | 🔵 | `.gitignore` 缺少针对该技术栈的块（构建输出、IDE、操作系统、截图等）。 |
+| `hygiene.missing-security-md` | 🔵 | 没有 `SECURITY.md`：发现漏洞的人不知道如何报告。 |
+| `hygiene.missing-dependabot` | 🔵 | 没有用 Dependabot 或 Renovate 来保持依赖和 Actions 为最新。 |
+| `hygiene.missing-pr-ci` | 🔵 | 没有在拉取请求上运行构建和测试的 CI。 |
+| `hygiene.missing-contributing` | 🔵 🌐 | 公开项目中没有 `CONTRIBUTING.md`。 |
+| `hygiene.missing-gitattributes` | 🔵 🌐 | 没有 `.gitattributes`，LF 与 CRLF 换行符会在不同系统间造成嘈杂的 diff。 |
+
+#### `loose-suppressions` 和 `waivers`：受控的例外
+
+| 规则 | 严重级别 | 目标 |
+|---|:---:|---|
+| `loose-suppressions.suppression-comment` | 🟡 | 让 Semgrep、Bandit、Gitleaks 等扫描器静默、却没有记录原因的 waiver 的行内注释。 |
+| `waivers.expired` | 🟡 | 已过期的 waiver：例外已经结束，检查重新生效。 |
+| `waivers.invalid` | 🟡 | 不完整或与任何发现都不匹配的 waiver。 |
 
 ### 路线图
 
-这些连接器已在目录中（因此 `repoguard explain` 认识它们的规则），但尚未运行。在运行之前，它们在报告中显示为 `nao_verificado`（“尚不可用”），绝不会显示为 `ok`。
+这些连接器已在目录中（因此 `repoguard explain` 认识它们的规则），但尚未运行。在运行之前，它们在报告中显示为 `not_verified`（“尚不可用”），绝不会显示为 `ok`。
 
 <details>
 <summary><b>GitHub Actions</b>（<code>actions</code>，8 条规则）</summary>
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
-| `actions.runner-self-hosted` | 🔴 🌐 | 公开仓库中的自托管 runner，外部 PR 可以在 runner 机器上运行代码。 |
-| `actions.injecao-de-script` | 🟠 | `run:` 中包含第三方数据的 `${{ }}` 表达式，会导致任意命令执行。 |
-| `actions.pull-request-target` | 🟠 | `pull_request_target` 在持有密钥和写权限的情况下检出不受信任的 PR 代码。 |
-| `actions.workflow-run-inseguro` | 🟠 | `workflow_run` 工作流信任来自不受信任 PR 的产物或代码。 |
-| `actions.permissoes-amplas` | 🟡 | 工作流令牌的权限超出所需。 |
-| `actions.action-sem-hash` | 🟡 | 通过标签或分支而不是提交哈希引用 Actions。 |
-| `actions.checkout-persiste-credenciais` | 🟡 | `actions/checkout` 没有设置 `persist-credentials: false`，令牌会留在 `.git` 中。 |
-| `actions.sem-permissions-no-topo` | 🔵 | 工作流顶层没有 `permissions:` 块。 |
+| `actions.self-hosted-runner` | 🔴 🌐 | 公开仓库中的自托管 runner，外部 PR 可以在 runner 机器上运行代码。 |
+| `actions.script-injection` | 🟠 | `run:` 中包含第三方数据的 `${{ }}` 表达式，会导致任意命令执行。 |
+| `actions.unsafe-pull-request-target` | 🟠 | `pull_request_target` 在持有密钥和写权限的情况下检出不受信任的 PR 代码。 |
+| `actions.unsafe-workflow-run` | 🟠 | `workflow_run` 工作流信任来自不受信任 PR 的产物或代码。 |
+| `actions.broad-permissions` | 🟡 | 工作流令牌的权限超出所需。 |
+| `actions.unpinned-action` | 🟡 | 通过标签或分支而不是提交哈希引用 Actions。 |
+| `actions.checkout-persists-credentials` | 🟡 | `actions/checkout` 没有设置 `persist-credentials: false`，令牌会留在 `.git` 中。 |
+| `actions.missing-top-level-permissions` | 🔵 | 工作流顶层没有 `permissions:` 块。 |
 
 </details>
 
@@ -156,109 +156,109 @@
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
-| `github.runner-self-hosted` | 🔴 🌐 | 在公开仓库上注册了自托管 runner。 |
-| `github.sem-protecao-da-branch` | 🟠 | 默认分支没有保护。 |
-| `github.force-push-permitido` | 🟠 | 受保护分支允许强制推送。 |
-| `github.secret-scanning-desligado` | 🟠 | 密钥扫描（secret scanning）已关闭。 |
-| `github.push-protection-desligado` | 🟠 | 推送保护已关闭，包含已知密钥的推送不会被拦截。 |
-| `github.historico-fora-do-git` | 🟠 🌐 | Issue、PR、评论和 Actions 日志会随仓库一起变为公开。 |
-| `github.exclusao-da-branch-permitida` | 🟡 | 受保护分支可以被删除。 |
-| `github.sem-status-checks` | 🟡 | 合并前没有要求必须通过的状态检查。 |
-| `github.dependabot-desligado` | 🟡 | Dependabot 警报和安全更新已关闭。 |
-| `github.actions-token-com-escrita` | 🟡 | `GITHUB_TOKEN` 默认具有写权限。 |
-| `github.fork-pr-sem-aprovacao` | 🟡 🌐 | 来自 fork PR 的工作流无需批准即可运行。 |
-| `github.pvr-desligado` | 🟡 🌐 | 私密漏洞报告（Private Vulnerability Reporting）已关闭。 |
-| `github.tag-de-release-sem-protecao` | 🟡 🌐 | 发布标签可以被移动到不同的代码上。 |
-| `github.plano-sem-protecao` | 🟡 | 免费套餐上的私有仓库，分支保护不会强制执行。 |
-| `github.secret-scanning-sem-extras` | 🔵 🌐 | 密钥扫描没有自定义模式或有效性检查。 |
-| `github.releases-mutaveis` | 🔵 🌐 | 发布后二进制文件仍可被替换的 Release。 |
-| `github.revisao-humana` | ⚪ | 合并前不要求人工审查。 |
-| `github.inventario.*` | ⚪ 🌐 | 发布前对 Actions 运行记录、Issue、PR、wiki 和 Pages 的清点。 |
+| `github.self-hosted-runner` | 🔴 🌐 | 在公开仓库上注册了自托管 runner。 |
+| `github.unprotected-branch` | 🟠 | 默认分支没有保护。 |
+| `github.force-push-allowed` | 🟠 | 受保护分支允许强制推送。 |
+| `github.secret-scanning-disabled` | 🟠 | 密钥扫描（secret scanning）已关闭。 |
+| `github.push-protection-disabled` | 🟠 | 推送保护已关闭，包含已知密钥的推送不会被拦截。 |
+| `github.history-outside-git` | 🟠 🌐 | Issue、PR、评论和 Actions 日志会随仓库一起变为公开。 |
+| `github.branch-deletion-allowed` | 🟡 | 受保护分支可以被删除。 |
+| `github.missing-status-checks` | 🟡 | 合并前没有要求必须通过的状态检查。 |
+| `github.dependabot-disabled` | 🟡 | Dependabot 警报和安全更新已关闭。 |
+| `github.actions-token-write` | 🟡 | `GITHUB_TOKEN` 默认具有写权限。 |
+| `github.fork-pr-without-approval` | 🟡 🌐 | 来自 fork PR 的工作流无需批准即可运行。 |
+| `github.pvr-disabled` | 🟡 🌐 | 私密漏洞报告（Private Vulnerability Reporting）已关闭。 |
+| `github.unprotected-release-tags` | 🟡 🌐 | 发布标签可以被移动到不同的代码上。 |
+| `github.plan-without-protection` | 🟡 | 免费套餐上的私有仓库，分支保护不会强制执行。 |
+| `github.secret-scanning-without-extras` | 🔵 🌐 | 密钥扫描没有自定义模式或有效性检查。 |
+| `github.mutable-releases` | 🔵 🌐 | 发布后二进制文件仍可被替换的 Release。 |
+| `github.human-review` | ⚪ | 合并前不要求人工审查。 |
+| `github.inventory.*` | ⚪ 🌐 | 发布前对 Actions 运行记录、Issue、PR、wiki 和 Pages 的清点。 |
 
 </details>
 
 <details>
-<summary><b>Android</b>（<code>android-manifesto</code>、<code>android-build</code>、<code>android-webview</code>、<code>android-pipeline</code>、<code>android-artefato</code>，22 条规则）</summary>
+<summary><b>Android</b>（<code>android-manifest</code>、<code>android-build</code>、<code>android-webview</code>、<code>android-pipeline</code>、<code>android-artifact</code>，22 条规则）</summary>
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
-| `android-manifesto.debuggable` | 🔴 | 生产环境中的应用可调试，容易被调试器附加和提取数据。 |
-| `android-manifesto.cleartext` | 🟠 | `usesCleartextTraffic` 允许未加密的 HTTP。 |
-| `android-manifesto.exported-sem-permissao` | 🟠 | 任何已安装的应用都可以触发的导出组件。 |
-| `android-manifesto.allow-backup` | 🟡 | `allowBackup` 会把应用数据复制到设备之外。 |
-| `android-manifesto.sem-network-security-config` | 🔵 | 没有显式的 `networkSecurityConfig`。 |
-| `android-manifesto.permissao-perigosa` | ⚪ | 危险权限（短信、通知、位置）需要说明理由和隐私政策。 |
-| `android-build.senha-de-assinatura-no-git` | 🔴 | `build.gradle` 中的密钥库密码和路径。 |
-| `android-build.sem-minify` | 🟡 | Release 构建没有启用 `isMinifyEnabled`。 |
-| `android-build.target-sdk-antigo` | 🟡 | 过旧的 `targetSdk` 会失去平台提供的保护。 |
-| `android-build.lint-abort-desligado` | 🔵 | Lint 被配置为遇到严重问题时不中止构建。 |
+| `android-manifest.debuggable` | 🔴 | 生产环境中的应用可调试，容易被调试器附加和提取数据。 |
+| `android-manifest.cleartext` | 🟠 | `usesCleartextTraffic` 允许未加密的 HTTP。 |
+| `android-manifest.exported-without-permission` | 🟠 | 任何已安装的应用都可以触发的导出组件。 |
+| `android-manifest.allow-backup` | 🟡 | `allowBackup` 会把应用数据复制到设备之外。 |
+| `android-manifest.missing-network-security-config` | 🔵 | 没有显式的 `networkSecurityConfig`。 |
+| `android-manifest.dangerous-permission` | ⚪ | 危险权限（短信、通知、位置）需要说明理由和隐私政策。 |
+| `android-build.signing-password-in-git` | 🔴 | `build.gradle` 中的密钥库密码和路径。 |
+| `android-build.no-minify` | 🟡 | Release 构建没有启用 `isMinifyEnabled`。 |
+| `android-build.old-target-sdk` | 🟡 | 过旧的 `targetSdk` 会失去平台提供的保护。 |
+| `android-build.lint-abort-disabled` | 🔵 | Lint 被配置为遇到严重问题时不中止构建。 |
 | `android-webview.allow-file-access` | 🟠 | WebView 启用了 `allowFileAccess`。 |
-| `android-webview.debug-fora-de-debug` | 🟠 | Release 构建中调用了 `setWebContentsDebuggingEnabled(true)`。 |
-| `android-webview.ponte-js` | 🟡 | 向页面 JavaScript 暴露了 `@JavascriptInterface` 方法。 |
+| `android-webview.debugging-outside-debug` | 🟠 | Release 构建中调用了 `setWebContentsDebuggingEnabled(true)`。 |
+| `android-webview.javascript-bridge` | 🟡 | 向页面 JavaScript 暴露了 `@JavascriptInterface` 方法。 |
 | `android-webview.file-scheme` | 🟡 | WebView 加载 `file://` URL。 |
-| `android-webview.csp-fraca` | 🟡 | 内嵌 HTML 没有严格的 Content-Security-Policy。 |
-| `android-pipeline.release-com-debug` | 🔴 | 使用 `assemble*Debug` 任务构建了 release。 |
-| `android-pipeline.fallback-para-debug` | 🔴 | 缺少签名密钥时，流水线会发布 debug 构建。 |
-| `android-artefato.certificado-debug` | 🔴 | 已发布的产物使用 debug 证书签名。 |
-| `android-artefato.debuggable` | 🔴 | 已发布的产物可调试。 |
-| `android-artefato.sem-assinatura-v2-v3` | 🟠 | APK 仅使用 v1 方案签名。 |
-| `android-artefato.release-antigo-inseguro` | 🟠 🌐 | 仍不安全且仍可下载的旧公开 release。 |
-| `android-artefato.allow-backup` | 🟡 | 已发布的 APK 或 AAB 启用了 `allowBackup`。 |
-| `android-artefato.defasado` | 🔵 | 已发布的产物与当前代码不一致。 |
+| `android-webview.weak-csp` | 🟡 | 内嵌 HTML 没有严格的 Content-Security-Policy。 |
+| `android-pipeline.release-with-debug` | 🔴 | 使用 `assemble*Debug` 任务构建了 release。 |
+| `android-pipeline.debug-fallback` | 🔴 | 缺少签名密钥时，流水线会发布 debug 构建。 |
+| `android-artifact.debug-certificate` | 🔴 | 已发布的产物使用 debug 证书签名。 |
+| `android-artifact.debuggable` | 🔴 | 已发布的产物可调试。 |
+| `android-artifact.missing-v2-v3-signature` | 🟠 | APK 仅使用 v1 方案签名。 |
+| `android-artifact.insecure-old-release` | 🟠 🌐 | 仍不安全且仍可下载的旧公开 release。 |
+| `android-artifact.allow-backup` | 🟡 | 已发布的 APK 或 AAB 启用了 `allowBackup`。 |
+| `android-artifact.outdated` | 🔵 | 已发布的产物与当前代码不一致。 |
 
 </details>
 
 <details>
-<summary><b>个人数据、元数据、作者与隐私</b>（<code>dados-pessoais</code>、<code>metadados</code>、<code>autores</code>、<code>privacidade</code>，11 条规则）</summary>
+<summary><b>个人数据、元数据、作者与隐私</b>（<code>personal-data</code>、<code>metadata</code>、<code>authors</code>、<code>privacy</code>，11 条规则）</summary>
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
-| `dados-pessoais.documento` | 🟠 | 巴西 CPF 或 CNPJ 号码。 |
-| `dados-pessoais.dado-real-em-fixture` | 🟠 | 测试 fixture 中的真实个人数据。 |
-| `dados-pessoais.chave-pix` | 🟠 | Pix 密钥，可识别个人并接收付款。 |
-| `dados-pessoais.email` | 🟡 | 个人电子邮箱地址。 |
-| `dados-pessoais.telefone` | 🟡 | 电话号码。 |
-| `dados-pessoais.ip-privado` | 🔵 | 私有 IP 或 Tailscale IP 地址，会暴露你的网络布局。 |
-| `dados-pessoais.caminho-de-usuario` | 🔵 | 用户路径，例如 `C:\Users\name`。 |
-| `metadados.gps` | 🟠 | 照片和文件元数据中的 GPS 坐标。 |
-| `metadados.autor-serial-ou-caminho` | 🟡 | 文件元数据中的作者姓名、序列号或本地路径。 |
-| `autores.email-pessoal` | 🟡 🌐 | 公开提交中的个人电子邮箱地址。 |
-| `privacidade.sem-politica` | 🟡 | 需要隐私政策的地方没有隐私政策。 |
+| `personal-data.tax-id` | 🟠 | 巴西 CPF 或 CNPJ 号码。 |
+| `personal-data.real-data-in-fixture` | 🟠 | 测试 fixture 中的真实个人数据。 |
+| `personal-data.pix-key` | 🟠 | Pix 密钥，可识别个人并接收付款。 |
+| `personal-data.email` | 🟡 | 个人电子邮箱地址。 |
+| `personal-data.phone` | 🟡 | 电话号码。 |
+| `personal-data.private-ip` | 🔵 | 私有 IP 或 Tailscale IP 地址，会暴露你的网络布局。 |
+| `personal-data.user-path` | 🔵 | 用户路径，例如 `C:\Users\name`。 |
+| `metadata.gps` | 🟠 | 照片和文件元数据中的 GPS 坐标。 |
+| `metadata.author-serial-or-path` | 🟡 | 文件元数据中的作者姓名、序列号或本地路径。 |
+| `authors.personal-email` | 🟡 🌐 | 公开提交中的个人电子邮箱地址。 |
+| `privacy.missing-policy` | 🟡 | 需要隐私政策的地方没有隐私政策。 |
 
 </details>
 
 <details>
-<summary><b>AI 痕迹</b>（<code>rastro-ia</code>，9 条规则）</summary>
+<summary><b>AI 痕迹</b>（<code>ai-traces</code>，9 条规则）</summary>
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
-| `rastro-ia.transcricao` | 🟠 | AI 会话的对话记录和转储。 |
-| `rastro-ia.envelope-de-prompt` | 🟠 | 粘贴进文件的提示词或系统封装（例如 `<system-reminder>`）。 |
-| `rastro-ia.dialogo` | 🟠 | 粘贴进仓库的 `User:` / `Assistant:` 对话。 |
-| `rastro-ia.link-de-conversa` | 🟠 | AI 对话的公开分享链接。 |
-| `rastro-ia.git-notes` | 🟠 | 存放在 `refs/notes/*` 中的对话。 |
-| `rastro-ia.frase-de-chat` | 🟡 | 典型的聊天回答用语（置信度较低）。 |
-| `rastro-ia.mensagem-de-commit` | 🟡 | 带有对话摘录的提交信息。 |
-| `rastro-ia.trailer-de-agente` | 🟡 🌐 | 公开提交中的 AI `Co-Authored-By` 和 `Generated with ...` 尾注。 |
-| `rastro-ia.nota-de-conversa` | 🟡 🌐 | 诸如“在对话中决定”之类的内部备注。 |
+| `ai-traces.transcript` | 🟠 | AI 会话的对话记录和转储。 |
+| `ai-traces.prompt-envelope` | 🟠 | 粘贴进文件的提示词或系统封装（例如 `<system-reminder>`）。 |
+| `ai-traces.dialogue` | 🟠 | 粘贴进仓库的 `User:` / `Assistant:` 对话。 |
+| `ai-traces.conversation-link` | 🟠 | AI 对话的公开分享链接。 |
+| `ai-traces.git-notes` | 🟠 | 存放在 `refs/notes/*` 中的对话。 |
+| `ai-traces.chat-phrase` | 🟡 | 典型的聊天回答用语（置信度较低）。 |
+| `ai-traces.commit-message` | 🟡 | 带有对话摘录的提交信息。 |
+| `ai-traces.agent-trailer` | 🟡 🌐 | 公开提交中的 AI `Co-Authored-By` 和 `Generated with ...` 尾注。 |
+| `ai-traces.conversation-note` | 🟡 🌐 | 诸如“在对话中决定”之类的内部备注。 |
 
 </details>
 
 <details>
-<summary><b>许可证、依赖与静态分析</b>（<code>licencas</code>、<code>dependencias</code>、<code>sast</code>、<code>padroes</code>）</summary>
+<summary><b>许可证、依赖与静态分析</b>（<code>licenses</code>、<code>dependencies</code>、<code>sast</code>、<code>patterns</code>）</summary>
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
-| `licencas.sem-licenca` | 🟠 | 没有许可证，任何人都无权合法使用代码或为其贡献。 |
-| `licencas.dependencia-incompativel` | 🟠 | 宽松许可的项目中使用了强 copyleft 依赖（GPL、AGPL）。 |
-| `licencas.cc-by-sa-sem-atribuicao` | 🟡 🌐 | 使用了 CC-BY-SA 内容但没有署名。 |
-| `licencas.assets-sem-notice` | 🟡 🌐 | 第三方字体、图标、音频或模型没有 `NOTICE`。 |
-| `licencas.nao-spdx` | 🟡 | 许可证不是可识别的 SPDX 标识符。 |
-| `licencas.asset-sem-origem` | 🔵 | 资源没有声明来源。 |
-| `dependencias.cve` | 取决于来源 | 依赖在 OSV 数据库中存在已知漏洞。 |
-| `dependencias.base-desatualizada` | 🔵 | 离线漏洞数据库已过时。 |
+| `licenses.missing-license` | 🟠 | 没有许可证，任何人都无权合法使用代码或为其贡献。 |
+| `licenses.incompatible-dependency` | 🟠 | 宽松许可的项目中使用了强 copyleft 依赖（GPL、AGPL）。 |
+| `licenses.cc-by-sa-without-attribution` | 🟡 🌐 | 使用了 CC-BY-SA 内容但没有署名。 |
+| `licenses.assets-without-notice` | 🟡 🌐 | 第三方字体、图标、音频或模型没有 `NOTICE`。 |
+| `licenses.non-spdx` | 🟡 | 许可证不是可识别的 SPDX 标识符。 |
+| `licenses.asset-without-origin` | 🔵 | 资源没有声明来源。 |
+| `dependencies.cve` | 取决于来源 | 依赖在 OSV 数据库中存在已知漏洞。 |
+| `dependencies.outdated-database` | 🔵 | 离线漏洞数据库已过时。 |
 | `sast.*` | 取决于来源 | 来自 Opengrep 的静态分析发现。 |
-| `padroes.*` | 取决于来源 | 代码、配置或密钥中的风险模式。 |
+| `patterns.*` | 取决于来源 | 代码、配置或密钥中的风险模式。 |
 
 </details>
 
@@ -324,7 +324,7 @@ repoguard --version
 
 ### 外部工具
 
-部分连接器需要外部工具。目前是 `segredos` 使用的 Gitleaks。为你的平台安装缺失的工具：
+部分连接器需要外部工具。目前是 `secrets` 使用的 Gitleaks。为你的平台安装缺失的工具：
 
 ```powershell
 repoguard doctor --install
@@ -339,10 +339,10 @@ repoguard doctor --install
 | `REPOGUARD_TOOLS_DIR` | 更改工具目录。仅限绝对路径：相对路径会相对于当前目录解析，而当前目录可能就是被扫描的仓库。 |
 | 在 `PATH` 中找到的工具 | 被忽略。只认清单指定的副本；任何其他版本都视为缺失。 |
 
-如果缺少工具，`scan` 会在 stderr 上给出警告并继续运行。受影响的连接器结果为 `nao_verificado`，绝不会是 `ok`：
+如果缺少工具，`scan` 会在 stderr 上给出警告并继续运行。受影响的连接器结果为 `not_verified`，绝不会是 `ok`：
 
 ```
-Falta 1 ferramenta: gitleaks (segredos)
+Falta 1 ferramenta: gitleaks (secrets)
 → rode: repoguard doctor --install
 ```
 
@@ -355,26 +355,26 @@ Falta 1 ferramenta: gitleaks (segredos)
 repoguard scan
 
 # 按公开（或即将公开）的仓库进行评估
-repoguard scan --publico
+repoguard scan --public
 
 # 供工具使用的 JSON，供 CI 步骤摘要使用的 Markdown
 repoguard scan --format json --out report.json
 repoguard scan --format markdown
 
 # 更严格的配置档，遇到中等及以上级别的发现时让构建失败
-repoguard scan --profile producao --fail-on medio
+repoguard scan --profile production --fail-on medium
 
 # 显示检测到的技术栈以及将运行哪些连接器
 repoguard detect
 
 # 解释一条规则：为什么重要、如何修复、如何验证、来源
-repoguard explain segredos.segredo-no-historico
+repoguard explain secrets.secret-in-history
 
 # 创建包含配置档、可见性和 GitHub 仓库的 .repoguard.yml
-repoguard init --profile padrao --privado
+repoguard init --profile standard --private
 
 # 记录一个有时限的例外（最长 90 天）
-repoguard waiver add --regra higiene.sem-security-md --escopo-repositorio --motivo "Internal tool" --autor "your-name" --expira-em 2027-03-01
+repoguard waiver add --rule hygiene.missing-security-md --repository-scope --reason "Internal tool" --author "your-name" --expires-on 2027-03-01
 
 # 显示已安装和缺失的工具、黑名单，以及生效的配置档和可见性
 repoguard doctor
@@ -385,34 +385,34 @@ repoguard doctor
 | 选项 | 说明 |
 |---|---|
 | `[PATH]` | 要扫描的仓库（默认：`.`） |
-| `--publico` / `--public` · `--privado` | 用于评估的可见性。仅限公开的规则（🌐）在 `--publico` 下运行。 |
-| `--profile <poc\|padrao\|producao>` | 策略配置档（默认：`padrao`，或 `.repoguard.yml` 中指定的值） |
+| `--public` · `--private` | 用于评估的可见性。仅限公开的规则（🌐）在 `--public` 下运行。 |
+| `--profile <poc\|standard\|production>` | 策略配置档（默认：`standard`，或 `.repoguard.yml` 中指定的值） |
 | `--format <text\|json\|markdown>` | 报告格式（默认：`text`） |
 | `--out <file>` | 将完整报告写入文件，只打印摘要 |
-| `--fail-on <critico\|alto\|medio\|baixo\|never>` | 只改变退出码的阈值 |
+| `--fail-on <critical\|high\|medium\|low\|never>` | 只改变退出码的阈值 |
 
 ### 配置档
 
 | 配置档 | 从此级别开始阻止 | 必需的连接器 |
 |---|---|---|
-| `poc` | 🔴 严重 | `segredos` 和 `arquivos-proibidos` |
-| `padrao` *（默认）* | 🟠 高 | 适用于所检测技术栈的所有连接器 |
-| `producao` | 🟡 中 | 所有连接器 |
+| `poc` | 🔴 严重 | `secrets` 和 `forbidden-files` |
+| `standard` *（默认）* | 🟠 高 | 适用于所检测技术栈的所有连接器 |
+| `production` | 🟡 中 | 所有连接器 |
 
 ### 退出码
 
 | 退出码 | 含义 |
 |:---:|---|
-| `0` | `seguro`（安全）或 `com_ressalvas`（安全但有备注） |
-| `1` | `inseguro`（不安全）、`pode_publicar = nao`，或管理错误 |
-| `2` | `nao_verificado`（未验证），且没有触发 `1` 的原因 |
+| `0` | `safe`（安全）或 `safe_with_remarks`（安全但有备注） |
+| `1` | `unsafe`（不安全）、`can_publish = no`，或管理错误 |
+| `2` | `not_verified`（未验证），且没有触发 `1` 的原因 |
 | `3` | 用法错误或 repo-guard 内部错误 |
 
 `1` 的优先级高于 `2`。
 
 ### 报告格式
 
-`text` 面向人，`markdown` 适合放进拉取请求或 CI 步骤摘要，`json` 面向工具。JSON 带有 `"schema_version": 2`：`conferir_a_mao`（需要人工检查的项目）是对象列表，包含 `validador`、`o_que`、`motivo`、`arquivo` 和 `linha`；`ferramentas_ausentes` 列出缺失的工具，包含 `ferramenta`、`versao` 和 `conectores`。
+`text` 面向人，`markdown` 适合放进拉取请求或 CI 步骤摘要，`json` 面向工具。JSON 带有 `"schema_version": 3`：`manual_review`（需要人工检查的项目）是对象列表，包含 `validator`、`what`、`reason`、`file` 和 `line`；`missing_tools` 列出缺失的工具，包含 `tool`、`version` 和 `connectors`。
 
 ### 报告语言
 
@@ -445,19 +445,19 @@ cargo test --locked
 
 ## ⚠️ 限制
 
-- 目前只有 `segredos`、`arquivos-proibidos`、`padrao-seguro`、`higiene`、`ignores-soltos` 和 `waivers` 会运行。其他连接器显示为 `nao_verificado`（“尚不可用”）。
-- `padrao-seguro` 目前还不读取源代码；代码规则将在后续版本中提供。
-- `padrao-seguro` 不会跟随对本身不是候选文件的相对 `include`（例如 nginx 中的 `include snippets/tls.inc;`）。对仓库之外文件的 `include` 同样不会被跟随：它会列在 `cobertura.fora`（覆盖范围之外）下，不影响结论。
-- `segredos` 扫描的是范围的扁平化临时副本，因此 Gitleaks 默认的文件夹排除规则（如 `node_modules/` 和 `vendor/`）不会生效。这可能增加发现，但绝不会隐藏发现。超过 5,000,000 字节的文件会被跳过，并连同原因列在覆盖范围中。
+- 目前只有 `secrets`、`forbidden-files`、`secure-defaults`、`hygiene`、`loose-suppressions` 和 `waivers` 会运行。其他连接器显示为 `not_verified`（“尚不可用”）。
+- `secure-defaults` 目前还不读取源代码；代码规则将在后续版本中提供。
+- `secure-defaults` 不会跟随对本身不是候选文件的相对 `include`（例如 nginx 中的 `include snippets/tls.inc;`）。对仓库之外文件的 `include` 同样不会被跟随：它会列在 `coverage.excluded`（覆盖范围之外）下，不影响结论。
+- `secrets` 扫描的是范围的扁平化临时副本，因此 Gitleaks 默认的文件夹排除规则（如 `node_modules/` 和 `vendor/`）不会生效。这可能增加发现，但绝不会隐藏发现。超过 5,000,000 字节的文件会被跳过，并连同原因列在覆盖范围中。
 - 检测到但没有专属连接器的技术栈，评估结果为部分评估。
-- 仅存在于历史中的内容（大型二进制文件、云客户端配置）暂不评估，会显示在 `conferir_a_mao` 中。
+- 仅存在于历史中的内容（大型二进制文件、云客户端配置）暂不评估，会显示在 `manual_review` 中。
 - 报告和消息目前只有巴西葡萄牙语（参见[报告语言](#报告语言)）。
 
 ---
 
 ## 🤝 添加检查
 
-每个连接器都是一个文件夹，其中包含 `conector.yml`（规则、严重级别、说明和来源），如果有原生代码，还包含 `mod.rs`。从 `src/conectores/_modelo/` 开始，并参照[连接器指南](docs/conectores.md)。
+每个连接器都是一个文件夹，其中包含 `conector.yml`（规则、严重级别、说明和来源），如果有原生代码，还包含 `mod.rs`。从 `src/conectores/_template/` 开始，并参照[连接器指南](docs/connectors.md)。
 
 ---
 

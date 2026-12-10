@@ -1,10 +1,10 @@
-# Como contribuir
+# How to contribute
 
-Obrigado por querer ajudar. Este arquivo é curto de propósito.
+Thank you for wanting to help. This file is short on purpose.
 
-## Antes de abrir um PR
+## Before opening a PR
 
-Rode, na raiz do repositório, os mesmos passos do CI:
+Run, at the repository root, the same steps as CI:
 
 ```
 cargo fmt --check
@@ -12,40 +12,41 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-O CI repete esses passos no Windows e no Linux, e depois roda os testes de novo com as ferramentas externas
-instaladas. Para rodá-los na sua máquina:
+CI repeats these steps on Windows and Linux, and then runs the tests again with the external tools
+installed. To run them on your machine:
 
 ```
 cargo run -- doctor --install
 REPOGUARD_TEST_TOOLS=1 cargo test --locked
 ```
 
-Se você trocou a pasta das ferramentas com `REPOGUARD_TOOLS_DIR`, use o mesmo valor (caminho absoluto) nos dois
-comandos. Sem `REPOGUARD_TEST_TOOLS=1`, os testes que precisam do Gitleaks real terminam cedo e
-avisam por quê.
+If you changed the tools folder with `REPOGUARD_TOOLS_DIR`, use the same value (an absolute path) in both
+commands. Without `REPOGUARD_TEST_TOOLS=1`, the tests that need the real Gitleaks finish early and say why.
 
-## Regras do projeto
+## Project rules
 
-- O `scan` é offline e nunca executa nada do repositório avaliado. Só o `doctor --install` usa a rede.
-- Textos para o usuário, mensagens e documentação em português do Brasil, diretos e simples.
-- Testes não usam `std::env::set_var`. Passe variáveis ao processo filho com `Command::env`.
-- Sem dados pessoais, caminhos locais nem segredos reais no código, nas fixtures ou na documentação. Um valor
-  de teste que pareça segredo se monta em tempo de execução.
+- `scan` is offline and never runs anything from the evaluated repository. Only `doctor --install` uses the
+  network.
+- Names, IDs, keys, flags and documentation are in English. The texts that repo-guard shows to users (rule
+  titles, explanations, report messages) are still in Brazilian Portuguese for now; keep them direct and
+  simple.
+- Tests do not use `std::env::set_var`. Pass variables to the child process with `Command::env`.
+- No personal data, local paths or real secrets in code, fixtures or documentation. A test value that looks
+  like a secret is built at run time.
 
 ## Commits
 
-- Mensagem curta, em português, no formato `tipo: o que mudou` (`feat`, `fix`, `test`, `docs`, `ci`,
+- Short message, in Portuguese, in the format `type: what changed` (`feat`, `fix`, `test`, `docs`, `ci`,
   `refactor`).
-- Commits pequenos, cada um com o código e os testes dele.
-- Sem assinaturas de agente: nenhum `Co-Authored-By` nem "Generated with" na mensagem do commit.
-- Um PR por assunto.
+- Small commits, each with its own code and tests.
+- No agent signatures: no `Co-Authored-By` and no "Generated with" in the commit message.
+- One PR per subject.
 
-## Conectores
+## Connectors
 
-Para acrescentar ou mudar uma verificação, leia o [guia de conectores](docs/conectores.md). Ele explica o
-`conector.yml`, o manifesto de ferramentas externas e a lista do que um conector precisa para ser aceito.
+To add or change a check, read the [connector guide](docs/connectors.md). It explains `conector.yml`, the
+manifest of external tools and the list of what a connector needs to be accepted.
 
-## Segurança
+## Security
 
-Para relatar uma vulnerabilidade, não abra uma issue pública; fale com quem mantém o repositório por um canal
-privado.
+To report a vulnerability, do not open a public issue; contact the maintainer through a private channel.

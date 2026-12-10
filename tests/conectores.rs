@@ -277,7 +277,7 @@ fn tipo_nucleo_so_para_donos_listados() {
 #[test]
 fn modelo_e_ignorado_pelo_build() {
     let pasta = pasta_conectores().join("_template");
-    for f in ["conector.yml", "mod.rs", "LEIAME.md"] {
+    for f in ["conector.yml", "mod.rs", "README.md"] {
         assert!(pasta.join(f).is_file(), "_template/{f} ausente");
     }
     // O modelo é uma declaração válida (serve de ponto de partida)...
@@ -304,10 +304,11 @@ fn termo_privado_pertence_a_arquivos_proibidos() {
 }
 
 // ---------------------------------------------------------------------------------------------------
-// Guia de conectores (`docs/conectores.md`)
+// Guia de conectores (`docs/connectors.md`)
 // ---------------------------------------------------------------------------------------------------
 
-/// Nomes dos campos `pub` de uma struct, lidos do próprio código-fonte para que a lista não envelheça.
+/// Nomes dos campos de uma struct como aparecem no YAML: o `rename` do serde quando existe, senão o nome
+/// do campo `pub`. Lidos do próprio código-fonte para que a lista não envelheça.
 fn campos_da_struct(fonte: &str, nome: &str) -> Vec<String> {
     let inicio = format!("pub struct {nome} {{");
     let depois = fonte
@@ -315,18 +316,25 @@ fn campos_da_struct(fonte: &str, nome: &str) -> Vec<String> {
         .unwrap_or_else(|| panic!("struct `{nome}` não encontrada"))
         .1;
     let corpo = depois.split_once("\n}").expect("struct sem fechamento").0;
-    corpo
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("pub "))
-        .filter_map(|l| l.split_once(':'))
-        .map(|(campo, _)| campo.trim().to_string())
-        .collect()
+    let mut renomeado: Option<String> = None;
+    let mut campos = Vec::new();
+    for linha in corpo.lines().map(str::trim) {
+        if linha.starts_with("#[serde(") {
+            if let Some((_, resto)) = linha.split_once("rename = \"") {
+                renomeado = resto.split_once('"').map(|(n, _)| n.to_string());
+            }
+        } else if let Some((campo, _)) = linha.strip_prefix("pub ").and_then(|l| l.split_once(':'))
+        {
+            campos.push(renomeado.take().unwrap_or_else(|| campo.trim().to_string()));
+        }
+    }
+    campos
 }
 
 #[test]
 fn guia_cita_todos_os_campos_do_esquema() {
     let raiz = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let guia = std::fs::read_to_string(raiz.join("docs/conectores.md")).unwrap();
+    let guia = std::fs::read_to_string(raiz.join("docs/connectors.md")).unwrap();
     let esquema_rs = std::fs::read_to_string(raiz.join("src/conectores/esquema.rs")).unwrap();
     let manifesto_rs = std::fs::read_to_string(raiz.join("src/ferramentas/manifesto.rs")).unwrap();
     let mut campos = Vec::new();
@@ -337,7 +345,7 @@ fn guia_cita_todos_os_campos_do_esquema() {
         campos.extend(campos_da_struct(&manifesto_rs, nome));
     }
     // A leitura do código precisa ter achado campos de verdade, não uma lista vazia que passa à toa.
-    for esperado in ["id", "tipo", "ordem", "fora_do_prefixo", "sha256", "membro"] {
+    for esperado in ["id", "kind", "order", "outside_prefix", "sha256", "member"] {
         assert!(
             campos.iter().any(|c| c == esperado),
             "campo `{esperado}` não lido do código: {campos:?}"
@@ -349,14 +357,14 @@ fn guia_cita_todos_os_campos_do_esquema() {
         .collect();
     assert!(
         faltam.is_empty(),
-        "campos do esquema que `docs/conectores.md` não cita (entre crases): {faltam:?}"
+        "campos do esquema que `docs/connectors.md` não cita (entre crases): {faltam:?}"
     );
 }
 
 #[test]
 fn modelo_aponta_para_o_guia() {
     let raiz = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let leiame = std::fs::read_to_string(raiz.join("src/conectores/_template/LEIAME.md")).unwrap();
-    assert!(leiame.contains("docs/conectores.md"));
-    assert!(raiz.join("docs/conectores.md").is_file());
+    let leiame = std::fs::read_to_string(raiz.join("src/conectores/_template/README.md")).unwrap();
+    assert!(leiame.contains("docs/connectors.md"));
+    assert!(raiz.join("docs/connectors.md").is_file());
 }

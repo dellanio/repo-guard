@@ -41,10 +41,10 @@ Each of these needs a different tool, a different configuration and a different 
 
 1. **It inspects everything Git keeps:** the current tree, every commit in the history and the Git Notes.
 2. **It runs native checks and pinned external scanners** (Gitleaks today), each one isolated, offline and with a time limit.
-3. **It applies a policy:** a profile (`poc`, `padrao`, `producao`), the repository's visibility (public or private) and time-boxed exceptions (waivers).
+3. **It applies a policy:** a profile (`poc`, `standard`, `production`), the repository's visibility (public or private) and time-boxed exceptions (waivers).
 4. **It gives a verdict and an exit code** that CI can use, plus a report in text, JSON or Markdown.
 
-> **Fail closed:** a check that could not run never shows up as `ok`. A missing tool, a crash or a timeout turns into `nao_verificado` (not verified), and the verdict says so.
+> **Fail closed:** a check that could not run never shows up as `ok`. A missing tool, a crash or a timeout turns into `not_verified` (not verified), and the verdict says so.
 
 ---
 
@@ -54,100 +54,100 @@ Each of these needs a different tool, a different configuration and a different 
 - 🛡️ **Never executes the scanned repository:** no build scripts, no hooks, no `git` binary. Git is read in-process with [gix](https://github.com/GitoxideLabs/gitoxide).
 - 🔌 **100% offline scan:** `scan` never touches the network. Only `doctor --install` downloads anything.
 - 🔐 **Verified external tools:** a built-in manifest pins each tool's version, URL and SHA-256 per platform. The hash is checked before the package is opened; a mismatch installs nothing.
-- 🙈 **Secrets never leave the scanner:** Gitleaks runs with `--redact`, and the report shows `[MASCARADO:gitleaks:<rule>]` instead of the value.
+- 🙈 **Secrets never leave the scanner:** Gitleaks runs with `--redact`, and the report shows `[REDACTED:gitleaks:<rule>]` instead of the value.
 - 🚫 **The scanned repository cannot switch checks off:** its `.gitleaks.toml`, `.gitleaksignore` and inline Gitleaks suppressions are ignored. Only waivers with an author, a reason and an expiry date (90 days at most) count.
 - 🧭 **Public or private aware:** some checks only matter when the repository is, or is about to become, public.
-- 🧩 **One folder per check:** every connector lives in `src/conectores/<id>/` with its rules in YAML; the catalog is generated at build time. See the [connector guide](docs/conectores.md).
+- 🧩 **One folder per check:** every connector lives in `src/conectores/<id>/` with its rules in YAML; the catalog is generated at build time. See the [connector guide](docs/connectors.md).
 - 🧾 **Machine-readable output:** JSON with `schema_version`, stable rule ids, and exit codes made for CI.
 
 ---
 
 ## 🔍 What repo-guard Checks
 
-Each finding has a rule id, a severity, an explanation (`por_que`), a fix (`como_corrigir`), a way to confirm it (`como_verificar`) and primary sources. `repoguard explain <rule>` prints all of them.
+Each finding has a rule id, a severity, an explanation (`why`), a fix (`how_to_fix`), a way to confirm it (`how_to_verify`) and primary sources. `repoguard explain <rule>` prints all of them.
 
-**Severity:** 🔴 Critical · 🟠 High · 🟡 Medium · 🔵 Low · ⚪ Info · 🌐 = only evaluated for public repositories (`--publico`).
+**Severity:** 🔴 Critical · 🟠 High · 🟡 Medium · 🔵 Low · ⚪ Info · 🌐 = only evaluated for public repositories (`--public`).
 
 ### Available now
 
-#### `segredos`: secrets (Gitleaks 8.30.1)
+#### `secrets`: secrets (Gitleaks 8.30.1)
 
 Runs the manifest's Gitleaks on a temporary copy of the scope (tree, history and notes), with no configuration from the scanned repository.
 
 | Rule | Severity | Objective |
 |---|:---:|---|
-| `segredos.segredo-no-codigo` | 🔴 | Find credentials in the current code: anyone with access to the repository can use them. |
-| `segredos.segredo-no-historico` | 🔴 | Find credentials in past commits and Git Notes: deleting a secret in the latest commit does not remove it from history. |
+| `secrets.secret-in-code` | 🔴 | Find credentials in the current code: anyone with access to the repository can use them. |
+| `secrets.secret-in-history` | 🔴 | Find credentials in past commits and Git Notes: deleting a secret in the latest commit does not remove it from history. |
 
-#### `arquivos-proibidos`: files that should not be versioned
+#### `forbidden-files`: files that should not be versioned
 
 | Rule | Severity | Objective |
 |---|:---:|---|
-| `arquivos-proibidos.chave-de-assinatura` | 🔴 | Signing keys and keystores: whoever holds one can sign fake releases in your name. |
-| `arquivos-proibidos.env-versionado` | 🟠 | Committed `.env` files, which usually hold credentials and infrastructure addresses. |
-| `arquivos-proibidos.google-services-chave-servidor` | 🟠 | A Firebase server key inside a client config file, which lets others abuse the project. |
-| `arquivos-proibidos.rastro-de-agente` | 🟠 | AI agent folders and files (`.claude/`, `AGENTS.md`, `docs/superpowers/`…) that expose conversations and internal work. |
-| `dados-pessoais.termo-privado` | 🟠 | Any term from your private denylist (kept outside every repository) showing up in the repository. |
-| `arquivos-proibidos.local-properties` | 🟡 | `local.properties`, which carries local machine paths and sometimes API keys. |
-| `arquivos-proibidos.artefato-de-build` | 🟡 | Committed APK, AAB and JAR files, which may hide outdated or debug code and bloat the repository. |
-| `arquivos-proibidos.config-cliente-cloud` | 🟡 🌐 | `google-services.json`, `GoogleService-Info.plist` and similar files exposing cloud project identifiers. |
-| `arquivos-proibidos.binario-grande` | 🔵 | Large binaries that bloat the repository forever, even after deletion. |
+| `forbidden-files.signing-key` | 🔴 | Signing keys and keystores: whoever holds one can sign fake releases in your name. |
+| `forbidden-files.committed-env` | 🟠 | Committed `.env` files, which usually hold credentials and infrastructure addresses. |
+| `forbidden-files.google-services-server-key` | 🟠 | A Firebase server key inside a client config file, which lets others abuse the project. |
+| `forbidden-files.agent-trace` | 🟠 | AI agent folders and files (`.claude/`, `AGENTS.md`, `docs/superpowers/`…) that expose conversations and internal work. |
+| `personal-data.private-term` | 🟠 | Any term from your private denylist (kept outside every repository) showing up in the repository. |
+| `forbidden-files.local-properties` | 🟡 | `local.properties`, which carries local machine paths and sometimes API keys. |
+| `forbidden-files.build-artifact` | 🟡 | Committed APK, AAB and JAR files, which may hide outdated or debug code and bloat the repository. |
+| `forbidden-files.cloud-client-config` | 🟡 🌐 | `google-services.json`, `GoogleService-Info.plist` and similar files exposing cloud project identifiers. |
+| `forbidden-files.large-binary` | 🔵 | Large binaries that bloat the repository forever, even after deletion. |
 
-#### `padrao-seguro`: regressions from secure defaults
+#### `secure-defaults`: regressions from secure defaults
 
 Reads nginx, Apache, HAProxy, Caddy and Traefik configuration, `go.mod`, `go.work` and `//go:debug`, and `Cargo.toml`. No configuration means the runtime default applies, and nothing is reported.
 
 | Rule | Severity | Objective |
 |---|:---:|---|
-| `padrao-seguro.verificacao-tls-desligada` | 🟠 | TLS certificate verification turned off: any party on the network can impersonate the server and read or change the traffic. |
-| `padrao-seguro.protocolo-tls-antigo` | 🟡 | SSLv3, TLS 1.0 or TLS 1.1 enabled (forbidden by RFC 8996 and RFC 9325), or TLS 1.3 excluded. |
-| `padrao-seguro.lista-fixa-de-grupos` | 🟡 | A fixed key-exchange group list with classical curves only, which disables `X25519MLKEM768` and leaves traffic open to "capture now, decrypt later". |
-| `padrao-seguro.godebug-enfraquece` | 🟡 | A Go `godebug` setting that turns off hybrid post-quantum key exchange or brings back a weak algorithm. |
-| `padrao-seguro.rustls-sem-pos-quantica` | 🔵 | `rustls` built with the `ring` provider only, which negotiates classical groups only. |
+| `secure-defaults.tls-verification-disabled` | 🟠 | TLS certificate verification turned off: any party on the network can impersonate the server and read or change the traffic. |
+| `secure-defaults.legacy-tls-protocol` | 🟡 | SSLv3, TLS 1.0 or TLS 1.1 enabled (forbidden by RFC 8996 and RFC 9325), or TLS 1.3 excluded. |
+| `secure-defaults.fixed-key-exchange-groups` | 🟡 | A fixed key-exchange group list with classical curves only, which disables `X25519MLKEM768` and leaves traffic open to "capture now, decrypt later". |
+| `secure-defaults.weakening-godebug` | 🟡 | A Go `godebug` setting that turns off hybrid post-quantum key exchange or brings back a weak algorithm. |
+| `secure-defaults.rustls-without-post-quantum` | 🔵 | `rustls` built with the `ring` provider only, which negotiates classical groups only. |
 
-#### `higiene`: repository hygiene
-
-| Rule | Severity | Objective |
-|---|:---:|---|
-| `higiene.agente-sem-gitignore` | 🟡 | A local agent folder that is not ignored and will be committed by the next `git add .`. |
-| `higiene.sem-readme` | 🟡 | No README: nobody knows what the project does or how to use it. |
-| `higiene.gitignore-sem-segredos` | 🟡 | A `.gitignore` that does not ignore `.env` files and keys. |
-| `higiene.readme-incompleto` | 🟡 🌐 | A README without installation, build and test, or limitations sections. |
-| `higiene.env-example-incoerente` | 🟡 🌐 | Variables read by the code that are missing from `.env.example`. |
-| `higiene.security-md-sem-pvr` | 🟡 🌐 | A `SECURITY.md` that does not point to GitHub Private Vulnerability Reporting, or exposes a personal e-mail. |
-| `higiene.caminho-fixo-no-build` | 🟡 🌐 | Absolute machine paths in build scripts, which stop other people from building the project. |
-| `higiene.gitignore-incompleto` | 🔵 | A `.gitignore` missing blocks for the stack (build output, IDE, OS, captures). |
-| `higiene.sem-security-md` | 🔵 | No `SECURITY.md`: whoever finds a flaw does not know how to report it. |
-| `higiene.sem-dependabot` | 🔵 | No Dependabot or Renovate to keep dependencies and actions up to date. |
-| `higiene.sem-ci-em-pr` | 🔵 | No CI running build and tests on pull requests. |
-| `higiene.sem-contributing` | 🔵 🌐 | No `CONTRIBUTING.md` in a public project. |
-| `higiene.sem-gitattributes` | 🔵 🌐 | No `.gitattributes`, so LF and CRLF line endings cause noisy diffs across systems. |
-
-#### `ignores-soltos` and `waivers`: exceptions under control
+#### `hygiene`: repository hygiene
 
 | Rule | Severity | Objective |
 |---|:---:|---|
-| `ignores-soltos.comentario-de-supressao` | 🟡 | Inline comments that silence Semgrep, Bandit, Gitleaks and similar scanners with no waiver that records the reason. |
-| `waivers.vencido` | 🟡 | A waiver past its expiry date: the exception is over and the check applies again. |
-| `waivers.invalido` | 🟡 | A waiver that is incomplete or does not match any finding. |
+| `hygiene.agent-folder-not-ignored` | 🟡 | A local agent folder that is not ignored and will be committed by the next `git add .`. |
+| `hygiene.missing-readme` | 🟡 | No README: nobody knows what the project does or how to use it. |
+| `hygiene.gitignore-without-secrets` | 🟡 | A `.gitignore` that does not ignore `.env` files and keys. |
+| `hygiene.incomplete-readme` | 🟡 🌐 | A README without installation, build and test, or limitations sections. |
+| `hygiene.env-example-mismatch` | 🟡 🌐 | Variables read by the code that are missing from `.env.example`. |
+| `hygiene.security-md-without-pvr` | 🟡 🌐 | A `SECURITY.md` that does not point to GitHub Private Vulnerability Reporting, or exposes a personal e-mail. |
+| `hygiene.hardcoded-path-in-build` | 🟡 🌐 | Absolute machine paths in build scripts, which stop other people from building the project. |
+| `hygiene.incomplete-gitignore` | 🔵 | A `.gitignore` missing blocks for the stack (build output, IDE, OS, captures). |
+| `hygiene.missing-security-md` | 🔵 | No `SECURITY.md`: whoever finds a flaw does not know how to report it. |
+| `hygiene.missing-dependabot` | 🔵 | No Dependabot or Renovate to keep dependencies and actions up to date. |
+| `hygiene.missing-pr-ci` | 🔵 | No CI running build and tests on pull requests. |
+| `hygiene.missing-contributing` | 🔵 🌐 | No `CONTRIBUTING.md` in a public project. |
+| `hygiene.missing-gitattributes` | 🔵 🌐 | No `.gitattributes`, so LF and CRLF line endings cause noisy diffs across systems. |
+
+#### `loose-suppressions` and `waivers`: exceptions under control
+
+| Rule | Severity | Objective |
+|---|:---:|---|
+| `loose-suppressions.suppression-comment` | 🟡 | Inline comments that silence Semgrep, Bandit, Gitleaks and similar scanners with no waiver that records the reason. |
+| `waivers.expired` | 🟡 | A waiver past its expiry date: the exception is over and the check applies again. |
+| `waivers.invalid` | 🟡 | A waiver that is incomplete or does not match any finding. |
 
 ### On the roadmap
 
-These connectors are already in the catalog (so `repoguard explain` knows their rules) but do not run yet. Until they do, they appear in the report as `nao_verificado` ("not available yet"), never as `ok`.
+These connectors are already in the catalog (so `repoguard explain` knows their rules) but do not run yet. Until they do, they appear in the report as `not_verified` ("not available yet"), never as `ok`.
 
 <details>
 <summary><b>GitHub Actions</b> (<code>actions</code>, 8 rules)</summary>
 
 | Rule | Severity | Objective |
 |---|:---:|---|
-| `actions.runner-self-hosted` | 🔴 🌐 | Self-hosted runners in a public repository, where an outside PR can run code on the runner machine. |
-| `actions.injecao-de-script` | 🟠 | `${{ }}` expressions with third-party data inside `run:`, which allow arbitrary commands. |
-| `actions.pull-request-target` | 🟠 | `pull_request_target` checking out untrusted PR code while holding secrets and write access. |
-| `actions.workflow-run-inseguro` | 🟠 | `workflow_run` workflows that trust artifacts or code from an untrusted PR. |
-| `actions.permissoes-amplas` | 🟡 | Workflow tokens with more permissions than needed. |
-| `actions.action-sem-hash` | 🟡 | Actions referenced by tag or branch instead of a commit hash. |
-| `actions.checkout-persiste-credenciais` | 🟡 | `actions/checkout` without `persist-credentials: false`, leaving the token in `.git`. |
-| `actions.sem-permissions-no-topo` | 🔵 | Workflows without a top-level `permissions:` block. |
+| `actions.self-hosted-runner` | 🔴 🌐 | Self-hosted runners in a public repository, where an outside PR can run code on the runner machine. |
+| `actions.script-injection` | 🟠 | `${{ }}` expressions with third-party data inside `run:`, which allow arbitrary commands. |
+| `actions.unsafe-pull-request-target` | 🟠 | `pull_request_target` checking out untrusted PR code while holding secrets and write access. |
+| `actions.unsafe-workflow-run` | 🟠 | `workflow_run` workflows that trust artifacts or code from an untrusted PR. |
+| `actions.broad-permissions` | 🟡 | Workflow tokens with more permissions than needed. |
+| `actions.unpinned-action` | 🟡 | Actions referenced by tag or branch instead of a commit hash. |
+| `actions.checkout-persists-credentials` | 🟡 | `actions/checkout` without `persist-credentials: false`, leaving the token in `.git`. |
+| `actions.missing-top-level-permissions` | 🔵 | Workflows without a top-level `permissions:` block. |
 
 </details>
 
@@ -156,109 +156,109 @@ These connectors are already in the catalog (so `repoguard explain` knows their 
 
 | Rule | Severity | Objective |
 |---|:---:|---|
-| `github.runner-self-hosted` | 🔴 🌐 | Self-hosted runners registered on a public repository. |
-| `github.sem-protecao-da-branch` | 🟠 | Default branch without protection. |
-| `github.force-push-permitido` | 🟠 | Force push allowed on the protected branch. |
-| `github.secret-scanning-desligado` | 🟠 | Secret scanning turned off. |
-| `github.push-protection-desligado` | 🟠 | Push protection turned off, so pushes with known secrets are not blocked. |
-| `github.historico-fora-do-git` | 🟠 🌐 | Issues, PRs, comments and Actions logs that would become public with the repository. |
-| `github.exclusao-da-branch-permitida` | 🟡 | The protected branch can be deleted. |
-| `github.sem-status-checks` | 🟡 | No required status checks before merging. |
-| `github.dependabot-desligado` | 🟡 | Dependabot alerts and security updates turned off. |
-| `github.actions-token-com-escrita` | 🟡 | `GITHUB_TOKEN` with write access by default. |
-| `github.fork-pr-sem-aprovacao` | 🟡 🌐 | Workflows from fork PRs run without approval. |
-| `github.pvr-desligado` | 🟡 🌐 | Private Vulnerability Reporting turned off. |
-| `github.tag-de-release-sem-protecao` | 🟡 🌐 | Release tags that can be moved to different code. |
-| `github.plano-sem-protecao` | 🟡 | A private repository on a free plan, where branch protection is not enforced. |
-| `github.secret-scanning-sem-extras` | 🔵 🌐 | Secret scanning without custom patterns or validity checks. |
-| `github.releases-mutaveis` | 🔵 🌐 | Releases whose binaries can be replaced after publication. |
-| `github.revisao-humana` | ⚪ | Human review not required before merging. |
-| `github.inventario.*` | ⚪ 🌐 | Pre-publication inventory of Actions runs, issues, PRs, wiki and Pages. |
+| `github.self-hosted-runner` | 🔴 🌐 | Self-hosted runners registered on a public repository. |
+| `github.unprotected-branch` | 🟠 | Default branch without protection. |
+| `github.force-push-allowed` | 🟠 | Force push allowed on the protected branch. |
+| `github.secret-scanning-disabled` | 🟠 | Secret scanning turned off. |
+| `github.push-protection-disabled` | 🟠 | Push protection turned off, so pushes with known secrets are not blocked. |
+| `github.history-outside-git` | 🟠 🌐 | Issues, PRs, comments and Actions logs that would become public with the repository. |
+| `github.branch-deletion-allowed` | 🟡 | The protected branch can be deleted. |
+| `github.missing-status-checks` | 🟡 | No required status checks before merging. |
+| `github.dependabot-disabled` | 🟡 | Dependabot alerts and security updates turned off. |
+| `github.actions-token-write` | 🟡 | `GITHUB_TOKEN` with write access by default. |
+| `github.fork-pr-without-approval` | 🟡 🌐 | Workflows from fork PRs run without approval. |
+| `github.pvr-disabled` | 🟡 🌐 | Private Vulnerability Reporting turned off. |
+| `github.unprotected-release-tags` | 🟡 🌐 | Release tags that can be moved to different code. |
+| `github.plan-without-protection` | 🟡 | A private repository on a free plan, where branch protection is not enforced. |
+| `github.secret-scanning-without-extras` | 🔵 🌐 | Secret scanning without custom patterns or validity checks. |
+| `github.mutable-releases` | 🔵 🌐 | Releases whose binaries can be replaced after publication. |
+| `github.human-review` | ⚪ | Human review not required before merging. |
+| `github.inventory.*` | ⚪ 🌐 | Pre-publication inventory of Actions runs, issues, PRs, wiki and Pages. |
 
 </details>
 
 <details>
-<summary><b>Android</b> (<code>android-manifesto</code>, <code>android-build</code>, <code>android-webview</code>, <code>android-pipeline</code>, <code>android-artefato</code>, 22 rules)</summary>
+<summary><b>Android</b> (<code>android-manifest</code>, <code>android-build</code>, <code>android-webview</code>, <code>android-pipeline</code>, <code>android-artifact</code>, 22 rules)</summary>
 
 | Rule | Severity | Objective |
 |---|:---:|---|
-| `android-manifesto.debuggable` | 🔴 | A debuggable app in production, open to debuggers and data extraction. |
-| `android-manifesto.cleartext` | 🟠 | `usesCleartextTraffic` allowing unencrypted HTTP. |
-| `android-manifesto.exported-sem-permissao` | 🟠 | Exported components that any installed app can trigger. |
-| `android-manifesto.allow-backup` | 🟡 | `allowBackup` copying app data off the device. |
-| `android-manifesto.sem-network-security-config` | 🔵 | No explicit `networkSecurityConfig`. |
-| `android-manifesto.permissao-perigosa` | ⚪ | Dangerous permissions (SMS, notifications, location) that need a justification and a privacy policy. |
-| `android-build.senha-de-assinatura-no-git` | 🔴 | Keystore password and path in `build.gradle`. |
-| `android-build.sem-minify` | 🟡 | Release builds without `isMinifyEnabled`. |
-| `android-build.target-sdk-antigo` | 🟡 | An old `targetSdk` that loses platform protections. |
-| `android-build.lint-abort-desligado` | 🔵 | Lint configured not to stop the build on serious problems. |
+| `android-manifest.debuggable` | 🔴 | A debuggable app in production, open to debuggers and data extraction. |
+| `android-manifest.cleartext` | 🟠 | `usesCleartextTraffic` allowing unencrypted HTTP. |
+| `android-manifest.exported-without-permission` | 🟠 | Exported components that any installed app can trigger. |
+| `android-manifest.allow-backup` | 🟡 | `allowBackup` copying app data off the device. |
+| `android-manifest.missing-network-security-config` | 🔵 | No explicit `networkSecurityConfig`. |
+| `android-manifest.dangerous-permission` | ⚪ | Dangerous permissions (SMS, notifications, location) that need a justification and a privacy policy. |
+| `android-build.signing-password-in-git` | 🔴 | Keystore password and path in `build.gradle`. |
+| `android-build.no-minify` | 🟡 | Release builds without `isMinifyEnabled`. |
+| `android-build.old-target-sdk` | 🟡 | An old `targetSdk` that loses platform protections. |
+| `android-build.lint-abort-disabled` | 🔵 | Lint configured not to stop the build on serious problems. |
 | `android-webview.allow-file-access` | 🟠 | WebView with `allowFileAccess`. |
-| `android-webview.debug-fora-de-debug` | 🟠 | `setWebContentsDebuggingEnabled(true)` in release builds. |
-| `android-webview.ponte-js` | 🟡 | `@JavascriptInterface` methods exposed to page JavaScript. |
+| `android-webview.debugging-outside-debug` | 🟠 | `setWebContentsDebuggingEnabled(true)` in release builds. |
+| `android-webview.javascript-bridge` | 🟡 | `@JavascriptInterface` methods exposed to page JavaScript. |
 | `android-webview.file-scheme` | 🟡 | WebView loading `file://` URLs. |
-| `android-webview.csp-fraca` | 🟡 | Embedded HTML without a restrictive Content-Security-Policy. |
-| `android-pipeline.release-com-debug` | 🔴 | A release built with an `assemble*Debug` task. |
-| `android-pipeline.fallback-para-debug` | 🔴 | A pipeline that publishes a debug build when the signing secret is missing. |
-| `android-artefato.certificado-debug` | 🔴 | A published artifact signed with the debug certificate. |
-| `android-artefato.debuggable` | 🔴 | A published artifact that is debuggable. |
-| `android-artefato.sem-assinatura-v2-v3` | 🟠 | An APK signed with scheme v1 only. |
-| `android-artefato.release-antigo-inseguro` | 🟠 🌐 | Old public releases that are still insecure and still downloadable. |
-| `android-artefato.allow-backup` | 🟡 | A published APK or AAB with `allowBackup`. |
-| `android-artefato.defasado` | 🔵 | A published artifact that differs from the current code. |
+| `android-webview.weak-csp` | 🟡 | Embedded HTML without a restrictive Content-Security-Policy. |
+| `android-pipeline.release-with-debug` | 🔴 | A release built with an `assemble*Debug` task. |
+| `android-pipeline.debug-fallback` | 🔴 | A pipeline that publishes a debug build when the signing secret is missing. |
+| `android-artifact.debug-certificate` | 🔴 | A published artifact signed with the debug certificate. |
+| `android-artifact.debuggable` | 🔴 | A published artifact that is debuggable. |
+| `android-artifact.missing-v2-v3-signature` | 🟠 | An APK signed with scheme v1 only. |
+| `android-artifact.insecure-old-release` | 🟠 🌐 | Old public releases that are still insecure and still downloadable. |
+| `android-artifact.allow-backup` | 🟡 | A published APK or AAB with `allowBackup`. |
+| `android-artifact.outdated` | 🔵 | A published artifact that differs from the current code. |
 
 </details>
 
 <details>
-<summary><b>Personal data, metadata, authors and privacy</b> (<code>dados-pessoais</code>, <code>metadados</code>, <code>autores</code>, <code>privacidade</code>, 11 rules)</summary>
+<summary><b>Personal data, metadata, authors and privacy</b> (<code>personal-data</code>, <code>metadata</code>, <code>authors</code>, <code>privacy</code>, 11 rules)</summary>
 
 | Rule | Severity | Objective |
 |---|:---:|---|
-| `dados-pessoais.documento` | 🟠 | Brazilian CPF or CNPJ numbers. |
-| `dados-pessoais.dado-real-em-fixture` | 🟠 | Real personal data inside test fixtures. |
-| `dados-pessoais.chave-pix` | 🟠 | Pix keys, which identify a person and can receive payments. |
-| `dados-pessoais.email` | 🟡 | Personal e-mail addresses. |
-| `dados-pessoais.telefone` | 🟡 | Phone numbers. |
-| `dados-pessoais.ip-privado` | 🔵 | Private or Tailscale IP addresses that reveal your network layout. |
-| `dados-pessoais.caminho-de-usuario` | 🔵 | User paths such as `C:\Users\name`. |
-| `metadados.gps` | 🟠 | GPS coordinates in photo and file metadata. |
-| `metadados.autor-serial-ou-caminho` | 🟡 | Author names, serial numbers or local paths in file metadata. |
-| `autores.email-pessoal` | 🟡 🌐 | Personal e-mail addresses in public commits. |
-| `privacidade.sem-politica` | 🟡 | No privacy policy where one is needed. |
+| `personal-data.tax-id` | 🟠 | Brazilian CPF or CNPJ numbers. |
+| `personal-data.real-data-in-fixture` | 🟠 | Real personal data inside test fixtures. |
+| `personal-data.pix-key` | 🟠 | Pix keys, which identify a person and can receive payments. |
+| `personal-data.email` | 🟡 | Personal e-mail addresses. |
+| `personal-data.phone` | 🟡 | Phone numbers. |
+| `personal-data.private-ip` | 🔵 | Private or Tailscale IP addresses that reveal your network layout. |
+| `personal-data.user-path` | 🔵 | User paths such as `C:\Users\name`. |
+| `metadata.gps` | 🟠 | GPS coordinates in photo and file metadata. |
+| `metadata.author-serial-or-path` | 🟡 | Author names, serial numbers or local paths in file metadata. |
+| `authors.personal-email` | 🟡 🌐 | Personal e-mail addresses in public commits. |
+| `privacy.missing-policy` | 🟡 | No privacy policy where one is needed. |
 
 </details>
 
 <details>
-<summary><b>AI traces</b> (<code>rastro-ia</code>, 9 rules)</summary>
+<summary><b>AI traces</b> (<code>ai-traces</code>, 9 rules)</summary>
 
 | Rule | Severity | Objective |
 |---|:---:|---|
-| `rastro-ia.transcricao` | 🟠 | AI session transcripts and dumps. |
-| `rastro-ia.envelope-de-prompt` | 🟠 | Prompt or system envelopes (for example `<system-reminder>`) pasted into files. |
-| `rastro-ia.dialogo` | 🟠 | `User:` / `Assistant:` dialogues pasted into the repository. |
-| `rastro-ia.link-de-conversa` | 🟠 | Public share links to AI conversations. |
-| `rastro-ia.git-notes` | 🟠 | Conversations stored in `refs/notes/*`. |
-| `rastro-ia.frase-de-chat` | 🟡 | Typical chat-answer phrases (lower confidence). |
-| `rastro-ia.mensagem-de-commit` | 🟡 | Commit messages carrying conversation excerpts. |
-| `rastro-ia.trailer-de-agente` | 🟡 🌐 | AI `Co-Authored-By` and `Generated with ...` trailers in public commits. |
-| `rastro-ia.nota-de-conversa` | 🟡 🌐 | Internal notes such as "decided in the conversation". |
+| `ai-traces.transcript` | 🟠 | AI session transcripts and dumps. |
+| `ai-traces.prompt-envelope` | 🟠 | Prompt or system envelopes (for example `<system-reminder>`) pasted into files. |
+| `ai-traces.dialogue` | 🟠 | `User:` / `Assistant:` dialogues pasted into the repository. |
+| `ai-traces.conversation-link` | 🟠 | Public share links to AI conversations. |
+| `ai-traces.git-notes` | 🟠 | Conversations stored in `refs/notes/*`. |
+| `ai-traces.chat-phrase` | 🟡 | Typical chat-answer phrases (lower confidence). |
+| `ai-traces.commit-message` | 🟡 | Commit messages carrying conversation excerpts. |
+| `ai-traces.agent-trailer` | 🟡 🌐 | AI `Co-Authored-By` and `Generated with ...` trailers in public commits. |
+| `ai-traces.conversation-note` | 🟡 🌐 | Internal notes such as "decided in the conversation". |
 
 </details>
 
 <details>
-<summary><b>Licenses, dependencies and static analysis</b> (<code>licencas</code>, <code>dependencias</code>, <code>sast</code>, <code>padroes</code>)</summary>
+<summary><b>Licenses, dependencies and static analysis</b> (<code>licenses</code>, <code>dependencies</code>, <code>sast</code>, <code>patterns</code>)</summary>
 
 | Rule | Severity | Objective |
 |---|:---:|---|
-| `licencas.sem-licenca` | 🟠 | No license, so nobody may legally use or contribute to the code. |
-| `licencas.dependencia-incompativel` | 🟠 | Strong copyleft dependencies (GPL, AGPL) in a permissive project. |
-| `licencas.cc-by-sa-sem-atribuicao` | 🟡 🌐 | CC-BY-SA excerpts without attribution. |
-| `licencas.assets-sem-notice` | 🟡 🌐 | Third-party fonts, icons, audio or models without a `NOTICE`. |
-| `licencas.nao-spdx` | 🟡 | A license that is not a recognized SPDX identifier. |
-| `licencas.asset-sem-origem` | 🔵 | Assets with no declared origin. |
-| `dependencias.cve` | from the source | Dependencies with a known vulnerability in the OSV database. |
-| `dependencias.base-desatualizada` | 🔵 | An outdated offline vulnerability database. |
+| `licenses.missing-license` | 🟠 | No license, so nobody may legally use or contribute to the code. |
+| `licenses.incompatible-dependency` | 🟠 | Strong copyleft dependencies (GPL, AGPL) in a permissive project. |
+| `licenses.cc-by-sa-without-attribution` | 🟡 🌐 | CC-BY-SA excerpts without attribution. |
+| `licenses.assets-without-notice` | 🟡 🌐 | Third-party fonts, icons, audio or models without a `NOTICE`. |
+| `licenses.non-spdx` | 🟡 | A license that is not a recognized SPDX identifier. |
+| `licenses.asset-without-origin` | 🔵 | Assets with no declared origin. |
+| `dependencies.cve` | from the source | Dependencies with a known vulnerability in the OSV database. |
+| `dependencies.outdated-database` | 🔵 | An outdated offline vulnerability database. |
 | `sast.*` | from the source | Static analysis findings from Opengrep. |
-| `padroes.*` | from the source | Risky patterns in code, configuration or secrets. |
+| `patterns.*` | from the source | Risky patterns in code, configuration or secrets. |
 
 </details>
 
@@ -324,7 +324,7 @@ repoguard --version
 
 ### External tools
 
-Some connectors need an external tool. Today that is Gitleaks, used by `segredos`. Install what is missing for your platform:
+Some connectors need an external tool. Today that is Gitleaks, used by `secrets`. Install what is missing for your platform:
 
 ```powershell
 repoguard doctor --install
@@ -339,10 +339,10 @@ repoguard doctor --install
 | `REPOGUARD_TOOLS_DIR` | Changes the tools folder. Absolute paths only: a relative path would resolve against the current folder, which may be the scanned repository. |
 | Tool found on `PATH` | Ignored. Only the manifest copy counts; any other version counts as missing. |
 
-If a tool is missing, `scan` warns on stderr and keeps going. The affected connectors come out as `nao_verificado`, never `ok`:
+If a tool is missing, `scan` warns on stderr and keeps going. The affected connectors come out as `not_verified`, never `ok`:
 
 ```
-Falta 1 ferramenta: gitleaks (segredos)
+Falta 1 ferramenta: gitleaks (secrets)
 → rode: repoguard doctor --install
 ```
 
@@ -355,26 +355,26 @@ Falta 1 ferramenta: gitleaks (segredos)
 repoguard scan
 
 # Evaluate it as a repository that is (or is about to become) public
-repoguard scan --publico
+repoguard scan --public
 
 # JSON for tooling, Markdown for a CI step summary
 repoguard scan --format json --out report.json
 repoguard scan --format markdown
 
 # Stricter profile, failing the build on medium findings or worse
-repoguard scan --profile producao --fail-on medio
+repoguard scan --profile production --fail-on medium
 
 # Show detected stacks and which connectors would run
 repoguard detect
 
 # Explain a rule: why it matters, how to fix it, how to verify, sources
-repoguard explain segredos.segredo-no-historico
+repoguard explain secrets.secret-in-history
 
 # Create a .repoguard.yml with the profile, visibility and GitHub repository
-repoguard init --profile padrao --privado
+repoguard init --profile standard --private
 
 # Record a time-boxed exception (90 days at most)
-repoguard waiver add --regra higiene.sem-security-md --escopo-repositorio --motivo "Internal tool" --autor "your-name" --expira-em 2027-03-01
+repoguard waiver add --rule hygiene.missing-security-md --repository-scope --reason "Internal tool" --author "your-name" --expires-on 2027-03-01
 
 # Show installed and missing tools, the denylist, and the effective profile and visibility
 repoguard doctor
@@ -385,34 +385,34 @@ repoguard doctor
 | Option | Description |
 |---|---|
 | `[PATH]` | Repository to scan (default: `.`) |
-| `--publico` / `--public` · `--privado` | Visibility to evaluate against. Public-only rules (🌐) run with `--publico`. |
-| `--profile <poc\|padrao\|producao>` | Policy profile (default: `padrao`, or the one in `.repoguard.yml`) |
+| `--public` · `--private` | Visibility to evaluate against. Public-only rules (🌐) run with `--public`. |
+| `--profile <poc\|standard\|production>` | Policy profile (default: `standard`, or the one in `.repoguard.yml`) |
 | `--format <text\|json\|markdown>` | Report format (default: `text`) |
 | `--out <file>` | Writes the full report to a file and prints only the summary |
-| `--fail-on <critico\|alto\|medio\|baixo\|never>` | Changes only the exit code threshold |
+| `--fail-on <critical\|high\|medium\|low\|never>` | Changes only the exit code threshold |
 
 ### Profiles
 
 | Profile | Blocks from | Required connectors |
 |---|---|---|
-| `poc` | 🔴 Critical | `segredos` and `arquivos-proibidos` |
-| `padrao` *(default)* | 🟠 High | every connector that applies to the detected stacks |
-| `producao` | 🟡 Medium | all connectors |
+| `poc` | 🔴 Critical | `secrets` and `forbidden-files` |
+| `standard` *(default)* | 🟠 High | every connector that applies to the detected stacks |
+| `production` | 🟡 Medium | all connectors |
 
 ### Exit codes
 
 | Code | Meaning |
 |:---:|---|
-| `0` | `seguro` (safe) or `com_ressalvas` (safe with remarks) |
-| `1` | `inseguro` (unsafe), `pode_publicar = nao`, or an administrative error |
-| `2` | `nao_verificado` (not verified), with no reason for `1` |
+| `0` | `safe` (safe) or `safe_with_remarks` (safe with remarks) |
+| `1` | `unsafe` (unsafe), `can_publish = no`, or an administrative error |
+| `2` | `not_verified` (not verified), with no reason for `1` |
 | `3` | Usage error or an internal repo-guard error |
 
 `1` wins over `2`.
 
 ### Report formats
 
-`text` is for people, `markdown` fits a pull request or a CI step summary, and `json` is for tooling. The JSON carries `"schema_version": 2`: `conferir_a_mao` (items to check by hand) is a list of objects with `validador`, `o_que`, `motivo`, `arquivo` and `linha`, and `ferramentas_ausentes` lists missing tools with `ferramenta`, `versao` and `conectores`.
+`text` is for people, `markdown` fits a pull request or a CI step summary, and `json` is for tooling. The JSON carries `"schema_version": 3`: `manual_review` (items to check by hand) is a list of objects with `validator`, `what`, `reason`, `file` and `line`, and `missing_tools` lists missing tools with `tool`, `version` and `connectors`.
 
 ### Report language
 
@@ -445,19 +445,19 @@ The tests that run the real Gitleaks only run with `REPOGUARD_TEST_TOOLS=1`, aft
 
 ## ⚠️ Limitations
 
-- Only `segredos`, `arquivos-proibidos`, `padrao-seguro`, `higiene`, `ignores-soltos` and `waivers` run today. The other connectors appear as `nao_verificado` ("not available yet").
-- `padrao-seguro` does not read source code yet; code rules come in a later version.
-- `padrao-seguro` does not follow a relative `include` of a file that is not itself a candidate (for example `include snippets/tls.inc;` in nginx). An `include` of a file outside the repository is not followed either: it is listed under `cobertura.fora` (out of coverage) and does not change the verdict.
-- `segredos` scans a flattened temporary copy of the scope, so Gitleaks' default folder exclusions (such as `node_modules/` and `vendor/`) do not apply. This can add findings, never hide them. Files over 5,000,000 bytes are skipped and listed in the coverage with the reason.
+- Only `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions` and `waivers` run today. The other connectors appear as `not_verified` ("not available yet").
+- `secure-defaults` does not read source code yet; code rules come in a later version.
+- `secure-defaults` does not follow a relative `include` of a file that is not itself a candidate (for example `include snippets/tls.inc;` in nginx). An `include` of a file outside the repository is not followed either: it is listed under `coverage.excluded` (out of coverage) and does not change the verdict.
+- `secrets` scans a flattened temporary copy of the scope, so Gitleaks' default folder exclusions (such as `node_modules/` and `vendor/`) do not apply. This can add findings, never hide them. Files over 5,000,000 bytes are skipped and listed in the coverage with the reason.
 - Detected stacks without their own connector come out as a partial evaluation.
-- Content that exists only in history (large binaries, cloud client config) is not evaluated yet and shows up in `conferir_a_mao`.
+- Content that exists only in history (large binaries, cloud client config) is not evaluated yet and shows up in `manual_review`.
 - Reports and messages are in Brazilian Portuguese only for now (see [Report language](#report-language)).
 
 ---
 
 ## 🤝 Adding a Check
 
-Every connector is a folder with a `conector.yml` (rules, severity, explanations and sources) and, when it has native code, a `mod.rs`. Start from `src/conectores/_modelo/` and follow the [connector guide](docs/conectores.md).
+Every connector is a folder with a `conector.yml` (rules, severity, explanations and sources) and, when it has native code, a `mod.rs`. Start from `src/conectores/_template/` and follow the [connector guide](docs/connectors.md).
 
 ---
 
