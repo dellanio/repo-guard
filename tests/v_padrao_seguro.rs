@@ -236,7 +236,7 @@ fn include_dentro_da_raiz_nao_vai_para_conferir() {
 fn nginx_fixture_tem_tres_criticas() {
     let s = rodar(&[(
         "deploy/nginx/nginx.conf",
-        include_str!("../src/conectores/padrao-seguro/fixtures/nginx.conf"),
+        include_str!("../src/conectores/padrao-seguro/fixtures/nginx.conf.fixture"),
     )]);
     assert_eq!(de(&s, ANTIGO).len(), 1, "{:?}", s.criticas);
     assert_eq!(de(&s, GRUPOS).len(), 1);
@@ -497,7 +497,7 @@ fn traefik_modelo_externo_vai_para_conferir() {
 fn gomod_godebug_tlsmlkem_0_e_medio() {
     let s = rodar(&[(
         "go.mod",
-        include_str!("../src/conectores/padrao-seguro/fixtures/go.mod"),
+        include_str!("../src/conectores/padrao-seguro/fixtures/go.mod.fixture"),
     )]);
     let c = de(&s, GODEBUG);
     assert_eq!(c.len(), 1, "{:?}", s.criticas);

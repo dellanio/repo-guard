@@ -410,7 +410,12 @@ fn env_example_incoerente_lista_so_nomes() {
     );
     r.escrever("web.js", "const a = process.env.JS_VAR;\n");
     r.escrever("K.kt", "System.getenv(\"KT_VAR\")\n");
-    r.escrever(".env.example", "API_TOKEN=valor-de-exemplo\nPY_VAR=\n");
+    // Montado em tempo de execução: o fonte não contém um valor detectável como segredo.
+    let valor_secreto = ["valor-", "secreto-", "123"].concat();
+    r.escrever(
+        ".env.example",
+        format!("API_TOKEN={valor_secreto}\nPY_VAR=\n"),
+    );
     r.commit("c");
     let s = rodar(&r);
     let c = da_regra(&s, "higiene.env-example-incoerente");

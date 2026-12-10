@@ -445,10 +445,13 @@ NEXT_PUBLIC_URL=https://abc.supabase.co/rest/v1/xxxxxxxx
     );
     r.escrever(
         "outro.env.txt",
-        "SUPABASE_ANON_KEY:
-  
-OUTRA=1
-",
+        // Montado em tempo de execução: o fonte não contém um valor detectável como segredo.
+        [
+            "SUPABASE_ANON",
+            "_KEY:\n  \nOUTRA=valorlongo",
+            "qualquer12345678\n",
+        ]
+        .concat(),
     );
     r.commit("env");
     let s = rodar(&r);
