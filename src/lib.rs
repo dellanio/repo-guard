@@ -9,3 +9,4 @@ pub mod politica;
 pub mod relatorio;
 pub mod stack;
 pub mod validador;
+pub mod validadores;

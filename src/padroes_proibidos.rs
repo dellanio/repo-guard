@@ -1,15 +1,30 @@
-//! Padrões de arquivos de segurança e de rastro de agente que `ignorados` não pode esconder.
+//! Padrões de arquivos de segurança e de rastro de agente (§4.4 do desenho).
 //!
-//! Fica num módulo próprio para que o escopo (Tarefa 4) e o validador `arquivos-proibidos` (Tarefa 9)
-//! usem a mesma lista sem dependência circular. A Tarefa 9 pode completar ou ajustar a lista.
+//! Fica num módulo próprio para que o escopo (Tarefa 4), o validador `arquivos-proibidos` (Tarefa 9) e
+//! `higiene` (Tarefa 10) usem a mesma lista sem dependência circular.
+//!
+//! Todos os globs são casados contra caminhos relativos à raiz, normalizados para `/`, com
+//! `literal_separator(true)` e diferenciando maiúsculas de minúsculas: `*` não atravessa `/`; `**/` casa
+//! com qualquer profundidade, inclusive a raiz. Artefatos de build **não** são "nunca ignoráveis".
 
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use std::sync::LazyLock;
 
-/// Globs no estilo `.gitignore`, casados contra caminhos relativos à raiz, com `/`.
-/// `*` não atravessa `/`; `**/` casa com qualquer profundidade, inclusive a raiz.
-pub const PADROES_NUNCA_IGNORAVEIS: &[&str] = &[
-    // Segurança (§4.4)
+// ---- Segurança, por regra -------------------------------------------------------------------------
+
+pub const PADROES_CHAVE_ASSINATURA: &[&str] = &["**/*.keystore", "**/*.jks", "**/*.p12"];
+/// `.env.example` e `.env.sample` casam com `.env.*`, mas são excluídos por [`e_env_exemplo`].
+pub const PADROES_ENV: &[&str] = &["**/.env", "**/.env.*"];
+pub const PADROES_LOCAL_PROPERTIES: &[&str] = &["**/local.properties"];
+pub const PADROES_GOOGLE_SERVICES: &[&str] = &["**/google-services.json"];
+pub const PADROES_DENYLIST: &[&str] = &["**/owner-denylist.yml"];
+/// Fora de `gradle/wrapper/` (ver [`em_gradle_wrapper`]). Não são nunca ignoráveis.
+pub const PADROES_ARTEFATO_BUILD: &[&str] = &["**/*.apk", "**/*.aab", "**/*.jar", "**/*.pdb"];
+pub const PADROES_CONFIG_CLIENTE_CLOUD: &[&str] =
+    &["**/google-services.json", "**/GoogleService-Info.plist"];
+
+/// Todos os arquivos de segurança que `ignorados` não pode esconder.
+pub const PADROES_SEGURANCA: &[&str] = &[
     "**/*.keystore",
     "**/*.jks",
     "**/*.p12",
@@ -18,7 +33,14 @@ pub const PADROES_NUNCA_IGNORAVEIS: &[&str] = &[
     "**/local.properties",
     "**/google-services.json",
     "**/owner-denylist.yml",
-    // Rastro de agentes de IA (§4.4)
+];
+
+// ---- Rastro de agentes de IA ----------------------------------------------------------------------
+
+/// Rastro de agentes de IA (§4.4). Um padrão terminado em `/**` é uma pasta inteira.
+/// `brain/` só vale na raiz; `prompt*.txt`, `chat.md`, `conversa*.md` e `transcript*.jsonl` valem em
+/// qualquer pasta.
+pub const PADROES_RASTRO_AGENTE: &[&str] = &[
     "**/.claude/**",
     "**/.claude.json",
     "**/CLAUDE.md",
@@ -56,21 +78,71 @@ pub const PADROES_NUNCA_IGNORAVEIS: &[&str] = &[
     "**/prompt*.txt",
 ];
 
-static CONJUNTO: LazyLock<GlobSet> = LazyLock::new(|| {
+pub fn compilar(padroes: &[&str]) -> GlobSet {
     let mut b = GlobSetBuilder::new();
-    for p in PADROES_NUNCA_IGNORAVEIS {
+    for p in padroes {
         let g = GlobBuilder::new(p)
             .literal_separator(true)
             .build()
-            .expect("padrão fixo de PADROES_NUNCA_IGNORAVEIS deve ser válido");
+            .expect("padrão fixo deve ser um glob válido");
         b.add(g);
     }
-    b.build()
-        .expect("conjunto fixo de PADROES_NUNCA_IGNORAVEIS deve compilar")
-});
+    b.build().expect("conjunto fixo de padrões deve compilar")
+}
+
+static CONJUNTO_SEGURANCA: LazyLock<GlobSet> = LazyLock::new(|| compilar(PADROES_SEGURANCA));
+static CONJUNTO_AGENTE: LazyLock<GlobSet> = LazyLock::new(|| compilar(PADROES_RASTRO_AGENTE));
+
+fn nome_do_arquivo(caminho: &str) -> &str {
+    caminho.rsplit('/').next().unwrap_or(caminho)
+}
+
+/// `.env.example` e `.env.sample`, em qualquer pasta, não são arquivos de segredo.
+pub fn e_env_exemplo(caminho: &str) -> bool {
+    matches!(nome_do_arquivo(caminho), ".env.example" | ".env.sample")
+}
+
+/// `true` se o caminho está em `gradle/wrapper/` (onde o `gradle-wrapper.jar` é legítimo).
+pub fn em_gradle_wrapper(caminho: &str) -> bool {
+    caminho.starts_with("gradle/wrapper/") || caminho.contains("/gradle/wrapper/")
+}
 
 /// `true` se o caminho (relativo à raiz, com `/`) é de segurança ou rastro de agente e, por isso,
 /// não sai do escopo mesmo que um glob de `ignorados` case com ele.
+/// `.env.example` e `.env.sample` ficam de fora (decisão do controlador).
 pub fn nunca_ignoravel(caminho: &str) -> bool {
-    CONJUNTO.is_match(caminho)
+    if e_env_exemplo(caminho) {
+        return false;
+    }
+    CONJUNTO_SEGURANCA.is_match(caminho) || CONJUNTO_AGENTE.is_match(caminho)
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    #[test]
+    fn padroes_por_regra_estao_em_seguranca() {
+        for p in PADROES_CHAVE_ASSINATURA
+            .iter()
+            .chain(PADROES_ENV)
+            .chain(PADROES_LOCAL_PROPERTIES)
+            .chain(PADROES_GOOGLE_SERVICES)
+            .chain(PADROES_DENYLIST)
+        {
+            assert!(
+                PADROES_SEGURANCA.contains(p),
+                "{p} falta em PADROES_SEGURANCA"
+            );
+        }
+    }
+
+    #[test]
+    fn env_exemplo_nao_e_nunca_ignoravel() {
+        assert!(nunca_ignoravel(".env"));
+        assert!(nunca_ignoravel("app/.env.local"));
+        assert!(!nunca_ignoravel(".env.example"));
+        assert!(!nunca_ignoravel("app/.env.sample"));
+        assert!(!nunca_ignoravel("app/build/x.apk"));
+    }
 }
