@@ -89,9 +89,13 @@ pub fn aviso(ausentes: &[FerramentaAusente]) -> Option<String> {
     if ausentes.is_empty() {
         return None;
     }
+    let inicio = if ausentes.len() == 1 {
+        "Falta 1 ferramenta".to_string()
+    } else {
+        format!("Faltam {} ferramentas", ausentes.len())
+    };
     Some(format!(
-        "Faltam {} ferramentas: {}\n→ rode: repoguard doctor --install",
-        ausentes.len(),
+        "{inicio}: {}\n→ rode: repoguard doctor --install",
         lista_curta(ausentes)
     ))
 }

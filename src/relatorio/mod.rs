@@ -440,8 +440,7 @@ pub(crate) fn linha_ferramentas_ausentes(r: &Relatorio) -> Option<String> {
         return None;
     }
     Some(format!(
-        "faltam {} ferramentas: {} (rode: repoguard doctor --install)",
-        r.ferramentas_ausentes.len(),
+        "{} (rode: repoguard doctor --install)",
         crate::ferramentas::checagem::lista_curta(&r.ferramentas_ausentes)
     ))
 }

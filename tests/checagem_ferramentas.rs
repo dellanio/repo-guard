@@ -82,6 +82,28 @@ fn aviso_tem_o_formato_do_desenho() {
         "Faltam 2 ferramentas: gitleaks (segredos), opengrep (sast, padrao-seguro)\n→ rode: repoguard doctor --install"
     );
     assert!(checagem::aviso(&[]).is_none());
+    let uma = checagem::aviso(&ausentes[..1]).unwrap();
+    assert!(
+        uma.starts_with("Falta 1 ferramenta: gitleaks (segredos)\n"),
+        "{uma}"
+    );
+}
+
+#[test]
+fn checar_com_duas_ferramentas_usa_o_plural() {
+    let esperados = [
+        esperado("segredos", Estado::Ativo, &["gitleaks"]),
+        esperado("outro", Estado::Ativo, &["gitleaks"]),
+    ];
+    let mut r = checagem::checar_com(&esperados, &|_| true, &nunca_presente);
+    let mut segunda = r[0].clone();
+    segunda.ferramenta = "opengrep".into();
+    r.push(segunda);
+    let a = checagem::aviso(&r).unwrap();
+    assert!(
+        a.starts_with("Faltam 2 ferramentas: gitleaks (outro, segredos), opengrep"),
+        "{a}"
+    );
 }
 
 #[test]
@@ -129,7 +151,7 @@ fn scan_avisa_no_stderr_e_json_fica_limpo() {
     }));
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(
-        err.contains("Faltam 1 ferramentas: gitleaks (segredos)"),
+        err.contains("Falta 1 ferramenta: gitleaks (segredos)"),
         "{err}"
     );
     assert!(err.contains("repoguard doctor --install"), "{err}");
