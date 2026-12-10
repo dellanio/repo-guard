@@ -51,7 +51,7 @@ fn yaml_quebrado_informa_linha() {
     match r {
         Err(e @ ErroConfig::Yaml { .. }) => {
             if let ErroConfig::Yaml { linha, .. } = &e {
-                assert!(*linha >= 1);
+                assert_eq!(*linha, 1);
             }
             assert!(e.to_string().contains(".repoguard.yml"));
         }
@@ -72,6 +72,24 @@ fn agente_permitido_pasta_e_invalido() {
     let (_d, r) =
         com_yaml("agentes_permitidos:\n  - caminho: docs/superpowers/plano.md\n    motivo: x\n");
     assert!(matches!(r, Err(ErroConfig::Invalida(_))));
+}
+
+#[test]
+fn agente_permitido_caminho_inseguro_e_invalido() {
+    for c in [
+        "../AGENTS.md",
+        "a/../AGENTS.md",
+        "/AGENTS.md",
+        "a\\AGENTS.md",
+    ] {
+        let (_d, r) = com_yaml(&format!(
+            "agentes_permitidos:
+  - caminho: '{c}'
+    motivo: x
+"
+        ));
+        assert!(matches!(r, Err(ErroConfig::Invalida(_))), "{c}");
+    }
 }
 
 #[test]

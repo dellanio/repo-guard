@@ -207,10 +207,15 @@ fn agente_valido(a: &AgenteBruto) -> Result<(), String> {
     if c.contains(['*', '?', '[']) {
         return Err(format!("agentes_permitidos: '{c}' não pode ter curinga"));
     }
-    if c.ends_with('/') || c.ends_with('\\') {
+    if c.starts_with('/') || c.contains('\\') || c.split('/').any(|seg| seg == "..") {
+        return Err(format!(
+            "agentes_permitidos: '{c}' deve ser um caminho relativo com '/', sem '..'"
+        ));
+    }
+    if c.ends_with('/') {
         return Err(format!("agentes_permitidos: '{c}' é uma pasta"));
     }
-    let nome = c.rsplit(['/', '\\']).next().unwrap_or("");
+    let nome = c.rsplit('/').next().unwrap_or("");
     if !NOMES_AGENTE_PERMITIVEIS.contains(&nome) {
         return Err(format!(
             "agentes_permitidos: '{c}' não é um arquivo de agente permitido ({})",
