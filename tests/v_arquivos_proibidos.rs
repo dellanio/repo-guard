@@ -603,3 +603,29 @@ fn pasta_pai_ligada_nao_gera_binario_grande() {
         s.criticas
     );
 }
+
+#[test]
+fn padroes_de_seguranca_nao_diferenciam_maiusculas() {
+    let r = base();
+    r.escrever(".ENV", "A=1");
+    r.escrever("app/release.JKS", "x");
+    r.escrever("app/.Env.Example", "A=");
+    r.escrever(".Claude/settings.json", "{}");
+    r.commit("maiusculas");
+    let s = rodar(&r);
+    let env = da_regra(&s, "arquivos-proibidos.env-versionado");
+    assert_eq!(env.len(), 1, "{:?}", s.criticas);
+    assert_eq!(env[0].local.arquivo.as_deref(), Some(".ENV"));
+    let jks = da_regra(&s, "arquivos-proibidos.chave-de-assinatura");
+    assert_eq!(jks.len(), 1, "{:?}", s.criticas);
+    assert_eq!(jks[0].local.arquivo.as_deref(), Some("app/release.JKS"));
+    let agente = da_regra(&s, "arquivos-proibidos.rastro-de-agente");
+    assert!(
+        agente
+            .iter()
+            .any(|c| c.local.arquivo.as_deref() == Some(".Claude/")),
+        "{:?}",
+        s.criticas
+    );
+    assert!(repoguard::padroes_proibidos::nunca_ignoravel("X/.ENV"));
+}

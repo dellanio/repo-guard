@@ -4,8 +4,10 @@
 //! `higiene` (Tarefa 10) usem a mesma lista sem dependência circular.
 //!
 //! Todos os globs são casados contra caminhos relativos à raiz, normalizados para `/`, com
-//! `literal_separator(true)` e diferenciando maiúsculas de minúsculas: `*` não atravessa `/`; `**/` casa
-//! com qualquer profundidade, inclusive a raiz. Artefatos de build **não** são "nunca ignoráveis".
+//! `literal_separator(true)` e **sem** diferenciar maiúsculas de minúsculas (`.ENV`, `release.JKS` e
+//! `.Claude/` também casam, como num sistema de arquivos que não diferencia): `*` não atravessa `/`;
+//! `**/` casa com qualquer profundidade, inclusive a raiz. Artefatos de build **não** são "nunca
+//! ignoráveis".
 
 use globset::{GlobBuilder, GlobMatcher, GlobSet, GlobSetBuilder};
 use std::sync::LazyLock;
@@ -83,6 +85,7 @@ pub fn compilar(padroes: &[&str]) -> GlobSet {
     for p in padroes {
         let g = GlobBuilder::new(p)
             .literal_separator(true)
+            .case_insensitive(true)
             .build()
             .expect("padrão fixo deve ser um glob válido");
         b.add(g);
@@ -104,7 +107,8 @@ fn nome_do_arquivo(caminho: &str) -> &str {
 
 /// `.env.example` e `.env.sample`, em qualquer pasta, não são arquivos de segredo.
 pub fn e_env_exemplo(caminho: &str) -> bool {
-    matches!(nome_do_arquivo(caminho), ".env.example" | ".env.sample")
+    let nome = nome_do_arquivo(caminho);
+    nome.eq_ignore_ascii_case(".env.example") || nome.eq_ignore_ascii_case(".env.sample")
 }
 
 /// `true` se o caminho está em `gradle/wrapper/` (onde o `gradle-wrapper.jar` é legítimo).
@@ -134,6 +138,7 @@ static PASTAS_AGENTE: LazyLock<Vec<Option<GlobMatcher>>> = LazyLock::new(|| {
             p.strip_suffix("/**").map(|pasta| {
                 GlobBuilder::new(pasta)
                     .literal_separator(true)
+                    .case_insensitive(true)
                     .build()
                     .expect("padrão fixo deve ser válido")
                     .compile_matcher()
