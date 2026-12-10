@@ -1,11 +1,13 @@
 //! Configuração do projeto (`.repoguard.yml`) e denylist privada do dono.
 
+use crate::escopo::LIMITE_BLOB_BYTES;
 use crate::modelo::{Perfil, Visibilidade};
 use chrono::NaiveDate;
 use globset::Glob;
 use serde::{Deserialize, Serialize};
 use std::fmt;
-use std::io;
+use std::fs;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 pub const NOMES_AGENTE_PERMITIVEIS: &[&str] = &[
@@ -171,11 +173,42 @@ struct ConfigBruta {
     waivers: Vec<WaiverBruto>,
 }
 
+/// Mensagem do erro de YAML sem nenhum valor lido do arquivo: só o tipo do problema e, quando o serde a
+/// dá, a lista do que o esquema aceita (nomes de campos e valores fixos, nunca o conteúdo do arquivo).
+fn mensagem_sem_valores(e: &serde_yaml_ng::Error) -> String {
+    let m = e.to_string();
+    let m = m.split(" at line ").next().unwrap_or("");
+    let tipo = if m.contains("unknown field") {
+        "chave desconhecida"
+    } else if m.contains("unknown variant") {
+        "valor não aceito"
+    } else if m.contains("invalid type") {
+        "tipo de valor inválido"
+    } else if m.contains("invalid value") || m.contains("invalid length") {
+        "valor inválido"
+    } else if m.contains("missing field") {
+        "campo obrigatório ausente"
+    } else if m.contains("duplicate") {
+        "chave repetida"
+    } else {
+        return "YAML inválido".to_string();
+    };
+    let lista = matches!(tipo, "chave desconhecida" | "valor não aceito")
+        .then(|| m.split_once(", expected ").map(|(_, aceitos)| aceitos))
+        .flatten()
+        .map(|aceitos| aceitos.strip_prefix("one of ").unwrap_or(aceitos))
+        .filter(|aceitos| !aceitos.is_empty());
+    match lista {
+        Some(aceitos) => format!("{tipo} (aceitos: {})", aceitos.replace(" or ", " ou ")),
+        None => tipo.to_string(),
+    }
+}
+
 fn erro_yaml(arquivo: &Path, e: &serde_yaml_ng::Error) -> ErroConfig {
     ErroConfig::Yaml {
         arquivo: arquivo.to_path_buf(),
         linha: e.location().map(|l| l.line()).unwrap_or(0),
-        mensagem: e.to_string(),
+        mensagem: mensagem_sem_valores(e),
     }
 }
 
@@ -202,6 +235,68 @@ fn parse_yaml_sem_valores<T: serde::de::DeserializeOwned + Default>(
         },
         outro => outro,
     })
+}
+
+fn recusa_link(rel: &str) -> String {
+    format!("{rel} é link simbólico ou não é arquivo comum; não é seguido")
+}
+
+/// Lê um arquivo do repositório sem seguir links simbólicos: confere cada componente do caminho com
+/// `symlink_metadata` (como `Escopo::ler`) e recusa link, o que não for arquivo comum e o que passar de
+/// `LIMITE_BLOB_BYTES`. Ausente devolve `None`. `rel` é relativo à raiz, com `/`.
+pub fn ler_arquivo_do_repo(raiz: &Path, rel: &str) -> Result<Option<Vec<u8>>, ErroConfig> {
+    let componentes: Vec<&str> = rel.split('/').collect();
+    if componentes
+        .iter()
+        .any(|c| c.is_empty() || *c == "." || *c == ".." || c.contains('\0'))
+    {
+        return Err(ErroConfig::Invalida(format!(
+            "caminho inválido: {rel} (use um caminho relativo à raiz, com '/', sem '..')"
+        )));
+    }
+    let mut atual = raiz.to_path_buf();
+    let total = componentes.len();
+    for (i, c) in componentes.into_iter().enumerate() {
+        atual.push(c);
+        let meta = match fs::symlink_metadata(&atual) {
+            Ok(m) => m,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => {
+                return Err(ErroConfig::Invalida(format!(
+                    "não foi possível ler {rel}: {e}"
+                )));
+            }
+        };
+        let ultimo = i + 1 == total;
+        if meta.file_type().is_symlink() || (ultimo && !meta.is_file()) {
+            return Err(ErroConfig::Invalida(recusa_link(rel)));
+        }
+        if !ultimo && !meta.is_dir() {
+            return Ok(None);
+        }
+        if ultimo && meta.len() > LIMITE_BLOB_BYTES {
+            return Err(ErroConfig::Invalida(format!(
+                "{rel} passa do limite de tamanho ({LIMITE_BLOB_BYTES} bytes); não é lido"
+            )));
+        }
+    }
+    let erro_leitura =
+        |e: io::Error| ErroConfig::Invalida(format!("não foi possível ler {rel}: {e}"));
+    let arquivo = fs::File::open(&atual).map_err(erro_leitura)?;
+    if !arquivo.metadata().map_err(erro_leitura)?.is_file() {
+        return Err(ErroConfig::Invalida(recusa_link(rel)));
+    }
+    let mut buf = Vec::new();
+    arquivo
+        .take(LIMITE_BLOB_BYTES + 1)
+        .read_to_end(&mut buf)
+        .map_err(erro_leitura)?;
+    if buf.len() as u64 > LIMITE_BLOB_BYTES {
+        return Err(ErroConfig::Invalida(format!(
+            "{rel} passa do limite de tamanho ({LIMITE_BLOB_BYTES} bytes); não é lido"
+        )));
+    }
+    Ok(Some(buf))
 }
 
 fn ler(arquivo: &Path) -> Result<Option<String>, ErroConfig> {
@@ -273,9 +368,7 @@ fn waiver_de(w: WaiverBruto) -> Result<Waiver, String> {
         }
     } else if let Some(alvo) = w.alvo {
         if alvo != "github" {
-            return Err(format!(
-                "waiver '{id}': 'alvo' só aceita 'github' (veio '{alvo}')"
-            ));
+            return Err(format!("waiver '{id}': 'alvo' só aceita 'github'"));
         }
         AlcanceWaiver::Github
     } else if let Some(pasta) = w.pasta {
@@ -283,9 +376,7 @@ fn waiver_de(w: WaiverBruto) -> Result<Waiver, String> {
     } else {
         let escopo = w.escopo.unwrap_or_default();
         if escopo != "repositorio" {
-            return Err(format!(
-                "waiver '{id}': 'escopo' só aceita 'repositorio' (veio '{escopo}')"
-            ));
+            return Err(format!("waiver '{id}': 'escopo' só aceita 'repositorio'"));
         }
         AlcanceWaiver::Repositorio
     };
@@ -346,15 +437,45 @@ fn converter(b: ConfigBruta) -> Result<ConfigProjeto, String> {
 /// Lê `.repoguard.yml` na raiz; ausente devolve a configuração padrão.
 pub fn carregar_config(raiz: &Path) -> Result<ConfigProjeto, ErroConfig> {
     let arquivo = raiz.join(NOME_CONFIG);
-    let Some(texto) = ler(&arquivo)? else {
+    let Some(bytes) = ler_arquivo_do_repo(raiz, NOME_CONFIG)? else {
         return Ok(ConfigProjeto::default());
     };
+    let texto = String::from_utf8(bytes)
+        .map_err(|_| ErroConfig::Invalida(format!("{NOME_CONFIG} não é UTF-8 válido")))?;
     let bruta: ConfigBruta = parse_yaml(&arquivo, &texto)?;
     converter(bruta).map_err(ErroConfig::Invalida)
 }
 
 /// Grava `.repoguard.yml` na raiz, no mesmo esquema que `carregar_config` lê.
+///
+/// Nunca grava através de link simbólico: recusa se o destino existir e não for arquivo comum, e grava
+/// num arquivo novo que depois toma o lugar do destino (a troca de nome não segue link).
 pub fn salvar_config(raiz: &Path, cfg: &ConfigProjeto) -> io::Result<()> {
+    let destino = raiz.join(NOME_CONFIG);
+    match fs::symlink_metadata(&destino) {
+        Ok(m) if !m.is_file() => return Err(io::Error::other(recusa_link(NOME_CONFIG))),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let texto = texto_config(cfg)?;
+    let temporario = raiz.join(format!("{NOME_CONFIG}.tmp-{}", std::process::id()));
+    let gravar = || -> io::Result<()> {
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporario)?;
+        f.write_all(texto.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(&temporario, &destino)
+    };
+    gravar().inspect_err(|_| {
+        let _ = fs::remove_file(&temporario);
+    })
+}
+
+fn texto_config(cfg: &ConfigProjeto) -> io::Result<String> {
     let bruta = ConfigBruta {
         perfil: cfg.perfil,
         visibilidade: cfg.visibilidade,
@@ -409,8 +530,7 @@ pub fn salvar_config(raiz: &Path, cfg: &ConfigProjeto) -> io::Result<()> {
             })
             .collect(),
     };
-    let texto = serde_yaml_ng::to_string(&bruta).map_err(io::Error::other)?;
-    std::fs::write(raiz.join(NOME_CONFIG), texto)
+    serde_yaml_ng::to_string(&bruta).map_err(io::Error::other)
 }
 
 /// Caminho da denylist do dono (fora de qualquer repositório).

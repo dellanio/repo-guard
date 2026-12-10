@@ -6,6 +6,50 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use tempfile::TempDir;
 
+/// Cria um link simbólico de arquivo. Devolve `false` (e avisa) quando o Windows não dá o privilégio
+/// (os error 1314): o teste que depende dele se pula.
+pub fn link_arquivo(alvo: &Path, link: &Path) -> bool {
+    #[cfg(windows)]
+    let res = std::os::windows::fs::symlink_file(alvo, link);
+    #[cfg(unix)]
+    let res = std::os::unix::fs::symlink(alvo, link);
+    match res {
+        Ok(()) => true,
+        Err(e) if cfg!(windows) && e.raw_os_error() == Some(1314) => {
+            eprintln!("teste ignorado: sem privilégio para criar link simbólico (os error 1314)");
+            false
+        }
+        Err(e) => panic!("falha ao criar o link simbólico: {e}"),
+    }
+}
+
+/// Cria um link de pasta: link simbólico ou, no Windows sem privilégio, uma junção (que o Rust e o
+/// produto tratam como link). Devolve `false` se nenhum dos dois foi possível.
+pub fn link_pasta(alvo: &Path, link: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(alvo, link).expect("falha ao criar o link simbólico");
+        true
+    }
+    #[cfg(windows)]
+    {
+        if std::os::windows::fs::symlink_dir(alvo, link).is_ok() {
+            return true;
+        }
+        let ok = Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(alvo)
+            .output()
+            .map(|s| s.status.success())
+            .unwrap_or(false);
+        if !ok {
+            eprintln!("teste ignorado: não foi possível criar link nem junção de pasta");
+        }
+        ok
+    }
+}
+
 const NOME: &str = "Teste";
 const EMAIL: &str = "teste@exemplo.invalid";
 

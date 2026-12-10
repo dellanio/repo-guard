@@ -1,3 +1,5 @@
+mod comum;
+
 use chrono::NaiveDate;
 use repoguard::config::*;
 use repoguard::modelo::{Perfil, Visibilidade};
@@ -255,4 +257,90 @@ fn salvar_e_recarregar_preserva_valores() {
     };
     salvar_config(d.path(), &cfg).unwrap();
     assert_eq!(carregar_config(d.path()).unwrap(), cfg);
+}
+
+const VALOR: &str = "segredo-super-123";
+
+#[test]
+fn erro_de_yaml_nao_ecoa_valores() {
+    for yaml in [
+        format!("perfil: {VALOR} abc\n"),
+        format!("releases_publicos: \"{VALOR} abc\"\n"),
+        format!("perfil: padrao\n{VALOR}: 1\n"),
+        format!("waivers:\n  - id: z\n    escopo: repositorio\n    linha: {VALOR}\n"),
+        format!("waivers:\n  - id: z\n    alvo: {VALOR}\n"),
+        format!("waivers:\n  - id: z\n    escopo: {VALOR}\n"),
+        format!("visibilidade: [{VALOR}\n"),
+    ] {
+        let (_d, r) = com_yaml(&yaml);
+        let e = r.expect_err(&yaml);
+        let m = e.to_string();
+        assert!(!m.contains(VALOR), "{yaml:?} -> {m}");
+    }
+}
+
+#[test]
+fn erro_de_yaml_mantem_arquivo_linha_e_tipo() {
+    let (_d, r) = com_yaml(&format!("perfil: padrao\nvisibilidade: {VALOR}\n"));
+    let e = r.unwrap_err();
+    let m = e.to_string();
+    assert!(m.contains(".repoguard.yml:2:"), "{m}");
+    assert!(m.contains("valor não aceito"), "{m}");
+    assert!(m.contains("publica"), "a lista do esquema ajuda: {m}");
+}
+
+#[test]
+fn config_que_nao_e_arquivo_comum_e_recusada() {
+    let d = tempdir().unwrap();
+    fs::create_dir(d.path().join(".repoguard.yml")).unwrap();
+    match carregar_config(d.path()) {
+        Err(ErroConfig::Invalida(m)) => assert!(m.contains("não é seguido"), "{m}"),
+        outro => panic!("esperava Invalida, veio {outro:?}"),
+    }
+    assert!(salvar_config(d.path(), &ConfigProjeto::default()).is_err());
+    assert!(d.path().join(".repoguard.yml").is_dir());
+}
+
+#[test]
+fn config_acima_do_limite_e_recusada() {
+    let d = tempdir().unwrap();
+    let grande = vec![b'#'; 5 * 1024 * 1024 + 1];
+    fs::write(d.path().join(".repoguard.yml"), grande).unwrap();
+    assert!(matches!(
+        carregar_config(d.path()),
+        Err(ErroConfig::Invalida(_))
+    ));
+}
+
+#[test]
+fn config_por_link_simbolico_nao_e_lida_nem_gravada() {
+    let d = tempdir().unwrap();
+    let alvo_dir = tempdir().unwrap();
+    let alvo = alvo_dir.path().join("alvo.yml");
+    let conteudo = format!("perfil: {VALOR}\n");
+    fs::write(&alvo, &conteudo).unwrap();
+    if !comum::link_arquivo(&alvo, &d.path().join(".repoguard.yml")) {
+        return;
+    }
+    match carregar_config(d.path()) {
+        Err(ErroConfig::Invalida(m)) => {
+            assert!(m.contains("link simbólico"), "{m}");
+            assert!(!m.contains(VALOR), "{m}");
+        }
+        outro => panic!("esperava Invalida, veio {outro:?}"),
+    }
+    assert!(salvar_config(d.path(), &ConfigProjeto::default()).is_err());
+    assert_eq!(fs::read_to_string(&alvo).unwrap(), conteudo);
+}
+
+#[test]
+fn salvar_nao_deixa_temporario() {
+    let d = tempdir().unwrap();
+    salvar_config(d.path(), &ConfigProjeto::default()).unwrap();
+    salvar_config(d.path(), &ConfigProjeto::default()).unwrap();
+    let nomes: Vec<String> = fs::read_dir(d.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(nomes, vec![".repoguard.yml"]);
 }

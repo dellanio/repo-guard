@@ -566,3 +566,70 @@ fn relatorio_nao_traz_caminho_local_absoluto() {
         }
     }
 }
+
+const VALOR_CFG: &str = "segredo-super-123";
+
+#[test]
+fn config_com_valor_invalido_nao_ecoa_no_stderr() {
+    let r = repo(true);
+    r.escrever(".repoguard.yml", format!("perfil: {VALOR_CFG} abc\n"));
+    let o = rg(r.caminho()).arg("scan").output().unwrap();
+    assert_eq!(o.status.code(), Some(3));
+    let tudo = format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(!tudo.contains(VALOR_CFG), "{tudo}");
+    assert!(tudo.contains(".repoguard.yml:1:"), "{tudo}");
+}
+
+#[test]
+fn config_por_link_simbolico_sai_3_sem_ler_nem_gravar_o_alvo() {
+    let r = repo(true);
+    let externo = tempfile::tempdir().unwrap();
+    let alvo = externo.path().join("alvo.yml");
+    let conteudo = format!("perfil: {VALOR_CFG}\n");
+    std::fs::write(&alvo, &conteudo).unwrap();
+    if !comum::link_arquivo(&alvo, &r.caminho().join(".repoguard.yml")) {
+        return;
+    }
+    let o = rg(r.caminho()).arg("scan").output().unwrap();
+    assert_eq!(o.status.code(), Some(3));
+    let stderr = String::from_utf8_lossy(&o.stderr).to_string();
+    assert!(!stderr.contains(VALOR_CFG), "{stderr}");
+    assert!(stderr.contains("link simbólico"), "{stderr}");
+
+    waiver_add(&r, "dependencias", &["--escopo-repositorio"], 10).code(3);
+    rg(r.caminho())
+        .args(["init", "--forcar", "--profile", "padrao", "--privado"])
+        .args(["--github", "a/b"])
+        .assert()
+        .code(3);
+    assert_eq!(std::fs::read_to_string(&alvo).unwrap(), conteudo);
+}
+
+#[test]
+fn waiver_add_linha_nao_le_por_pasta_ligada() {
+    let r = repo(true);
+    let externo = tempfile::tempdir().unwrap();
+    std::fs::write(externo.path().join("a.txt"), format!("{VALOR_CFG}\n")).unwrap();
+    if !comum::link_pasta(externo.path(), &r.caminho().join("ligada")) {
+        return;
+    }
+    let o = rg(r.caminho())
+        .args(["waiver", "add", "--regra", "dados-pessoais.email"])
+        .args(["--arquivo", "ligada/a.txt", "--linha", "1"])
+        .args(["--motivo", "m", "--autor", "a", "--expira-em"])
+        .arg(data_em(10))
+        .output()
+        .unwrap();
+    assert_eq!(o.status.code(), Some(3));
+    let tudo = format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(tudo.contains("link simbólico"), "{tudo}");
+    assert!(!r.caminho().join(".repoguard.yml").exists());
+}

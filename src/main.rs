@@ -3,8 +3,8 @@ use clap::error::ErrorKind;
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use repoguard::catalogo::{self, NivelRegra};
 use repoguard::config::{
-    AlcanceWaiver, ConfigProjeto, Waiver, caminho_denylist, carregar_config, carregar_denylist,
-    salvar_config,
+    AlcanceWaiver, ConfigProjeto, ErroConfig, Waiver, caminho_denylist, carregar_config,
+    carregar_denylist, ler_arquivo_do_repo, salvar_config,
 };
 use repoguard::escopo::{descobrir_raiz, montar_escopo};
 use repoguard::modelo::{Categoria, Nivel, Perfil, Visibilidade};
@@ -287,7 +287,7 @@ fn cmd_init(a: ArgsInit) -> ExitCode {
         Err(e) => return erro(e),
     };
     let destino = raiz.join(".repoguard.yml");
-    if destino.exists() && !a.forcar {
+    if std::fs::symlink_metadata(&destino).is_ok() && !a.forcar {
         return erro(format!(
             "{} já existe; use --forcar para sobrescrever",
             destino.display()
@@ -464,9 +464,11 @@ fn cmd_waiver_add(a: ArgsWaiverAdd) -> ExitCode {
         let hash_linha = match a.linha {
             None => None,
             Some(n) => {
-                let texto = match std::fs::read_to_string(raiz.join(&arquivo)) {
-                    Ok(t) => t,
-                    Err(e) => return erro(format!("não foi possível ler {arquivo}: {e}")),
+                let texto = match ler_arquivo_do_repo(&raiz, &arquivo) {
+                    Ok(Some(b)) => String::from_utf8_lossy(&b).into_owned(),
+                    Ok(None) => return erro(format!("não foi possível ler {arquivo}: não existe")),
+                    Err(ErroConfig::Invalida(m)) => return erro(m),
+                    Err(e) => return erro(e),
                 };
                 let Some(linha) = (n as usize)
                     .checked_sub(1)
