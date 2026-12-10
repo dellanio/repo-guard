@@ -1,0 +1,336 @@
+//! Contrato dos validadores e o executor que aplica a regra de cobertura: um validador que não
+//! varreu nada, falhou, entrou em pânico ou estourou o tempo é `nao_verificado`, nunca `ok`.
+
+use crate::config::{ConfigProjeto, Denylist};
+use crate::escopo::Escopo;
+use crate::modelo::{Categoria, Cobertura, Critica, NaoVerificado, Perfil, Visibilidade};
+use crate::stack::Stack;
+use std::collections::HashMap;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+/// Tudo o que um validador pode consultar. Compartilhado como `Arc<Contexto>` entre threads.
+pub struct Contexto {
+    pub escopo: Escopo,
+    pub stacks: Vec<Stack>,
+    pub perfil: Perfil,
+    pub visibilidade: Visibilidade,
+    pub config: ConfigProjeto,
+    pub denylist: Option<Denylist>,
+}
+
+/// O que um validador devolve quando termina sem falhar.
+#[derive(Debug, Default)]
+pub struct SaidaValidador {
+    pub criticas: Vec<Critica>,
+    pub cobertura: Cobertura,
+    pub nao_verificados: Vec<NaoVerificado>,
+}
+
+pub trait Validador: Send + Sync {
+    fn id(&self) -> &'static str;
+    fn ferramenta(&self) -> &'static str {
+        "repo-guard"
+    }
+    fn versao(&self) -> Option<String> {
+        None
+    }
+    fn aplica(&self, ctx: &Contexto) -> bool;
+    fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, String>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EstadoValidador {
+    Ok,
+    ComCriticas,
+    NaoVerificado(NaoVerificado),
+    Pulado(String),
+}
+
+#[derive(Clone, Debug)]
+pub struct ResultadoValidador {
+    pub id: String,
+    pub ferramenta: String,
+    pub versao: Option<String>,
+    pub estado: EstadoValidador,
+    pub duracao_ms: u64,
+    pub cobertura: Cobertura,
+    pub nao_verificados: Vec<NaoVerificado>,
+    pub criticas: Vec<Critica>,
+}
+
+/// Um validador que a versão final do produto deve ter.
+pub struct Esperado {
+    pub id: &'static str,
+    /// `None` = universal.
+    pub stack: Option<Stack>,
+    pub so_publico: bool,
+    /// A que resumo pesa um `nao_verificado` deste validador.
+    pub categoria: Categoria,
+}
+
+const fn e(
+    id: &'static str,
+    stack: Option<Stack>,
+    so_publico: bool,
+    categoria: Categoria,
+) -> Esperado {
+    Esperado {
+        id,
+        stack,
+        so_publico,
+        categoria,
+    }
+}
+
+pub const VALIDADORES_ESPERADOS: &[Esperado] = &[
+    e("segredos", None, false, Categoria::Seguranca),
+    e("arquivos-proibidos", None, false, Categoria::Seguranca),
+    e("padroes", None, false, Categoria::Seguranca),
+    e("dependencias", None, false, Categoria::Seguranca),
+    e("sast", None, false, Categoria::Seguranca),
+    e(
+        "actions",
+        Some(Stack::GithubActions),
+        false,
+        Categoria::Seguranca,
+    ),
+    e("dados-pessoais", None, false, Categoria::Publicacao),
+    e("metadados", None, false, Categoria::Publicacao),
+    e("licencas", None, false, Categoria::Publicacao),
+    e("privacidade", None, false, Categoria::Publicacao),
+    e("autores", None, true, Categoria::Publicacao),
+    e("rastro-ia", None, false, Categoria::Administrativa),
+    e("higiene", None, false, Categoria::Administrativa),
+    e("ignores-soltos", None, false, Categoria::Administrativa),
+    e(
+        "android-manifesto",
+        Some(Stack::Android),
+        false,
+        Categoria::Seguranca,
+    ),
+    e(
+        "android-build",
+        Some(Stack::Android),
+        false,
+        Categoria::Seguranca,
+    ),
+    e(
+        "android-webview",
+        Some(Stack::Android),
+        false,
+        Categoria::Seguranca,
+    ),
+    e(
+        "android-pipeline",
+        Some(Stack::Android),
+        false,
+        Categoria::Seguranca,
+    ),
+    e(
+        "android-artefato",
+        Some(Stack::Android),
+        false,
+        Categoria::Seguranca,
+    ),
+];
+
+pub fn esperado(id: &str) -> Option<&'static Esperado> {
+    VALIDADORES_ESPERADOS.iter().find(|x| x.id == id)
+}
+
+fn nao_verificado_inteiro(id: &str, motivo: &str, como_resolver: &str) -> NaoVerificado {
+    NaoVerificado {
+        validador: id.to_string(),
+        o_que: "validador inteiro".to_string(),
+        motivo: motivo.to_string(),
+        como_resolver: como_resolver.to_string(),
+    }
+}
+
+enum Mensagem {
+    NaoAplica,
+    Saida(Result<SaidaValidador, String>),
+    Panico(String),
+}
+
+fn texto_do_panico(p: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(s) = p.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = p.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "sem mensagem".to_string()
+    }
+}
+
+fn resultado_base(v: &dyn Validador, estado: EstadoValidador, ini: Instant) -> ResultadoValidador {
+    ResultadoValidador {
+        id: v.id().to_string(),
+        ferramenta: v.ferramenta().to_string(),
+        versao: v.versao(),
+        estado,
+        duracao_ms: ini.elapsed().as_millis() as u64,
+        cobertura: Cobertura::default(),
+        nao_verificados: vec![],
+        criticas: vec![],
+    }
+}
+
+fn pulado(id: &str, motivo: &str) -> ResultadoValidador {
+    ResultadoValidador {
+        id: id.to_string(),
+        ferramenta: "repo-guard".to_string(),
+        versao: None,
+        estado: EstadoValidador::Pulado(motivo.to_string()),
+        duracao_ms: 0,
+        cobertura: Cobertura::default(),
+        nao_verificados: vec![],
+        criticas: vec![],
+    }
+}
+
+fn aplicar_mensagem(v: &dyn Validador, msg: Mensagem, ini: Instant) -> ResultadoValidador {
+    let id = v.id();
+    match msg {
+        Mensagem::NaoAplica => {
+            resultado_base(v, EstadoValidador::Pulado("não se aplica".into()), ini)
+        }
+        Mensagem::Panico(m) => resultado_base(
+            v,
+            EstadoValidador::NaoVerificado(nao_verificado_inteiro(
+                id,
+                &format!("pânico: {m}"),
+                "Reporte o problema; o validador não concluiu a verificação.",
+            )),
+            ini,
+        ),
+        Mensagem::Saida(Err(m)) => resultado_base(
+            v,
+            EstadoValidador::NaoVerificado(nao_verificado_inteiro(
+                id,
+                &m,
+                "Corrija a causa indicada e rode de novo.",
+            )),
+            ini,
+        ),
+        Mensagem::Saida(Ok(s)) => {
+            let estado = if !s.criticas.is_empty() {
+                EstadoValidador::ComCriticas
+            } else if s.cobertura.itens_varridos == 0 {
+                EstadoValidador::NaoVerificado(nao_verificado_inteiro(
+                    id,
+                    "nada foi varrido",
+                    "Confira se o repositório tem arquivos que este validador cobre.",
+                ))
+            } else {
+                EstadoValidador::Ok
+            };
+            let mut r = resultado_base(v, estado, ini);
+            r.cobertura = s.cobertura;
+            r.nao_verificados = s.nao_verificados;
+            r.criticas = s.criticas;
+            r
+        }
+    }
+}
+
+/// Roda os validadores em paralelo (uma thread cada) e aplica a regra de cobertura.
+/// A ordem do resultado é a de `VALIDADORES_ESPERADOS`, depois os demais por id.
+pub fn executar_todos(
+    impls: Vec<Box<dyn Validador>>,
+    ctx: Arc<Contexto>,
+    timeout: Duration,
+) -> Vec<ResultadoValidador> {
+    let privada = ctx.visibilidade == Visibilidade::Privada;
+    let mut resultados: HashMap<String, ResultadoValidador> = HashMap::new();
+    let mut implementados: Vec<String> = Vec::new();
+    let mut pendentes = Vec::new();
+
+    for v in impls {
+        let id = v.id();
+        implementados.push(id.to_string());
+        if privada && esperado(id).is_some_and(|x| x.so_publico) {
+            continue;
+        }
+        if ctx.config.desligados.iter().any(|d| d == id) {
+            resultados.insert(id.to_string(), pulado(id, "desligado na configuração"));
+            continue;
+        }
+        let v: Arc<dyn Validador> = Arc::from(v);
+        let (tx, rx) = mpsc::channel();
+        let ini = Instant::now();
+        let (vt, ct) = (Arc::clone(&v), Arc::clone(&ctx));
+        std::thread::spawn(move || {
+            let r = catch_unwind(AssertUnwindSafe(|| {
+                if vt.aplica(&ct) {
+                    Mensagem::Saida(vt.executar(&ct))
+                } else {
+                    Mensagem::NaoAplica
+                }
+            }));
+            let _ = tx.send(r.unwrap_or_else(|p| Mensagem::Panico(texto_do_panico(p))));
+        });
+        pendentes.push((v, rx, ini));
+    }
+
+    for (v, rx, ini) in pendentes {
+        let restante = timeout.saturating_sub(ini.elapsed());
+        let r = match rx.recv_timeout(restante) {
+            Ok(msg) => aplicar_mensagem(v.as_ref(), msg, ini),
+            Err(mpsc::RecvTimeoutError::Timeout) => resultado_base(
+                v.as_ref(),
+                EstadoValidador::NaoVerificado(nao_verificado_inteiro(
+                    v.id(),
+                    "tempo esgotado",
+                    "Rode de novo com um tempo limite maior ou um escopo menor.",
+                )),
+                ini,
+            ),
+            Err(mpsc::RecvTimeoutError::Disconnected) => resultado_base(
+                v.as_ref(),
+                EstadoValidador::NaoVerificado(nao_verificado_inteiro(
+                    v.id(),
+                    "pânico: thread encerrada sem resultado",
+                    "Reporte o problema; o validador não concluiu a verificação.",
+                )),
+                ini,
+            ),
+        };
+        resultados.insert(v.id().to_string(), r);
+    }
+
+    let mut saida = Vec::new();
+    for esp in VALIDADORES_ESPERADOS {
+        if let Some(r) = resultados.remove(esp.id) {
+            saida.push(r);
+            continue;
+        }
+        if implementados.iter().any(|i| i == esp.id) {
+            continue; // implementado mas omitido (so_publico em scan privado)
+        }
+        if esp.stack.is_some_and(|s| !ctx.stacks.contains(&s)) {
+            continue;
+        }
+        if ctx.config.desligados.iter().any(|d| d == esp.id) {
+            saida.push(pulado(esp.id, "desligado na configuração"));
+            continue;
+        }
+        if esp.so_publico && privada {
+            continue;
+        }
+        let mut r = pulado(esp.id, "");
+        r.estado = EstadoValidador::NaoVerificado(nao_verificado_inteiro(
+            esp.id,
+            "validador ainda não disponível nesta versão",
+            "Atualize o repoguard quando o validador for lançado.",
+        ));
+        saida.push(r);
+    }
+    let mut extras: Vec<ResultadoValidador> = resultados.into_values().collect();
+    extras.sort_by(|a, b| a.id.cmp(&b.id));
+    saida.extend(extras);
+    saida
+}

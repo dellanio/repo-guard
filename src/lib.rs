@@ -6,3 +6,4 @@ pub mod escopo;
 pub mod modelo;
 pub mod padroes_proibidos;
 pub mod stack;
+pub mod validador;

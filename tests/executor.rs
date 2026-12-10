@@ -1,0 +1,290 @@
+use repoguard::config::ConfigProjeto;
+use repoguard::escopo::montar_escopo;
+use repoguard::modelo::{
+    Categoria, Cobertura, Critica, Evidencia, Grupo, Local, NaoVerificado, Perfil, Visibilidade,
+};
+use repoguard::stack::Stack;
+use repoguard::validador::{
+    Contexto, EstadoValidador, ResultadoValidador, SaidaValidador, VALIDADORES_ESPERADOS,
+    Validador, esperado, executar_todos,
+};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+fn ctx(stacks: Vec<Stack>, vis: Visibilidade, desligados: &[&str]) -> Arc<Contexto> {
+    let d = tempfile::tempdir().unwrap();
+    let escopo = montar_escopo(d.path(), &[]).unwrap();
+    let config = ConfigProjeto {
+        desligados: desligados.iter().map(|s| s.to_string()).collect(),
+        ..Default::default()
+    };
+    Arc::new(Contexto {
+        escopo,
+        stacks,
+        perfil: Perfil::Padrao,
+        visibilidade: vis,
+        config,
+        denylist: None,
+    })
+}
+
+fn ctx_simples() -> Arc<Contexto> {
+    ctx(vec![], Visibilidade::Publica, &[])
+}
+
+enum Comportamento {
+    Vazio,
+    Erro(&'static str),
+    Panico,
+    Dorme(u64),
+    Achados,
+    NaoAplica,
+}
+
+struct Falso {
+    id: &'static str,
+    c: Comportamento,
+}
+
+fn critica() -> Critica {
+    Critica {
+        regra: "x".into(),
+        nivel_origem: None,
+        local: Local {
+            grupo: Grupo::Rastreado,
+            arquivo: Some("a.txt".into()),
+            linha: Some(1),
+            commit: None,
+        },
+        evidencia: Evidencia::texto("e"),
+        ferramenta: "falso".into(),
+    }
+}
+
+fn nv(id: &str) -> NaoVerificado {
+    NaoVerificado {
+        validador: id.into(),
+        o_que: "parte".into(),
+        motivo: "m".into(),
+        como_resolver: "r".into(),
+    }
+}
+
+impl Validador for Falso {
+    fn id(&self) -> &'static str {
+        self.id
+    }
+    fn aplica(&self, _: &Contexto) -> bool {
+        !matches!(self.c, Comportamento::NaoAplica)
+    }
+    fn executar(&self, _: &Contexto) -> Result<SaidaValidador, String> {
+        match &self.c {
+            Comportamento::Vazio | Comportamento::NaoAplica => Ok(SaidaValidador {
+                criticas: vec![],
+                cobertura: Cobertura::default(),
+                nao_verificados: vec![],
+            }),
+            Comportamento::Erro(m) => Err((*m).to_string()),
+            Comportamento::Panico => panic!("explodiu"),
+            Comportamento::Dorme(ms) => {
+                std::thread::sleep(Duration::from_millis(*ms));
+                Err("tarde demais".into())
+            }
+            Comportamento::Achados => Ok(SaidaValidador {
+                criticas: vec![critica()],
+                cobertura: Cobertura {
+                    itens_varridos: 7,
+                    fora: vec![],
+                },
+                nao_verificados: vec![nv(self.id)],
+            }),
+        }
+    }
+}
+
+fn f(id: &'static str, c: Comportamento) -> Box<dyn Validador> {
+    Box::new(Falso { id, c })
+}
+
+fn achar<'a>(r: &'a [ResultadoValidador], id: &str) -> &'a ResultadoValidador {
+    r.iter()
+        .find(|x| x.id == id)
+        .unwrap_or_else(|| panic!("{id} ausente"))
+}
+
+const T: Duration = Duration::from_secs(5);
+
+#[test]
+fn validador_vazio_vira_nao_verificado() {
+    let r = executar_todos(vec![f("zeta", Comportamento::Vazio)], ctx_simples(), T);
+    match &achar(&r, "zeta").estado {
+        EstadoValidador::NaoVerificado(n) => {
+            assert_eq!(n.motivo, "nada foi varrido");
+            assert_eq!(n.validador, "zeta");
+            assert_eq!(n.o_que, "validador inteiro");
+        }
+        e => panic!("esperava NaoVerificado, veio {e:?}"),
+    }
+}
+
+#[test]
+fn erro_vira_nao_verificado() {
+    let r = executar_todos(
+        vec![f("zeta", Comportamento::Erro("deu ruim"))],
+        ctx_simples(),
+        T,
+    );
+    match &achar(&r, "zeta").estado {
+        EstadoValidador::NaoVerificado(n) => assert_eq!(n.motivo, "deu ruim"),
+        e => panic!("{e:?}"),
+    }
+}
+
+#[test]
+fn panico_vira_nao_verificado() {
+    let r = executar_todos(vec![f("zeta", Comportamento::Panico)], ctx_simples(), T);
+    match &achar(&r, "zeta").estado {
+        EstadoValidador::NaoVerificado(n) => {
+            assert!(n.motivo.starts_with("pânico"), "{}", n.motivo);
+            assert!(n.motivo.contains("explodiu"), "{}", n.motivo);
+        }
+        e => panic!("{e:?}"),
+    }
+}
+
+#[test]
+fn timeout_vira_nao_verificado() {
+    let ini = Instant::now();
+    let r = executar_todos(
+        vec![f("zeta", Comportamento::Dorme(2000))],
+        ctx_simples(),
+        Duration::from_millis(100),
+    );
+    assert!(
+        ini.elapsed() < Duration::from_millis(1500),
+        "esperou a thread"
+    );
+    match &achar(&r, "zeta").estado {
+        EstadoValidador::NaoVerificado(n) => assert_eq!(n.motivo, "tempo esgotado"),
+        e => panic!("{e:?}"),
+    }
+}
+
+#[test]
+fn desligado_vira_pulado() {
+    let c = ctx(vec![], Visibilidade::Publica, &["zeta", "segredos"]);
+    let r = executar_todos(vec![f("zeta", Comportamento::Achados)], c, T);
+    assert_eq!(
+        achar(&r, "zeta").estado,
+        EstadoValidador::Pulado("desligado na configuração".into())
+    );
+    // esperado e sem implementação, mas desligado: Pulado, não NaoVerificado
+    assert_eq!(
+        achar(&r, "segredos").estado,
+        EstadoValidador::Pulado("desligado na configuração".into())
+    );
+}
+
+#[test]
+fn nao_aplica_vira_pulado() {
+    let r = executar_todos(vec![f("zeta", Comportamento::NaoAplica)], ctx_simples(), T);
+    assert_eq!(
+        achar(&r, "zeta").estado,
+        EstadoValidador::Pulado("não se aplica".into())
+    );
+}
+
+#[test]
+fn esperado_sem_implementacao_vira_nao_verificado() {
+    let r = executar_todos(vec![], ctx_simples(), T);
+    match &achar(&r, "segredos").estado {
+        EstadoValidador::NaoVerificado(n) => {
+            assert_eq!(n.motivo, "validador ainda não disponível nesta versão");
+            assert_eq!(n.validador, "segredos");
+        }
+        e => panic!("{e:?}"),
+    }
+}
+
+#[test]
+fn esperado_de_stack_ausente_nao_aparece() {
+    let r = executar_todos(vec![], ctx_simples(), T);
+    assert!(r.iter().all(|x| x.id != "android-manifesto"));
+    assert!(r.iter().all(|x| x.id != "actions"));
+    let c = ctx(
+        vec![Stack::Android, Stack::GithubActions],
+        Visibilidade::Publica,
+        &[],
+    );
+    let r = executar_todos(vec![], c, T);
+    assert!(r.iter().any(|x| x.id == "android-manifesto"));
+    assert!(r.iter().any(|x| x.id == "actions"));
+}
+
+#[test]
+fn autores_so_em_publico() {
+    let r = executar_todos(vec![], ctx(vec![], Visibilidade::Privada, &[]), T);
+    assert!(r.iter().all(|x| x.id != "autores"));
+    let r = executar_todos(vec![], ctx(vec![], Visibilidade::Publica, &[]), T);
+    match &achar(&r, "autores").estado {
+        EstadoValidador::NaoVerificado(n) => assert!(n.motivo.contains("ainda não disponível")),
+        e => panic!("{e:?}"),
+    }
+    // implementado e so_publico em scan privado: omitido por inteiro
+    let r = executar_todos(
+        vec![f("autores", Comportamento::Achados)],
+        ctx(vec![], Visibilidade::Privada, &[]),
+        T,
+    );
+    assert!(r.iter().all(|x| x.id != "autores"));
+}
+
+#[test]
+fn criticas_e_cobertura_preservadas() {
+    let r = executar_todos(vec![f("zeta", Comportamento::Achados)], ctx_simples(), T);
+    let z = achar(&r, "zeta");
+    assert_eq!(z.estado, EstadoValidador::ComCriticas);
+    assert_eq!(z.criticas.len(), 1);
+    assert_eq!(z.cobertura.itens_varridos, 7);
+    assert_eq!(z.nao_verificados, vec![nv("zeta")]);
+    assert_eq!(z.ferramenta, "repo-guard");
+}
+
+#[test]
+fn ordem_esperados_depois_extras_por_id() {
+    let r = executar_todos(
+        vec![
+            f("zz", Comportamento::Achados),
+            f("aa", Comportamento::Achados),
+            f("padroes", Comportamento::Achados),
+        ],
+        ctx_simples(),
+        T,
+    );
+    let ids: Vec<&str> = r.iter().map(|x| x.id.as_str()).collect();
+    let pos = |i: &str| ids.iter().position(|x| *x == i).unwrap();
+    assert!(pos("segredos") < pos("padroes"));
+    assert!(pos("padroes") < pos("sast"));
+    assert_eq!(&ids[ids.len() - 2..], &["aa", "zz"]);
+}
+
+#[test]
+fn tabela_de_esperados() {
+    assert_eq!(VALIDADORES_ESPERADOS.len(), 19);
+    let a = esperado("autores").unwrap();
+    assert!(a.so_publico);
+    assert_eq!(a.categoria, Categoria::Publicacao);
+    assert_eq!(
+        esperado("actions").unwrap().stack,
+        Some(Stack::GithubActions)
+    );
+    assert_eq!(
+        esperado("android-build").unwrap().stack,
+        Some(Stack::Android)
+    );
+    assert_eq!(
+        esperado("higiene").unwrap().categoria,
+        Categoria::Administrativa
+    );
+    assert!(esperado("segred").is_none());
+}
