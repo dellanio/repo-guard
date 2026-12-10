@@ -655,3 +655,19 @@ fn conferir_a_mao_avisa_conteudo_so_no_historico() {
         v["conferir_a_mao"]
     );
 }
+
+#[test]
+fn waiver_list_neutraliza_caracteres_de_controle() {
+    let r = repo(true);
+    r.escrever(
+        ".repoguard.yml",
+        "waivers:\n  - id: dependencias\n    escopo: repositorio\n    motivo: \"a\\e[31mb\\rc\"\n    autor: \"x\\ey\"\n    expira_em: 2020-01-01\nagentes_permitidos:\n  - caminho: AGENTS.md\n    motivo: \"g\\e]0;t\\u0007h\"\n",
+    );
+    let o = rg(r.caminho()).args(["waiver", "list"]).output().unwrap();
+    assert_eq!(o.status.code(), Some(0));
+    let out = String::from_utf8_lossy(&o.stdout).to_string();
+    assert!(!out.contains('\x1b'), "{out:?}");
+    assert!(!out.contains('\r'), "{out:?}");
+    assert!(!out.contains('\x07'), "{out:?}");
+    assert!(out.contains("vencido"), "{out}");
+}

@@ -234,6 +234,7 @@ fn neutralizado(r: &Relatorio, crase: bool) -> Relatorio {
             outro => outro.clone(),
         };
     }
+    n.config.desligados = r.config.desligados.iter().map(|d| l(d)).collect();
     for g in &mut n.config.agentes_permitidos {
         g.caminho = l(&g.caminho);
         g.motivo = l(&g.motivo);
@@ -440,7 +441,7 @@ pub(crate) fn estado_validador(e: &EstadoValidador) -> (&'static str, Option<Str
 /// Também neutraliza caracteres de controle (ESC, CR, LF…), para que nome de arquivo ou texto de
 /// validador não injete sequências de terminal nem quebre o Markdown. É o único caminho do texto
 /// vindo do repositório avaliado até as saídas de texto e Markdown.
-pub(crate) fn uma_linha(s: &str) -> String {
+pub fn uma_linha(s: &str) -> String {
     s.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")

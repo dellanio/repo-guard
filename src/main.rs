@@ -9,7 +9,7 @@ use repoguard::config::{
 use repoguard::escopo::{descobrir_raiz, montar_escopo};
 use repoguard::modelo::{Categoria, Nivel, Perfil, Visibilidade};
 use repoguard::politica::{LimiteFalha, PRAZO_MAXIMO_WAIVER_DIAS, SituacaoWaiver, situacao_waiver};
-use repoguard::relatorio::{Formato, renderizar, resumo};
+use repoguard::relatorio::{Formato, renderizar, resumo, uma_linha};
 use repoguard::scan::{
     OpcoesScan, executar_scan, hoje_utc, nome_perfil, nome_visibilidade, stacks_sem_validador,
 };
@@ -565,13 +565,14 @@ fn cmd_waiver_list(caminho: &Path) -> ExitCode {
     if cfg.waivers.is_empty() {
         println!("  nenhum");
     }
+    // Texto do .repoguard.yml passa pela mesma neutralização do relatório (sem ESC, CR, LF…).
     for w in &cfg.waivers {
         println!(
             "  {} | {} | motivo: {} | autor: {} | expira em: {} | {}",
-            w.id,
-            descricao_alcance(&w.alcance),
-            w.motivo.as_deref().unwrap_or("-"),
-            w.autor.as_deref().unwrap_or("-"),
+            uma_linha(&w.id),
+            uma_linha(&descricao_alcance(&w.alcance)),
+            uma_linha(w.motivo.as_deref().unwrap_or("-")),
+            uma_linha(w.autor.as_deref().unwrap_or("-")),
             w.expira_em.map_or("-".to_string(), |d| d.to_string()),
             status_waiver(w, hoje)
         );
@@ -581,7 +582,11 @@ fn cmd_waiver_list(caminho: &Path) -> ExitCode {
         println!("  nenhum");
     }
     for g in &cfg.agentes_permitidos {
-        println!("  {} | motivo: {}", g.caminho, g.motivo);
+        println!(
+            "  {} | motivo: {}",
+            uma_linha(&g.caminho),
+            uma_linha(&g.motivo)
+        );
     }
     ExitCode::SUCCESS
 }

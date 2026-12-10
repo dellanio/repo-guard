@@ -4,9 +4,15 @@ use super::texto::{descricao_historico, linha_administrativo, linha_publicacao, 
 use super::*;
 use std::fmt::Write;
 
-/// Célula de tabela: sem quebra de linha e com `|` escapado.
+/// Texto fora de trecho de código: `<` e `>` viram entidades, para que texto vindo do repositório não
+/// vire HTML ao colar o Markdown num PR ou numa issue.
+fn md(s: &str) -> String {
+    s.replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// Célula de tabela: sem quebra de linha, com `|` escapado e sem HTML.
 fn celula(s: &str) -> String {
-    uma_linha(s).replace('\\', "\\\\").replace('|', "\\|")
+    md(&uma_linha(s).replace('\\', "\\\\").replace('|', "\\|"))
 }
 
 pub(super) fn renderizar(r: &Relatorio) -> String {
@@ -31,7 +37,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
     let _ = writeln!(o, "- **Publicação:** {}", linha_publicacao(r));
     let _ = writeln!(o, "- **Administrativo:** {}", linha_administrativo(r));
     for obs in observacoes(r) {
-        let _ = writeln!(o, "- _Observação:_ {obs}");
+        let _ = writeln!(o, "- _Observação:_ {}", md(&obs));
     }
 
     // 2. Exceções e permissões
@@ -53,8 +59,8 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
             w.id,
             alcance_str(&w.alcance),
             aviso,
-            w.motivo.as_deref().unwrap_or("-"),
-            w.autor.as_deref().unwrap_or("-"),
+            md(w.motivo.as_deref().unwrap_or("-")),
+            md(w.autor.as_deref().unwrap_or("-")),
             expira_str(w).unwrap_or_else(|| "-".to_string())
         );
     }
@@ -64,7 +70,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         let _ = writeln!(o, "nenhum");
     }
     for g in ag {
-        let _ = writeln!(o, "- `{}`: {}", g.caminho, g.motivo);
+        let _ = writeln!(o, "- `{}`: {}", g.caminho, md(&g.motivo));
     }
     let _ = writeln!(o, "\n**Caminhos ignorados em .repoguard.yml**\n");
     if r.ignorados.is_empty() {
@@ -87,6 +93,14 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         for n in &i.nao_ignoraveis {
             let _ = writeln!(o, "  - continua avaliado (não ignorável): `{n}`");
         }
+    }
+
+    let _ = writeln!(o, "\n**Validadores desligados em .repoguard.yml**\n");
+    if r.config.desligados.is_empty() {
+        let _ = writeln!(o, "nenhum");
+    }
+    for d in &r.config.desligados {
+        let _ = writeln!(o, "- `{d}`");
     }
 
     // 3. Avaliação parcial
@@ -153,11 +167,11 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         let _ = writeln!(
             o,
             "- **{}** — {}: {}{}. Como resolver: {}",
-            n.validador,
-            n.o_que,
-            n.motivo,
+            md(&n.validador),
+            md(&n.o_que),
+            md(&n.motivo),
             if aceito { " (aceito por waiver)" } else { "" },
-            n.como_resolver
+            md(&n.como_resolver)
         );
     }
 
@@ -188,7 +202,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
     } else {
         let _ = writeln!(o, "- Fora da varredura:");
         for f in &c.fora {
-            let _ = writeln!(o, "  - `{}`: {}", f.o_que, f.motivo);
+            let _ = writeln!(o, "  - `{}`: {}", f.o_que, md(&f.motivo));
         }
     }
     let _ = writeln!(o, "- Validadores:");
@@ -198,12 +212,12 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
             o,
             "  - `{}` ({}): {}{}",
             v.id,
-            v.ferramenta,
+            md(&v.ferramenta),
             estado,
-            motivo.map(|m| format!(" ({m})")).unwrap_or_default()
+            motivo.map(|m| format!(" ({})", md(&m))).unwrap_or_default()
         );
         for f in &v.cobertura.fora {
-            let _ = writeln!(o, "    - fora: `{}`: {}", f.o_que, f.motivo);
+            let _ = writeln!(o, "    - fora: `{}`: {}", f.o_que, md(&f.motivo));
         }
     }
 
@@ -213,11 +227,11 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         let _ = writeln!(o, "nada");
     }
     for c in &r.conferir_a_mao {
-        let _ = writeln!(o, "- {c}");
+        let _ = writeln!(o, "- {}", md(c));
     }
 
     // 8. GitHub
     let _ = writeln!(o, "\n## GitHub\n");
-    let _ = writeln!(o, "{}", r.nota_github);
+    let _ = writeln!(o, "{}", md(&r.nota_github));
     o
 }

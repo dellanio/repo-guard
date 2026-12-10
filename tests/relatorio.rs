@@ -184,6 +184,7 @@ fn json_tem_chaves_da_especificacao() {
         "criticas",
         "waivers_ativos",
         "agentes_permitidos",
+        "desligados",
         "ignorados",
         "github",
         "nao_verificado",
@@ -215,6 +216,7 @@ fn json_tem_chaves_da_especificacao() {
         "tipo_que_teria",
         "arquivo",
         "linha",
+        "commit",
         "grupo",
         "evidencia",
         "titulo",
@@ -657,4 +659,97 @@ fn caminho_local_troca_home_por_til() {
     assert!(!caminho_com_til(fora, Some(home)).contains('~'));
     assert!(!caminho_com_til(parecido, Some(home)).starts_with('~'));
     assert!(!caminho_com_til(fora, None).contains('\\'));
+}
+
+#[test]
+fn json_da_critica_traz_commit() {
+    let mut com = critica(
+        "dados-pessoais.documento",
+        Evidencia::mascarada("cpf"),
+        "a.md",
+        1,
+    );
+    com.local.commit = Some("0123456789abcdef".to_string());
+    let sem = critica(
+        "dados-pessoais.documento",
+        Evidencia::mascarada("cpf"),
+        "b.md",
+        1,
+    );
+    let r = montar(
+        vec![res(
+            "dados-pessoais",
+            EstadoValidador::ComCriticas,
+            vec![com, sem],
+        )],
+        Perfil::Padrao,
+        Visibilidade::Publica,
+        ConfigProjeto::default(),
+        vec![],
+    );
+    let v = json_de(&r);
+    let cs = v["criticas"].as_array().unwrap();
+    let a = cs.iter().find(|c| c["arquivo"] == "a.md").unwrap();
+    let b = cs.iter().find(|c| c["arquivo"] == "b.md").unwrap();
+    assert_eq!(a["commit"], "0123456789abcdef");
+    assert!(b.as_object().unwrap().contains_key("commit"));
+    assert!(b["commit"].is_null());
+}
+
+#[test]
+fn desligados_aparecem_no_topo() {
+    let mut r = limpo(Perfil::Padrao);
+    r.config = ConfigProjeto {
+        desligados: vec!["sast".to_string()],
+        ..ConfigProjeto::default()
+    };
+    for f in [Formato::Texto, Formato::Markdown] {
+        let t = renderizar(&r, f);
+        let topo = &t[..t.find("valiação parcial").unwrap()];
+        assert!(topo.contains("desligados"), "{f:?}: {topo}");
+        assert!(topo.contains("sast"), "{f:?}: {topo}");
+    }
+    assert_eq!(json_de(&r)["desligados"], serde_json::json!(["sast"]));
+
+    let r = limpo(Perfil::Padrao);
+    assert_eq!(json_de(&r)["desligados"], serde_json::json!([]));
+}
+
+#[test]
+fn markdown_escapa_html_fora_de_codigo() {
+    let mut cfg = ConfigProjeto::default();
+    cfg.waivers.push(Waiver {
+        id: "dependencias".to_string(),
+        alcance: AlcanceWaiver::Repositorio,
+        motivo: Some("<script>m</script>".to_string()),
+        autor: Some("<img src=x>".to_string()),
+        expira_em: Some(NaiveDate::from_ymd_opt(2027, 1, 10).unwrap()),
+    });
+    let mut res_nv = res(
+        "dependencias",
+        EstadoValidador::NaoVerificado(nv_texto("dependencias", "<b>o</b>")),
+        vec![],
+    );
+    res_nv.cobertura.fora.push(ItemFora {
+        o_que: "x".to_string(),
+        motivo: "<i>v</i>".to_string(),
+    });
+    let mut r = montar(
+        vec![res_nv],
+        Perfil::Padrao,
+        Visibilidade::Publica,
+        cfg,
+        vec![],
+    );
+    r.cobertura.fora.push(ItemFora {
+        o_que: "y".to_string(),
+        motivo: "<u>e</u>".to_string(),
+    });
+    let md = renderizar(&r, Formato::Markdown);
+    for tag in ["<script>", "<img", "<b>", "<i>", "<u>"] {
+        assert!(!md.contains(tag), "{tag} cru no Markdown: {md}");
+    }
+    assert!(md.contains("&lt;script&gt;"), "{md}");
+    // O texto não muda no terminal nem no JSON.
+    assert!(renderizar(&r, Formato::Texto).contains("<script>m</script>"));
 }

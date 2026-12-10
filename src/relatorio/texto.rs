@@ -135,6 +135,14 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         }
     }
 
+    let _ = writeln!(o, "Validadores desligados em .repoguard.yml:");
+    if r.config.desligados.is_empty() {
+        let _ = writeln!(o, "  nenhum");
+    }
+    for d in &r.config.desligados {
+        let _ = writeln!(o, "  - {d}");
+    }
+
     // 3. Avaliação parcial
     let _ = writeln!(o, "\n== Avaliação parcial ==");
     if r.avaliacao_parcial.is_empty() {
