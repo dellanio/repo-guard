@@ -1,0 +1,464 @@
+//! Política de avaliação (§4.6, §4.7, §4.8 e §4.10 do desenho): transforma os resultados dos
+//! validadores em críticas tipadas, aplica waivers e agentes permitidos, e calcula o resumo e o
+//! código de saída. É uma função pura: não lê arquivo, relógio nem rede.
+
+use crate::catalogo::{self, NivelRegra};
+use crate::config::{AlcanceWaiver, ConfigProjeto, Waiver};
+use crate::modelo::{
+    Categoria, Critica, Evidencia, Grupo, Local, NaoVerificado, Nivel, Perfil, Visibilidade,
+};
+use crate::validador::{EstadoValidador, ResultadoValidador, esperado};
+use chrono::{Days, NaiveDate};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+
+const REGRA_AGENTE: &str = "arquivos-proibidos.rastro-de-agente";
+const PRAZO_MAXIMO_WAIVER_DIAS: u64 = 90;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tipo {
+    Erro,
+    Aviso,
+    Info,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EstadoCritica {
+    Ativa(Tipo),
+    Aceita { waiver: usize, tipo_que_teria: Tipo },
+    Permitida { tipo_que_teria: Tipo },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CriticaAvaliada {
+    pub critica: Critica,
+    /// Primeiros 12 hex de `sha256(regra|arquivo|linha|evidência)`.
+    pub id_estavel: String,
+    pub categoria: Categoria,
+    pub nivel: Nivel,
+    pub estado: EstadoCritica,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Veredito {
+    Seguro,
+    ComRessalvas,
+    NaoVerificado,
+    Inseguro,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PodePublicar {
+    Sim,
+    Nao,
+    NaoVerificado,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EstadoAdministrativo {
+    Ok,
+    ComCriticas,
+    NaoVerificado,
+}
+
+/// Limite de `--fail-on`: só mexe no código de saída.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LimiteFalha {
+    Nivel(Nivel),
+    Nunca,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Avaliacao {
+    /// Toda crítica exibida: ativas, aceitas e permitidas.
+    pub criticas: Vec<CriticaAvaliada>,
+    pub veredito: Veredito,
+    /// `None` em repositório privado.
+    pub pode_publicar: Option<PodePublicar>,
+    pub administrativo: EstadoAdministrativo,
+    pub administrativo_erros: u32,
+    pub administrativo_avisos: u32,
+    /// Índices em `cfg.waivers` dos waivers válidos e não vencidos.
+    pub waivers_ativos: Vec<usize>,
+    /// Índices em `cfg.agentes_permitidos` que casaram com ao menos uma crítica.
+    pub permitidos: Vec<usize>,
+    pub nao_verificados: Vec<NaoVerificado>,
+    pub nao_verificados_aceitos: Vec<NaoVerificado>,
+    pub codigo_saida: i32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SituacaoWaiver {
+    Valido,
+    Invalido,
+    Vencido,
+}
+
+fn preenchido(s: &Option<String>) -> bool {
+    s.as_deref().is_some_and(|t| !t.trim().is_empty())
+}
+
+fn situacao(w: &Waiver, hoje: NaiveDate) -> SituacaoWaiver {
+    let Some(expira) = w.expira_em else {
+        return SituacaoWaiver::Invalido;
+    };
+    if !preenchido(&w.motivo) || !preenchido(&w.autor) {
+        return SituacaoWaiver::Invalido;
+    }
+    if expira < hoje {
+        return SituacaoWaiver::Vencido;
+    }
+    match hoje.checked_add_days(Days::new(PRAZO_MAXIMO_WAIVER_DIAS)) {
+        Some(limite) if expira > limite => SituacaoWaiver::Invalido,
+        _ => SituacaoWaiver::Valido,
+    }
+}
+
+fn waiver_casa(w: &Waiver, c: &Critica) -> bool {
+    if w.id != c.regra {
+        return false;
+    }
+    match &w.alcance {
+        AlcanceWaiver::Arquivo { arquivo, linha, .. } => {
+            // `hash_linha` não é conferido no Plano 1: a crítica não carrega o texto da linha.
+            c.local.arquivo.as_deref() == Some(arquivo.as_str())
+                && linha.is_none_or(|l| c.local.linha == Some(l))
+        }
+        AlcanceWaiver::Github => c.local.grupo == Grupo::Github,
+        AlcanceWaiver::Pasta(p) => {
+            let prefixo = format!("{}/", p.trim_end_matches('/'));
+            c.local
+                .arquivo
+                .as_deref()
+                .is_some_and(|a| a.starts_with(&prefixo))
+        }
+        AlcanceWaiver::Repositorio => true,
+    }
+}
+
+fn waiver_de_validador_casa(w: &Waiver, nv: &NaoVerificado) -> bool {
+    if w.id != nv.validador {
+        return false;
+    }
+    match w.alcance {
+        AlcanceWaiver::Github => nv.validador == "github",
+        _ => true,
+    }
+}
+
+fn id_estavel(c: &Critica) -> String {
+    let entrada = format!(
+        "{}|{}|{}|{}",
+        c.regra,
+        c.local.arquivo.as_deref().unwrap_or(""),
+        c.local.linha.map(|l| l.to_string()).unwrap_or_default(),
+        c.evidencia.como_str()
+    );
+    let hash = Sha256::digest(entrada.as_bytes());
+    hex::encode(hash)[..12].to_string()
+}
+
+fn limite_do_perfil(p: Perfil) -> Nivel {
+    match p {
+        Perfil::Poc => Nivel::Critico,
+        Perfil::Padrao => Nivel::Alto,
+        Perfil::Producao => Nivel::Medio,
+    }
+}
+
+fn obrigatorio(perfil: Perfil, validador: &str, presentes: &[&str]) -> bool {
+    match perfil {
+        Perfil::Poc => matches!(validador, "segredos" | "arquivos-proibidos"),
+        Perfil::Padrao => validador != "android-artefato" && presentes.contains(&validador),
+        Perfil::Producao => true,
+    }
+}
+
+fn categoria_do_validador(id: &str) -> Categoria {
+    // Validador desconhecido: falha fechada, trata como segurança.
+    esperado(id).map_or(Categoria::Seguranca, |e| e.categoria)
+}
+
+fn critica_de_waiver(regra: &str, w: &Waiver) -> Critica {
+    Critica {
+        regra: regra.to_string(),
+        nivel_origem: None,
+        local: Local {
+            grupo: Grupo::Rastreado,
+            arquivo: Some(".repoguard.yml".to_string()),
+            linha: None,
+            commit: None,
+        },
+        evidencia: Evidencia::texto(w.id.clone()),
+        ferramenta: "repo-guard".to_string(),
+    }
+}
+
+struct Candidata {
+    critica: Critica,
+    categoria: Categoria,
+    nivel: Nivel,
+    so_publico: bool,
+}
+
+fn candidata(c: Critica) -> Candidata {
+    match catalogo::buscar(&c.regra) {
+        Some(info) => {
+            let nivel = match info.nivel {
+                NivelRegra::Fixo(n) => n,
+                NivelRegra::DaOrigem => c.nivel_origem.unwrap_or(Nivel::Medio),
+            };
+            Candidata {
+                categoria: info.categoria,
+                nivel,
+                so_publico: info.so_publico,
+                critica: c,
+            }
+        }
+        None => {
+            debug_assert!(false, "regra fora do catálogo: {}", c.regra);
+            Candidata {
+                categoria: Categoria::Seguranca,
+                nivel: Nivel::Medio,
+                so_publico: false,
+                critica: c,
+            }
+        }
+    }
+}
+
+pub fn avaliar(
+    resultados: &[ResultadoValidador],
+    perfil: Perfil,
+    vis: Visibilidade,
+    cfg: &ConfigProjeto,
+    fail_on: Option<LimiteFalha>,
+    hoje: NaiveDate,
+) -> Avaliacao {
+    let privada = vis == Visibilidade::Privada;
+    let limite = limite_do_perfil(perfil);
+    let presentes: Vec<&str> = resultados.iter().map(|r| r.id.as_str()).collect();
+
+    // Waivers: situação e críticas de waiver inválido/vencido.
+    let situacoes: Vec<SituacaoWaiver> = cfg.waivers.iter().map(|w| situacao(w, hoje)).collect();
+    let waivers_ativos: Vec<usize> = situacoes
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| **s == SituacaoWaiver::Valido)
+        .map(|(i, _)| i)
+        .collect();
+
+    let mut brutas: Vec<Critica> = resultados
+        .iter()
+        .flat_map(|r| r.criticas.iter().cloned())
+        .collect();
+    for (w, s) in cfg.waivers.iter().zip(&situacoes) {
+        match s {
+            SituacaoWaiver::Invalido => brutas.push(critica_de_waiver("waivers.invalido", w)),
+            SituacaoWaiver::Vencido => brutas.push(critica_de_waiver("waivers.vencido", w)),
+            SituacaoWaiver::Valido => {}
+        }
+    }
+
+    // Críticas: nível, tipo e estado.
+    let mut avaliadas: Vec<CriticaAvaliada> = Vec::new();
+    let mut so_publico_de: Vec<bool> = Vec::new();
+    let mut permitidos: Vec<usize> = Vec::new();
+    for c in brutas {
+        let cand = candidata(c);
+        if privada && cand.so_publico {
+            continue;
+        }
+        let tipo = if cand.nivel == Nivel::Info {
+            Tipo::Info
+        } else if privada && cand.categoria == Categoria::Publicacao {
+            Tipo::Aviso
+        } else if cand.nivel >= limite {
+            Tipo::Erro
+        } else {
+            Tipo::Aviso
+        };
+        let aceita = waivers_ativos
+            .iter()
+            .copied()
+            .find(|&i| waiver_casa(&cfg.waivers[i], &cand.critica));
+        let estado = if let Some(i) = aceita {
+            EstadoCritica::Aceita {
+                waiver: i,
+                tipo_que_teria: tipo,
+            }
+        } else if let Some(i) = privada
+            .then(|| {
+                (cand.critica.regra == REGRA_AGENTE)
+                    .then(|| {
+                        cfg.agentes_permitidos.iter().position(|a| {
+                            cand.critica.local.arquivo.as_deref() == Some(a.caminho.as_str())
+                        })
+                    })
+                    .flatten()
+            })
+            .flatten()
+        {
+            if !permitidos.contains(&i) {
+                permitidos.push(i);
+            }
+            EstadoCritica::Permitida {
+                tipo_que_teria: tipo,
+            }
+        } else {
+            EstadoCritica::Ativa(tipo)
+        };
+        so_publico_de.push(cand.so_publico);
+        avaliadas.push(CriticaAvaliada {
+            id_estavel: id_estavel(&cand.critica),
+            categoria: cand.categoria,
+            nivel: cand.nivel,
+            estado,
+            critica: cand.critica,
+        });
+    }
+    permitidos.sort_unstable();
+
+    // Não verificados (inteiros e parciais), separando os aceitos por waiver de validador.
+    let mut todos_nv: Vec<NaoVerificado> = Vec::new();
+    for r in resultados {
+        if let EstadoValidador::NaoVerificado(nv) = &r.estado {
+            todos_nv.push(nv.clone());
+        }
+        todos_nv.extend(r.nao_verificados.iter().cloned());
+    }
+    let (nao_verificados_aceitos, nao_verificados): (Vec<_>, Vec<_>) =
+        todos_nv.into_iter().partition(|nv| {
+            waivers_ativos
+                .iter()
+                .any(|&i| waiver_de_validador_casa(&cfg.waivers[i], nv))
+        });
+
+    let nv_obrigatorio = |cat: Categoria| {
+        nao_verificados.iter().any(|nv| {
+            categoria_do_validador(&nv.validador) == cat
+                && obrigatorio(perfil, &nv.validador, &presentes)
+        })
+    };
+
+    // Resumo administrativo.
+    let ativa_erro = |c: &CriticaAvaliada, cat| {
+        c.categoria == cat && c.estado == EstadoCritica::Ativa(Tipo::Erro)
+    };
+    let administrativo_erros = avaliadas
+        .iter()
+        .filter(|c| ativa_erro(c, Categoria::Administrativa))
+        .count() as u32;
+    let administrativo_avisos = avaliadas
+        .iter()
+        .filter(|c| {
+            c.categoria == Categoria::Administrativa
+                && c.estado == EstadoCritica::Ativa(Tipo::Aviso)
+        })
+        .count() as u32;
+    let administrativo = if administrativo_erros > 0 {
+        EstadoAdministrativo::ComCriticas
+    } else if nv_obrigatorio(Categoria::Administrativa) {
+        EstadoAdministrativo::NaoVerificado
+    } else {
+        EstadoAdministrativo::Ok
+    };
+
+    // Veredito (só segurança).
+    let veredito = if avaliadas
+        .iter()
+        .any(|c| ativa_erro(c, Categoria::Seguranca))
+    {
+        Veredito::Inseguro
+    } else if nv_obrigatorio(Categoria::Seguranca) {
+        Veredito::NaoVerificado
+    } else if avaliadas.iter().any(|c| {
+        c.categoria == Categoria::Seguranca
+            && matches!(
+                c.estado,
+                EstadoCritica::Ativa(Tipo::Aviso) | EstadoCritica::Aceita { .. }
+            )
+    }) {
+        Veredito::ComRessalvas
+    } else {
+        Veredito::Seguro
+    };
+
+    // Pode publicar (só público; por nível, não por tipo).
+    let pode_publicar = if privada {
+        None
+    } else {
+        let impede = avaliadas.iter().zip(&so_publico_de).any(|(c, &sp)| {
+            matches!(c.estado, EstadoCritica::Ativa(_))
+                && match c.categoria {
+                    Categoria::Publicacao | Categoria::Administrativa => c.nivel >= Nivel::Medio,
+                    Categoria::Seguranca => {
+                        c.nivel == Nivel::Critico || (sp && c.nivel >= Nivel::Medio)
+                    }
+                }
+        });
+        let nao_verificado = nao_verificados.iter().any(|nv| {
+            categoria_do_validador(&nv.validador) == Categoria::Publicacao
+                || matches!(
+                    nv.validador.as_str(),
+                    "segredos" | "arquivos-proibidos" | "rastro-ia"
+                )
+        });
+        Some(if impede {
+            PodePublicar::Nao
+        } else if nao_verificado {
+            PodePublicar::NaoVerificado
+        } else {
+            PodePublicar::Sim
+        })
+    };
+
+    // Código de saída.
+    let problema = match fail_on {
+        Some(LimiteFalha::Nivel(n)) => {
+            avaliadas.iter().any(|c| {
+                matches!(c.estado, EstadoCritica::Ativa(_))
+                    && matches!(
+                        c.categoria,
+                        Categoria::Seguranca | Categoria::Administrativa
+                    )
+                    && c.nivel >= n
+            }) || pode_publicar == Some(PodePublicar::Nao)
+        }
+        _ => {
+            veredito == Veredito::Inseguro
+                || pode_publicar == Some(PodePublicar::Nao)
+                || administrativo == EstadoAdministrativo::ComCriticas
+        }
+    };
+    let nao_verificado = veredito == Veredito::NaoVerificado
+        || pode_publicar == Some(PodePublicar::NaoVerificado)
+        || administrativo == EstadoAdministrativo::NaoVerificado;
+    let codigo_saida = if fail_on == Some(LimiteFalha::Nunca) {
+        0
+    } else if problema {
+        1
+    } else if nao_verificado {
+        2
+    } else {
+        0
+    };
+
+    Avaliacao {
+        criticas: avaliadas,
+        veredito,
+        pode_publicar,
+        administrativo,
+        administrativo_erros,
+        administrativo_avisos,
+        waivers_ativos,
+        permitidos,
+        nao_verificados,
+        nao_verificados_aceitos,
+        codigo_saida,
+    }
+}

@@ -21,8 +21,10 @@ clap = { version = "4", features = ["derive"] }
 dirs = "7.0.0"
 gix = { version = "0.91", default-features = false, features = ["sha1", "index", "excludes", "dirwalk", "parallel"] }
 globset = "0.4.22"
+hex = "0.4.3"
 serde = { version = "1", features = ["derive"] }
 serde_yaml_ng = "0.10"
+sha2 = "0.11.3"
 
 [dev-dependencies]
 assert_cmd = "2"
