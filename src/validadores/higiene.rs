@@ -53,6 +53,23 @@ fn ausencia(regra: &str, motivo: &str) -> Critica {
     )
 }
 
+/// Ordem de preferência do README da raiz: `README.md`, `README`, depois `README.*` de texto.
+/// Variantes que não são texto (`README.pdf`, `README.png`) são ignoradas.
+fn prioridade_readme(caminho: &str) -> Option<u8> {
+    if caminho.contains('/') {
+        return None;
+    }
+    let l = caminho.to_ascii_lowercase();
+    match l.as_str() {
+        "readme.md" => Some(0),
+        "readme" => Some(1),
+        _ => {
+            let ext = l.strip_prefix("readme.")?;
+            matches!(ext, "txt" | "rst" | "adoc" | "markdown").then_some(2)
+        }
+    }
+}
+
 fn motivo_nao_lido(raiz: &std::path::Path, rel: &str) -> &'static str {
     match std::fs::symlink_metadata(raiz.join(rel)) {
         Ok(m) if m.file_type().is_symlink() => "link simbólico",
@@ -408,10 +425,12 @@ impl Validador for Higiene {
         };
 
         // README
-        let readme = todos.iter().copied().find(|c| {
-            let l = c.to_ascii_lowercase();
-            !c.contains('/') && (l == "readme" || l.starts_with("readme."))
-        });
+        let readme = todos
+            .iter()
+            .copied()
+            .filter_map(|c| prioridade_readme(c).map(|p| (p, c)))
+            .min();
+        let readme = readme.map(|(_, c)| c);
         match readme {
             None => crit.push(ausencia("sem-readme", "nenhum README na raiz")),
             Some(r) => {
@@ -632,10 +651,12 @@ impl Validador for Higiene {
             let exemplo = [".env.example", ".env.sample"]
                 .into_iter()
                 .find(|p| existe(p));
-            let chaves = exemplo
-                .and_then(ler_texto)
-                .map(|t| chaves_do_env_example(&t));
+            let lido = exemplo.map(ler_texto);
+            // Exemplo existe mas não foi lido: nada a concluir (a falha já foi registrada).
+            let ilegivel = matches!(lido, Some(None));
+            let chaves = lido.flatten().map(|t| chaves_do_env_example(&t));
             let faltam: Vec<&String> = match &chaves {
+                _ if ilegivel => Vec::new(),
                 Some(k) => vars.iter().filter(|v| !k.contains(*v)).collect(),
                 None => vars.iter().collect(),
             };

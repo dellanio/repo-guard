@@ -486,3 +486,64 @@ fn itens_varridos_so_conta_o_que_foi_lido() {
     r.commit("c");
     assert_eq!(rodar(&r).cobertura.itens_varridos, 0);
 }
+
+#[test]
+fn env_example_ilegivel_nao_gera_critica() {
+    let r = base();
+    r.escrever(
+        "src/main.rs",
+        "fn main(){ let _ = std::env::var(\"A\"); }\n",
+    );
+    r.escrever(".env.example", [0u8, 1, 2]);
+    r.commit("c");
+    let s = rodar(&r);
+    assert!(
+        !tem(&s, "higiene.env-example-incoerente"),
+        "{:?}",
+        s.criticas
+    );
+    assert_eq!(
+        s.nao_verificados
+            .iter()
+            .filter(|n| n.o_que == ".env.example")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn env_example_gigante_nao_gera_critica() {
+    let r = base();
+    r.escrever(
+        "src/main.rs",
+        "fn main(){ let _ = std::env::var(\"A\"); }\n",
+    );
+    r.escrever(".env.example", vec![b'a'; 5 * 1024 * 1024 + 10]);
+    r.commit("c");
+    let s = rodar(&r);
+    assert!(
+        !tem(&s, "higiene.env-example-incoerente"),
+        "{:?}",
+        s.criticas
+    );
+    assert!(nao_lido(&s, ".env.example"));
+}
+
+#[test]
+fn readme_md_tem_preferencia_e_nao_texto_e_ignorado() {
+    let r = base();
+    r.escrever("README.png", [0u8, 1, 2]);
+    r.escrever(
+        "README.md",
+        "# P\n## Instalação\n## Build\n## Testes\n## Limitações\n",
+    );
+    r.commit("c");
+    let s = rodar(&r);
+    assert!(!tem(&s, "higiene.readme-incompleto"), "{:?}", s.criticas);
+    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+
+    let r = RepoTeste::novo();
+    r.escrever("README.png", [0u8, 1, 2]);
+    r.commit("c");
+    assert!(tem(&rodar(&r), "higiene.sem-readme"));
+}
