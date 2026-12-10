@@ -70,11 +70,12 @@ fn prioridade_readme(caminho: &str) -> Option<u8> {
     }
 }
 
-fn motivo_nao_lido(raiz: &std::path::Path, rel: &str) -> &'static str {
-    match std::fs::symlink_metadata(raiz.join(rel)) {
+fn motivo_nao_lido(escopo: &crate::escopo::Escopo, rel: &str) -> &'static str {
+    match escopo.metadados(rel) {
         Ok(m) if m.file_type().is_symlink() => "link simbólico",
         Ok(m) if m.len() > crate::escopo::LIMITE_BLOB_BYTES => "acima do limite de tamanho",
-        _ => "ilegível",
+        Ok(_) => "ilegível",
+        Err(motivo) => motivo,
     }
 }
 
@@ -418,7 +419,7 @@ impl Validador for Higiene {
                     varridos.borrow_mut().insert(rel.to_string());
                     return Some(String::from_utf8_lossy(&b).into_owned());
                 }
-                None => motivo_nao_lido(&escopo.raiz, rel),
+                None => motivo_nao_lido(escopo, rel),
             };
             falhas.borrow_mut().insert(rel.to_string(), motivo);
             None

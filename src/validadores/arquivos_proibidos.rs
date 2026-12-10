@@ -248,7 +248,8 @@ fn tem_irmao_example(escopo: &Escopo, caminho: &str) -> bool {
 }
 
 fn grande(escopo: &Escopo, caminho: &str) -> bool {
-    std::fs::symlink_metadata(escopo.raiz.join(caminho))
+    escopo
+        .metadados(caminho)
         .is_ok_and(|m| m.is_file() && m.len() > LIMITE_GRANDE)
 }
 

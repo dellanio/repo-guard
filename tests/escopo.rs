@@ -451,7 +451,11 @@ fn link_simbolico_para_fora_fica_fora_e_nao_e_lido() {
     assert!(e.fora.iter().any(
         |f| f.o_que == "link.txt" && f.motivo == "link simbólico para fora do repositório"
     ));
-    assert!(!e.fora.iter().any(|f| f.o_que == "link_dentro.txt"));
+    // Link para dentro também não é seguido, e isso fica registrado.
+    assert_eq!(
+        motivos_de(&e, "link_dentro.txt"),
+        ["link simbólico não seguido"]
+    );
 }
 
 #[test]
@@ -777,5 +781,195 @@ fn link_no_indice_e_no_disco_sem_duplicar() {
     assert_eq!(
         motivos_de(&e, "atalho"),
         ["link simbólico para fora do repositório"]
+    );
+}
+
+#[test]
+fn link_de_pasta_para_dentro_fica_fora_como_nao_seguido() {
+    let r = RepoTeste::novo();
+    r.escrever("sub/a.txt", "a");
+    r.commit("um");
+    if !comum::link_pasta(&r.caminho().join("sub"), &r.caminho().join("atalho")) {
+        return;
+    }
+    let e = sem_ignorados(r.caminho());
+    assert_eq!(
+        motivos_de(&e, "atalho"),
+        ["link simbólico não seguido"],
+        "{:?}",
+        e.fora
+    );
+    assert!(e.ler("atalho/a.txt").is_none());
+}
+
+#[test]
+fn pasta_pai_ligada_fica_fora_e_nao_e_medida() {
+    let r = RepoTeste::novo();
+    r.escrever("dir/grande.bin", "pequeno no commit");
+    r.escrever("b.txt", "b");
+    r.commit("um");
+    fs::remove_dir_all(r.caminho().join("dir")).unwrap();
+    let externo = tempfile::tempdir().unwrap();
+    let grande = vec![b'x'; LIMITE_BLOB_BYTES as usize + 1];
+    fs::write(externo.path().join("grande.bin"), &grande).unwrap();
+    if !comum::link_pasta(externo.path(), &r.caminho().join("dir")) {
+        return;
+    }
+    let e = sem_ignorados(r.caminho());
+    assert_eq!(
+        motivos_de(&e, "dir/grande.bin"),
+        ["passa por link simbólico"],
+        "{:?}",
+        e.fora
+    );
+    assert!(e.ler("dir/grande.bin").is_none());
+    assert_eq!(
+        e.metadados("dir/grande.bin").err(),
+        Some("passa por link simbólico")
+    );
+    assert!(e.metadados("b.txt").is_ok());
+}
+
+#[test]
+fn rastreado_apagado_do_disco_fica_fora() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "a");
+    r.escrever("b.txt", "b");
+    r.commit("um");
+    r.remover("a.txt");
+    let e = sem_ignorados(r.caminho());
+    assert_eq!(motivos_de(&e, "a.txt"), ["ausente na árvore de trabalho"]);
+    assert!(motivos_de(&e, "b.txt").is_empty());
+}
+
+#[test]
+fn repo_aninhado_ignorado_aparece_nos_ignorados() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "a");
+    r.commit("um");
+    let aninhado = r.caminho().join("vendor").join("lib");
+    fs::create_dir_all(&aninhado).unwrap();
+    let iso = Isolamento::novo();
+    git_em(&aninhado, &iso.hooks, &iso.global, &["init", "-q"]);
+    fs::write(aninhado.join("x.txt"), "x").unwrap();
+    let e = montar_escopo(r.caminho(), &["vendor/**".to_string()]).unwrap();
+    assert!(
+        !e.fora.iter().any(|f| f.o_que == "vendor/lib"),
+        "ignorado não fica em fora: {:?}",
+        e.fora
+    );
+    assert_eq!(e.ignorados.len(), 1);
+    assert!(
+        e.ignorados[0].caminhos.iter().any(|c| c == "vendor/lib"),
+        "{:?}",
+        e.ignorados
+    );
+    assert!(
+        e.fora
+            .iter()
+            .any(|f| f.o_que == "vendor/**" && f.motivo == "ignorado em .repoguard.yml")
+    );
+}
+
+#[test]
+fn entrada_esparsa_do_indice_fica_fora() {
+    let r = RepoTeste::novo();
+    r.escrever("a/x.txt", "x");
+    r.escrever("b/y.txt", "y");
+    r.commit("um");
+    r.git(&["sparse-checkout", "init", "--cone", "--sparse-index"]);
+    r.git(&["sparse-checkout", "set", "a"]);
+    let e = sem_ignorados(r.caminho());
+    let esparsas: Vec<_> = e
+        .fora
+        .iter()
+        .filter(|f| f.motivo == "entrada esparsa do índice")
+        .collect();
+    if esparsas.is_empty() && e.rastreados.iter().any(|c| c == "b/y.txt") {
+        eprintln!("teste ignorado: o git não gravou índice esparso");
+        return;
+    }
+    assert!(
+        esparsas
+            .iter()
+            .any(|f| f.o_que.trim_end_matches('/') == "b"),
+        "{:?}",
+        e.fora
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn arquivo_especial_fica_fora() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "a");
+    r.commit("um");
+    let ok = std::process::Command::new("mkfifo")
+        .arg(r.caminho().join("fila"))
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !ok {
+        eprintln!("teste ignorado: mkfifo indisponível");
+        return;
+    }
+    let e = sem_ignorados(r.caminho());
+    assert_eq!(
+        motivos_de(&e, "fila"),
+        ["arquivo especial não varrido"],
+        "{:?}",
+        e.fora
+    );
+
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("a.txt"), "a").unwrap();
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(d.path().join("fila"))
+            .status()
+            .unwrap()
+            .success()
+    );
+    let e = sem_ignorados(d.path());
+    assert_eq!(
+        motivos_de(&e, "fila"),
+        ["arquivo especial não varrido"],
+        "{:?}",
+        e.fora
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn caminho_invalido_no_windows_fica_fora() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "a");
+    r.commit("um");
+    let hash = r.git_entrada(&["hash-object", "-w", "--stdin"], b"x");
+    let iso = Isolamento::novo();
+    let saida = std::process::Command::new("git")
+        .current_dir(r.caminho())
+        .args([
+            "-c",
+            "core.protectNTFS=false",
+            "update-index",
+            "--add",
+            "--cacheinfo",
+        ])
+        .arg(format!("100644,{hash},dois:pontos.txt"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", &iso.global)
+        .output()
+        .unwrap();
+    if !saida.status.success() {
+        eprintln!("teste ignorado: o git recusou o caminho");
+        return;
+    }
+    let e = sem_ignorados(r.caminho());
+    assert_eq!(
+        motivos_de(&e, "dois:pontos.txt"),
+        ["caminho inválido nesta plataforma"],
+        "{:?}",
+        e.fora
     );
 }

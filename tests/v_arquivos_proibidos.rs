@@ -580,3 +580,26 @@ fn config_cliente_cloud_so_no_historico_e_critica_de_historico() {
         nv[0]
     );
 }
+
+#[test]
+fn pasta_pai_ligada_nao_gera_binario_grande() {
+    let r = base();
+    r.escrever("dir/grande.bin", "pequeno no commit");
+    r.commit("dir");
+    std::fs::remove_dir_all(r.caminho().join("dir")).unwrap();
+    let externo = tempfile::tempdir().unwrap();
+    std::fs::write(
+        externo.path().join("grande.bin"),
+        vec![b'x'; 5 * 1024 * 1024 + 1],
+    )
+    .unwrap();
+    if !comum::link_pasta(externo.path(), &r.caminho().join("dir")) {
+        return;
+    }
+    let s = rodar(&r);
+    assert!(
+        da_regra(&s, "arquivos-proibidos.binario-grande").is_empty(),
+        "{:?}",
+        s.criticas
+    );
+}
