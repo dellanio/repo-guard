@@ -22,7 +22,7 @@ pelo projeto.
 
 - Versão verificada: v2.1.0 (2026-11-25). Licença LGPL-2.1.
 - Assets: `opengrep_windows_x86.zip` (windows-x64; o sufixo `x86` designa x86-64 e o repositório tem workflow
-  `build-test-windows-x86.yml`; a arquitetura exata deve ser reconfirmada com `--version` no Plano 2),
+  `build-test-windows-x86.yml`; a arquitetura exata deve ser reconfirmada com `--version` na etapa de instalação dos scanners),
   `opengrep_linux_x86` (linux-x64), `opengrep_linux_aarch64` (linux-arm64). O pacote do Windows traz
   `opengrep.exe` e DLLs que precisam ficar juntas.
 - Windows: há build nativo oficial, o que justifica a escolha em relação ao Semgrep CE (sem build nativo no Windows).
@@ -99,11 +99,11 @@ pelo projeto.
 
 ### Safe Anything
 
-- Versão verificada: v1.2.1 (2026-12-02), igual à instalada localmente (`safe-anything 1.2.1`, `--version`).
+- Versão verificada: v1.2.1 (2026-12-02), confirmada por `safe-anything --version`, que informa 1.2.1.
   Origem: repositório público `erkamyaman/safe-anything` (licença MIT), também publicado no crates.io e no npm.
 - Assets: `safe-anything-v1.2.1-x86_64-pc-windows-msvc.zip`, `...-x86_64-unknown-linux-gnu.tar.gz`,
-  `...-aarch64-unknown-linux-gnu.tar.gz` (há também macOS, fora do escopo). Binário local do Windows presente.
-- Checksums: sim, `SHA256SUMS` na release (a cópia local também o traz).
+  `...-aarch64-unknown-linux-gnu.tar.gz` (há também macOS, fora do escopo).
+- Checksums: sim, `SHA256SUMS` na release.
 - Saída JSON: sim, `--json`; também `--sarif` e `--sarif-file`.
 - Modo offline: sim, `--offline` (pula apenas a checagem de dependências contra o OSV.dev; as regras de código rodam).
 - Desligar a supressão inline: não há flag (a ajuda de `--help` não traz nenhuma). Os mecanismos são o comentário
@@ -144,11 +144,11 @@ Não há lacuna de plataforma: nenhum scanner precisa de substituto para `window
 
 | Lacuna | Substituta ou limitação documentada |
 | --- | --- |
-| Opengrep e zizmor sem arquivo de checksums | Opengrep: verificar a assinatura Cosign (`.sig` e `.cert`) do asset. zizmor: fixar no manifesto do Plano 2 o SHA-256 conferido manualmente na adoção da versão (o digest exibido pelo GitHub serve de conferência cruzada). Limitação: a verificação depende de o manifesto do repo-guard guardar a soma. |
+| Opengrep e zizmor sem arquivo de checksums | Opengrep: verificar a assinatura Cosign (`.sig` e `.cert`) do asset. zizmor: fixar no manifesto de scanners o SHA-256 conferido manualmente na adoção da versão (o digest exibido pelo GitHub serve de conferência cruzada). Limitação: a verificação depende de o manifesto do repo-guard guardar a soma. |
 | Safe Anything sem opção para desligar `safe-anything:ignore` | Limitação documentada: o relatório pode omitir achados suprimidos por comentário. Mitigação: sem a opção, o repo-guard não pode afirmar "cobertura sem supressões" para essa ferramenta; os achados dela devem ser marcados como "sujeitos a supressão inline". Também não há equivalente a `--no-ignores`. |
-| Trivy sem opção confirmada para desligar `trivy:ignore` | Limitação documentada, de alcance restrito: a supressão inline só vale para achados de configuração (IaC). Mitigação: restringir o uso do Trivy a vulnerabilidades e segredos (`--scanners vuln,secret`), onde não há supressão inline, e deixar `--ignorefile` apontando para um arquivo vazio para neutralizar `.trivyignore`. A neutralização do `.trivyignore.yaml` e a ausência de uma flag para o inline devem ser reconfirmadas no Plano 2. |
+| Trivy sem opção confirmada para desligar `trivy:ignore` | Limitação documentada, de alcance restrito: a supressão inline só vale para achados de configuração (IaC). Mitigação: restringir o uso do Trivy a vulnerabilidades e segredos (`--scanners vuln,secret`), onde não há supressão inline, e deixar `--ignorefile` apontando para um arquivo vazio para neutralizar `.trivyignore`. A neutralização do `.trivyignore.yaml` e a ausência de uma flag para o inline devem ser reconfirmadas na etapa de instalação dos scanners. |
 | actionlint e OSV-Scanner sem supressão inline | Sem lacuna: não existe mecanismo inline. Para OSV-Scanner, controlar o arquivo de configuração (`--config`); para actionlint, não herdar `-ignore` nem configuração do repositório auditado. |
-| Modo offline de actionlint e Gitleaks não documentado | Sem rede por desenho; confirmar com teste em ambiente sem rede no Plano 2 (critério de aceite do manifesto). |
+| Modo offline de actionlint e Gitleaks não documentado | Sem rede por desenho; confirmar com teste em ambiente sem rede na etapa de instalação dos scanners (critério de aceite do manifesto). |
 | Arquitetura do asset Windows do Opengrep (`windows_x86`) | Tratado como x86-64 pelo nome e pelo workflow; confirmar com `--version` e `file`/`dumpbin` na adoção. |
 
 ## Bibliotecas Rust
@@ -156,7 +156,6 @@ Não há lacuna de plataforma: nenhum scanner precisa de substituto para `window
 ### gix (gitoxide)
 
 - Versão verificada: `gix` 0.91.0 (crates.io, atualizada em 2026-11-22). `rust-version` declarada: 1.95
-  (a toolchain local é 1.98.1, portanto compatível).
 - Fonte: https://docs.rs/gix/0.91.0/gix/ e o código em https://github.com/GitoxideLabs/gitoxide (diretório `gix/src`).
 
 | Capacidade exigida | API confirmada |
@@ -169,15 +168,15 @@ Não há lacuna de plataforma: nenhum scanner precisa de substituto para `window
 | Ler blobs sem filtros nem textconv | `Repository::find_blob(id)` (e `find_object`, `try_find_object`) lê o dado cru do banco de objetos. Filtros e textconv só se aplicam por pipelines explícitos (checkout, diff de worktree, `gix-filter`), que a leitura direta não usa. |
 
 Veredito: todos os seis itens têm API confirmada em 0.91.0. Nenhuma capacidade ficou "não confirmada".
-Observações para o Plano 2/Tarefa 4: (a) `dirwalk` exige o recurso `dirwalk`, e a leitura de notas, o recurso `notes`;
+Observações para a implementação do escopo: (a) `dirwalk` exige o recurso `dirwalk`, e a leitura de notas, o recurso `notes`;
 convém declarar os recursos explicitamente no `Cargo.toml` em vez de depender dos padrões; (b) o comportamento
 em casos de borda (submódulos, links simbólicos, repositório aninhado: `recurse_repositories`) deve ser coberto
-por teste na própria Tarefa 4.
+por teste na própria implementação do escopo.
 
 ### serde_yaml_ng
 
 - Versão verificada: 0.10.0, publicada em 2024-05-26 (crates.io); último commit no repositório
-  `acatton/serde-yaml-ng` em 2025-09-14; repositório não arquivado; cerca de 33 milhões de downloads.
+  `acatton/serde-yaml-ng` em 2025-09-14; repositório não arquivado.
 - Estado: mantido em ritmo lento (sem release há mais de 18 meses, mas com atividade de commits em 2025).
   Não está abandonado, portanto permanece a escolha.
 - Reserva: `serde_norway` 0.9.42 (2024-12-21; último commit em 2025-08, repositório `cafkafk/serde-norway`, não
