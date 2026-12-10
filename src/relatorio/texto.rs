@@ -227,7 +227,10 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
     // 6. Cobertura
     let c = &r.cobertura;
     let _ = writeln!(o, "\n== Cobertura ==");
-    let _ = writeln!(o, "raiz: {}", c.raiz);
+    let _ = writeln!(o, "raiz: {}", c.raiz_local);
+    if let Some(p) = &c.pedido {
+        let _ = writeln!(o, "pasta pedida: {p}");
+    }
     let _ = writeln!(
         o,
         "arquivos: {} rastreados, {} não rastreados",

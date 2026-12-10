@@ -164,7 +164,14 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
     // 6. Cobertura
     let c = &r.cobertura;
     let _ = writeln!(o, "\n## Cobertura\n");
-    let _ = writeln!(o, "- Raiz: `{}`", c.raiz);
+    match &c.pedido {
+        Some(p) => {
+            let _ = writeln!(o, "- Raiz: `{}` (pasta pedida: `{p}`)", c.raiz);
+        }
+        None => {
+            let _ = writeln!(o, "- Raiz: `{}`", c.raiz);
+        }
+    }
     let _ = writeln!(
         o,
         "- Arquivos: {} rastreados, {} não rastreados",

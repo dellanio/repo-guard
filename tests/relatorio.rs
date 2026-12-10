@@ -61,7 +61,9 @@ fn cobertura() -> CoberturaEscopo {
         refs: 3,
         notas: 1,
         historico: "completo",
-        raiz: "C:/tmp/repo".to_string(),
+        raiz: "repo".to_string(),
+        pedido: None,
+        raiz_local: "~/tmp/repo".to_string(),
         fora: vec![ItemFora {
             o_que: "big.bin".to_string(),
             motivo: "acima do limite de tamanho".to_string(),
@@ -629,4 +631,30 @@ fn caracteres_de_controle_sao_neutralizados() {
         json_de(&r)["criticas"][0]["arquivo"],
         "pasta/arq\x1b[31m\nnome`x.md"
     );
+}
+
+#[test]
+fn caminho_local_troca_home_por_til() {
+    use repoguard::relatorio::caminho_com_til;
+    use std::path::Path;
+    let (home, dentro, fora, parecido) = if cfg!(windows) {
+        (
+            Path::new(r"C:\Users\fulano"),
+            Path::new(r"C:\Users\fulano\projetos\x"),
+            Path::new(r"D:\projetos\x"),
+            Path::new(r"C:\Users\fulano2\x"),
+        )
+    } else {
+        (
+            Path::new("/home/fulano"),
+            Path::new("/home/fulano/projetos/x"),
+            Path::new("/srv/projetos/x"),
+            Path::new("/home/fulano2/x"),
+        )
+    };
+    assert_eq!(caminho_com_til(dentro, Some(home)), "~/projetos/x");
+    assert_eq!(caminho_com_til(home, Some(home)), "~");
+    assert!(!caminho_com_til(fora, Some(home)).contains('~'));
+    assert!(!caminho_com_til(parecido, Some(home)).starts_with('~'));
+    assert!(!caminho_com_til(fora, None).contains('\\'));
 }

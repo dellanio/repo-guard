@@ -517,3 +517,52 @@ fn fora_de_validador_aparece_nos_tres_formatos() {
         assert!(s.contains("binário: conteúdo não lido"), "{formato}: {s}");
     }
 }
+
+/// Formas em que um caminho absoluto apareceria no texto ou no JSON (com `\`, com `/` e escapado).
+fn formas(p: &Path) -> Vec<String> {
+    let s = p.to_string_lossy().to_string();
+    let mut v = vec![s.replace('\\', "/"), s.replace('\\', "\\\\")];
+    v.push(s.clone());
+    v.retain(|x| x.len() > 3);
+    v
+}
+
+#[test]
+fn relatorio_nao_traz_caminho_local_absoluto() {
+    let r = repo(true);
+    r.escrever("sub/dir/a.txt", "a\n");
+    r.commit("sub");
+    let pedido = r.caminho().join("sub").join("dir");
+    let mut proibidos = formas(r.caminho());
+    if let Ok(c) = std::fs::canonicalize(r.caminho()) {
+        proibidos.extend(formas(&c));
+    }
+    if let Some(home) = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }) {
+        proibidos.extend(formas(Path::new(&home)));
+    }
+    let nome = r
+        .caminho()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .to_string();
+    for formato in ["json", "markdown"] {
+        let o = rg(r.caminho())
+            .args(["scan", "--format", formato])
+            .arg(&pedido)
+            .output()
+            .unwrap();
+        let s = String::from_utf8_lossy(&o.stdout).to_string();
+        assert!(s.contains(&nome), "{formato}: sem o nome da raiz: {s}");
+        for p in &proibidos {
+            assert!(!s.contains(p.as_str()), "{formato} traz {p}: {s}");
+        }
+        if formato == "json" {
+            let v: Value = serde_json::from_str(&s).unwrap();
+            assert_eq!(v["cobertura"]["raiz"], nome.as_str());
+            assert_eq!(v["cobertura"]["pedido"], "sub/dir");
+        } else {
+            assert!(s.contains("`sub/dir`"), "{s}");
+        }
+    }
+}

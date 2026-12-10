@@ -133,6 +133,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
             "notas": c.notas,
             "historico": c.historico,
             "raiz": c.raiz,
+            "pedido": c.pedido,
             "fora": c.fora,
         },
         "validadores": validadores,

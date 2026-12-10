@@ -15,6 +15,8 @@ use crate::politica::{Avaliacao, CriticaAvaliada, EstadoCritica, Tipo, Veredito}
 use crate::stack::Stack;
 use crate::validador::{EstadoValidador, ResultadoValidador};
 use serde::Serialize;
+use std::fs;
+use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Formato {
@@ -33,7 +35,12 @@ pub struct CoberturaEscopo {
     pub notas: u64,
     /// `"completo"`, `"raso"` ou `"sem_git"`.
     pub historico: &'static str,
+    /// Só o nome da pasta raiz, sem o caminho local: é o que sai no JSON e no Markdown.
     pub raiz: String,
+    /// Pasta pedida, relativa à raiz, quando não é a própria raiz.
+    pub pedido: Option<String>,
+    /// Caminho da raiz com a pasta pessoal trocada por `~`. Só para o texto do terminal.
+    pub raiz_local: String,
     pub fora: Vec<ItemFora>,
 }
 
@@ -44,8 +51,12 @@ impl CoberturaEscopo {
             EstadoHistorico::Raso => ("raso", None),
             EstadoHistorico::Completo(h) => ("completo", Some(h.contagem())),
         };
-        let raiz = escopo.raiz.display().to_string().replace('\\', "/");
-        let raiz = raiz.strip_prefix("//?/").unwrap_or(&raiz).to_string();
+        let raiz = escopo
+            .raiz
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "/".to_string());
+        let home = dirs::home_dir();
         Self {
             rastreados: escopo.rastreados.len() as u64,
             nao_rastreados: escopo.nao_rastreados.len() as u64,
@@ -54,8 +65,61 @@ impl CoberturaEscopo {
             notas: c.map_or(0, |c| c.notas),
             historico,
             raiz,
+            pedido: pedido_relativo(&escopo.raiz, &escopo.pedido),
+            raiz_local: caminho_com_til(&escopo.raiz, home.as_deref()),
             fora: escopo.fora.clone(),
         }
+    }
+}
+
+/// Caminho com `/`, sem o prefixo `//?/` do Windows.
+fn caminho_normalizado(p: &Path) -> String {
+    let s = p.display().to_string().replace('\\', "/");
+    match s.strip_prefix("//?/") {
+        Some(r) => r.to_string(),
+        None => s,
+    }
+}
+
+/// Caminho para o texto do terminal: com `/` e com a pasta pessoal (`home`) trocada por `~`.
+pub fn caminho_com_til(p: &Path, home: Option<&Path>) -> String {
+    let s = caminho_normalizado(p);
+    let Some(home) = home else {
+        return s;
+    };
+    let h = caminho_normalizado(home);
+    let h = h.trim_end_matches('/');
+    if h.is_empty() || s.len() < h.len() || !s.is_char_boundary(h.len()) {
+        return s;
+    }
+    let (inicio, resto) = s.split_at(h.len());
+    let igual = if cfg!(windows) {
+        inicio.eq_ignore_ascii_case(h)
+    } else {
+        inicio == h
+    };
+    if igual && (resto.is_empty() || resto.starts_with('/')) {
+        format!("~{resto}")
+    } else {
+        s
+    }
+}
+
+/// Pasta pedida relativa à raiz (`None` se for a própria raiz). Nunca devolve caminho absoluto.
+fn pedido_relativo(raiz: &Path, pedido: &Path) -> Option<String> {
+    let relativo = |r: &Path, p: &Path| {
+        p.strip_prefix(r)
+            .ok()
+            .map(|x| x.to_string_lossy().replace('\\', "/"))
+    };
+    let rel = relativo(raiz, pedido).or_else(|| {
+        let (r, p) = (fs::canonicalize(raiz).ok()?, fs::canonicalize(pedido).ok()?);
+        relativo(&r, &p)
+    });
+    match rel {
+        Some(r) if r.is_empty() => None,
+        Some(r) => Some(r),
+        None => pedido.file_name().map(|n| n.to_string_lossy().into_owned()),
     }
 }
 
@@ -101,6 +165,8 @@ fn neutralizado(r: &Relatorio, crase: bool) -> Relatorio {
     n.observacoes = r.observacoes.iter().map(|s| l(s)).collect();
     n.conferir_a_mao = r.conferir_a_mao.iter().map(|s| l(s)).collect();
     n.cobertura.raiz = l(&r.cobertura.raiz);
+    n.cobertura.raiz_local = l(&r.cobertura.raiz_local);
+    n.cobertura.pedido = r.cobertura.pedido.as_deref().map(&l);
     for f in &mut n.cobertura.fora {
         f.o_que = l(&f.o_que);
         f.motivo = l(&f.motivo);
