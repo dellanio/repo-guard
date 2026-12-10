@@ -110,16 +110,25 @@ pub(crate) fn externo(valor: &str) -> bool {
     valor_externo::detectar(valor).is_some() || valor.contains("{{")
 }
 
-/// Inclui um grupo híbrido (ou `DEFAULT`, que no OpenSSL 3.5 expande para os padrões).
-fn item_hibrido(item: &str) -> bool {
-    let n = item
-        .trim_matches(|c: char| matches!(c, '"' | '\'' | '?' | '*' | '+' | '='))
-        .to_ascii_lowercase();
-    n == "default" || HIBRIDOS.contains(&n.as_str())
+/// Um grupo de uma lista do OpenSSL 3.5, já sem aspas e espaços: `Some((removido, nome))`, com os
+/// prefixos `?` (ignorar se desconhecido) e `*` (enviar key share) tirados e `-` (remover da lista)
+/// marcado em `removido`. `None` se não sobrar nome.
+fn grupo(item: &str) -> Option<(bool, String)> {
+    let n = item.trim_matches(|c: char| c.is_whitespace() || matches!(c, '"' | '\''));
+    let (removido, n) = match n.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, n),
+    };
+    let n = n.trim_start_matches(['?', '*']).trim();
+    (!n.is_empty()).then(|| (removido, n.to_ascii_lowercase()))
 }
 
 /// Julga uma lista de grupos de troca de chaves. Só critica lista fixa explícita, toda literal,
 /// sem nenhum híbrido. Itens externos viram `conferir` (e a lista deixa de poder ser julgada).
+///
+/// Cada item ainda é dividido em `/` (tuplas do OpenSSL 3.5, como `X25519MLKEM768 / X25519`) e `:`.
+/// `DEFAULT` conta como o híbrido padrão do OpenSSL 3.5 (`X25519MLKEM768`); um grupo com `-` na frente
+/// sai da lista e não conta como presente.
 pub(crate) fn avaliar_grupos(
     diretiva: &str,
     itens: &[&str],
@@ -127,22 +136,41 @@ pub(crate) fn avaliar_grupos(
     linha: u32,
     saida: &mut Vec<Achado>,
 ) {
-    let itens: Vec<&str> = itens.iter().copied().filter(|i| !i.is_empty()).collect();
+    let itens: Vec<&str> = itens
+        .iter()
+        .map(|i| i.trim())
+        .filter(|i| !i.is_empty())
+        .collect();
     if itens.is_empty() {
         return;
     }
     let mut tem_externo = false;
-    let mut tem_hibrido = false;
-    for i in &itens {
-        if externo(i) {
+    let mut hibridos: BTreeSet<String> = BTreeSet::new();
+    for parte in itens.iter().flat_map(|i| i.split(['/', ':'])) {
+        if externo(parte) {
             tem_externo = true;
-        } else if item_hibrido(i) {
-            tem_hibrido = true;
+            continue;
+        }
+        let Some((removido, nome)) = grupo(parte) else {
+            continue;
+        };
+        let nome = if nome == "default" {
+            HIBRIDOS[0].to_string()
+        } else {
+            nome
+        };
+        if !HIBRIDOS.contains(&nome.as_str()) {
+            continue;
+        }
+        if removido {
+            hibridos.remove(&nome);
+        } else {
+            hibridos.insert(nome);
         }
     }
     if tem_externo {
         saida.push(Achado::externo(diretiva, linha));
-    } else if !tem_hibrido {
+    } else if hibridos.is_empty() {
         saida.push(Achado::critica(
             LISTA_FIXA,
             linha,

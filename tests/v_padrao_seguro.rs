@@ -818,3 +818,48 @@ fn nginx_ssl_ecdh_curve_auto_e_o_padrao_e_nao_critica() {
     let s = rodar(&[("nginx.conf", "ssl_ecdh_curve X25519:prime256v1;\n")]);
     assert_eq!(de(&s, GRUPOS).len(), 1, "{:?}", s.criticas);
 }
+
+#[test]
+fn tuplas_e_prefixos_do_openssl_35_sao_entendidos() {
+    // Sem crítica: o híbrido está presente numa tupla (`/`), com ou sem espaços e prefixos `?`/`*`.
+    for lista in [
+        "X25519MLKEM768/X25519:prime256v1",
+        "\"?*X25519MLKEM768 / X25519:P-256\"",
+        "\"?*X25519MLKEM768 / ?*X25519:?secp256r1 / ?X448:?secp384r1\"",
+        "DEFAULT",
+    ] {
+        sem_criticas(&rodar(&[(
+            "nginx.conf",
+            &format!("ssl_ecdh_curve {lista};\n"),
+        )]));
+        sem_criticas(&rodar(&[(
+            "nginx.conf",
+            &format!("ssl_conf_command Groups {lista};\n"),
+        )]));
+        sem_criticas(&rodar(&[(
+            "httpd.conf",
+            &format!("SSLOpenSSLConfCmd Groups {lista}\n"),
+        )]));
+        sem_criticas(&rodar(&[(
+            "haproxy.cfg",
+            &format!("global\n  ssl-default-bind-curves {lista}\n"),
+        )]));
+    }
+    // Com crítica: `-` remove o híbrido; lista sem híbrido continua crítica.
+    for lista in [
+        "-X25519MLKEM768:X25519",
+        "X25519:prime256v1",
+        "DEFAULT:-X25519MLKEM768",
+        "\"?*X25519 / prime256v1\"",
+    ] {
+        let s = rodar(&[("nginx.conf", &format!("ssl_ecdh_curve {lista};\n"))]);
+        assert_eq!(de(&s, GRUPOS).len(), 1, "{lista}: {:?}", s.criticas);
+        let s = rodar(&[("httpd.conf", &format!("SSLOpenSSLConfCmd Groups {lista}\n"))]);
+        assert_eq!(de(&s, GRUPOS).len(), 1, "{lista}: {:?}", s.criticas);
+        let s = rodar(&[(
+            "haproxy.cfg",
+            &format!("global\n  ssl-default-bind-curves {lista}\n"),
+        )]);
+        assert_eq!(de(&s, GRUPOS).len(), 1, "{lista}: {:?}", s.criticas);
+    }
+}
