@@ -720,3 +720,24 @@ fn fontes_sao_https() {
         }
     }
 }
+
+#[test]
+fn regra_de_seguranca_implementada_tem_fonte_https() {
+    let implementados: Vec<_> = repoguard::conectores::todos()
+        .iter()
+        .map(|v| v.id())
+        .collect();
+    let mut conferidas = 0;
+    for r in todas() {
+        if r.categoria == Categoria::Seguranca && implementados.contains(&r.dono) {
+            assert!(!r.fontes.is_empty(), "{} sem fonte", r.id);
+            assert!(
+                r.fontes.iter().all(|u| u.starts_with("https://")),
+                "{}",
+                r.id
+            );
+            conferidas += 1;
+        }
+    }
+    assert!(conferidas >= 5, "poucas regras conferidas: {conferidas}");
+}

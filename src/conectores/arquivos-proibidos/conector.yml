@@ -14,7 +14,9 @@ regras:
     por_que: "Quem tem o keystore pode assinar versões falsas do app em seu nome."
     como_corrigir: "Remova `*.keystore`, `*.jks` e `*.p12` do Git e do histórico, gere uma nova chave e guarde-a fora do repositório."
     como_verificar: "repoguard scan --format json (filtrar a regra `arquivos-proibidos.chave-de-assinatura`); conferir com `git ls-files`"
-    fontes: []
+    fontes:
+      - "https://developer.android.com/studio/publish/app-signing"
+      - "https://developer.android.com/build/build-variants"
   - id: arquivos-proibidos.env-versionado
     nivel: alto
     so_publico: false
@@ -22,7 +24,10 @@ regras:
     por_que: "O `.env` costuma conter credenciais e endereços de infraestrutura."
     como_corrigir: "Remova o arquivo do Git, ponha `.env` no `.gitignore` e mantenha só um `.env.example` com placeholders."
     como_verificar: "repoguard scan --format json (filtrar a regra `arquivos-proibidos.env-versionado`); conferir com `git ls-files`"
-    fontes: []
+    fontes:
+      - "https://12factor.net/config"
+      - "https://docs.github.com/en/get-started/git-basics/ignoring-files"
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
   - id: arquivos-proibidos.google-services-chave-servidor
     nivel: alto
     so_publico: false
@@ -30,7 +35,10 @@ regras:
     por_que: "Uma chave de servidor do Firebase em arquivo de cliente permite abusar do projeto."
     como_corrigir: "Troque a chave, remova o arquivo do Git e injete a configuração real apenas no build oficial."
     como_verificar: "repoguard scan --format json (filtrar a regra `arquivos-proibidos.google-services-chave-servidor`)"
-    fontes: []
+    fontes:
+      - "https://firebase.google.com/docs/projects/api-keys"
+      - "https://firebase.google.com/docs/admin/setup"
+      - "https://docs.cloud.google.com/docs/authentication/api-keys"
   - id: arquivos-proibidos.local-properties
     nivel: medio
     so_publico: false
@@ -38,7 +46,10 @@ regras:
     por_que: "O arquivo traz caminhos da máquina do desenvolvedor e, às vezes, chaves de API."
     como_corrigir: "Remova-o do Git e adicione `local.properties` ao `.gitignore`."
     como_verificar: "repoguard scan --format json (filtrar a regra `arquivos-proibidos.local-properties`); conferir com `git ls-files`"
-    fontes: []
+    fontes:
+      - "https://developer.android.com/build"
+      - "https://developer.android.com/build/build-variants"
+      - "https://developer.android.com/privacy-and-security/security-tips"
   - id: arquivos-proibidos.artefato-de-build
     nivel: medio
     so_publico: false
@@ -46,7 +57,9 @@ regras:
     por_que: "APK, AAB e JAR no Git podem esconder código desatualizado ou de debug e incham o repositório."
     como_corrigir: "Remova os artefatos do Git e publique-os somente em Releases geradas pelo pipeline."
     como_verificar: "repoguard scan --format json (filtrar a regra `arquivos-proibidos.artefato-de-build`); conferir com `git ls-files`"
-    fontes: []
+    fontes:
+      - "https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases"
+      - "https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github"
   - id: dados-pessoais.termo-privado
     fora_do_prefixo: "Bate um arquivo versionado contra a denylist: é presença de arquivo, não conteúdo. Decisão do Plano 2a; o id público da regra não muda."
     nivel: alto

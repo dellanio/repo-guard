@@ -36,3 +36,26 @@ fn panico_fora_de_validador_sai_3_sem_detalhe() {
     assert!(!stderr.contains("panicked"), "{stderr}");
     assert!(stderr.contains("erro interno"), "{stderr}");
 }
+
+#[test]
+fn explain_mostra_fontes() {
+    Command::cargo_bin("repoguard")
+        .unwrap()
+        .args(["explain", "arquivos-proibidos.chave-de-assinatura"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Fontes:"))
+        .stdout(predicate::str::contains(
+            "\n  https://developer.android.com/studio/publish/app-signing\n",
+        ));
+}
+
+#[test]
+fn explain_sem_fontes_nao_mostra_secao() {
+    Command::cargo_bin("repoguard")
+        .unwrap()
+        .args(["explain", "arquivos-proibidos.binario-grande"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Fontes:").not());
+}

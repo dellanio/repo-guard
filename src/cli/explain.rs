@@ -23,5 +23,11 @@ pub fn cmd_explain(id: &str) -> ExitCode {
     println!("Por quê: {}", r.por_que);
     println!("Como corrigir: {}", r.como_corrigir);
     println!("Como verificar: {}", r.como_verificar);
+    if !r.fontes.is_empty() {
+        println!("Fontes:");
+        for f in r.fontes {
+            println!("  {f}");
+        }
+    }
     ExitCode::SUCCESS
 }
