@@ -42,6 +42,10 @@ pub trait Validador: Send + Sync {
         None
     }
     fn aplica(&self, ctx: &Contexto) -> bool;
+    /// Texto do estado `pulado` quando `aplica` devolve `false`.
+    fn motivo_nao_aplica(&self) -> &'static str {
+        "não se aplica"
+    }
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, String>;
 }
 
@@ -185,7 +189,7 @@ fn deduplicar(criticas: &mut Vec<Critica>) {
 type Ident = (String, String, Option<String>);
 
 enum Mensagem {
-    NaoAplica,
+    NaoAplica(&'static str),
     Saida(Result<SaidaValidador, String>),
     Panico(String),
 }
@@ -277,8 +281,8 @@ fn aplicar_mensagem(ident: Ident, msg: Mensagem, ini: Instant) -> ResultadoValid
     let id = ident.0.clone();
     let id = id.as_str();
     match msg {
-        Mensagem::NaoAplica => {
-            resultado_base(ident, EstadoValidador::Pulado("não se aplica".into()), ini)
+        Mensagem::NaoAplica(motivo) => {
+            resultado_base(ident, EstadoValidador::Pulado(motivo.into()), ini)
         }
         Mensagem::Panico(m) => resultado_base(
             ident,
@@ -380,7 +384,7 @@ pub fn executar_todos(
                             if vt.aplica(&ct) {
                                 Mensagem::Saida(vt.executar(&ct))
                             } else {
-                                Mensagem::NaoAplica
+                                Mensagem::NaoAplica(vt.motivo_nao_aplica())
                             }
                         }));
                         r.unwrap_or_else(|p| Mensagem::Panico(texto_do_panico(p)))

@@ -1,0 +1,76 @@
+id: padrao-seguro
+categoria: seguranca
+stacks: [universal]
+so_publico: false
+estado: ativo
+sabor: rust
+ferramentas: []
+ordem: 55
+regras:
+  - id: padrao-seguro.verificacao-tls-desligada
+    nivel: alto
+    so_publico: false
+    titulo: "Verificação de certificado TLS desligada"
+    por_que: "Sem verificar o certificado do servidor, qualquer intermediário na rede pode se passar pelo destino e ler ou alterar o tráfego."
+    como_corrigir: "Ligue a verificação (por exemplo `proxy_ssl_verify on`, `SSLProxyVerify require`, `verify required`) e informe a CA confiável do upstream, em vez de desligar a checagem para contornar erro de certificado."
+    como_verificar: "repoguard scan --format json (filtrar a regra `padrao-seguro.verificacao-tls-desligada`); conferir a diretiva indicada no arquivo e na linha do relatório"
+    fontes:
+      - "https://cwe.mitre.org/data/definitions/295.html"
+      - "https://pkg.go.dev/crypto/tls#Config"
+      - "https://nginx.org/en/docs/http/ngx_http_proxy_module.html"
+      - "https://httpd.apache.org/docs/2.4/mod/mod_ssl.html"
+      - "https://docs.haproxy.org/3.2/configuration.html"
+      - "https://caddyserver.com/docs/caddyfile/directives/reverse_proxy"
+      - "https://doc.traefik.io/traefik/reference/routing-configuration/http/load-balancing/serverstransport/"
+  - id: padrao-seguro.protocolo-tls-antigo
+    nivel: medio
+    so_publico: false
+    titulo: "Protocolo TLS antigo habilitado ou TLS 1.3 excluído"
+    por_que: "SSLv3, TLS 1.0 e TLS 1.1 estão proibidos pelos RFCs 8996 e 9325, e sem TLS 1.3 a conexão não negocia a troca de chaves híbrida pós-quântica."
+    como_corrigir: "Remova a configuração explícita e use o padrão do servidor, ou liste só `TLSv1.2` e `TLSv1.3` (mínimo TLS 1.2, com TLS 1.3 permitido)."
+    como_verificar: "repoguard scan --format json (filtrar a regra `padrao-seguro.protocolo-tls-antigo`); conferir com `openssl s_client -connect host:443 -tls1_1`"
+    fontes:
+      - "https://www.rfc-editor.org/rfc/rfc8996.html"
+      - "https://www.rfc-editor.org/rfc/rfc9325.html"
+      - "https://nginx.org/en/docs/http/ngx_http_ssl_module.html"
+      - "https://httpd.apache.org/docs/2.4/mod/mod_ssl.html"
+      - "https://docs.haproxy.org/3.2/configuration.html"
+      - "https://caddyserver.com/docs/caddyfile/directives/tls"
+      - "https://doc.traefik.io/traefik/reference/routing-configuration/http/tls/tls-options/"
+  - id: padrao-seguro.lista-fixa-de-grupos
+    nivel: medio
+    so_publico: false
+    titulo: "Lista fixa de grupos de troca de chaves sem híbrido pós-quântico"
+    por_que: "Uma lista fixa só com curvas clássicas desliga `X25519MLKEM768` e os outros grupos híbridos, e deixa o tráfego exposto a captura agora e decifração depois."
+    como_corrigir: "Apague a lista e use o padrão do servidor, ou inclua `X25519MLKEM768` (ou `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`) na lista."
+    como_verificar: "repoguard scan --format json (filtrar a regra `padrao-seguro.lista-fixa-de-grupos`); conferir com `openssl s_client -connect host:443 -groups X25519MLKEM768`"
+    fontes:
+      - "https://www.rfc-editor.org/rfc/rfc10024.html"
+      - "https://csrc.nist.gov/pubs/fips/203/final"
+      - "https://doc.traefik.io/traefik/security/tls-algorithms/"
+      - "https://doc.traefik.io/traefik/reference/routing-configuration/http/tls/tls-options/"
+      - "https://docs.openssl.org/3.5/man3/SSL_CTX_set1_curves/"
+      - "https://caddyserver.com/docs/caddyfile/directives/tls"
+  - id: padrao-seguro.godebug-enfraquece
+    nivel: medio
+    so_publico: false
+    titulo: "`godebug` que enfraquece TLS ou X.509"
+    por_que: "Uma chave `godebug` no `go.mod`, no `go.work` ou em `//go:debug` pode desligar o híbrido pós-quântico ou religar um algoritmo fraco que o Go já abandonou."
+    como_corrigir: "Remova a linha e use o padrão do Go; chaves já removidas da toolchain nova (como `tlsrsakex` e `x509sha1`) também devem sair, pois quebram o build ou religam o algoritmo fraco em toolchain antiga."
+    como_verificar: "repoguard scan --format json (filtrar a regra `padrao-seguro.godebug-enfraquece`); conferir com `go list -m` e a página go.dev/doc/godebug"
+    fontes:
+      - "https://go.dev/doc/godebug"
+      - "https://go.dev/ref/mod#go-mod-file-godebug"
+      - "https://github.com/golang/go/blob/master/src/internal/godebugs/table.go"
+  - id: padrao-seguro.rustls-sem-pos-quantica
+    nivel: baixo
+    so_publico: false
+    titulo: "`rustls` sem o provider com troca de chaves pós-quântica"
+    por_que: "O provider `ring` do rustls não oferece `X25519MLKEM768`; com `default-features = false` e só `ring`, o cliente e o servidor negociam apenas grupos clássicos."
+    como_corrigir: "Ligue a feature `aws_lc_rs` (ou `aws-lc-rs`) do `rustls`, ou deixe os recursos padrão."
+    como_verificar: "repoguard scan --format json (filtrar a regra `padrao-seguro.rustls-sem-pos-quantica`); conferir com `cargo tree -e features -i rustls`"
+    fontes:
+      - "https://docs.rs/rustls/0.23.48/rustls/"
+      - "https://docs.rs/rustls/0.23.48/rustls/crypto/ring/fn.default_provider.html"
+      - "https://docs.rs/rustls/0.23.48/rustls/crypto/aws_lc_rs/kx_group/index.html"
+      - "https://www.rfc-editor.org/rfc/rfc10024.html"

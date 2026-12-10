@@ -727,8 +727,13 @@ fn detect_e_scan_concordam_na_aplicabilidade() {
             .unwrap_or_else(|| panic!("detect não lista {id}"));
         if val["estado"] == "pulado" {
             let motivo = val["motivo"].as_str().unwrap_or("");
+            // Pulado por `aplica` (sem candidatos): o `detect` só olha stack e configuração e
+            // diz "rodaria"; o validador decide ao ver os arquivos.
+            let sem_candidatos = id == "padrao-seguro"
+                && sit == "rodaria"
+                && motivo == "nenhuma configuração TLS, go.mod ou Cargo.toml";
             assert!(
-                sit.starts_with("desligado") && motivo.contains("desligado"),
+                sem_candidatos || (sit.starts_with("desligado") && motivo.contains("desligado")),
                 "{id}: detect '{sit}' x scan '{motivo}'"
             );
         } else {
