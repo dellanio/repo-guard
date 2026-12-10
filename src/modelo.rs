@@ -119,7 +119,7 @@ pub struct NaoVerificado {
 }
 
 /// Id do "validador" que o núcleo usa para itens de `conferir_a_mao` que não vêm de um conector.
-pub const VALIDADOR_ESCOPO: &str = "escopo";
+pub const VALIDADOR_ESCOPO: &str = "scope";
 
 /// Algo que o repo-guard não enxerga e precisa de olho humano (`conferir_a_mao[]`, §4.9).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

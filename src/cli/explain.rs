@@ -13,7 +13,7 @@ pub fn cmd_explain(id: &str) -> ExitCode {
         Categoria::Administrativa => "administrativa",
     };
     let nivel = match r.nivel {
-        NivelRegra::Fixo(n) => format!("{n:?}").to_lowercase(),
+        NivelRegra::Fixo(n) => repoguard::relatorio::nome(&n),
         NivelRegra::DaOrigem => "do scanner".to_string(),
     };
     println!("{} ({})", r.titulo, r.id);

@@ -368,6 +368,7 @@ fn denylist_com_chave_antiga_explica_a_nova_sem_valor() {
         "{m}"
     );
     assert!(!m.contains("valor-secreto-9"), "{m}");
+    assert!(m.contains("d.yml"), "{m}");
 }
 
 #[test]

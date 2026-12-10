@@ -393,6 +393,19 @@ fn waiver_add(r: &RepoTeste, regra: &str, extra: &[&str], dias: i64) -> assert_c
 }
 
 #[test]
+fn waiver_add_aceita_id_de_conector_e_recusa_id_antigo() {
+    let r = repo(true);
+    waiver_add(&r, "github", &["--repository-scope"], 30).code(0);
+    waiver_add(
+        &r,
+        "segredos.segredo-no-historico",
+        &["--repository-scope"],
+        30,
+    )
+    .code(3);
+}
+
+#[test]
 fn waiver_add_com_100_dias_recusa() {
     let r = repo(true);
     waiver_add(

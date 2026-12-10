@@ -34,7 +34,7 @@ fn res(id: &str, estado: EstadoValidador, criticas: Vec<Critica>) -> ResultadoVa
 
 fn mao(o_que: &str) -> ConferirAMao {
     ConferirAMao {
-        validador: "escopo".to_string(),
+        validador: "scope".to_string(),
         o_que: o_que.to_string(),
         motivo: "m".to_string(),
         arquivo: None,

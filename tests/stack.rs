@@ -114,3 +114,11 @@ fn web_frontend_ignora_node_modules() {
     let s = detectar_em(&[("index.html", "<html/>"), ("src/app.ts", "")]);
     assert_eq!(s, vec![Stack::WebFrontend]);
 }
+
+#[test]
+fn nomes_serializados_das_stacks_sao_snake_case_em_ingles() {
+    let nome = |s: Stack| serde_json::to_value(s).unwrap();
+    assert_eq!(nome(Stack::TypeScript), "typescript");
+    assert_eq!(nome(Stack::GithubActions), "github_actions");
+    assert_eq!(nome(Stack::Conteineres), "containers");
+}

@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 pub enum Stack {
     Python,
     Node,
+    #[serde(rename = "typescript")]
     TypeScript,
     Jvm,
     Kotlin,

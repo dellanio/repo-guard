@@ -785,7 +785,7 @@ fn conferir_de_seguranca_impede_seguro() {
 #[test]
 fn conferir_do_escopo_nao_muda_veredito() {
     let a = aval(
-        &com_mao("hygiene", mao_de("escopo")),
+        &com_mao("hygiene", mao_de("scope")),
         Perfil::Padrao,
         Visibilidade::Privada,
         &cfg(),

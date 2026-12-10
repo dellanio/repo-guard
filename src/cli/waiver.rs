@@ -3,13 +3,13 @@ use chrono::{Days, NaiveDate};
 use clap::{ArgGroup, Args, Subcommand};
 use repoguard::catalogo;
 use repoguard::config::{
-    AlcanceWaiver, ErroConfig, Waiver, carregar_config, ler_arquivo_do_repo, salvar_config,
+    AlcanceWaiver, ErroConfig, Waiver, carregar_config, conector_conhecido, ler_arquivo_do_repo,
+    salvar_config,
 };
 use repoguard::escopo::descobrir_raiz;
 use repoguard::politica::{PRAZO_MAXIMO_WAIVER_DIAS, SituacaoWaiver, situacao_waiver};
 use repoguard::relatorio::uma_linha;
 use repoguard::scan::hoje_utc;
-use repoguard::validador;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -80,7 +80,7 @@ fn caminho_relativo_seguro(c: &str) -> bool {
 }
 
 pub fn cmd_waiver_add(a: ArgsWaiverAdd) -> ExitCode {
-    if catalogo::buscar(&a.regra).is_none() && validador::esperado(&a.regra).is_none() {
+    if catalogo::buscar(&a.regra).is_none() && !conector_conhecido(&a.regra) {
         return erro(format!(
             "regra desconhecida: {} (use um id do catálogo ou de validador)",
             a.regra

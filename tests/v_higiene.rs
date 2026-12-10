@@ -125,6 +125,20 @@ fn gitignore_completo_sem_criticas_de_gitignore() {
     assert!(!tem(&s, "hygiene.incomplete-gitignore"));
 }
 
+#[test]
+fn sem_gitignore_evidencia_em_ingles() {
+    let r = RepoTeste::novo();
+    r.escrever("README.md", "x");
+    r.commit("c");
+    let s = rodar(&r);
+    let c = da_regra(&s, "hygiene.incomplete-gitignore");
+    assert_eq!(c.len(), 1, "{:?}", s.criticas);
+    assert_eq!(
+        c[0].evidencia.como_str(),
+        "missing blocks: build, local data, IDE/OS, screenshots/drafts"
+    );
+}
+
 fn incompleto_sem(linha_faltante_bloco: &str, conteudo: &str) {
     let r = RepoTeste::novo();
     r.escrever("README.md", "x");

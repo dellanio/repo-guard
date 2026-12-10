@@ -114,7 +114,8 @@ fn preenchido(s: &Option<String>) -> bool {
     s.as_deref().is_some_and(|t| !t.trim().is_empty())
 }
 
-/// Situação de um waiver em `hoje`: válido, vencido ou inválido (campos faltando ou prazo > 90 dias).
+/// Situação de um waiver em `hoje`: válido, vencido ou inválido (campos faltando, prazo > 90 dias ou
+/// `id` desconhecido, isto é, que não é regra do catálogo nem conector conhecido).
 pub fn situacao_waiver(w: &Waiver, hoje: NaiveDate) -> SituacaoWaiver {
     // Waiver de id que não existe (inclusive um id antigo, já renomeado) nunca é aceito nem ignorado calado.
     if catalogo::buscar(&w.id).is_none() && !crate::config::conector_conhecido(&w.id) {
@@ -400,7 +401,7 @@ pub fn avaliar(
     };
 
     // Item de `conferir_a_mao` de validador de segurança impede `seguro`. A linha do núcleo
-    // (validador "escopo") não entra nessa regra.
+    // (validador "scope") não entra nessa regra.
     let conferir_de_seguranca = resultados
         .iter()
         .flat_map(|r| r.conferir_a_mao.iter())

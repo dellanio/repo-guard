@@ -400,7 +400,7 @@ fn nao_verificado(n: &NaoVerificado, l: &dyn Fn(&str) -> String) -> NaoVerificad
 pub(crate) const MSG_VISIBILIDADE: &str = "visibilidade não informada: assumida privada";
 
 /// Nome serializado (snake_case ou minúsculo) de um valor com `Serialize`.
-pub(crate) fn nome<T: Serialize>(v: &T) -> String {
+pub fn nome<T: Serialize>(v: &T) -> String {
     serde_json::to_value(v)
         .expect("tipo do relatório é serializável")
         .as_str()

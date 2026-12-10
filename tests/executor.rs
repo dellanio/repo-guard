@@ -363,7 +363,7 @@ fn historico_lento_falha_fechado() {
     assert!(ini.elapsed() < Duration::from_secs(3));
     assert_eq!(conferir.len(), 1);
     assert_eq!(conferir[0].o_que, CONFERIR_HISTORICO);
-    assert_eq!(conferir[0].validador, "escopo");
+    assert_eq!(conferir[0].validador, "scope");
     assert_eq!(obs, vec![OBS_HISTORICO_ESGOTADO.to_string()]);
 }
 

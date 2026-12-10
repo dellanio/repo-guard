@@ -126,19 +126,29 @@ fn bloco_build(stacks: &[Stack]) -> Vec<&'static str> {
     v
 }
 
+const BLOCO_BUILD: &str = "build";
+const BLOCO_DADOS_LOCAIS: &str = "local data";
+const BLOCO_IDE_SO: &str = "IDE/OS";
+const BLOCO_CAPTURAS: &str = "screenshots/drafts";
+
 /// Devolve `(sem_segredos, blocos_faltando)` para um `.gitignore` (ou `None` se não existe).
 fn avaliar_gitignore(texto: Option<&str>, stacks: &[Stack]) -> (bool, Vec<&'static str>) {
     let Some(texto) = texto else {
         return (
             true,
-            vec!["build", "dados locais", "IDE/SO", "capturas/rascunhos"],
+            vec![
+                BLOCO_BUILD,
+                BLOCO_DADOS_LOCAIS,
+                BLOCO_IDE_SO,
+                BLOCO_CAPTURAS,
+            ],
         );
     };
     let linhas: HashSet<String> = texto.lines().filter_map(normalizar_linha).collect();
     let sem_segredos = !cobre(&linhas, &[".env", ".env.*", ".env*", "*.env"]);
     let mut faltando = Vec::new();
     if !cobre(&linhas, &bloco_build(stacks)) {
-        faltando.push("build");
+        faltando.push(BLOCO_BUILD);
     }
     if !cobre(
         &linhas,
@@ -146,7 +156,7 @@ fn avaliar_gitignore(texto: Option<&str>, stacks: &[Stack]) -> (bool, Vec<&'stat
             "*.log", "logs", "*.jsonl", "*.sqlite", "*.db", "*.dump", ".cache",
         ],
     ) {
-        faltando.push("local data");
+        faltando.push(BLOCO_DADOS_LOCAIS);
     }
     if !cobre(
         &linhas,
@@ -159,7 +169,7 @@ fn avaliar_gitignore(texto: Option<&str>, stacks: &[Stack]) -> (bool, Vec<&'stat
             "Desktop.ini",
         ],
     ) {
-        faltando.push("IDE/OS");
+        faltando.push(BLOCO_IDE_SO);
     }
     let rascunho = linhas.iter().any(|l| l.starts_with("rascunho"));
     if !rascunho
@@ -176,7 +186,7 @@ fn avaliar_gitignore(texto: Option<&str>, stacks: &[Stack]) -> (bool, Vec<&'stat
             ],
         )
     {
-        faltando.push("screenshots/drafts");
+        faltando.push(BLOCO_CAPTURAS);
     }
     (sem_segredos, faltando)
 }

@@ -307,7 +307,7 @@ fn parse_yaml_sem_valores<T: serde::de::DeserializeOwned + Default>(
         .and_then(|v| v.as_mapping())
         .and_then(|m| chave_antiga_em(m, CHAVES_DENYLIST_RENOMEADAS))
     {
-        return Err(ErroConfig::Invalida(m));
+        return Err(ErroConfig::Invalida(format!("{}: {m}", arquivo.display())));
     }
     parse_yaml(arquivo, texto).map_err(|e| match e {
         ErroConfig::Yaml { arquivo, linha, .. } => ErroConfig::Yaml {
@@ -495,7 +495,7 @@ pub fn carregar_config(raiz: &Path) -> Result<ConfigProjeto, ErroConfig> {
     let texto = String::from_utf8(bytes)
         .map_err(|_| ErroConfig::Invalida(format!("{NOME_CONFIG} não é UTF-8 válido")))?;
     if let Some(m) = explicar_chave_antiga(&texto) {
-        return Err(ErroConfig::Invalida(m));
+        return Err(ErroConfig::Invalida(format!("{NOME_CONFIG}: {m}")));
     }
     let bruta: ConfigBruta = parse_yaml(&arquivo, &texto)?;
     converter(bruta).map_err(ErroConfig::Invalida)

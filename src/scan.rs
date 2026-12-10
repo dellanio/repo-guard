@@ -97,7 +97,7 @@ pub fn stacks_sem_validador(stacks: &[Stack]) -> Vec<Stack> {
 /// Linha fixa de `conferir_a_mao` quando há arquivo que só existe no histórico.
 pub const CONFERIR_HISTORICO: &str = "conteúdo de arquivos só no histórico (binários grandes, config de cliente cloud) não é avaliado nesta versão";
 
-/// O item de `conferir_a_mao` do histórico, emitido pelo próprio núcleo (validador `"escopo"`).
+/// O item de `conferir_a_mao` do histórico, emitido pelo próprio núcleo (validador `"scope"`).
 pub fn conferir_historico() -> ConferirAMao {
     ConferirAMao {
         validador: VALIDADOR_ESCOPO.to_string(),
