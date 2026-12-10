@@ -1,0 +1,49 @@
+id: android-webview
+categoria: seguranca
+stacks: [android]
+so_publico: false
+estado: planejado
+sabor: rust
+ferramentas: []
+ordem: 170
+regras:
+  - id: android-webview.allow-file-access
+    nivel: alto
+    so_publico: false
+    titulo: "WebView com `allowFileAccess`"
+    por_que: "O acesso a arquivos locais pelo WebView pode expor dados do app a conteúdo malicioso."
+    como_corrigir: "Defina `setAllowFileAccess(false)` e sirva o conteúdo local com `WebViewAssetLoader`."
+    como_verificar: "repoguard scan --format json (filtrar a regra `android-webview.allow-file-access`)"
+    fontes: []
+  - id: android-webview.debug-fora-de-debug
+    nivel: alto
+    so_publico: false
+    titulo: "Depuração de WebView fora do debug"
+    por_que: "`setWebContentsDebuggingEnabled(true)` em release deixa inspecionar o conteúdo do WebView."
+    como_corrigir: "Ligue a depuração só em builds de debug, protegida por `BuildConfig.DEBUG`."
+    como_verificar: "repoguard scan --format json (filtrar a regra `android-webview.debug-fora-de-debug`)"
+    fontes: []
+  - id: android-webview.ponte-js
+    nivel: medio
+    so_publico: false
+    titulo: "Ponte JavaScript no WebView"
+    por_que: "Métodos com `@JavascriptInterface` ficam acessíveis ao JavaScript da página carregada."
+    como_corrigir: "Exponha o mínimo, valide as entradas e carregue só conteúdo confiável."
+    como_verificar: "repoguard scan --format json (filtrar a regra `android-webview.ponte-js`)"
+    fontes: []
+  - id: android-webview.file-scheme
+    nivel: medio
+    so_publico: false
+    titulo: "WebView carrega `file://`"
+    por_que: "O esquema `file://` dá à página acesso ao sistema de arquivos do app."
+    como_corrigir: "Troque por `WebViewAssetLoader` com origem `https://appassets.androidplatform.net`."
+    como_verificar: "repoguard scan --format json (filtrar a regra `android-webview.file-scheme`)"
+    fontes: []
+  - id: android-webview.csp-fraca
+    nivel: medio
+    so_publico: false
+    titulo: "CSP fraca no HTML embarcado"
+    por_que: "Sem uma Content-Security-Policy restritiva, scripts injetados rodam com liberdade."
+    como_corrigir: "Adicione uma CSP restritiva ao HTML embarcado, sem `unsafe-inline` nem `unsafe-eval`."
+    como_verificar: "repoguard scan --format json (filtrar a regra `android-webview.csp-fraca`)"
+    fontes: []

@@ -1,0 +1,25 @@
+id: segredos
+categoria: seguranca
+stacks: [universal]
+so_publico: false
+estado: planejado
+sabor: rust
+ferramentas: []
+ordem: 10
+regras:
+  - id: segredos.segredo-no-codigo
+    nivel: critico
+    so_publico: false
+    titulo: "Segredo no código atual"
+    por_que: "Uma credencial versionada pode ser usada por qualquer pessoa com acesso ao repositório."
+    como_corrigir: "Revogue e gire o segredo, remova-o do código e passe a lê-lo de variável de ambiente ou de um cofre."
+    como_verificar: "repoguard scan --format json (filtrar a regra `segredos.segredo-no-codigo`)"
+    fontes: []
+  - id: segredos.segredo-no-historico
+    nivel: critico
+    so_publico: false
+    titulo: "Segredo no histórico ou nas notes"
+    por_que: "Apagar o segredo no commit mais novo não o tira do histórico nem das Git Notes, onde continua legível."
+    como_corrigir: "Revogue e gire o segredo primeiro. Depois reescreva o histórico com `git filter-repo` ou apague a ref `refs/notes/...`."
+    como_verificar: "repoguard scan --format json (filtrar a regra `segredos.segredo-no-historico`)"
+    fontes: []

@@ -1,4 +1,9 @@
-//! Conectores (§4.2 do desenho): cada verificação é uma pasta `src/conectores/<id>/`.
+//! Conectores (§4.2 do desenho): cada verificação é uma pasta `src/conectores/<id>/` com um
+//! `conector.yml` (declaração e textos das regras) e, no sabor `rust`, um `mod.rs`. O `build.rs` lê as
+//! declarações e gera o catálogo de regras e a lista de validadores esperados. Pastas que começam com
+//! `_` (como `_modelo`) ficam de fora.
+
+pub mod esquema;
 
 #[path = "arquivos-proibidos/mod.rs"]
 mod arquivos_proibidos;
@@ -12,7 +17,13 @@ pub use ignores_soltos::IgnoresSoltos;
 
 use crate::validador::Validador;
 
-/// Registro: uma linha por conector implementado.
+/// Catálogo e validadores esperados gerados pelo `build.rs`.
+pub(crate) mod gerado {
+    include!(concat!(env!("OUT_DIR"), "/catalogo_gerado.rs"));
+}
+
+/// Registro: uma linha por conector `rust` ativo. Um teste confere que toda pasta `rust` ativa está
+/// aqui e vice-versa.
 pub fn todos() -> Vec<Box<dyn Validador>> {
     vec![
         Box::new(ArquivosProibidos),

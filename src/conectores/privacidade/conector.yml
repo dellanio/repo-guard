@@ -1,0 +1,17 @@
+id: privacidade
+categoria: publicacao
+stacks: [universal]
+so_publico: false
+estado: planejado
+sabor: rust
+ferramentas: []
+ordem: 100
+regras:
+  - id: privacidade.sem-politica
+    nivel: medio
+    so_publico: false
+    titulo: "Sem política de privacidade"
+    por_que: "Apps sensíveis, com Firebase, ou qualquer projeto público precisam dizer o que gravam e a que se conectam."
+    como_corrigir: "Crie `PRIVACY.md` ou uma seção explícita no README sobre dados gravados e conexões externas."
+    como_verificar: "repoguard scan --format json (filtrar a regra `privacidade.sem-politica`)"
+    fontes: []

@@ -61,7 +61,17 @@ pub struct ResultadoValidador {
     pub criticas: Vec<Critica>,
 }
 
-/// Um validador que a versão final do produto deve ter.
+/// Estado de um conector no `conector.yml`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Estado {
+    Ativo,
+    /// Previsto e ainda não construído: aparece como `nao_verificado` "ainda não disponível".
+    Planejado,
+}
+
+/// Um validador que a versão final do produto deve ter. A lista é gerada no build a partir dos
+/// `conector.yml` (§4.2).
+#[derive(Debug)]
 pub struct Esperado {
     pub id: &'static str,
     /// `None` = universal.
@@ -69,73 +79,13 @@ pub struct Esperado {
     pub so_publico: bool,
     /// A que resumo pesa um `nao_verificado` deste validador.
     pub categoria: Categoria,
+    pub estado: Estado,
+    /// Ferramentas externas do manifesto de que o conector precisa.
+    pub ferramentas: &'static [&'static str],
 }
 
-const fn e(
-    id: &'static str,
-    stack: Option<Stack>,
-    so_publico: bool,
-    categoria: Categoria,
-) -> Esperado {
-    Esperado {
-        id,
-        stack,
-        so_publico,
-        categoria,
-    }
-}
-
-pub const VALIDADORES_ESPERADOS: &[Esperado] = &[
-    e("segredos", None, false, Categoria::Seguranca),
-    e("arquivos-proibidos", None, false, Categoria::Seguranca),
-    e("padroes", None, false, Categoria::Seguranca),
-    e("dependencias", None, false, Categoria::Seguranca),
-    e("sast", None, false, Categoria::Seguranca),
-    e(
-        "actions",
-        Some(Stack::GithubActions),
-        false,
-        Categoria::Seguranca,
-    ),
-    e("dados-pessoais", None, false, Categoria::Publicacao),
-    e("metadados", None, false, Categoria::Publicacao),
-    e("licencas", None, false, Categoria::Publicacao),
-    e("privacidade", None, false, Categoria::Publicacao),
-    e("autores", None, true, Categoria::Publicacao),
-    e("rastro-ia", None, false, Categoria::Administrativa),
-    e("higiene", None, false, Categoria::Administrativa),
-    e("ignores-soltos", None, false, Categoria::Administrativa),
-    e(
-        "android-manifesto",
-        Some(Stack::Android),
-        false,
-        Categoria::Seguranca,
-    ),
-    e(
-        "android-build",
-        Some(Stack::Android),
-        false,
-        Categoria::Seguranca,
-    ),
-    e(
-        "android-webview",
-        Some(Stack::Android),
-        false,
-        Categoria::Seguranca,
-    ),
-    e(
-        "android-pipeline",
-        Some(Stack::Android),
-        false,
-        Categoria::Seguranca,
-    ),
-    e(
-        "android-artefato",
-        Some(Stack::Android),
-        false,
-        Categoria::Seguranca,
-    ),
-];
+/// Validadores esperados, na ordem do relatório (campo `ordem` do `conector.yml`).
+pub use crate::conectores::gerado::ESPERADOS as VALIDADORES_ESPERADOS;
 
 /// Por que um validador esperado roda ou não. Única fonte da decisão, usada pelo executor e pelo `detect`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -146,7 +96,7 @@ pub enum Aplicabilidade {
     StackAusente,
     /// Está em `desligados` na configuração.
     Desligado,
-    /// Aplicável, mas a versão atual não traz o validador.
+    /// Aplicável, mas a versão atual não traz o validador (ou o conector está `planejado`).
     NaoImplementado,
     Roda,
 }
@@ -165,7 +115,7 @@ pub fn aplicabilidade(
         Aplicabilidade::StackAusente
     } else if desligado(cfg, e.id) {
         Aplicabilidade::Desligado
-    } else if !implementado {
+    } else if !implementado || e.estado == Estado::Planejado {
         Aplicabilidade::NaoImplementado
     } else {
         Aplicabilidade::Roda

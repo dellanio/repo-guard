@@ -686,3 +686,37 @@ fn niveis_sao_ordenados() {
     assert!(Nivel::Info < Nivel::Baixo && Nivel::Baixo < Nivel::Medio);
     assert!(Nivel::Medio < Nivel::Alto && Nivel::Alto < Nivel::Critico);
 }
+
+#[test]
+fn todo_dono_e_um_validador_esperado() {
+    use repoguard::conectores::esquema::DONOS_DO_NUCLEO;
+    use repoguard::validador;
+    for r in todas() {
+        // Exceção documentada: `github.*` (comando `github check`) e `waivers.*` (política do núcleo)
+        // não são validadores do scan.
+        assert!(
+            validador::esperado(r.dono).is_some() || DONOS_DO_NUCLEO.contains(&r.dono),
+            "{}",
+            r.id
+        );
+    }
+}
+
+#[test]
+fn id_da_regra_comeca_pelo_dono_salvo_excecao_listada() {
+    use repoguard::conectores::esquema::EXCECOES_DE_PREFIXO;
+    for r in todas() {
+        let no_prefixo = r.id.starts_with(&format!("{}.", r.dono));
+        let excecao = EXCECOES_DE_PREFIXO.contains(&(r.id, r.dono));
+        assert!(no_prefixo != excecao, "{} (dono {})", r.id, r.dono);
+    }
+}
+
+#[test]
+fn fontes_sao_https() {
+    for r in todas() {
+        for f in r.fontes {
+            assert!(f.starts_with("https://"), "{}: {f}", r.id);
+        }
+    }
+}

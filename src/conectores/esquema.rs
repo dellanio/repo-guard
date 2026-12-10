@@ -1,0 +1,360 @@
+//! Esquema do `conector.yml` (§4.2 do desenho) e a validação de cada declaração e do conjunto.
+//!
+//! Este arquivo é compilado duas vezes: pelo `build.rs` (via `#[path]`), que gera o catálogo e quebra o
+//! build numa declaração inválida, e pela biblioteca, para que as regras sejam testáveis sem quebrar o
+//! build de propósito. Por isso ele só usa `std`, `serde` e `serde_yaml_ng`, nunca `crate::`.
+
+use serde::Deserialize;
+use std::collections::BTreeMap;
+
+/// Donos de regra que não são validadores do `scan`: `github` (comando `github check`, §4.5) e `waivers`
+/// (política de exceções do núcleo, §4.10). Declaram-se com `tipo: nucleo`, entram no catálogo e nunca
+/// na lista de validadores esperados. Aumentar esta lista é mudança do núcleo, revisada à parte.
+pub const DONOS_DO_NUCLEO: &[&str] = &["github", "waivers"];
+
+/// Regras cujo id não começa pelo id do conector dono: `(id da regra, conector dono)`. O id de regra é
+/// contrato público (`explain`, waivers), então mover o dono não o renomeia. A regra precisa também
+/// declarar `fora_do_prefixo` com a justificativa no `conector.yml`.
+///
+/// - `dados-pessoais.termo-privado`: decisão do Plano 2a. A denylist versionada é presença de arquivo,
+///   não conteúdo, e o `arquivos-proibidos` já a emite. Custo se errado: mover a regra no Plano 3.
+pub const EXCECOES_DE_PREFIXO: &[(&str, &str)] =
+    &[("dados-pessoais.termo-privado", "arquivos-proibidos")];
+
+/// Stacks aceitas em `stacks:` e a variante de `Stack` que cada uma gera; `universal` é `None`.
+pub const STACKS: &[(&str, Option<&str>)] = &[
+    ("universal", None),
+    ("python", Some("Python")),
+    ("node", Some("Node")),
+    ("typescript", Some("TypeScript")),
+    ("jvm", Some("Jvm")),
+    ("kotlin", Some("Kotlin")),
+    ("android", Some("Android")),
+    ("rust", Some("Rust")),
+    ("go", Some("Go")),
+    ("conteineres", Some("Conteineres")),
+    ("iac", Some("Iac")),
+    ("github-actions", Some("GithubActions")),
+    ("firebase", Some("Firebase")),
+    ("shell", Some("Shell")),
+    ("web-frontend", Some("WebFrontend")),
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Categoria {
+    Seguranca,
+    Publicacao,
+    Administrativa,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Nivel {
+    Critico,
+    Alto,
+    Medio,
+    Baixo,
+    Info,
+    /// Famílias de scanner: o nível vem da ferramenta de origem.
+    DaOrigem,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Estado {
+    Ativo,
+    Planejado,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Sabor {
+    Rust,
+    /// Sem código; o executor genérico entra no Plano 2b.
+    Declarativo,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tipo {
+    /// Validador do `scan` (o caso normal).
+    #[default]
+    Validador,
+    /// Dono de regra fora do `scan` (só os de `DONOS_DO_NUCLEO`).
+    Nucleo,
+}
+
+/// Um `conector.yml` desserializado.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Declaracao {
+    pub id: String,
+    #[serde(default)]
+    pub tipo: Tipo,
+    pub categoria: Categoria,
+    pub stacks: Option<Vec<String>>,
+    pub so_publico: Option<bool>,
+    pub estado: Option<Estado>,
+    pub sabor: Option<Sabor>,
+    pub ferramentas: Option<Vec<String>>,
+    /// Posição na lista de validadores (relatório e `detect`); sem ela, vai para o fim, por id.
+    pub ordem: Option<u32>,
+    pub regras: Vec<Regra>,
+}
+
+/// Uma regra declarada num `conector.yml`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Regra {
+    pub id: String,
+    pub nivel: Nivel,
+    /// Quando ausente, vale a categoria do conector.
+    pub categoria: Option<Categoria>,
+    pub so_publico: bool,
+    pub titulo: String,
+    pub por_que: String,
+    pub como_corrigir: String,
+    pub como_verificar: String,
+    #[serde(default)]
+    pub fontes: Vec<String>,
+    /// Justificativa de uma regra listada em `EXCECOES_DE_PREFIXO`.
+    pub fora_do_prefixo: Option<String>,
+}
+
+impl Declaracao {
+    /// Validador do `scan` (não é dono do núcleo).
+    pub fn e_validador(&self) -> bool {
+        self.tipo == Tipo::Validador
+    }
+
+    /// Validador de sabor `rust` e estado `ativo`: precisa de `mod.rs` e de uma linha no registro.
+    pub fn rust_ativo(&self) -> bool {
+        self.e_validador() && self.sabor == Some(Sabor::Rust) && self.estado == Some(Estado::Ativo)
+    }
+
+    /// Variante de `Stack` do conector (`None` = universal). Só depois de `ler` ter validado.
+    pub fn stack(&self) -> Option<&'static str> {
+        let nome = self.stacks.as_ref().and_then(|s| s.first())?;
+        STACKS.iter().find(|(n, _)| n == nome).and_then(|(_, v)| *v)
+    }
+}
+
+impl Regra {
+    /// Categoria efetiva: a da regra ou, sem ela, a do conector.
+    pub fn categoria_em(&self, conector: &Declaracao) -> Categoria {
+        self.categoria.unwrap_or(conector.categoria)
+    }
+}
+
+fn id_de_conector_valido(id: &str) -> bool {
+    !id.is_empty()
+        && !id.starts_with('-')
+        && !id.ends_with('-')
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// `a-b.c-d`, com `*` só no fim, depois de um ponto (família: `padroes.*`).
+fn id_de_regra_valido(id: &str) -> bool {
+    let (corpo, minimo) = match id.strip_suffix(".*") {
+        Some(c) => (c, 1),
+        None => (id, 2),
+    };
+    let partes: Vec<&str> = corpo.split('.').collect();
+    partes.len() >= minimo && partes.iter().all(|p| id_de_conector_valido(p))
+}
+
+/// Lê e valida um `conector.yml`. `arquivo` só serve para a mensagem; `pasta` é o nome da pasta, que
+/// precisa ser igual ao `id`. A mensagem de erro sempre diz o arquivo e o campo.
+pub fn ler(arquivo: &str, pasta: &str, texto: &str) -> Result<Declaracao, String> {
+    let d: Declaracao = serde_yaml_ng::from_str(texto).map_err(|e| format!("{arquivo}: {e}"))?;
+    validar(&d, pasta).map_err(|e| format!("{arquivo}: {e}"))?;
+    Ok(d)
+}
+
+fn validar(d: &Declaracao, pasta: &str) -> Result<(), String> {
+    if !id_de_conector_valido(&d.id) {
+        return Err(format!(
+            "campo `id`: `{}` não é um id válido (minúsculas, dígitos e `-`)",
+            d.id
+        ));
+    }
+    if d.id != pasta {
+        return Err(format!(
+            "campo `id`: `{}` difere do nome da pasta `{pasta}`",
+            d.id
+        ));
+    }
+    match d.tipo {
+        Tipo::Validador => validar_validador(d)?,
+        Tipo::Nucleo => validar_nucleo(d)?,
+    }
+    let mut vistos = BTreeMap::new();
+    for (i, r) in d.regras.iter().enumerate() {
+        validar_regra(d, i, r)?;
+        if let Some(j) = vistos.insert(r.id.as_str(), i) {
+            return Err(format!(
+                "campo `regras[{i}].id`: `{}` repetido (já em `regras[{j}]`)",
+                r.id
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validar_validador(d: &Declaracao) -> Result<(), String> {
+    let ausente = |campo: &str| format!("campo `{campo}`: obrigatório e ausente");
+    let stacks = d.stacks.as_ref().ok_or_else(|| ausente("stacks"))?;
+    d.so_publico.ok_or_else(|| ausente("so_publico"))?;
+    d.estado.ok_or_else(|| ausente("estado"))?;
+    let sabor = d.sabor.ok_or_else(|| ausente("sabor"))?;
+    if sabor == Sabor::Declarativo {
+        return Err(
+            "campo `sabor`: `declarativo` ainda não é aceito; o executor genérico entra no \
+                    Plano 2b. Use `sabor: rust`"
+                .to_string(),
+        );
+    }
+    if stacks.len() != 1 {
+        return Err(format!(
+            "campo `stacks`: declare exatamente uma stack (veio {}); use `[universal]` para todo \
+             projeto",
+            stacks.len()
+        ));
+    }
+    for s in stacks {
+        if !STACKS.iter().any(|(n, _)| n == s) {
+            let aceitas: Vec<&str> = STACKS.iter().map(|(n, _)| *n).collect();
+            return Err(format!(
+                "campo `stacks`: `{s}` desconhecida; aceitas: {}",
+                aceitas.join(", ")
+            ));
+        }
+    }
+    for (i, f) in d.ferramentas.iter().flatten().enumerate() {
+        if f.trim().is_empty() {
+            return Err(format!("campo `ferramentas[{i}]`: nome vazio"));
+        }
+    }
+    Ok(())
+}
+
+fn validar_nucleo(d: &Declaracao) -> Result<(), String> {
+    if !DONOS_DO_NUCLEO.contains(&d.id.as_str()) {
+        return Err(format!(
+            "campo `tipo`: `nucleo` só vale para {}; um conector novo é `tipo: validador`",
+            DONOS_DO_NUCLEO.join(", ")
+        ));
+    }
+    let proibidos = [
+        ("stacks", d.stacks.is_some()),
+        ("so_publico", d.so_publico.is_some()),
+        ("sabor", d.sabor.is_some()),
+        ("ferramentas", d.ferramentas.is_some()),
+        ("ordem", d.ordem.is_some()),
+    ];
+    if let Some((campo, _)) = proibidos.iter().find(|(_, presente)| *presente) {
+        return Err(format!(
+            "campo `{campo}`: não se aplica a `tipo: nucleo` (não é validador do scan)"
+        ));
+    }
+    Ok(())
+}
+
+fn validar_regra(d: &Declaracao, i: usize, r: &Regra) -> Result<(), String> {
+    let campo = |nome: &str| format!("campo `regras[{i}].{nome}`");
+    if !id_de_regra_valido(&r.id) {
+        return Err(format!(
+            "{}: `{}` não é um id de regra válido (`conector.nome`, minúsculas, dígitos e `-`)",
+            campo("id"),
+            r.id
+        ));
+    }
+    let prefixo = format!("{}.", d.id);
+    let listada = EXCECOES_DE_PREFIXO.contains(&(r.id.as_str(), d.id.as_str()));
+    let justificada = r
+        .fora_do_prefixo
+        .as_ref()
+        .is_some_and(|j| !j.trim().is_empty());
+    if r.id.starts_with(&prefixo) {
+        if r.fora_do_prefixo.is_some() {
+            return Err(format!(
+                "{}: a regra `{}` já começa por `{prefixo}`; retire o campo",
+                campo("fora_do_prefixo"),
+                r.id
+            ));
+        }
+    } else if !listada {
+        let dica = if r.fora_do_prefixo.is_some() {
+            format!(
+                " (`fora_do_prefixo` só vale para a lista do núcleo em `src/conectores/esquema.rs`, \
+                 e `{}` não está nela)",
+                r.id
+            )
+        } else {
+            String::new()
+        };
+        return Err(format!(
+            "{}: a regra `{}` não começa por `{prefixo}`: toda regra pertence ao conector em cuja \
+             pasta está declarada{dica}",
+            campo("id"),
+            r.id
+        ));
+    } else if !justificada {
+        return Err(format!(
+            "{}: a regra `{}` está fora do prefixo `{prefixo}` e precisa da justificativa em \
+             `fora_do_prefixo`",
+            campo("fora_do_prefixo"),
+            r.id
+        ));
+    }
+    for (nome, valor) in [
+        ("titulo", &r.titulo),
+        ("por_que", &r.por_que),
+        ("como_corrigir", &r.como_corrigir),
+        ("como_verificar", &r.como_verificar),
+    ] {
+        if valor.trim().is_empty() {
+            return Err(format!("{}: texto vazio", campo(nome)));
+        }
+    }
+    for (k, f) in r.fontes.iter().enumerate() {
+        if !f.starts_with("https://") || f.len() <= "https://".len() {
+            return Err(format!(
+                "campo `regras[{i}].fontes[{k}]`: `{f}` precisa começar por `https://`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Valida o que só se vê no conjunto: id de regra repetido entre conectores e id de conector repetido.
+/// Cada item é `(arquivo, declaração já lida por `ler`)`. Junta todos os erros numa mensagem.
+pub fn validar_conjunto(decls: &[(String, Declaracao)]) -> Result<(), String> {
+    let mut erros = Vec::new();
+    let mut conectores: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut regras: BTreeMap<&str, &str> = BTreeMap::new();
+    for (arquivo, d) in decls {
+        if let Some(outro) = conectores.insert(d.id.as_str(), arquivo.as_str()) {
+            erros.push(format!(
+                "{arquivo}: campo `id`: conector `{}` já declarado em {outro}",
+                d.id
+            ));
+        }
+        for (i, r) in d.regras.iter().enumerate() {
+            if let Some(outro) = regras.insert(r.id.as_str(), arquivo.as_str()) {
+                erros.push(format!(
+                    "{arquivo}: campo `regras[{i}].id`: regra `{}` repetida, já declarada em {outro}",
+                    r.id
+                ));
+            }
+        }
+    }
+    if erros.is_empty() {
+        Ok(())
+    } else {
+        Err(erros.join("\n"))
+    }
+}

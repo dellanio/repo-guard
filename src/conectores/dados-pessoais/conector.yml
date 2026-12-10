@@ -1,0 +1,65 @@
+id: dados-pessoais
+categoria: publicacao
+stacks: [universal]
+so_publico: false
+estado: planejado
+sabor: rust
+ferramentas: []
+ordem: 70
+regras:
+  - id: dados-pessoais.documento
+    nivel: alto
+    so_publico: false
+    titulo: "CPF ou CNPJ no repositório"
+    por_que: "Documentos reais são dado pessoal e não devem ser públicos."
+    como_corrigir: "Remova o documento, troque por valores fictícios e limpe o histórico se necessário."
+    como_verificar: "repoguard scan --format json (filtrar a regra `dados-pessoais.documento`)"
+    fontes: []
+  - id: dados-pessoais.dado-real-em-fixture
+    nivel: alto
+    so_publico: false
+    titulo: "Dado real em fixture de teste"
+    por_que: "Fixtures com dados reais publicam informação pessoal sob a aparência de teste."
+    como_corrigir: "Substitua por dados sintéticos e limpe o histórico."
+    como_verificar: "repoguard scan --format json (filtrar a regra `dados-pessoais.dado-real-em-fixture`)"
+    fontes: []
+  - id: dados-pessoais.chave-pix
+    nivel: alto
+    so_publico: false
+    titulo: "Chave Pix no repositório"
+    por_que: "A chave Pix identifica uma pessoa e permite receber valores."
+    como_corrigir: "Remova a chave, troque por um valor fictício e limpe o histórico."
+    como_verificar: "repoguard scan --format json (filtrar a regra `dados-pessoais.chave-pix`)"
+    fontes: []
+  - id: dados-pessoais.email
+    nivel: medio
+    so_publico: false
+    titulo: "E-mail no repositório"
+    por_que: "E-mails pessoais ficam expostos a spam e engenharia social."
+    como_corrigir: "Troque por um endereço de contato público ou por um exemplo como `exemplo@example.com`."
+    como_verificar: "repoguard scan --format json (filtrar a regra `dados-pessoais.email`)"
+    fontes: []
+  - id: dados-pessoais.telefone
+    nivel: medio
+    so_publico: false
+    titulo: "Telefone no repositório"
+    por_que: "Número de telefone identifica uma pessoa e fica exposto a golpes e spam."
+    como_corrigir: "Remova o número ou troque por um valor fictício."
+    como_verificar: "repoguard scan --format json (filtrar a regra `dados-pessoais.telefone`)"
+    fontes: []
+  - id: dados-pessoais.ip-privado
+    nivel: baixo
+    so_publico: false
+    titulo: "IP privado ou de Tailscale"
+    por_que: "Endereços internos revelam a topologia da sua rede."
+    como_corrigir: "Troque por variável de configuração ou por um endereço de documentação."
+    como_verificar: "repoguard scan --format json (filtrar a regra `dados-pessoais.ip-privado`)"
+    fontes: []
+  - id: dados-pessoais.caminho-de-usuario
+    nivel: baixo
+    so_publico: false
+    titulo: "Caminho de máquina do usuário"
+    por_que: "Caminhos como `C:\\Users\\nome` revelam o usuário e a estrutura da máquina."
+    como_corrigir: "Use caminhos relativos ou variáveis de ambiente, e gere `.map` e `.pdb` sem caminhos absolutos."
+    como_verificar: "repoguard scan --format json (filtrar a regra `dados-pessoais.caminho-de-usuario`)"
+    fontes: []

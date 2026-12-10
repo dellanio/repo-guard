@@ -1,0 +1,17 @@
+id: padroes
+categoria: seguranca
+stacks: [universal]
+so_publico: false
+estado: planejado
+sabor: rust
+ferramentas: []
+ordem: 30
+regras:
+  - id: padroes.*
+    nivel: da_origem
+    so_publico: false
+    titulo: "Achado do Safe Anything"
+    por_que: "O scanner encontrou um padrão de risco em código, configuração ou segredo."
+    como_corrigir: "Siga a descrição do achado e corrija ou registre um waiver justificado."
+    como_verificar: "repoguard scan --format json (filtrar a regra `padroes.*`)"
+    fontes: []

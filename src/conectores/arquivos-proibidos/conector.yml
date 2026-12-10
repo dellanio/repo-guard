@@ -1,0 +1,86 @@
+id: arquivos-proibidos
+categoria: seguranca
+stacks: [universal]
+so_publico: false
+estado: ativo
+sabor: rust
+ferramentas: []
+ordem: 20
+regras:
+  - id: arquivos-proibidos.chave-de-assinatura
+    nivel: critico
+    so_publico: false
+    titulo: "Chave de assinatura versionada"
+    por_que: "Quem tem o keystore pode assinar versões falsas do app em seu nome."
+    como_corrigir: "Remova `*.keystore`, `*.jks` e `*.p12` do Git e do histórico, gere uma nova chave e guarde-a fora do repositório."
+    como_verificar: "repoguard scan --format json (filtrar a regra `arquivos-proibidos.chave-de-assinatura`); conferir com `git ls-files`"
+    fontes: []
+  - id: arquivos-proibidos.env-versionado
+    nivel: alto
+    so_publico: false
+    titulo: "Arquivo `.env` versionado"
+    por_que: "O `.env` costuma conter credenciais e endereços de infraestrutura."
+    como_corrigir: "Remova o arquivo do Git, ponha `.env` no `.gitignore` e mantenha só um `.env.example` com placeholders."
+    como_verificar: "repoguard scan --format json (filtrar a regra `arquivos-proibidos.env-versionado`); conferir com `git ls-files`"
+    fontes: []
+  - id: arquivos-proibidos.google-services-chave-servidor
+    nivel: alto
+    so_publico: false
+    titulo: "`google-services.json` com chave de servidor"
+    por_que: "Uma chave de servidor do Firebase em arquivo de cliente permite abusar do projeto."
+    como_corrigir: "Troque a chave, remova o arquivo do Git e injete a configuração real apenas no build oficial."
+    como_verificar: "repoguard scan --format json (filtrar a regra `arquivos-proibidos.google-services-chave-servidor`)"
+    fontes: []
+  - id: arquivos-proibidos.local-properties
+    nivel: medio
+    so_publico: false
+    titulo: "`local.properties` versionado"
+    por_que: "O arquivo traz caminhos da máquina do desenvolvedor e, às vezes, chaves de API."
+    como_corrigir: "Remova-o do Git e adicione `local.properties` ao `.gitignore`."
+    como_verificar: "repoguard scan --format json (filtrar a regra `arquivos-proibidos.local-properties`); conferir com `git ls-files`"
+    fontes: []
+  - id: arquivos-proibidos.artefato-de-build
+    nivel: medio
+    so_publico: false
+    titulo: "Artefato de build versionado"
+    por_que: "APK, AAB e JAR no Git podem esconder código desatualizado ou de debug e incham o repositório."
+    como_corrigir: "Remova os artefatos do Git e publique-os somente em Releases geradas pelo pipeline."
+    como_verificar: "repoguard scan --format json (filtrar a regra `arquivos-proibidos.artefato-de-build`); conferir com `git ls-files`"
+    fontes: []
+  - id: dados-pessoais.termo-privado
+    fora_do_prefixo: "Bate um arquivo versionado contra a denylist: é presença de arquivo, não conteúdo. Decisão do Plano 2a; o id público da regra não muda."
+    nivel: alto
+    categoria: publicacao
+    so_publico: false
+    titulo: "Termo da denylist encontrado"
+    por_que: "Um termo que o dono marcou como privado apareceu no repositório."
+    como_corrigir: "Remova ou troque o termo e reescreva o histórico se ele já foi commitado."
+    como_verificar: "repoguard scan --format json (filtrar a regra `dados-pessoais.termo-privado`)"
+    fontes: []
+  - id: arquivos-proibidos.config-cliente-cloud
+    nivel: medio
+    categoria: publicacao
+    so_publico: true
+    titulo: "Configuração de cliente de nuvem versionada"
+    por_que: "Arquivos como `google-services.json` e `GoogleService-Info.plist` expõem identificadores do projeto na nuvem."
+    como_corrigir: "Versione só um arquivo `.example` e injete o real nos Secrets do release oficial."
+    como_verificar: "repoguard scan --format json (filtrar a regra `arquivos-proibidos.config-cliente-cloud`)"
+    fontes: []
+  - id: arquivos-proibidos.rastro-de-agente
+    nivel: alto
+    categoria: administrativa
+    so_publico: false
+    titulo: "Rastro de agente de IA no repositório"
+    por_que: "Pastas e arquivos de agentes (`.claude/`, `AGENTS.md`, `docs/superpowers/` etc.) expõem conversas e bastidores."
+    como_corrigir: "Remova-os do Git, adicione ao `.gitignore` e limpe o histórico com `git filter-repo`."
+    como_verificar: "repoguard scan --format json (filtrar a regra `arquivos-proibidos.rastro-de-agente`); conferir com `git ls-files`"
+    fontes: []
+  - id: arquivos-proibidos.binario-grande
+    nivel: baixo
+    categoria: administrativa
+    so_publico: false
+    titulo: "Binário grande versionado"
+    por_que: "Binários grandes incham o repositório para sempre, mesmo se apagados depois."
+    como_corrigir: "Remova o arquivo, use Git LFS ou publique-o como asset de Release."
+    como_verificar: "repoguard scan --format json (filtrar a regra `arquivos-proibidos.binario-grande`); conferir com `git ls-files`"
+    fontes: []

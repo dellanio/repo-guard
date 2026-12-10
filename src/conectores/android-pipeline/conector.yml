@@ -1,0 +1,25 @@
+id: android-pipeline
+categoria: seguranca
+stacks: [android]
+so_publico: false
+estado: planejado
+sabor: rust
+ferramentas: []
+ordem: 180
+regras:
+  - id: android-pipeline.release-com-debug
+    nivel: critico
+    so_publico: false
+    titulo: "Release publicado com tarefa de debug"
+    por_que: "Um Release gerado por `assemble*Debug` entrega um APK debuggable e assinado com a chave de debug."
+    como_corrigir: "Use a tarefa de release no workflow que publica Releases."
+    como_verificar: "repoguard scan --format json (filtrar a regra `android-pipeline.release-com-debug`)"
+    fontes: []
+  - id: android-pipeline.fallback-para-debug
+    nivel: critico
+    so_publico: false
+    titulo: "Pipeline cai em debug sem o segredo"
+    por_que: "Quando falta o segredo de assinatura, o workflow publica um build de debug em vez de falhar."
+    como_corrigir: "Faça o workflow falhar se o segredo de assinatura não existir."
+    como_verificar: "repoguard scan --format json (filtrar a regra `android-pipeline.fallback-para-debug`)"
+    fontes: []

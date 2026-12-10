@@ -1,0 +1,286 @@
+//! Arquitetura de conectores (§4.2): pastas, registro, esquema do `conector.yml` e pasta modelo.
+
+use repoguard::catalogo;
+use repoguard::conectores::{self, esquema};
+use repoguard::config::ConfigProjeto;
+use repoguard::escopo::Escopo;
+use repoguard::modelo::{Perfil, Visibilidade};
+use repoguard::validador::{
+    Contexto, Estado, EstadoValidador, VALIDADORES_ESPERADOS, esperado, executar_todos,
+};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+fn pasta_conectores() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("src/conectores")
+}
+
+/// Lê e valida cada `src/conectores/<pasta>/conector.yml`, como o `build.rs` faz.
+fn declaracoes() -> Vec<(String, esquema::Declaracao)> {
+    let mut v = Vec::new();
+    for entrada in std::fs::read_dir(pasta_conectores()).unwrap() {
+        let entrada = entrada.unwrap();
+        if !entrada.file_type().unwrap().is_dir() {
+            continue;
+        }
+        let pasta = entrada.file_name().to_string_lossy().to_string();
+        if pasta.starts_with('_') {
+            continue;
+        }
+        let caminho = entrada.path().join("conector.yml");
+        let texto = std::fs::read_to_string(&caminho).unwrap();
+        let arquivo = format!("src/conectores/{pasta}/conector.yml");
+        let d = esquema::ler(&arquivo, &pasta, &texto).unwrap_or_else(|e| panic!("{e}"));
+        v.push((arquivo, d));
+    }
+    v
+}
+
+#[test]
+fn toda_pasta_rust_ativa_esta_registrada_e_vice_versa() {
+    let pastas: BTreeSet<String> = declaracoes()
+        .into_iter()
+        .filter(|(_, d)| d.rust_ativo())
+        .map(|(_, d)| d.id)
+        .collect();
+    let registrados: BTreeSet<String> = conectores::todos()
+        .iter()
+        .map(|v| v.id().to_string())
+        .collect();
+    assert_eq!(pastas, registrados);
+    for id in &pastas {
+        assert!(
+            pasta_conectores().join(id).join("mod.rs").is_file(),
+            "{id} sem mod.rs"
+        );
+    }
+}
+
+#[test]
+fn declaracoes_do_repositorio_formam_um_conjunto_valido() {
+    let d = declaracoes();
+    esquema::validar_conjunto(&d).unwrap();
+    let ids: BTreeSet<&str> = d.iter().map(|(_, d)| d.id.as_str()).collect();
+    for e in VALIDADORES_ESPERADOS {
+        assert!(ids.contains(e.id), "{} sem pasta", e.id);
+    }
+}
+
+fn ctx_publico() -> Arc<Contexto> {
+    let d = tempfile::tempdir().unwrap();
+    Arc::new(Contexto {
+        escopo: Escopo::para_teste(d.path().to_path_buf(), vec![], vec![]),
+        stacks: vec![],
+        perfil: Perfil::Padrao,
+        visibilidade: Visibilidade::Publica,
+        config: ConfigProjeto::default(),
+        denylist: None,
+    })
+}
+
+#[test]
+fn planejado_aparece_como_nao_verificado_ainda_nao_disponivel() {
+    assert_eq!(esperado("segredos").unwrap().estado, Estado::Planejado);
+    assert_eq!(
+        esperado("arquivos-proibidos").unwrap().estado,
+        Estado::Ativo
+    );
+    let r = executar_todos(conectores::todos(), ctx_publico(), Duration::from_secs(60));
+    let planejados_universais = VALIDADORES_ESPERADOS
+        .iter()
+        .filter(|e| e.estado == Estado::Planejado && e.stack.is_none());
+    let mut n = 0;
+    for e in planejados_universais {
+        n += 1;
+        let res = r
+            .iter()
+            .find(|x| x.id == e.id)
+            .unwrap_or_else(|| panic!("{} ausente", e.id));
+        match &res.estado {
+            EstadoValidador::NaoVerificado(nv) => {
+                assert_eq!(nv.motivo, "validador ainda não disponível nesta versão")
+            }
+            outro => panic!("{}: {outro:?}", e.id),
+        }
+    }
+    assert!(n >= 10, "{n}");
+}
+
+const VALIDO: &str = r#"id: exemplo
+categoria: seguranca
+stacks: [universal]
+so_publico: false
+estado: ativo
+sabor: rust
+ferramentas: []
+regras:
+  - id: exemplo.alguma-coisa
+    nivel: alto
+    so_publico: false
+    titulo: "Título"
+    por_que: "Por quê."
+    como_corrigir: "Corrija."
+    como_verificar: "Verifique."
+    fontes: ["https://exemplo.invalid/doc"]
+"#;
+
+fn ler(texto: &str) -> Result<esquema::Declaracao, String> {
+    esquema::ler("src/conectores/exemplo/conector.yml", "exemplo", texto)
+}
+
+fn erro(texto: &str) -> String {
+    match ler(texto) {
+        Ok(_) => panic!("devia rejeitar:\n{texto}"),
+        Err(e) => e,
+    }
+}
+
+#[test]
+fn esquema_aceita_declaracao_valida() {
+    let d = ler(VALIDO).unwrap();
+    assert_eq!(d.id, "exemplo");
+    assert!(d.rust_ativo());
+    assert_eq!(d.regras.len(), 1);
+}
+
+#[test]
+fn esquema_rejeita_regra_com_prefixo_alheio() {
+    let e = erro(&VALIDO.replace("exemplo.alguma-coisa", "segredos.alguma-coisa"));
+    assert!(e.contains("src/conectores/exemplo/conector.yml"), "{e}");
+    assert!(e.contains("regras[0].id"), "{e}");
+    assert!(e.contains("exemplo."), "{e}");
+}
+
+#[test]
+fn esquema_rejeita_id_repetido() {
+    let a = ler(VALIDO).unwrap();
+    let outro = VALIDO
+        .replace("id: exemplo\n", "id: outro\n")
+        .replace("exemplo.alguma-coisa", "outro.x");
+    let mut b = esquema::ler("src/conectores/outro/conector.yml", "outro", &outro).unwrap();
+    // Mesmo id de regra em dois conectores só acontece com a exceção de prefixo; aqui forçamos.
+    b.regras[0].id = "exemplo.alguma-coisa".into();
+    let e = esquema::validar_conjunto(&[
+        ("src/conectores/exemplo/conector.yml".into(), a),
+        ("src/conectores/outro/conector.yml".into(), b),
+    ])
+    .unwrap_err();
+    assert!(e.contains("exemplo.alguma-coisa"), "{e}");
+    assert!(e.contains("src/conectores/outro/conector.yml"), "{e}");
+    assert!(e.contains("src/conectores/exemplo/conector.yml"), "{e}");
+}
+
+#[test]
+fn esquema_rejeita_id_repetido_no_mesmo_conector() {
+    let regra = VALIDO.split_once("regras:\n").unwrap().1;
+    let e = erro(&format!("{VALIDO}{regra}"));
+    assert!(e.contains("exemplo.alguma-coisa"), "{e}");
+    assert!(e.contains("repetid"), "{e}");
+}
+
+#[test]
+fn esquema_rejeita_declarativo_neste_plano() {
+    let e = erro(&VALIDO.replace("sabor: rust", "sabor: declarativo"));
+    assert!(e.contains("sabor"), "{e}");
+    assert!(e.contains("declarativo"), "{e}");
+}
+
+#[test]
+fn esquema_rejeita_nivel_invalido() {
+    let e = erro(&VALIDO.replace("nivel: alto", "nivel: altissimo"));
+    assert!(e.contains("src/conectores/exemplo/conector.yml"), "{e}");
+    assert!(e.contains("nivel"), "{e}");
+}
+
+#[test]
+fn esquema_rejeita_campo_desconhecido() {
+    let e = erro(&VALIDO.replace("ferramentas: []", "ferramentas: []\nsurpresa: 1"));
+    assert!(e.contains("surpresa"), "{e}");
+}
+
+#[test]
+fn esquema_rejeita_pasta_diferente_do_id() {
+    let e = esquema::ler("src/conectores/outra/conector.yml", "outra", VALIDO).unwrap_err();
+    assert!(e.contains("outra"), "{e}");
+    assert!(e.contains("id"), "{e}");
+}
+
+#[test]
+fn esquema_rejeita_fonte_sem_https() {
+    let e = erro(&VALIDO.replace("https://exemplo.invalid/doc", "http://exemplo.invalid/doc"));
+    assert!(e.contains("fontes"), "{e}");
+    assert!(e.contains("https://"), "{e}");
+}
+
+#[test]
+fn esquema_rejeita_campo_obrigatorio_ausente() {
+    let e = erro(&VALIDO.replace("estado: ativo\n", ""));
+    assert!(e.contains("estado"), "{e}");
+}
+
+#[test]
+fn esquema_rejeita_mais_de_uma_stack() {
+    let e = erro(&VALIDO.replace("[universal]", "[android, go]"));
+    assert!(e.contains("stacks"), "{e}");
+    let e = erro(&VALIDO.replace("[universal]", "[cobol]"));
+    assert!(e.contains("cobol"), "{e}");
+}
+
+#[test]
+fn excecao_de_prefixo_so_vale_para_a_lista_do_nucleo() {
+    // Fora da lista: rejeitada mesmo com justificativa.
+    let alheia = VALIDO.replace(
+        "  - id: exemplo.alguma-coisa\n",
+        "  - id: segredos.alguma-coisa\n    fora_do_prefixo: \"porque sim\"\n",
+    );
+    let e = erro(&alheia);
+    assert!(e.contains("fora_do_prefixo"), "{e}");
+    // Na lista: aceita só no conector listado e com a justificativa escrita.
+    assert_eq!(
+        esquema::EXCECOES_DE_PREFIXO,
+        &[("dados-pessoais.termo-privado", "arquivos-proibidos")]
+    );
+    let base = VALIDO
+        .replace("id: exemplo\n", "id: arquivos-proibidos\n")
+        .replace("exemplo.alguma-coisa", "dados-pessoais.termo-privado");
+    let arq = "src/conectores/arquivos-proibidos/conector.yml";
+    let e = esquema::ler(arq, "arquivos-proibidos", &base).unwrap_err();
+    assert!(e.contains("fora_do_prefixo"), "{e}");
+    let com = base.replace(
+        "  - id: dados-pessoais.termo-privado\n",
+        "  - id: dados-pessoais.termo-privado\n    fora_do_prefixo: \"denylist é presença de arquivo\"\n",
+    );
+    esquema::ler(arq, "arquivos-proibidos", &com).unwrap();
+    // Justificativa inútil numa regra que já está no prefixo: rejeitada.
+    let inutil = VALIDO.replace(
+        "  - id: exemplo.alguma-coisa\n",
+        "  - id: exemplo.alguma-coisa\n    fora_do_prefixo: \"x\"\n",
+    );
+    assert!(erro(&inutil).contains("fora_do_prefixo"));
+}
+
+#[test]
+fn tipo_nucleo_so_para_donos_listados() {
+    assert_eq!(esquema::DONOS_DO_NUCLEO, &["github", "waivers"]);
+    let nucleo = "id: exemplo\ntipo: nucleo\ncategoria: seguranca\nregras: []\n";
+    let e = erro(nucleo);
+    assert!(e.contains("nucleo"), "{e}");
+    let waivers = nucleo.replace("id: exemplo", "id: waivers");
+    esquema::ler("src/conectores/waivers/conector.yml", "waivers", &waivers).unwrap();
+    // Núcleo não declara campos de validador.
+    let com_sabor = waivers.replace("regras: []", "sabor: rust\nregras: []");
+    let e = esquema::ler("src/conectores/waivers/conector.yml", "waivers", &com_sabor).unwrap_err();
+    assert!(e.contains("sabor"), "{e}");
+}
+
+#[test]
+fn termo_privado_pertence_a_arquivos_proibidos() {
+    let r = catalogo::buscar("dados-pessoais.termo-privado").unwrap();
+    assert_eq!(r.dono, "arquivos-proibidos");
+    assert_eq!(
+        catalogo::buscar("dados-pessoais.documento").unwrap().dono,
+        "dados-pessoais"
+    );
+}

@@ -1,0 +1,81 @@
+id: rastro-ia
+categoria: administrativa
+stacks: [universal]
+so_publico: false
+estado: planejado
+sabor: rust
+ferramentas: []
+ordem: 120
+regras:
+  - id: rastro-ia.transcricao
+    nivel: alto
+    so_publico: false
+    titulo: "Transcrição de sessão de IA"
+    por_que: "Dumps de conversa trazem prompts, contexto e dados que não pertencem ao repositório."
+    como_corrigir: "Apague o arquivo, ponha-o no `.gitignore` e remova-o do histórico com `git filter-repo`."
+    como_verificar: "repoguard scan --format json (filtrar a regra `rastro-ia.transcricao`)"
+    fontes: []
+  - id: rastro-ia.envelope-de-prompt
+    nivel: alto
+    so_publico: false
+    titulo: "Envelope de prompt ou de sistema"
+    por_que: "Marcadores como `<system-reminder>` mostram texto colado de uma sessão de agente."
+    como_corrigir: "Remova o trecho e limpe o histórico se ele já foi commitado."
+    como_verificar: "repoguard scan --format json (filtrar a regra `rastro-ia.envelope-de-prompt`)"
+    fontes: []
+  - id: rastro-ia.dialogo
+    nivel: alto
+    so_publico: false
+    titulo: "Diálogo de chat com IA"
+    por_que: "Trocas entre `User:` e `Assistant:` indicam conversa colada no repositório."
+    como_corrigir: "Remova o diálogo e limpe o histórico se necessário."
+    como_verificar: "repoguard scan --format json (filtrar a regra `rastro-ia.dialogo`)"
+    fontes: []
+  - id: rastro-ia.link-de-conversa
+    nivel: alto
+    so_publico: false
+    titulo: "Link público de conversa com IA"
+    por_que: "Links de compartilhamento dão acesso a uma conversa inteira."
+    como_corrigir: "Apague o link, remova-o do histórico e revogue o compartilhamento no serviço."
+    como_verificar: "repoguard scan --format json (filtrar a regra `rastro-ia.link-de-conversa`)"
+    fontes: []
+  - id: rastro-ia.git-notes
+    nivel: alto
+    so_publico: false
+    titulo: "Conversa em Git Notes"
+    por_que: "Notes em `refs/notes/*` guardam transcrições que o `git log` comum não mostra."
+    como_corrigir: "Apague a ref com `git update-ref -d refs/notes/NOME` e não a envie ao remoto."
+    como_verificar: "repoguard scan --format json (filtrar a regra `rastro-ia.git-notes`); conferir com `git for-each-ref refs/notes`"
+    fontes: []
+  - id: rastro-ia.frase-de-chat
+    nivel: medio
+    so_publico: false
+    titulo: "Frase típica de resposta de chat"
+    por_que: "Texto como \"Claro! Aqui está...\" sugere conteúdo colado de um chat, com confiança menor."
+    como_corrigir: "Revise o trecho e reescreva-o com suas palavras se for o caso."
+    como_verificar: "repoguard scan --format json (filtrar a regra `rastro-ia.frase-de-chat`)"
+    fontes: []
+  - id: rastro-ia.mensagem-de-commit
+    nivel: medio
+    so_publico: false
+    titulo: "Mensagem de commit com rastro de IA"
+    por_que: "Mensagens de commit com trechos de conversa ficam públicas junto com o histórico."
+    como_corrigir: "Reescreva as mensagens com `git filter-repo --message-callback`."
+    como_verificar: "repoguard scan --format json (filtrar a regra `rastro-ia.mensagem-de-commit`); conferir com `git log --all --format=%B`"
+    fontes: []
+  - id: rastro-ia.trailer-de-agente
+    nivel: medio
+    so_publico: true
+    titulo: "Trailer de agente no commit"
+    por_que: "`Co-Authored-By` de IA e `Generated with ...` identificam o uso de agente em commits públicos."
+    como_corrigir: "Remova os trailers com `git filter-repo --message-callback` e evite-os nos próximos commits."
+    como_verificar: "repoguard scan --format json (filtrar a regra `rastro-ia.trailer-de-agente`); conferir com `git log --all --format=%B`"
+    fontes: []
+  - id: rastro-ia.nota-de-conversa
+    nivel: medio
+    so_publico: true
+    titulo: "Nota interna de conversa"
+    por_que: "Frases como \"decidiu na conversa\" ou \"colado na sessão\" vazam o processo de trabalho."
+    como_corrigir: "Reescreva o texto sem a referência à conversa."
+    como_verificar: "repoguard scan --format json (filtrar a regra `rastro-ia.nota-de-conversa`)"
+    fontes: []

@@ -48,9 +48,18 @@ struct Falso {
     c: Comportamento,
 }
 
-fn critica() -> Critica {
+/// Uma regra do catálogo cujo dono é `id`; validador sem regra no catálogo emite "x" (fora do dono).
+fn regra_de(id: &str) -> String {
+    repoguard::catalogo::todas()
+        .iter()
+        .find(|r| r.dono == id && !r.id.ends_with('*'))
+        .map(|r| r.id.to_string())
+        .unwrap_or_else(|| "x".into())
+}
+
+fn critica_de(regra: &str) -> Critica {
     Critica {
-        regra: "x".into(),
+        regra: regra.into(),
         nivel_origem: None,
         local: Local {
             grupo: Grupo::Rastreado,
@@ -105,7 +114,7 @@ impl Validador for Falso {
                 Err("tarde demais".into())
             }
             Comportamento::Achados => Ok(SaidaValidador {
-                criticas: vec![critica()],
+                criticas: vec![critica_de(&regra_de(self.id))],
                 cobertura: Cobertura {
                     itens_varridos: 7,
                     fora: vec![],
@@ -256,12 +265,12 @@ fn autores_so_em_publico() {
 
 #[test]
 fn criticas_e_cobertura_preservadas() {
-    let r = executar_todos(vec![f("zeta", Comportamento::Achados)], ctx_simples(), T);
-    let z = achar(&r, "zeta");
+    let r = executar_todos(vec![f("higiene", Comportamento::Achados)], ctx_simples(), T);
+    let z = achar(&r, "higiene");
     assert_eq!(z.estado, EstadoValidador::ComCriticas);
     assert_eq!(z.criticas.len(), 1);
     assert_eq!(z.cobertura.itens_varridos, 7);
-    assert_eq!(z.nao_verificados, vec![nv("zeta")]);
+    assert_eq!(z.nao_verificados, vec![nv("higiene")]);
     assert_eq!(z.ferramenta, "repo-guard");
 }
 
@@ -309,7 +318,7 @@ fn panico_em_versao_vira_nao_verificado() {
     let r = executar_todos(
         vec![
             f("zeta", Comportamento::PanicoNaVersao),
-            f("omega", Comportamento::Achados),
+            f("ignores-soltos", Comportamento::Achados),
         ],
         ctx_simples(),
         T,
@@ -321,7 +330,10 @@ fn panico_em_versao_vira_nao_verificado() {
         }
         e => panic!("esperava NaoVerificado, veio {e:?}"),
     }
-    assert_eq!(achar(&r, "omega").estado, EstadoValidador::ComCriticas);
+    assert_eq!(
+        achar(&r, "ignores-soltos").estado,
+        EstadoValidador::ComCriticas
+    );
 }
 
 #[test]
@@ -371,4 +383,13 @@ fn dois_panicos_em_id_nao_se_sobrescrevem() {
         .collect();
     assert_eq!(ids.len(), 2, "{ids:?}");
     assert_ne!(ids[0], ids[1]);
+}
+
+#[test]
+fn ids_implementados_sao_unicos_e_esperados() {
+    let todos = repoguard::conectores::todos();
+    let ids: Vec<_> = todos.iter().map(|v| v.id()).collect();
+    let unicos: std::collections::HashSet<_> = ids.iter().collect();
+    assert_eq!(ids.len(), unicos.len());
+    assert!(ids.iter().all(|id| esperado(id).is_some()));
 }

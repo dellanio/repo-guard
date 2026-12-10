@@ -1,0 +1,41 @@
+id: android-build
+categoria: seguranca
+stacks: [android]
+so_publico: false
+estado: planejado
+sabor: rust
+ferramentas: []
+ordem: 160
+regras:
+  - id: android-build.senha-de-assinatura-no-git
+    nivel: critico
+    so_publico: false
+    titulo: "Senha de assinatura no Git"
+    por_que: "Senha e caminho do keystore em `build.gradle` expõem a chave de assinatura."
+    como_corrigir: "Leia as credenciais de variáveis de ambiente ou de `local.properties` ignorado e gire a senha exposta."
+    como_verificar: "repoguard scan --format json (filtrar a regra `android-build.senha-de-assinatura-no-git`)"
+    fontes: []
+  - id: android-build.sem-minify
+    nivel: medio
+    so_publico: false
+    titulo: "Release sem minificação"
+    por_que: "Sem `isMinifyEnabled`, o código fica legível e o app maior."
+    como_corrigir: "Ligue `isMinifyEnabled = true` no tipo de build release e mantenha as regras de ProGuard."
+    como_verificar: "repoguard scan --format json (filtrar a regra `android-build.sem-minify`)"
+    fontes: []
+  - id: android-build.target-sdk-antigo
+    nivel: medio
+    so_publico: false
+    titulo: "`targetSdk` antigo"
+    por_que: "Versões antigas perdem proteções da plataforma e podem ser recusadas na Play Store."
+    como_corrigir: "Suba o `targetSdk` para a versão exigida e teste o app."
+    como_verificar: "repoguard scan --format json (filtrar a regra `android-build.target-sdk-antigo`)"
+    fontes: []
+  - id: android-build.lint-abort-desligado
+    nivel: baixo
+    so_publico: false
+    titulo: "Lint não aborta o build"
+    por_que: "Com `abortOnError=false` ou `checkReleaseBuilds=false`, problemas graves passam sem barrar o release."
+    como_corrigir: "Volte `abortOnError` para `true` e ligue `checkReleaseBuilds`."
+    como_verificar: "repoguard scan --format json (filtrar a regra `android-build.lint-abort-desligado`)"
+    fontes: []
