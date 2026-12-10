@@ -1,13 +1,13 @@
 //! Configuração do projeto (`.repoguard.yml`) e denylist privada do dono.
 
-use crate::escopo::LIMITE_BLOB_BYTES;
+use crate::escopo::{ErroLeitura, LIMITE_BLOB_BYTES, ler_sem_seguir};
 use crate::modelo::{Perfil, Visibilidade};
 use chrono::NaiveDate;
 use globset::Glob;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 pub const NOMES_AGENTE_PERMITIVEIS: &[&str] = &[
@@ -245,58 +245,18 @@ fn recusa_link(rel: &str) -> String {
 /// `symlink_metadata` (como `Escopo::ler`) e recusa link, o que não for arquivo comum e o que passar de
 /// `LIMITE_BLOB_BYTES`. Ausente devolve `None`. `rel` é relativo à raiz, com `/`.
 pub fn ler_arquivo_do_repo(raiz: &Path, rel: &str) -> Result<Option<Vec<u8>>, ErroConfig> {
-    let componentes: Vec<&str> = rel.split('/').collect();
-    if componentes
-        .iter()
-        .any(|c| c.is_empty() || *c == "." || *c == ".." || c.contains('\0'))
-    {
-        return Err(ErroConfig::Invalida(format!(
-            "caminho inválido: {rel} (use um caminho relativo à raiz, com '/', sem '..')"
-        )));
-    }
-    let mut atual = raiz.to_path_buf();
-    let total = componentes.len();
-    for (i, c) in componentes.into_iter().enumerate() {
-        atual.push(c);
-        let meta = match fs::symlink_metadata(&atual) {
-            Ok(m) => m,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => {
-                return Err(ErroConfig::Invalida(format!(
-                    "não foi possível ler {rel}: {e}"
-                )));
+    ler_sem_seguir(raiz, rel, LIMITE_BLOB_BYTES).map_err(|e| {
+        ErroConfig::Invalida(match e {
+            ErroLeitura::CaminhoInvalido => format!(
+                "caminho inválido: {rel} (use um caminho relativo à raiz, com '/', sem '..')"
+            ),
+            ErroLeitura::Link => recusa_link(rel),
+            ErroLeitura::AcimaDoLimite => {
+                format!("{rel} passa do limite de tamanho ({LIMITE_BLOB_BYTES} bytes); não é lido")
             }
-        };
-        let ultimo = i + 1 == total;
-        if meta.file_type().is_symlink() || (ultimo && !meta.is_file()) {
-            return Err(ErroConfig::Invalida(recusa_link(rel)));
-        }
-        if !ultimo && !meta.is_dir() {
-            return Ok(None);
-        }
-        if ultimo && meta.len() > LIMITE_BLOB_BYTES {
-            return Err(ErroConfig::Invalida(format!(
-                "{rel} passa do limite de tamanho ({LIMITE_BLOB_BYTES} bytes); não é lido"
-            )));
-        }
-    }
-    let erro_leitura =
-        |e: io::Error| ErroConfig::Invalida(format!("não foi possível ler {rel}: {e}"));
-    let arquivo = fs::File::open(&atual).map_err(erro_leitura)?;
-    if !arquivo.metadata().map_err(erro_leitura)?.is_file() {
-        return Err(ErroConfig::Invalida(recusa_link(rel)));
-    }
-    let mut buf = Vec::new();
-    arquivo
-        .take(LIMITE_BLOB_BYTES + 1)
-        .read_to_end(&mut buf)
-        .map_err(erro_leitura)?;
-    if buf.len() as u64 > LIMITE_BLOB_BYTES {
-        return Err(ErroConfig::Invalida(format!(
-            "{rel} passa do limite de tamanho ({LIMITE_BLOB_BYTES} bytes); não é lido"
-        )));
-    }
-    Ok(Some(buf))
+            ErroLeitura::Io(e) => format!("não foi possível ler {rel}: {e}"),
+        })
+    })
 }
 
 fn ler(arquivo: &Path) -> Result<Option<String>, ErroConfig> {

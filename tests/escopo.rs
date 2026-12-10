@@ -973,3 +973,46 @@ fn caminho_invalido_no_windows_fica_fora() {
         e.fora
     );
 }
+
+#[test]
+fn para_teste_monta_escopo_sem_git_e_le_arquivos() {
+    let t = tempfile::tempdir().unwrap();
+    fs::write(t.path().join("a.txt"), "oi").unwrap();
+    let e = Escopo::para_teste(
+        t.path().to_path_buf(),
+        vec!["a.txt".into()],
+        vec!["b.txt".into()],
+    );
+    assert!(matches!(e.historico, EstadoHistorico::SemGit));
+    assert_eq!(e.pedido, e.raiz);
+    assert_eq!(e.ler("a.txt").as_deref(), Some(&b"oi"[..]));
+    assert_eq!(e.ler("b.txt"), None);
+    assert!(e.fora.is_empty() && e.ignorados.is_empty());
+}
+
+#[test]
+fn ler_sem_seguir_trata_ausente_limite_e_caminho_invalido() {
+    use repoguard::escopo::{ErroLeitura, ler_sem_seguir};
+    let t = tempfile::tempdir().unwrap();
+    fs::create_dir(t.path().join("d")).unwrap();
+    fs::write(t.path().join("d/a.txt"), "12345").unwrap();
+    let raiz = t.path();
+    assert_eq!(
+        ler_sem_seguir(raiz, "d/a.txt", 5).unwrap().as_deref(),
+        Some(&b"12345"[..])
+    );
+    assert!(matches!(
+        ler_sem_seguir(raiz, "d/a.txt", 4),
+        Err(ErroLeitura::AcimaDoLimite)
+    ));
+    assert!(ler_sem_seguir(raiz, "d/nao.txt", 5).unwrap().is_none());
+    assert!(ler_sem_seguir(raiz, "d/a.txt/x", 5).unwrap().is_none());
+    assert!(matches!(
+        ler_sem_seguir(raiz, "../a.txt", 5),
+        Err(ErroLeitura::CaminhoInvalido)
+    ));
+    assert!(matches!(
+        ler_sem_seguir(raiz, "d", 5),
+        Err(ErroLeitura::Link)
+    ));
+}

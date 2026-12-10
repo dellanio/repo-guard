@@ -77,29 +77,35 @@ pub struct Escopo {
 }
 
 impl Escopo {
+    /// Monta um escopo sem Git (histórico `SemGit`, sem links, sem itens fora ou ignorados) para testes
+    /// de validador. Os arquivos devem existir em `raiz`.
+    #[doc(hidden)]
+    pub fn para_teste(
+        raiz: PathBuf,
+        rastreados: Vec<String>,
+        nao_rastreados: Vec<String>,
+    ) -> Escopo {
+        Escopo {
+            pedido: raiz.clone(),
+            raiz,
+            rastreados,
+            nao_rastreados,
+            historico: EstadoHistorico::SemGit,
+            fora: Vec::new(),
+            ignorados: Vec::new(),
+            links: HashSet::new(),
+        }
+    }
+
     /// Lê o conteúdo de um arquivo da árvore de trabalho. Devolve `None` se o caminho sair da raiz,
     /// passar por um link simbólico, não for arquivo comum ou passar de `LIMITE_BLOB_BYTES`.
     pub fn ler(&self, rel: &str) -> Option<Vec<u8>> {
         if self.links.contains(rel) {
             return None;
         }
-        let meta = self.metadados(rel).ok()?;
-        if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > LIMITE_BLOB_BYTES {
-            return None;
-        }
-        let atual = componentes_seguros(rel)?
-            .iter()
-            .fold(self.raiz.clone(), |p, c| p.join(c));
-        let arquivo = fs::File::open(&atual).ok()?;
-        let mut buf = Vec::new();
-        arquivo
-            .take(LIMITE_BLOB_BYTES + 1)
-            .read_to_end(&mut buf)
-            .ok()?;
-        if buf.len() as u64 > LIMITE_BLOB_BYTES {
-            return None;
-        }
-        Some(buf)
+        ler_sem_seguir(&self.raiz, rel, LIMITE_BLOB_BYTES)
+            .ok()
+            .flatten()
     }
 
     /// Metadados de um caminho da árvore de trabalho sem seguir link simbólico em **nenhum** componente
@@ -108,6 +114,59 @@ impl Escopo {
     pub fn metadados(&self, rel: &str) -> Result<fs::Metadata, &'static str> {
         metadados_sem_seguir(&self.raiz, rel)
     }
+}
+
+/// Por que `ler_sem_seguir` recusou ler um arquivo. Não carrega conteúdo do arquivo.
+#[derive(Debug)]
+pub enum ErroLeitura {
+    /// Caminho absoluto, com `..`, `.`, vazio ou, no Windows, com `\` ou `:`.
+    CaminhoInvalido,
+    /// Algum componente é link simbólico, ou o último não é arquivo comum.
+    Link,
+    /// O arquivo passa de `limite` bytes.
+    AcimaDoLimite,
+    Io(std::io::Error),
+}
+
+/// Único leitor de arquivo cujo caminho é controlado pelo repositório avaliado. Confere cada componente
+/// com `symlink_metadata` (nunca segue link), recusa o que não for arquivo comum e o que passar de
+/// `limite` bytes. Ausente (o arquivo ou um diretório do caminho) devolve `Ok(None)`.
+/// `rel` é relativo à raiz, com `/`.
+pub fn ler_sem_seguir(raiz: &Path, rel: &str, limite: u64) -> Result<Option<Vec<u8>>, ErroLeitura> {
+    let componentes = componentes_seguros(rel).ok_or(ErroLeitura::CaminhoInvalido)?;
+    let mut atual = raiz.to_path_buf();
+    let total = componentes.len();
+    for (i, c) in componentes.into_iter().enumerate() {
+        atual.push(c);
+        let meta = match fs::symlink_metadata(&atual) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(ErroLeitura::Io(e)),
+        };
+        let ultimo = i + 1 == total;
+        if meta.file_type().is_symlink() || (ultimo && !meta.is_file()) {
+            return Err(ErroLeitura::Link);
+        }
+        if !ultimo && !meta.is_dir() {
+            return Ok(None);
+        }
+        if ultimo && meta.len() > limite {
+            return Err(ErroLeitura::AcimaDoLimite);
+        }
+    }
+    let arquivo = fs::File::open(&atual).map_err(ErroLeitura::Io)?;
+    if !arquivo.metadata().map_err(ErroLeitura::Io)?.is_file() {
+        return Err(ErroLeitura::Link);
+    }
+    let mut buf = Vec::new();
+    arquivo
+        .take(limite.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(ErroLeitura::Io)?;
+    if buf.len() as u64 > limite {
+        return Err(ErroLeitura::AcimaDoLimite);
+    }
+    Ok(Some(buf))
 }
 
 fn metadados_sem_seguir(raiz: &Path, rel: &str) -> Result<fs::Metadata, &'static str> {
