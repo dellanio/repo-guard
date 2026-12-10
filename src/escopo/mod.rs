@@ -209,11 +209,29 @@ fn sem_repositorio(e: &gix::Error) -> bool {
 }
 
 fn abrir_repositorio(pedido: &Path) -> Result<gix::ThreadSafeRepository, String> {
-    // Substituições (`refs/replace`) desligadas: o histórico é lido como foi gravado, sem máscara.
     gix::ThreadSafeRepository::discover_opts(pedido, Default::default(), |opcoes, _confianca| {
-        opcoes.config_overrides(["core.useReplaceRefs=false"])
+        opcoes_de_abertura(opcoes)
     })
     .map_err(texto_erro("não foi possível abrir o repositório Git"))
+}
+
+/// Ajusta as opções de abertura do `gix` para que nada seja executado e nada fique mascarado.
+///
+/// - Configuração e atributos **do sistema** desligados. No Windows, o `gix-path` localiza o
+///   `gitconfig` do sistema (e o prefixo da instalação, usado pelo `gitattributes` do sistema)
+///   procurando o Git for Windows; quando não acha por `EXEPATH`/`PATH`, roda
+///   `git config -lz --show-origin --no-includes` para descobrir. O produto nunca roda o binário
+///   `git`, então essas fontes ficam de fora.
+/// - `git_binary` continua `false` (é o padrão; fica explícito aqui).
+/// - Ficam ligadas a configuração global (`~/.gitconfig`, `$XDG_CONFIG_HOME/git/config`) e a do
+///   repositório, que trazem `core.excludesFile` e os excludes locais usados pelo dirwalk.
+/// - Substituições (`refs/replace`) desligadas: o histórico é lido como foi gravado, sem máscara.
+fn opcoes_de_abertura(mut opcoes: gix::open::Options) -> gix::open::Options {
+    opcoes.permissions.config.system = false;
+    opcoes.permissions.config.git_binary = false;
+    opcoes.permissions.attributes.system = false;
+    opcoes.permissions.attributes.git_binary = false;
+    opcoes.config_overrides(["core.useReplaceRefs=false"])
 }
 
 fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, String> {
@@ -340,6 +358,9 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, St
     }
     let todos: BTreeSet<&String> = rastreados.iter().chain(nao_rastreados.iter()).collect();
     inspecionar_disco(&raiz, todos, &mut links, &mut fora);
+    if let EstadoHistorico::Completo(h) = &historico {
+        fora.extend(h.fora().iter().cloned());
+    }
     let ignorados = montar_ignorados(&filtro, casados, &mut fora);
 
     Ok(Escopo {
@@ -532,4 +553,21 @@ fn link_sai_da_raiz(raiz: &Path, raiz_real: Option<&Path>, link: &Path) -> bool 
         }
     }
     !normal.starts_with(raiz)
+}
+
+#[cfg(test)]
+mod testes {
+    use super::opcoes_de_abertura;
+
+    #[test]
+    fn abertura_nao_usa_config_do_sistema_nem_binario_git() {
+        let o = opcoes_de_abertura(gix::open::Options::default());
+        assert!(!o.permissions.config.system);
+        assert!(!o.permissions.config.git_binary);
+        assert!(!o.permissions.attributes.system);
+        assert!(!o.permissions.attributes.git_binary);
+        // Global e excludes continuam valendo.
+        assert!(o.permissions.config.user);
+        assert!(o.permissions.config.git);
+    }
 }

@@ -11,6 +11,9 @@ use std::sync::OnceLock;
 
 const PREFIXO_NOTAS: &str = "refs/notes/";
 const MOTIVO_AUSENTE: &str = "objeto ausente no repositório";
+const MOTIVO_REF_QUEBRADA: &str = "ref quebrada";
+const MOTIVO_NOTA_GRANDE: &str = "nota acima do limite de tamanho";
+const MOTIVO_NOTA_AUSENTE: &str = "nota ausente";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitInfo {
@@ -52,10 +55,19 @@ pub struct ContagemHistorico {
 pub struct Historico {
     /// Em caixa: o repositório ocupa mais de 1 KiB e deixaria `EstadoHistorico` desbalanceado.
     repo: Box<gix::ThreadSafeRepository>,
-    filtro: FiltroIgnorados,
+    /// Em caixa pelo mesmo motivo de `repo`.
+    filtro: Box<FiltroIgnorados>,
     /// Commits alcançáveis por todas as refs (menos `refs/notes/*`) e pelo HEAD, pais antes dos filhos.
     ordem: Vec<ObjectId>,
     contagem: ContagemHistorico,
+    /// Árvores apontadas diretamente por refs (tag de árvore), com o nome da ref. São varridas como
+    /// mais uma raiz, depois dos commits.
+    arvores_soltas: Vec<(String, ObjectId)>,
+    /// Blobs apontados diretamente por refs, com o nome da ref. São entregues por `blobs_introduzidos`
+    /// com `commit` e `caminho` iguais ao nome da ref.
+    blobs_soltos: Vec<(String, ObjectId)>,
+    /// Lacunas encontradas ao montar o histórico (refs quebradas, notas não lidas).
+    fora: Vec<ItemFora>,
     /// Todos os caminhos que já existiram, sem aplicar `ignorados`; calculado na primeira necessidade.
     caminhos: OnceLock<Result<BTreeSet<String>, String>>,
 }
@@ -68,6 +80,9 @@ impl fmt::Debug for Historico {
             .finish()
     }
 }
+
+/// Visita de uma raiz de travessia: `(origem, id da árvore)`.
+type VisitaRaiz<'a> = dyn FnMut(&str, ObjectId) -> Result<ControlFlow<()>, String> + 'a;
 
 /// Uma entrada de árvore já copiada (sem empréstimo do buffer do objeto).
 struct EntradaArvore {
@@ -94,7 +109,8 @@ impl Historico {
         filtro: FiltroIgnorados,
     ) -> Result<Self, String> {
         let local = repo.to_thread_local();
-        let mut pontas = Vec::new();
+        let mut pontas = Pontas::default();
+        let mut fora = Vec::new();
         let mut refs = 0u64;
         let plataforma = local
             .references()
@@ -103,39 +119,71 @@ impl Historico {
             .all()
             .map_err(texto_erro("não foi possível ler as refs"))?
         {
-            let mut r = r.map_err(texto_erro("ref ilegível"))?;
             refs += 1;
-            if r.name().as_bstr().starts_with(PREFIXO_NOTAS.as_bytes()) {
+            // Ref ilegível ou pendurada (ex.: `refs/remotes/origin/HEAD` simbólica para ref apagada):
+            // registra a lacuna e segue, em vez de perder a varredura inteira.
+            let mut r = match r {
+                Ok(r) => r,
+                Err(e) => {
+                    fora.push(ItemFora {
+                        o_que: format!("ref ilegível ({e})"),
+                        motivo: MOTIVO_REF_QUEBRADA.to_string(),
+                    });
+                    continue;
+                }
+            };
+            let nome = r.name().as_bstr().to_string();
+            if nome.starts_with(PREFIXO_NOTAS) {
                 continue;
             }
-            let id = r
-                .peel_to_id()
-                .map_err(|e| {
-                    format!(
-                        "não foi possível resolver a ref {}: {e}",
-                        r.name().as_bstr()
-                    )
-                })?
-                .detach();
-            pontas.push(id);
+            match r.peel_to_id() {
+                Ok(id) => pontas.classificar(&local, nome, id.detach(), &mut fora),
+                Err(_) => fora.push(ItemFora {
+                    o_que: nome,
+                    motivo: MOTIVO_REF_QUEBRADA.to_string(),
+                }),
+            }
         }
-        if let Ok(id) = local.head_id() {
-            pontas.push(id.detach());
+        // HEAD destacado pode apontar para commit fora de qualquer ref. Só o HEAD sem nascer (repositório
+        // sem commits) é normal; outro erro é lacuna.
+        match local.head() {
+            Ok(head) if head.is_unborn() => {}
+            Ok(head) => match head.into_peeled_id() {
+                Ok(id) => pontas.classificar(&local, "HEAD".to_string(), id.detach(), &mut fora),
+                Err(_) => fora.push(ItemFora {
+                    o_que: "HEAD".to_string(),
+                    motivo: MOTIVO_REF_QUEBRADA.to_string(),
+                }),
+            },
+            Err(_) => fora.push(ItemFora {
+                o_que: "HEAD".to_string(),
+                motivo: MOTIVO_REF_QUEBRADA.to_string(),
+            }),
         }
-        let ordem = ordenar_commits(&local, pontas)?;
+        let ordem = ordenar_commits(&local, pontas.commits)?;
         let mut h = Self {
             repo: Box::new(repo),
-            filtro,
+            filtro: Box::new(filtro),
             contagem: ContagemHistorico {
                 commits: ordem.len() as u64,
                 refs,
                 notas: 0,
             },
             ordem,
+            arvores_soltas: pontas.arvores,
+            blobs_soltos: pontas.blobs,
+            fora,
             caminhos: OnceLock::new(),
         };
-        h.contagem.notas = h.notas()?.len() as u64;
+        let (notas, fora_notas) = h.ler_notas()?;
+        h.contagem.notas = notas.len() as u64;
+        h.fora.extend(fora_notas);
         Ok(h)
+    }
+
+    /// Lacunas do histórico encontradas ao montar o escopo (vão para `Escopo.fora`).
+    pub(crate) fn fora(&self) -> &[ItemFora] {
+        &self.fora
     }
 
     /// Todos os commits de todas as refs (inclui tags, remotos, stash; exclui `refs/notes/*`), sem repetir.
@@ -174,18 +222,19 @@ impl Historico {
             .all()
             .map_err(texto_erro("não foi possível ler as refs"))?
         {
-            let mut r = r.map_err(texto_erro("ref ilegível"))?;
+            // Refs quebradas já viraram `ItemFora` em `novo`.
+            let Ok(mut r) = r else { continue };
             if r.name().as_bstr().starts_with(PREFIXO_NOTAS.as_bytes()) {
                 continue;
             }
-            let mut id = r
-                .follow_to_object()
-                .map_err(texto_erro("não foi possível resolver uma ref"))?
-                .detach();
+            let Ok(id) = r.follow_to_object() else {
+                continue;
+            };
+            let mut id = id.detach();
             loop {
-                let cabecalho = repo
-                    .find_header(id)
-                    .map_err(texto_erro("objeto de ref ausente"))?;
+                let Ok(cabecalho) = repo.find_header(id) else {
+                    break;
+                };
                 if cabecalho.kind() != gix::object::Kind::Tag || !vistos.insert(id) {
                     break;
                 }
@@ -229,8 +278,8 @@ impl Historico {
         let repo = self.repo.to_thread_local();
         let mut caminhos = BTreeSet::new();
         let mut arvores_vistas: HashSet<(ObjectId, String)> = HashSet::new();
-        for id in &self.ordem {
-            let arvore = arvore_do_commit(&repo, *id)?;
+        // A visita nunca pede parada, então o `ControlFlow` devolvido não interessa.
+        let _ = self.para_cada_raiz(&repo, &mut |_, arvore| {
             let mut pilha = vec![(arvore, String::new())];
             while let Some((arvore, prefixo)) = pilha.pop() {
                 if !arvores_vistas.insert((arvore, prefixo.clone())) {
@@ -245,13 +294,38 @@ impl Historico {
                     }
                 }
             }
-        }
+            Ok(ControlFlow::Continue(()))
+        })?;
         Ok(caminhos)
+    }
+
+    /// Chama `f(origem, árvore)` para cada commit (pais antes dos filhos, `origem` = id do commit) e
+    /// depois para cada árvore apontada direto por uma ref (`origem` = nome da ref).
+    fn para_cada_raiz(
+        &self,
+        repo: &gix::Repository,
+        f: &mut VisitaRaiz<'_>,
+    ) -> Result<ControlFlow<()>, String> {
+        for id in &self.ordem {
+            let arvore = arvore_do_commit(repo, *id)?;
+            if f(&id.to_string(), arvore)?.is_break() {
+                return Ok(ControlFlow::Break(()));
+            }
+        }
+        for (nome, arvore) in &self.arvores_soltas {
+            if f(nome, *arvore)?.is_break() {
+                return Ok(ControlFlow::Break(()));
+            }
+        }
+        Ok(ControlFlow::Continue(()))
     }
 
     /// Entrega cada blob novo de cada commit (em relação aos commits já vistos, pais antes dos filhos),
     /// uma vez por par (blob, caminho). Links simbólicos e submódulos não são entregues. Blobs acima de
     /// `LIMITE_BLOB_BYTES` não são lidos e voltam como `ItemFora`. `ControlFlow::Break` para a leitura.
+    ///
+    /// Árvores apontadas direto por refs entram depois dos commits, com `commit` = nome da ref. Blobs
+    /// apontados direto por refs vêm por último, com `commit` e `caminho` = nome da ref.
     pub fn blobs_introduzidos(
         &self,
         f: &mut dyn FnMut(BlobIntroduzido) -> ControlFlow<()>,
@@ -261,8 +335,7 @@ impl Historico {
         let mut fora_vistos: HashSet<String> = HashSet::new();
         let mut arvores_vistas: HashSet<(ObjectId, String)> = HashSet::new();
         let mut pares_vistos: HashSet<(ObjectId, String)> = HashSet::new();
-        for commit in &self.ordem {
-            let arvore = arvore_do_commit(&repo, *commit)?;
+        let fluxo = self.para_cada_raiz(&repo, &mut |origem, arvore| {
             let mut pilha = vec![(arvore, String::new())];
             while let Some((arvore, prefixo)) = pilha.pop() {
                 if !arvores_vistas.insert((arvore, prefixo.clone())) {
@@ -280,41 +353,33 @@ impl Historico {
                     if !pares_vistos.insert((e.id, caminho.clone())) {
                         continue;
                     }
-                    let cabecalho = repo
-                        .try_find_header(e.id)
-                        .map_err(texto_erro("não foi possível ler um blob"))?;
-                    let Some(cabecalho) = cabecalho else {
-                        if fora_vistos.insert(caminho.clone()) {
-                            fora.push(ItemFora {
-                                o_que: caminho,
-                                motivo: MOTIVO_AUSENTE.to_string(),
-                            });
-                        }
-                        continue;
-                    };
-                    if cabecalho.size() > LIMITE_BLOB_BYTES {
-                        if fora_vistos.insert(caminho.clone()) {
-                            fora.push(ItemFora {
-                                o_que: caminho,
-                                motivo: MOTIVO_GRANDE.to_string(),
-                            });
-                        }
-                        continue;
-                    }
-                    let conteudo = repo
-                        .find_blob(e.id)
-                        .map_err(texto_erro("não foi possível ler um blob"))?
-                        .detach()
-                        .data;
-                    let b = BlobIntroduzido {
-                        commit: commit.to_string(),
-                        caminho,
-                        conteudo,
-                    };
-                    if f(b).is_break() {
-                        return Ok(fora);
+                    let fluxo =
+                        entregar(&repo, e.id, origem, caminho, &mut fora, &mut fora_vistos, f)?;
+                    if fluxo.is_break() {
+                        return Ok(ControlFlow::Break(()));
                     }
                 }
+            }
+            Ok(ControlFlow::Continue(()))
+        })?;
+        if fluxo.is_break() {
+            return Ok(fora);
+        }
+        for (nome, blob) in &self.blobs_soltos {
+            if !pares_vistos.insert((*blob, nome.clone())) {
+                continue;
+            }
+            let fluxo = entregar(
+                &repo,
+                *blob,
+                nome,
+                nome.clone(),
+                &mut fora,
+                &mut fora_vistos,
+                f,
+            )?;
+            if fluxo.is_break() {
+                break;
             }
         }
         Ok(fora)
@@ -323,8 +388,14 @@ impl Historico {
     /// Notas de todas as refs `refs/notes/*`, inclusive versões antigas guardadas no histórico das
     /// notas, uma vez por (ref, objeto anotado, conteúdo). As versões mais recentes vêm primeiro.
     pub fn notas(&self) -> Result<Vec<Nota>, String> {
+        Ok(self.ler_notas()?.0)
+    }
+
+    /// Lê as notas e devolve também as lacunas: ref de notas quebrada, nota ausente ou grande demais.
+    fn ler_notas(&self) -> Result<(Vec<Nota>, Vec<ItemFora>), String> {
         let repo = self.repo.to_thread_local();
         let mut v = Vec::new();
+        let mut fora = Vec::new();
         let plataforma = repo
             .references()
             .map_err(texto_erro("não foi possível ler as refs"))?;
@@ -332,12 +403,25 @@ impl Historico {
             .prefixed(PREFIXO_NOTAS)
             .map_err(texto_erro("não foi possível ler as refs de notas"))?;
         for r in prefixadas {
-            let mut r = r.map_err(texto_erro("ref de notas ilegível"))?;
+            let mut r = match r {
+                Ok(r) => r,
+                Err(e) => {
+                    fora.push(ItemFora {
+                        o_que: format!("ref de notas ilegível ({e})"),
+                        motivo: MOTIVO_REF_QUEBRADA.to_string(),
+                    });
+                    continue;
+                }
+            };
             let referencia = r.name().as_bstr().to_string();
-            let ponta = r
-                .peel_to_id()
-                .map_err(texto_erro("não foi possível resolver uma ref de notas"))?
-                .detach();
+            let Ok(ponta) = r.peel_to_id() else {
+                fora.push(ItemFora {
+                    o_que: referencia,
+                    motivo: MOTIVO_REF_QUEBRADA.to_string(),
+                });
+                continue;
+            };
+            let ponta = ponta.detach();
             let mut vistos: HashSet<(String, ObjectId)> = HashSet::new();
             let mut commits_vistos = HashSet::new();
             let mut fila = std::collections::VecDeque::from([ponta]);
@@ -369,9 +453,17 @@ impl Historico {
                             .try_find_header(e.id)
                             .map_err(texto_erro("não foi possível ler uma nota"))?
                         else {
+                            fora.push(ItemFora {
+                                o_que: format!("{referencia}:{alvo}"),
+                                motivo: MOTIVO_NOTA_AUSENTE.to_string(),
+                            });
                             continue;
                         };
                         if cab.size() > LIMITE_BLOB_BYTES {
+                            fora.push(ItemFora {
+                                o_que: format!("{referencia}:{alvo}"),
+                                motivo: MOTIVO_NOTA_GRANDE.to_string(),
+                            });
                             continue;
                         }
                         let dados = repo
@@ -388,12 +480,89 @@ impl Historico {
                 }
             }
         }
-        Ok(v)
+        Ok((v, fora))
     }
 
     pub fn contagem(&self) -> ContagemHistorico {
         self.contagem
     }
+}
+
+/// Pontas do histórico separadas pelo tipo do objeto apontado (tags já descascadas).
+#[derive(Default)]
+struct Pontas {
+    commits: Vec<ObjectId>,
+    arvores: Vec<(String, ObjectId)>,
+    blobs: Vec<(String, ObjectId)>,
+}
+
+impl Pontas {
+    fn classificar(
+        &mut self,
+        repo: &gix::Repository,
+        nome: String,
+        id: ObjectId,
+        fora: &mut Vec<ItemFora>,
+    ) {
+        match repo.find_header(id).map(|c| c.kind()) {
+            Ok(gix::object::Kind::Commit) => self.commits.push(id),
+            Ok(gix::object::Kind::Tree) => {
+                if !self.arvores.iter().any(|(_, a)| *a == id) {
+                    self.arvores.push((nome, id));
+                }
+            }
+            Ok(gix::object::Kind::Blob) => {
+                if !self.blobs.iter().any(|(_, b)| *b == id) {
+                    self.blobs.push((nome, id));
+                }
+            }
+            // Tag já foi descascada por `peel_to_id`; não sobra nada a varrer.
+            Ok(gix::object::Kind::Tag) => {}
+            Err(_) => fora.push(ItemFora {
+                o_que: nome,
+                motivo: MOTIVO_REF_QUEBRADA.to_string(),
+            }),
+        }
+    }
+}
+
+/// Lê e entrega um blob, ou registra em `fora` (uma vez por caminho) se ausente ou grande demais.
+fn entregar(
+    repo: &gix::Repository,
+    id: ObjectId,
+    commit: &str,
+    caminho: String,
+    fora: &mut Vec<ItemFora>,
+    fora_vistos: &mut HashSet<String>,
+    f: &mut dyn FnMut(BlobIntroduzido) -> ControlFlow<()>,
+) -> Result<ControlFlow<()>, String> {
+    let cabecalho = repo
+        .try_find_header(id)
+        .map_err(texto_erro("não foi possível ler um blob"))?;
+    let motivo = match cabecalho {
+        None => Some(MOTIVO_AUSENTE),
+        Some(c) if c.size() > LIMITE_BLOB_BYTES => Some(MOTIVO_GRANDE),
+        Some(_) => None,
+    };
+    if let Some(motivo) = motivo {
+        if fora_vistos.insert(caminho.clone()) {
+            fora.push(ItemFora {
+                o_que: caminho,
+                motivo: motivo.to_string(),
+            });
+        }
+        return Ok(ControlFlow::Continue(()));
+    }
+    let conteudo = repo
+        .find_blob(id)
+        .map_err(texto_erro("não foi possível ler um blob"))?
+        .detach()
+        .data;
+    Ok(f(BlobIntroduzido {
+        commit: commit.to_string(),
+        caminho,
+        conteudo,
+    }))
 }
 
 fn arvore_do_commit(repo: &gix::Repository, id: ObjectId) -> Result<ObjectId, String> {
@@ -422,7 +591,7 @@ fn ler_arvore(repo: &gix::Repository, id: ObjectId) -> Result<Vec<EntradaArvore>
 }
 
 /// Percorre os commits a partir das pontas e devolve todos, sem repetir, com os pais antes dos filhos
-/// (pós-ordem iterativa, sem recursão). Pontas que não são commits (tag para árvore ou blob) são puladas.
+/// (pós-ordem iterativa, sem recursão). As pontas já foram classificadas como commits.
 fn ordenar_commits(repo: &gix::Repository, pontas: Vec<ObjectId>) -> Result<Vec<ObjectId>, String> {
     let pais_de = |id: ObjectId| -> Result<Vec<ObjectId>, String> {
         let c = repo
@@ -433,10 +602,7 @@ fn ordenar_commits(repo: &gix::Repository, pontas: Vec<ObjectId>) -> Result<Vec<
     let mut vistos: HashSet<ObjectId> = HashSet::new();
     let mut ordem = Vec::new();
     for ponta in pontas {
-        let cab = repo
-            .find_header(ponta)
-            .map_err(texto_erro("objeto de ref ausente"))?;
-        if cab.kind() != gix::object::Kind::Commit || !vistos.insert(ponta) {
+        if !vistos.insert(ponta) {
             continue;
         }
         let mut pilha: Vec<(ObjectId, Vec<ObjectId>, usize)> = vec![(ponta, pais_de(ponta)?, 0)];

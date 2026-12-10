@@ -622,3 +622,93 @@ fn arquivo_grande_nao_rastreado_fica_fora() {
     );
     assert!(e.ler("grande.dat").is_none());
 }
+
+#[test]
+fn nota_grande_fica_fora() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "a");
+    r.commit("base");
+    let externo = tempfile::tempdir().unwrap();
+    let arquivo = externo.path().join("nota.txt");
+    fs::write(&arquivo, vec![b'n'; 6 * 1024 * 1024]).unwrap();
+    r.git(&[
+        "notes",
+        "add",
+        "-f",
+        "-F",
+        &arquivo.to_string_lossy(),
+        "HEAD",
+    ]);
+    let e = sem_ignorados(r.caminho());
+    let h = historico(&e);
+    assert!(h.notas().unwrap().is_empty());
+    assert!(
+        e.fora
+            .iter()
+            .any(|f| f.o_que.starts_with("refs/notes/commits:")
+                && f.motivo == "nota acima do limite de tamanho"),
+        "{:?}",
+        e.fora
+    );
+}
+
+#[test]
+fn tag_para_arvore_e_ref_para_blob_sao_varridas() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "a");
+    r.commit("base");
+    let blob_arvore = r.git_entrada(&["hash-object", "-w", "--stdin"], b"segredo na arvore");
+    let arvore = r.git_entrada(
+        &["mktree"],
+        format!("100644 blob {blob_arvore}\tsolto.txt\n").as_bytes(),
+    );
+    r.git(&["tag", "-a", "t", "-m", "tag de árvore", &arvore]);
+    let blob = r.git_entrada(&["hash-object", "-w", "--stdin"], b"segredo no blob");
+    r.git(&["update-ref", "refs/tags/b", &blob]);
+    let e = sem_ignorados(r.caminho());
+    let h = historico(&e);
+    assert!(h.caminhos_historicos().unwrap().contains("solto.txt"));
+    let (blobs, fora) = todos_blobs(h);
+    assert!(fora.is_empty(), "{fora:?}");
+    let da_arvore = blobs.iter().find(|b| b.caminho == "solto.txt").unwrap();
+    assert_eq!(da_arvore.conteudo, b"segredo na arvore");
+    assert_eq!(da_arvore.commit, "refs/tags/t");
+    let do_blob = blobs.iter().find(|b| b.caminho == "refs/tags/b").unwrap();
+    assert_eq!(do_blob.conteudo, b"segredo no blob");
+    assert!(h.tags_anotadas().unwrap().iter().any(|t| t.nome == "t"));
+    assert_eq!(h.commits().unwrap().len(), 1);
+}
+
+#[test]
+fn ref_quebrada_fica_fora_e_varredura_continua() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "a");
+    let id = r.commit("base");
+    r.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/nao-existe",
+    ]);
+    let e = sem_ignorados(r.caminho());
+    assert!(
+        e.fora
+            .iter()
+            .any(|f| f.o_que == "refs/remotes/origin/HEAD" && f.motivo == "ref quebrada"),
+        "{:?}",
+        e.fora
+    );
+    let h = historico(&e);
+    let commits = h.commits().unwrap();
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0].id, id);
+    assert!(h.tags_anotadas().unwrap().is_empty());
+    assert!(h.caminhos_historicos().unwrap().contains("a.txt"));
+}
+
+#[test]
+fn repo_sem_commits_nao_tem_ref_quebrada() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "a");
+    let e = sem_ignorados(r.caminho());
+    assert!(e.fora.is_empty(), "{:?}", e.fora);
+}
