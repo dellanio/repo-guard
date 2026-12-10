@@ -123,9 +123,16 @@ fn waiver_casa(w: &Waiver, c: &Critica) -> bool {
         return false;
     }
     match &w.alcance {
-        AlcanceWaiver::Arquivo { arquivo, linha, .. } => {
+        AlcanceWaiver::Arquivo {
+            arquivo,
+            linha,
+            hash_linha,
+        } => {
             // `hash_linha` não é conferido no Plano 1: a crítica não carrega o texto da linha.
-            c.local.arquivo.as_deref() == Some(arquivo.as_str())
+            // Fail closed: com `hash_linha` e sem `linha` não há como casar; não vale o arquivo todo.
+            let sem_ancora = hash_linha.is_some() && linha.is_none();
+            !sem_ancora
+                && c.local.arquivo.as_deref() == Some(arquivo.as_str())
                 && linha.is_none_or(|l| c.local.linha == Some(l))
         }
         AlcanceWaiver::Github => c.local.grupo == Grupo::Github,
@@ -140,13 +147,16 @@ fn waiver_casa(w: &Waiver, c: &Critica) -> bool {
     }
 }
 
-fn waiver_de_validador_casa(w: &Waiver, nv: &NaoVerificado) -> bool {
-    if w.id != nv.validador {
+fn waiver_de_validador_casa(w: &Waiver, nv: &NaoVerificado, presentes: &[&str]) -> bool {
+    let id_de_validador = esperado(&w.id).is_some() || presentes.contains(&w.id.as_str());
+    if !id_de_validador || w.id != nv.validador {
         return false;
     }
+    // Só o escopo do repositório cobre um validador inteiro; arquivo e pasta não se aplicam.
     match w.alcance {
+        AlcanceWaiver::Repositorio => true,
         AlcanceWaiver::Github => nv.validador == "github",
-        _ => true,
+        _ => false,
     }
 }
 
@@ -335,7 +345,7 @@ pub fn avaliar(
         todos_nv.into_iter().partition(|nv| {
             waivers_ativos
                 .iter()
-                .any(|&i| waiver_de_validador_casa(&cfg.waivers[i], nv))
+                .any(|&i| waiver_de_validador_casa(&cfg.waivers[i], nv, &presentes))
         });
 
     let nv_obrigatorio = |cat: Categoria| {
@@ -382,7 +392,10 @@ pub fn avaliar(
                 c.estado,
                 EstadoCritica::Ativa(Tipo::Aviso) | EstadoCritica::Aceita { .. }
             )
-    }) {
+    }) || nao_verificados_aceitos
+        .iter()
+        .any(|nv| categoria_do_validador(&nv.validador) == Categoria::Seguranca)
+    {
         Veredito::ComRessalvas
     } else {
         Veredito::Seguro

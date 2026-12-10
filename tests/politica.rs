@@ -393,7 +393,7 @@ fn waiver_aceita_nao_verificado() {
     let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
     assert!(a.nao_verificados.is_empty());
     assert_eq!(a.nao_verificados_aceitos.len(), 1);
-    assert_eq!(a.veredito, Veredito::Seguro);
+    assert_eq!(a.veredito, Veredito::ComRessalvas);
     assert_eq!(a.codigo_saida, 0);
 }
 
@@ -414,6 +414,8 @@ fn waiver_de_validador_aceita_parcial() {
     assert!(a.nao_verificados.is_empty());
     assert_eq!(a.nao_verificados_aceitos.len(), 1);
     assert_eq!(a.nao_verificados_aceitos[0].o_que, "histórico raso");
+    assert_eq!(a.veredito, Veredito::ComRessalvas);
+    assert_eq!(a.codigo_saida, 0);
 }
 
 #[test]
@@ -616,4 +618,121 @@ fn id_estavel_e_deterministico() {
     let r2 = com_critica("segredos", outra);
     let c = aval(&r2, Perfil::Padrao, Visibilidade::Privada, &cfg());
     assert_ne!(a.criticas[0].id_estavel, c.criticas[0].id_estavel);
+}
+
+#[test]
+fn waiver_de_validador_com_arquivo_ou_pasta_nao_aceita_nada() {
+    let r = com(todos_ok(), sem_nv("segredos"));
+    for alcance in [
+        AlcanceWaiver::Arquivo {
+            arquivo: "x.txt".into(),
+            linha: None,
+            hash_linha: None,
+        },
+        AlcanceWaiver::Pasta("src".into()),
+    ] {
+        let mut c = cfg();
+        c.waivers.push(Waiver {
+            alcance,
+            ..waiver_repo("segredos", Some(hoje() + Days::new(5)))
+        });
+        let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
+        assert_eq!(a.nao_verificados.len(), 1);
+        assert!(a.nao_verificados_aceitos.is_empty());
+        assert_eq!(a.veredito, Veredito::NaoVerificado);
+        assert_eq!(a.codigo_saida, 2);
+    }
+}
+
+#[test]
+fn waiver_github_so_aceita_nao_verificado_do_github() {
+    let r = com(todos_ok(), sem_nv("segredos"));
+    let mut c = cfg();
+    c.waivers.push(Waiver {
+        alcance: AlcanceWaiver::Github,
+        ..waiver_repo("segredos", Some(hoje() + Days::new(5)))
+    });
+    let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
+    assert_eq!(a.codigo_saida, 2);
+}
+
+#[test]
+fn waiver_de_validador_invalido_ou_vencido_gera_critica() {
+    let r = com(todos_ok(), sem_nv("segredos"));
+    for (exp, regra) in [
+        (Some(hoje() + Days::new(91)), "waivers.invalido"),
+        (Some(hoje() - Days::new(1)), "waivers.vencido"),
+    ] {
+        let mut c = cfg();
+        c.waivers.push(waiver_repo("segredos", exp));
+        let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
+        assert!(a.nao_verificados_aceitos.is_empty());
+        assert_eq!(a.veredito, Veredito::NaoVerificado);
+        assert_eq!(
+            a.criticas
+                .iter()
+                .filter(|c| c.critica.regra == regra)
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn waiver_arquivo_com_hash_sem_linha_nao_casa_nada() {
+    let r = com_critica(
+        "segredos",
+        critica(
+            "segredos.segredo-no-codigo",
+            None,
+            Grupo::Rastreado,
+            Some("a.txt"),
+        ),
+    );
+    let mut c = cfg();
+    c.waivers.push(Waiver {
+        alcance: AlcanceWaiver::Arquivo {
+            arquivo: "a.txt".into(),
+            linha: None,
+            hash_linha: Some("abcdef123456".into()),
+        },
+        ..waiver_repo("segredos.segredo-no-codigo", Some(hoje() + Days::new(5)))
+    });
+    let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
+    assert!(matches!(
+        a.criticas[0].estado,
+        EstadoCritica::Ativa(Tipo::Erro)
+    ));
+}
+
+#[test]
+fn waiver_arquivo_com_linha_casa_na_linha_certa() {
+    let mut c1 = critica(
+        "segredos.segredo-no-codigo",
+        None,
+        Grupo::Rastreado,
+        Some("a.txt"),
+    );
+    c1.local.linha = Some(3);
+    let mut c2 = c1.clone();
+    c2.local.linha = Some(4);
+    let r = com(
+        todos_ok(),
+        res("segredos", EstadoValidador::ComCriticas, vec![c1, c2]),
+    );
+    let mut c = cfg();
+    c.waivers.push(Waiver {
+        alcance: AlcanceWaiver::Arquivo {
+            arquivo: "a.txt".into(),
+            linha: Some(3),
+            hash_linha: None,
+        },
+        ..waiver_repo("segredos.segredo-no-codigo", Some(hoje() + Days::new(5)))
+    });
+    let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
+    assert!(matches!(
+        a.criticas[0].estado,
+        EstadoCritica::Aceita { waiver: 0, .. }
+    ));
+    assert!(matches!(a.criticas[1].estado, EstadoCritica::Ativa(_)));
 }
