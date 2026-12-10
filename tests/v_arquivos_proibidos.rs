@@ -350,17 +350,17 @@ fn heuristicas_de_config_cliente_em_texto() {
     let r = base();
     r.escrever(
         "web/firebase.js",
-        "const firebaseConfig = {\n  apiKey: \"AIzaSyA1234567890abcdef\",\n};",
+        format!(
+            "const firebaseConfig = {{\n  apiKey: \"{}\",\n}};",
+            chave_firebase_ficticia()
+        ),
     );
     r.escrever(".env.example", "SUPABASE_ANON_KEY=\n");
     r.escrever(
         "cfg.ts",
-        "const supabaseAnonKey = 'CHAVE_ANONIMA_DE_EXEMPLO';",
+        format!("const supabaseAnonKey = '{}';", jwt_ficticio()),
     );
-    r.escrever(
-        "sentry.txt",
-        "dsn: https://0123456789abcdef0123456789abcdef@o123.ingest.sentry.io/456",
-    );
+    r.escrever("sentry.txt", format!("dsn: {}", dsn_ficticio()));
     r.escrever(
         "limpo.js",
         "const firebaseConfig = {\n  apiKey: \"YOUR_API_KEY\",\n};",
@@ -462,15 +462,21 @@ OUTRA=1
 #[test]
 fn irmao_example_isenta_heuristica_de_texto() {
     let r = base();
-    let fb = "const firebaseConfig = {
-  apiKey: \"AIzaSyA1234567890abcdef\",
-};";
+    let fb = format!(
+        "const firebaseConfig = {{
+  apiKey: \"{}\",
+}};",
+        chave_firebase_ficticia()
+    );
     r.escrever("web/firebase.js", fb);
     r.escrever("web/firebase.js.example", "const firebaseConfig = {};");
     r.escrever(
         ".env.production",
-        "SUPABASE_ANON_KEY=CHAVE_ANONIMA_DE_EXEMPLO
+        format!(
+            "SUPABASE_ANON_KEY={}
 ",
+            jwt_ficticio()
+        ),
     );
     r.escrever(
         ".env.production.example",
@@ -511,4 +517,25 @@ fn arquivo_de_agente_dentro_de_pasta_de_agente_entra_no_agregado() {
             ("docs/origem/".to_string(), "2 arquivos".to_string())
         ]
     );
+}
+
+/// Valor com cara de chave anônima, montado em tempo de execução para que o código-fonte deste teste
+/// não contenha um literal que o próprio repo-guard acusaria.
+fn jwt_ficticio() -> String {
+    ["eyJhbGciOiJ", "IUzI1NiIsInR5cCI6IkpXVCJ9", "abc"].concat()
+}
+
+/// Chave de API de cliente Firebase fictícia, montada em tempo de execução.
+fn chave_firebase_ficticia() -> String {
+    ["AIza", "SyA1234567890abcdef"].concat()
+}
+
+/// DSN do Sentry fictício, montado em tempo de execução.
+fn dsn_ficticio() -> String {
+    [
+        "https://0123456789abcdef0123456789abcdef",
+        "@o123.ingest.",
+        "sentry.io/456",
+    ]
+    .concat()
 }

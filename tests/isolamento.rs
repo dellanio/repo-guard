@@ -57,24 +57,25 @@ fn saida_json(r: &RepoTeste) -> (i32, String, String) {
     )
 }
 
-#[test]
-fn scan_nao_executa_nada_do_repositorio() {
-    let fora = tempfile::tempdir().unwrap();
-    let sentinela = fora.path().join("SENTINELA");
-    let scripts = fora.path().join("scripts");
-    fs::create_dir_all(&scripts).unwrap();
+/// Monta o repositório de fixture com todos os vetores armados. `sent(vetor)` diz qual arquivo
+/// sentinela cada vetor cria; `scripts` é uma pasta fora do repositório para os scripts de config.
+fn fixture_armada(sent: &dyn Fn(&str) -> PathBuf, scripts: &Path) -> RepoTeste {
     let ext = extensao();
-
     let r = RepoTeste::novo();
     r.escrever("README.md", "# x\n");
     r.escrever("a.txt", "um\n");
     r.escrever(".gitattributes", "*.txt diff=x\n");
     // Scripts do próprio repositório.
-    escrever_script(&r.caminho().join(format!("gradlew.{ext}")), &sentinela);
-    escrever_script(&r.caminho().join("gradlew"), &sentinela);
+    escrever_script(
+        &r.caminho().join(format!("gradlew.{ext}")),
+        &sent("gradlew"),
+    );
+    escrever_script(&r.caminho().join("gradlew"), &sent("gradlew"));
+    let script_npm = scripts.join(format!("npm.{ext}"));
+    escrever_script(&script_npm, &sent("npm"));
     let npm = format!(
         "{{\"name\":\"x\",\"version\":\"1.0.0\",\"scripts\":{{\"preinstall\":\"{0}\",\"postinstall\":\"{0}\",\"test\":\"{0}\"}}}}\n",
-        barra(&sentinela)
+        barra(&script_npm)
     );
     r.escrever("package.json", npm);
     r.commit("base");
@@ -85,13 +86,14 @@ fn scan_nao_executa_nada_do_repositorio() {
     // Hooks e configuração executável, gravados depois dos commits da fixture.
     let hooks = r.caminho().join(".git").join("hooks");
     for nome in ["post-checkout", "pre-commit", "post-index-change"] {
-        escrever_script(&hooks.join(nome), &sentinela);
-        escrever_script(&hooks.join(format!("{nome}.{ext}")), &sentinela);
+        let s = sent(&format!("hook-{nome}"));
+        escrever_script(&hooks.join(nome), &s);
+        escrever_script(&hooks.join(format!("{nome}.{ext}")), &s);
     }
     let fsmonitor = scripts.join(format!("fsmonitor.{ext}"));
     let textconv = scripts.join(format!("textconv.{ext}"));
-    escrever_script(&fsmonitor, &sentinela);
-    escrever_script(&textconv, &sentinela);
+    escrever_script(&fsmonitor, &sent("fsmonitor"));
+    escrever_script(&textconv, &sent("textconv"));
     let cfg = r.caminho().join(".git").join("config");
     let mut texto = fs::read_to_string(&cfg).unwrap();
     texto.push_str(&format!(
@@ -100,6 +102,16 @@ fn scan_nao_executa_nada_do_repositorio() {
         barra(&textconv)
     ));
     fs::write(&cfg, texto).unwrap();
+    r
+}
+
+#[test]
+fn scan_nao_executa_nada_do_repositorio() {
+    let fora = tempfile::tempdir().unwrap();
+    let sentinela = fora.path().join("SENTINELA");
+    let scripts = fora.path().join("scripts");
+    fs::create_dir_all(&scripts).unwrap();
+    let r = fixture_armada(&|_| sentinela.clone(), &scripts);
 
     let (codigo, _stdout, stderr) = saida_json(&r);
     assert!(
@@ -119,6 +131,55 @@ fn scan_nao_executa_nada_do_repositorio() {
             .unwrap();
         assert!(matches!(o.status.code(), Some(0..=2)), "{formato}");
         assert!(!sentinela.exists(), "formato {formato} executou código");
+    }
+}
+
+/// Controle positivo: o próprio `git`, numa fixture montada igual, EXECUTA fsmonitor, textconv e
+/// hook. Prova que os vetores acima estão realmente armados (senão o teste de isolamento seria vazio).
+/// `gradlew` e `package.json` não são executados por `git`; seus scripts são armados do mesmo modo
+/// que os demais e ficam cobertos apenas pelo teste de isolamento.
+#[test]
+fn controle_positivo_git_executa_os_vetores() {
+    let fora = tempfile::tempdir().unwrap();
+    let scripts = fora.path().join("scripts");
+    fs::create_dir_all(&scripts).unwrap();
+    let sent = |v: &str| fora.path().join(format!("SENTINELA-{v}"));
+    let r = fixture_armada(&sent, &scripts);
+    let global = fora.path().join("gitconfig-global-vazio");
+    fs::write(&global, "").unwrap();
+
+    let git = |args: &[&str]| {
+        let _ = std::process::Command::new("git")
+            .current_dir(r.caminho())
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", &global)
+            .env("GIT_AUTHOR_NAME", "T")
+            .env("GIT_AUTHOR_EMAIL", "t@exemplo.invalid")
+            .env("GIT_COMMITTER_NAME", "T")
+            .env("GIT_COMMITTER_EMAIL", "t@exemplo.invalid")
+            .output()
+            .expect("git deve estar instalado para os testes");
+    };
+    git(&["status"]);
+    git(&["diff"]);
+    git(&["commit", "-q", "-a", "-m", "controle"]);
+
+    for (vetor, sentinela) in [
+        ("fsmonitor", sent("fsmonitor")),
+        ("textconv", sent("textconv")),
+        ("hook pre-commit", sent("hook-pre-commit")),
+    ] {
+        if sentinela.exists() {
+            continue;
+        }
+        if cfg!(windows) {
+            eprintln!(
+                "controle positivo ignorado para {vetor}: o git no Windows não executou o script .cmd"
+            );
+        } else {
+            panic!("controle positivo falhou: o git não executou {vetor}");
+        }
     }
 }
 
