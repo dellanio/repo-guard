@@ -83,8 +83,17 @@ fn scan_com_claude_commitado_sai_2_em_poc() {
     let r = repo(true);
     r.escrever(".claude/settings.json", "{}");
     r.commit("claude");
-    let (codigo, v) = json(&r, &["--profile", "poc"]);
-    assert_eq!(codigo, 2, "{v}");
+    // Sem o Gitleaks (pasta de ferramentas vazia), `segredos` fica `nao_verificado`, e na `poc` isso pesa;
+    // o rastro de agente é só aviso. Com o Gitleaks instalado o mesmo repositório sairia 0.
+    let ferramentas_vazia = tempfile::tempdir().unwrap();
+    let saida = rg(r.caminho())
+        .env("REPOGUARD_TOOLS_DIR", ferramentas_vazia.path())
+        .args(["scan", "--format", "json", "--profile", "poc"])
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&saida.stdout).unwrap();
+    assert_eq!(saida.status.code(), Some(2), "{v}");
+    assert!(tem_regra(&v, "arquivos-proibidos.rastro-de-agente"));
 }
 
 #[test]

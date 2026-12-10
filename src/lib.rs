@@ -5,6 +5,7 @@ pub mod conectores;
 pub mod config;
 pub mod escopo;
 pub mod ferramentas;
+pub mod materializar;
 pub mod modelo;
 pub mod padroes_proibidos;
 pub mod politica;

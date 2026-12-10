@@ -300,3 +300,49 @@ fn symlink_em_disco_nao_e_seguido() {
         v["cobertura"]
     );
 }
+
+/// Com o Gitleaks instalado (`REPOGUARD_TESTES_FERRAMENTAS=1`), o conector `segredos` roda de verdade
+/// sobre a fixture armada (fsmonitor, textconv, hooks) e nada do repositório é executado. O segredo
+/// montado em tempo de execução garante que o Gitleaks varreu (o validador sai com crítica).
+#[test]
+fn scan_com_gitleaks_nao_executa_nada_do_repositorio() {
+    if std::env::var("REPOGUARD_TESTES_FERRAMENTAS").as_deref() != Ok("1") {
+        eprintln!(
+            "scan_com_gitleaks_nao_executa_nada_do_repositorio: ignorado \
+             (defina REPOGUARD_TESTES_FERRAMENTAS=1 para rodar o Gitleaks)"
+        );
+        return;
+    }
+    let fora = tempfile::tempdir().unwrap();
+    let sentinela = fora.path().join("SENTINELA");
+    let scripts = fora.path().join("scripts");
+    fs::create_dir_all(&scripts).unwrap();
+    let r = fixture_armada(&|_| sentinela.clone(), &scripts);
+    let corpo: String = (0..36)
+        .map(|i| (b'a' + ((i * 7 + 3) % 26) as u8) as char)
+        .map(|c| if c < 'h' { c.to_ascii_uppercase() } else { c })
+        .collect();
+    let corpo = format!("{}9{}", &corpo[..20], &corpo[21..]);
+    r.escrever(
+        "segredo.txt",
+        format!("token = \"{}{}_{corpo}\"\n", "gh", "p"),
+    );
+
+    let (codigo, stdout, stderr) = saida_json(&r);
+    assert!(
+        matches!(codigo, 0..=2),
+        "código de saída inesperado {codigo}: {stderr}"
+    );
+    assert!(
+        !sentinela.exists(),
+        "o scan com o Gitleaks executou código do repositório avaliado"
+    );
+    let v: Value = serde_json::from_str(&stdout).unwrap();
+    let s = v["validadores"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "segredos")
+        .unwrap();
+    assert_eq!(s["estado"], "com_criticas", "o Gitleaks não varreu: {s}");
+}

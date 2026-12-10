@@ -10,6 +10,8 @@ mod arquivos_proibidos;
 mod higiene;
 #[path = "ignores-soltos/mod.rs"]
 mod ignores_soltos;
+/// Público para os testes do parser e do mapeamento do relatório do Gitleaks.
+pub mod segredos;
 
 /// O modelo só compila nos testes, para não envelhecer sem aviso; nunca é registrado.
 #[cfg(test)]
@@ -19,6 +21,7 @@ mod modelo;
 pub use arquivos_proibidos::ArquivosProibidos;
 pub use higiene::Higiene;
 pub use ignores_soltos::IgnoresSoltos;
+pub use segredos::Segredos;
 
 use crate::validador::Validador;
 
@@ -34,5 +37,6 @@ pub fn todos() -> Vec<Box<dyn Validador>> {
         Box::new(ArquivosProibidos),
         Box::new(Higiene),
         Box::new(IgnoresSoltos),
+        Box::new(Segredos),
     ]
 }

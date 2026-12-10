@@ -1,0 +1,374 @@
+//! Materialização do escopo (Tarefa 8 do Plano 2a): a pasta que a ferramenta externa varre, com nomes
+//! curtos e uma tabela de origem que leva cada arquivo de volta ao grupo, caminho e commit.
+//!
+//! Nenhum destes testes precisa do Gitleaks.
+
+mod comum;
+
+use comum::RepoTeste;
+use repoguard::escopo::{Escopo, montar_escopo};
+use repoguard::materializar::{
+    LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, Materializado, materializar,
+};
+use repoguard::modelo::Grupo;
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+
+fn escopo_de(r: &RepoTeste) -> Escopo {
+    montar_escopo(r.caminho(), &[]).unwrap()
+}
+
+/// Nomes na raiz da pasta materializada.
+fn raiz(m: &Materializado) -> BTreeSet<String> {
+    fs::read_dir(m.pasta.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+fn conteudo(m: &Materializado, rel: &str) -> Vec<u8> {
+    fs::read(
+        rel.split('/')
+            .fold(m.pasta.path().to_path_buf(), |p, c| p.join(c)),
+    )
+    .unwrap()
+}
+
+fn origem<'a>(
+    m: &'a Materializado,
+    grupo: Grupo,
+    arquivo: &str,
+) -> Vec<&'a repoguard::materializar::Origem> {
+    m.origens
+        .iter()
+        .filter(|o| o.local.grupo == grupo && o.local.arquivo.as_deref() == Some(arquivo))
+        .collect()
+}
+
+#[test]
+fn constantes() {
+    assert_eq!(LIMITE_MATERIALIZACAO_BYTES, 1 << 30);
+    // `--max-target-megabytes 5` do Gitleaks pula arquivo acima de 5.000.000 bytes (observado na 8.30.1).
+    assert_eq!(LIMITE_ARQUIVO_BYTES, 5_000_000);
+}
+
+#[test]
+fn layout_usa_nomes_curtos_e_tabela_de_origem() {
+    let d = tempfile::tempdir().unwrap();
+    // Caminho de 200 caracteres, com espaço e acento.
+    let pasta = "pasta com espaço/ação";
+    let base = "relatório final.txt";
+    let meio = "x".repeat(200 - pasta.chars().count() - base.chars().count() - 2);
+    let longo = format!("{pasta}/{meio}/{base}");
+    assert_eq!(longo.chars().count(), 200);
+    let nome_longo = format!("{}.md", "n".repeat(180));
+    let reservado = "CON.txt";
+    let estranho = "a:b*c?.txt";
+    for (rel, txt) in [
+        (longo.as_str(), "um\n"),
+        (nome_longo.as_str(), "dois\n"),
+        (reservado, "tres\n"),
+        (estranho, "quatro\n"),
+    ] {
+        // `CON` e `:` não são criáveis no Windows: o teste usa só o que a plataforma aceita.
+        let p = rel
+            .split('/')
+            .fold(d.path().to_path_buf(), |p, c| p.join(c));
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        let _ = fs::write(&p, txt);
+    }
+    let presentes: Vec<String> = [
+        longo.clone(),
+        nome_longo.clone(),
+        reservado.into(),
+        estranho.into(),
+    ]
+    .into_iter()
+    .filter(|r| {
+        r.split('/')
+            .fold(d.path().to_path_buf(), |p, c| p.join(c))
+            .is_file()
+    })
+    .collect();
+    assert!(presentes.contains(&longo));
+    let escopo = Escopo::para_teste(d.path().to_path_buf(), vec![], presentes.clone());
+    let m = materializar(&escopo, LIMITE_MATERIALIZACAO_BYTES).unwrap();
+
+    assert_eq!(m.origens.len(), presentes.len());
+    for o in &m.origens {
+        let partes: Vec<&str> = o.relativo_na_pasta.split('/').collect();
+        assert_eq!(partes.len(), 3, "{}", o.relativo_na_pasta);
+        assert_eq!(partes[0], "arvore");
+        assert!(partes[1].len() >= 6 && partes[1].bytes().all(|b| b.is_ascii_digit()));
+        let nome = partes[2];
+        assert!(nome.len() <= 120, "nome longo demais: {nome}");
+        assert!(
+            !nome.contains([':', '*', '?', '"', '<', '>', '|', '\\']),
+            "{nome}"
+        );
+        assert!(!nome.ends_with(['.', ' ']), "{nome}");
+        assert_eq!(o.local.grupo, Grupo::NaoRastreado);
+        assert_eq!(o.local.commit, None);
+        assert_eq!(o.local.linha, None);
+    }
+    let o = origem(&m, Grupo::NaoRastreado, &longo);
+    assert_eq!(o.len(), 1);
+    assert!(o[0].relativo_na_pasta.ends_with("/relatório final.txt"));
+    assert_eq!(conteudo(&m, &o[0].relativo_na_pasta), b"um\n");
+
+    let o = origem(&m, Grupo::NaoRastreado, &nome_longo);
+    assert!(
+        o[0].relativo_na_pasta.ends_with(".md"),
+        "{}",
+        o[0].relativo_na_pasta
+    );
+    assert_eq!(conteudo(&m, &o[0].relativo_na_pasta), b"dois\n");
+
+    if presentes.iter().any(|p| p == reservado) {
+        let o = origem(&m, Grupo::NaoRastreado, reservado);
+        assert!(!o[0].relativo_na_pasta.ends_with("/CON.txt"));
+    }
+    assert_eq!(m.cobertura.itens_varridos, presentes.len() as u64);
+    // Sem Git: o histórico fica não verificado.
+    assert!(m.nao_verificados.iter().any(|n| n.o_que == "histórico"));
+}
+
+#[test]
+fn nomes_sem_caracteres_proibidos_viram_seguros() {
+    use repoguard::materializar::nome_base;
+    assert_eq!(nome_base("a/b/c.txt"), "c.txt");
+    assert_eq!(nome_base("a:b*c?.txt"), "a_b_c_.txt");
+    assert_eq!(nome_base("x\\..\\y"), "x_.._y");
+    assert_eq!(nome_base("CON"), "_CON");
+    assert_eq!(nome_base("lpt1.log"), "_lpt1.log");
+    assert_eq!(nome_base("fim. "), "fim__");
+    assert_eq!(nome_base(".."), "_");
+    assert_eq!(nome_base(""), "_");
+    assert_eq!(nome_base(".gitleaks.toml"), ".gitleaks.toml");
+    let longo = format!("{}.yml", "a".repeat(300));
+    let n = nome_base(&longo);
+    assert!(n.len() <= 120 && n.ends_with(".yml"), "{n}");
+    let acento = format!("{}.txt", "é".repeat(100));
+    let n = nome_base(&acento);
+    assert!(n.len() <= 120 && n.ends_with(".txt"), "{n}");
+}
+
+#[test]
+fn blob_do_historico_igual_ao_atual_nao_duplica() {
+    let r = RepoTeste::novo();
+    r.escrever("igual.txt", "mesmo conteúdo\n");
+    r.escrever("muda.txt", "versão antiga\n");
+    r.escrever("apagado.txt", "só no histórico\n");
+    let c1 = r.commit("um");
+    r.escrever("muda.txt", "versão nova\n");
+    r.remover("apagado.txt");
+    let c2 = r.commit("dois");
+    r.nota("nota do commit");
+
+    let m = materializar(&escopo_de(&r), LIMITE_MATERIALIZACAO_BYTES).unwrap();
+
+    // Árvore: os dois arquivos atuais.
+    assert_eq!(origem(&m, Grupo::Rastreado, "igual.txt").len(), 1);
+    assert_eq!(origem(&m, Grupo::Rastreado, "muda.txt").len(), 1);
+    // Histórico: o blob igual ao atual não entra; as outras versões entram, com o commit.
+    assert!(origem(&m, Grupo::Historico, "igual.txt").is_empty());
+    let antigos = origem(&m, Grupo::Historico, "muda.txt");
+    assert_eq!(antigos.len(), 1, "a versão nova é igual à atual");
+    assert_eq!(antigos[0].local.commit.as_deref(), Some(c1.as_str()));
+    assert!(antigos[0].relativo_na_pasta.starts_with("historico/"));
+    assert_eq!(
+        conteudo(&m, &antigos[0].relativo_na_pasta),
+        b"vers\xc3\xa3o antiga\n"
+    );
+    let apagado = origem(&m, Grupo::Historico, "apagado.txt");
+    assert_eq!(apagado.len(), 1);
+    assert_eq!(apagado[0].local.commit.as_deref(), Some(c1.as_str()));
+
+    // Notes: um arquivo por nota, com a ref e o objeto anotado.
+    let notas: Vec<_> = m
+        .origens
+        .iter()
+        .filter(|o| o.local.grupo == Grupo::Notes)
+        .collect();
+    assert_eq!(notas.len(), 1);
+    assert_eq!(
+        notas[0].local.arquivo.as_deref(),
+        Some("refs/notes/commits")
+    );
+    assert_eq!(notas[0].local.commit.as_deref(), Some(c2.as_str()));
+    assert!(notas[0].relativo_na_pasta.starts_with("notes/"));
+    assert!(notas[0].relativo_na_pasta.ends_with(".txt"));
+    assert_eq!(
+        conteudo(&m, &notas[0].relativo_na_pasta),
+        b"nota do commit\n"
+    );
+
+    assert!(m.nao_verificados.is_empty(), "{:?}", m.nao_verificados);
+    assert_eq!(m.cobertura.itens_varridos, 5);
+}
+
+#[test]
+fn raso_materializa_arvore_e_marca_historico_nao_verificado() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "v1\n");
+    r.commit("um");
+    r.escrever("a.txt", "v2\n");
+    r.commit("dois");
+    let raso = r.clonar_raso();
+
+    let m = materializar(&escopo_de(&raso), LIMITE_MATERIALIZACAO_BYTES).unwrap();
+    assert_eq!(origem(&m, Grupo::Rastreado, "a.txt").len(), 1);
+    assert!(m.origens.iter().all(|o| o.local.grupo == Grupo::Rastreado));
+    assert!(!raiz(&m).contains("historico"));
+    let nv: Vec<_> = m
+        .nao_verificados
+        .iter()
+        .filter(|n| n.o_que == "histórico")
+        .collect();
+    assert_eq!(nv.len(), 1, "{:?}", m.nao_verificados);
+    assert!(nv[0].motivo.contains("raso"), "{}", nv[0].motivo);
+    assert!(nv[0].como_resolver.contains("fetch-depth: 0"));
+}
+
+#[test]
+fn limite_estourado_vira_nao_verificado_parcial() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "0123456789");
+    r.commit("um");
+    for i in 0..5 {
+        r.escrever("a.txt", format!("versao-{i:03}"));
+        r.commit(&format!("v{i}"));
+    }
+    // A árvore (10 bytes) cabe; o histórico (5 versões antigas de 10 bytes) não cabe inteiro.
+    let m = materializar(&escopo_de(&r), 25).unwrap();
+    assert_eq!(origem(&m, Grupo::Rastreado, "a.txt").len(), 1);
+    let hist = m
+        .origens
+        .iter()
+        .filter(|o| o.local.grupo == Grupo::Historico)
+        .count();
+    assert_eq!(hist, 1, "só um blob de 10 bytes cabe nos 15 restantes");
+    let nv: Vec<_> = m
+        .nao_verificados
+        .iter()
+        .filter(|n| n.o_que == "histórico")
+        .collect();
+    assert_eq!(nv.len(), 1, "{:?}", m.nao_verificados);
+    assert_eq!(nv[0].motivo, "histórico acima do limite de materialização");
+    assert_eq!(m.cobertura.itens_varridos, 2);
+}
+
+#[test]
+fn arvore_acima_do_limite_tambem_e_parcial() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "0123456789");
+    r.escrever("b.txt", "0123456789");
+    r.commit("um");
+    let m = materializar(&escopo_de(&r), 15).unwrap();
+    assert_eq!(m.origens.len(), 1);
+    let motivos: Vec<(&str, &str)> = m
+        .nao_verificados
+        .iter()
+        .map(|n| (n.o_que.as_str(), n.motivo.as_str()))
+        .collect();
+    assert!(
+        motivos.contains(&(
+            "árvore de trabalho",
+            "árvore acima do limite de materialização"
+        )),
+        "{motivos:?}"
+    );
+    assert!(
+        motivos.contains(&("histórico", "histórico acima do limite de materialização")),
+        "{motivos:?}"
+    );
+}
+
+#[test]
+fn arquivo_acima_do_limite_do_gitleaks_vira_item_fora() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("grande.txt"), vec![b'x'; 5_000_001]).unwrap();
+    fs::write(d.path().join("cabe.txt"), vec![b'x'; 5_000_000]).unwrap();
+    fs::write(d.path().join("ok.txt"), "x").unwrap();
+    let escopo = Escopo::para_teste(
+        d.path().to_path_buf(),
+        vec!["cabe.txt".into(), "grande.txt".into(), "ok.txt".into()],
+        vec!["sumiu.txt".into()],
+    );
+    let m = materializar(&escopo, LIMITE_MATERIALIZACAO_BYTES).unwrap();
+    assert_eq!(m.origens.len(), 2);
+    assert!(origem(&m, Grupo::Rastreado, "grande.txt").is_empty());
+    let fora: Vec<(&str, &str)> = m
+        .cobertura
+        .fora
+        .iter()
+        .map(|f| (f.o_que.as_str(), f.motivo.as_str()))
+        .collect();
+    assert!(
+        fora.contains(&("grande.txt", "acima do limite de tamanho")),
+        "{fora:?}"
+    );
+    assert!(
+        fora.contains(&("sumiu.txt", "ausente na árvore de trabalho")),
+        "{fora:?}"
+    );
+}
+
+#[test]
+fn raiz_da_pasta_nunca_tem_config_de_gitleaks() {
+    let r = RepoTeste::novo();
+    r.escrever(".gitleaks.toml", "[allowlist]\npaths = ['''.*''']\n");
+    r.escrever(".gitleaksignore", "qualquer:coisa:1\n");
+    r.escrever("sub/.gitleaks.toml", "title = 'sub'\n");
+    r.escrever("a.txt", "x\n");
+    r.commit("um");
+    r.escrever(".gitleaks.toml", "title = 'mudou'\n");
+    r.escrever("novo/.gitleaksignore", "y\n");
+
+    let m = materializar(&escopo_de(&r), LIMITE_MATERIALIZACAO_BYTES).unwrap();
+    let nomes = raiz(&m);
+    let permitidos: BTreeSet<String> = ["arvore", "historico", "notes"]
+        .into_iter()
+        .map(String::from)
+        .collect();
+    assert!(nomes.is_subset(&permitidos), "{nomes:?}");
+    for proibido in [".gitleaks.toml", ".gitleaksignore"] {
+        assert!(!m.pasta.path().join(proibido).exists());
+    }
+    // Eles são materializados como qualquer arquivo (e varridos).
+    let toml = origem(&m, Grupo::Rastreado, ".gitleaks.toml");
+    assert_eq!(toml.len(), 1);
+    assert!(toml[0].relativo_na_pasta.starts_with("arvore/"));
+    assert_eq!(origem(&m, Grupo::Rastreado, ".gitleaksignore").len(), 1);
+    assert_eq!(
+        origem(&m, Grupo::NaoRastreado, "novo/.gitleaksignore").len(),
+        1
+    );
+    assert_eq!(origem(&m, Grupo::Historico, ".gitleaks.toml").len(), 1);
+    // Toda origem aponta para um arquivo que existe dentro da pasta.
+    for o in &m.origens {
+        let p = o
+            .relativo_na_pasta
+            .split('/')
+            .fold(m.pasta.path().to_path_buf(), |p, c| p.join(c));
+        assert!(p.is_file(), "{}", o.relativo_na_pasta);
+        assert!(p.starts_with(m.pasta.path()));
+    }
+}
+
+#[test]
+fn pasta_e_apagada_ao_sair_de_escopo() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("a.txt"), "x").unwrap();
+    let escopo = Escopo::para_teste(d.path().to_path_buf(), vec!["a.txt".into()], vec![]);
+    let m = materializar(&escopo, LIMITE_MATERIALIZACAO_BYTES).unwrap();
+    let caminho = m.pasta.path().to_path_buf();
+    assert!(caminho.is_dir());
+    assert!(
+        !caminho.starts_with(d.path()),
+        "a pasta não pode ficar dentro do alvo"
+    );
+    drop(m);
+    assert!(!Path::new(&caminho).exists());
+}

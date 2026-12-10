@@ -82,7 +82,8 @@ fn ctx_publico() -> Arc<Contexto> {
 
 #[test]
 fn planejado_aparece_como_nao_verificado_ainda_nao_disponivel() {
-    assert_eq!(esperado("segredos").unwrap().estado, Estado::Planejado);
+    assert_eq!(esperado("padroes").unwrap().estado, Estado::Planejado);
+    assert_eq!(esperado("segredos").unwrap().estado, Estado::Ativo);
     assert_eq!(
         esperado("arquivos-proibidos").unwrap().estado,
         Estado::Ativo
@@ -105,7 +106,8 @@ fn planejado_aparece_como_nao_verificado_ainda_nao_disponivel() {
             outro => panic!("{}: {outro:?}", e.id),
         }
     }
-    assert!(n >= 10, "{n}");
+    // O loop não pode ser vazio; o número cai a cada conector ativado (segredos saiu no Plano 2a).
+    assert!(n >= 1, "{n}");
 }
 
 const VALIDO: &str = r#"id: exemplo
