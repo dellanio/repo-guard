@@ -820,3 +820,17 @@ fn conferir_de_validador_que_nao_e_de_seguranca_mantem_seguro() {
     );
     assert_eq!(a.veredito, Veredito::Seguro);
 }
+
+#[test]
+fn waiver_de_conector_de_nucleo_continua_valido() {
+    use repoguard::politica::{SituacaoWaiver, situacao_waiver};
+    for id in ["github", "waivers"] {
+        let w = waiver_repo(id, Some(hoje() + Days::new(5)));
+        assert!(
+            situacao_waiver(&w, hoje()) == SituacaoWaiver::Valido,
+            "{id}"
+        );
+    }
+    let w = waiver_repo("segredos.segredo-no-codigo", Some(hoje() + Days::new(5)));
+    assert!(situacao_waiver(&w, hoje()) == SituacaoWaiver::Invalido);
+}

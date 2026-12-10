@@ -67,11 +67,11 @@ pub fn cmd_init(a: ArgsInit) -> ExitCode {
             };
         }
         if vis.is_none() {
-            vis = match perguntar("Visibilidade (publica/privada) [vazio = não informar]: ")
+            vis = match perguntar("Visibilidade (public/private) [vazio = não informar]: ")
                 .as_deref()
             {
-                Some("publica" | "publico" | "pública") => Some(Visibilidade::Publica),
-                Some("privada" | "privado") => Some(Visibilidade::Privada),
+                Some("public") => Some(Visibilidade::Publica),
+                Some("private") => Some(Visibilidade::Privada),
                 None => None,
                 Some(outro) => return erro(format!("visibilidade desconhecida: {outro}")),
             };

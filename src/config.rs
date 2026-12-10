@@ -431,7 +431,7 @@ fn waiver_de(w: WaiverBruto) -> Result<Waiver, String> {
 
 /// Todo id de conector do catálogo: os validadores esperados (ativos e planejados) e os donos de
 /// núcleo (`github`, `waivers`), que aparecem como dono de regra.
-fn conector_conhecido(id: &str) -> bool {
+pub fn conector_conhecido(id: &str) -> bool {
     crate::validador::esperado(id).is_some()
         || crate::catalogo::todas().iter().any(|r| r.dono == id)
 }
