@@ -23,6 +23,7 @@ pub const LIMITE_BLOB_BYTES: u64 = 5 * 1024 * 1024;
 
 pub(crate) const MOTIVO_GRANDE: &str = "acima do limite de tamanho";
 const MOTIVO_LINK_FORA: &str = "link simbólico para fora do repositório";
+const MOTIVO_LINK_NAO_SEGUIDO: &str = "link simbólico não seguido";
 const MOTIVO_IGNORADO: &str = "ignorado em .repoguard.yml";
 const MOTIVO_SUBMODULO: &str = "submódulo não varrido";
 const MOTIVO_REPO_ANINHADO: &str = "repositório Git aninhado não varrido";
@@ -277,6 +278,7 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, St
     drop(indice);
     let mut rastreados = BTreeSet::new();
     let mut submodulos = BTreeSet::new();
+    let mut links_indice = Vec::new();
     for entrada in estado.entries() {
         let caminho = String::from_utf8_lossy(entrada.path(&estado)).into_owned();
         let modo = entrada.mode;
@@ -287,6 +289,7 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, St
         } else {
             if modo.contains(gix::index::entry::Mode::SYMLINK) {
                 links.insert(caminho.clone());
+                links_indice.push((caminho.clone(), entrada.id));
             }
             rastreados.insert(caminho);
         }
@@ -383,6 +386,22 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, St
     }
     let todos: BTreeSet<&String> = rastreados.iter().chain(nao_rastreados.iter()).collect();
     inspecionar_disco(&raiz, todos, &mut links, &mut fora);
+    for (caminho, id) in links_indice {
+        if !rastreados.contains(&caminho) || fora.iter().any(|f| f.o_que == caminho) {
+            continue;
+        }
+        let alvo = repo.find_object(id).ok().map(|o| o.data.clone());
+        let motivo = match alvo {
+            Some(a) if !alvo_do_link_sai_da_raiz(&caminho, &String::from_utf8_lossy(&a)) => {
+                MOTIVO_LINK_NAO_SEGUIDO
+            }
+            _ => MOTIVO_LINK_FORA,
+        };
+        fora.push(ItemFora {
+            o_que: caminho,
+            motivo: motivo.to_string(),
+        });
+    }
     if let EstadoHistorico::Completo(h) = &historico {
         fora.extend(h.fora().iter().cloned());
     }
@@ -549,6 +568,33 @@ fn inspecionar_disco(
             });
         }
     }
+}
+
+/// Decide, só pelo texto do alvo (nunca tocando o disco), se um link do índice sai da raiz.
+fn alvo_do_link_sai_da_raiz(link: &str, alvo: &str) -> bool {
+    let alvo = alvo.trim_end_matches(['\n', '\r']);
+    let bytes = alvo.as_bytes();
+    if alvo.is_empty()
+        || alvo.starts_with('/')
+        || alvo.starts_with('\\')
+        || (bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic())
+    {
+        return true;
+    }
+    let mut partes: Vec<&str> = link.split('/').collect();
+    partes.pop();
+    for c in alvo.split(['/', '\\']) {
+        match c {
+            "" | "." => {}
+            ".." => {
+                if partes.pop().is_none() {
+                    return true;
+                }
+            }
+            outro => partes.push(outro),
+        }
+    }
+    false
 }
 
 /// `true` se o alvo do link (resolvido, ou normalizado lexicalmente se não existir) fica fora da raiz.

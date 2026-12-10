@@ -712,3 +712,70 @@ fn repo_sem_commits_nao_tem_ref_quebrada() {
     let e = sem_ignorados(r.caminho());
     assert!(e.fora.is_empty(), "{:?}", e.fora);
 }
+
+fn link_no_indice(r: &RepoTeste, nome: &str, alvo: &str) {
+    let hash = r.git_entrada(&["hash-object", "-w", "--stdin"], alvo.as_bytes());
+    r.git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("120000,{hash},{nome}"),
+    ]);
+    r.git(&["commit", "-q", "-m", "link"]);
+}
+
+fn motivos_de(e: &Escopo, nome: &str) -> Vec<String> {
+    e.fora
+        .iter()
+        .filter(|f| f.o_que == nome)
+        .map(|f| f.motivo.clone())
+        .collect()
+}
+
+#[test]
+fn link_do_indice_e_registrado_na_cobertura() {
+    let r = RepoTeste::novo();
+    r.git(&["config", "core.symlinks", "false"]);
+    r.escrever("sub/a.txt", "x\n");
+    r.commit("base");
+    link_no_indice(&r, "dentro", "sub/a.txt");
+    link_no_indice(&r, "sub/sai", "../../fora.txt");
+    link_no_indice(&r, "abs", "/etc/passwd");
+    link_no_indice(&r, "unidade", "C:/x");
+    let e = sem_ignorados(r.caminho());
+    assert_eq!(motivos_de(&e, "dentro"), ["link simbólico não seguido"]);
+    let fora = "link simbólico para fora do repositório";
+    assert_eq!(motivos_de(&e, "sub/sai"), [fora]);
+    assert_eq!(motivos_de(&e, "abs"), [fora]);
+    assert_eq!(motivos_de(&e, "unidade"), [fora]);
+    assert!(e.ler("dentro").is_none());
+}
+
+#[test]
+fn link_no_indice_e_no_disco_sem_duplicar() {
+    let base = tempfile::tempdir().unwrap();
+    let r = RepoTeste::novo();
+    r.escrever("README.md", "x\n");
+    r.commit("base");
+    link_no_indice(&r, "atalho", "../fora/segredo.txt");
+    let destino = base.path().join("alvo.txt");
+    fs::write(&destino, "x").unwrap();
+    let _ = fs::remove_file(r.caminho().join("atalho"));
+    let caminho = r.caminho().join("atalho");
+    #[cfg(windows)]
+    let res = std::os::windows::fs::symlink_file(&destino, &caminho);
+    #[cfg(unix)]
+    let res = std::os::unix::fs::symlink(&destino, &caminho);
+    if let Err(err) = res {
+        if cfg!(windows) && err.raw_os_error() == Some(1314) {
+            eprintln!("teste ignorado: sem privilégio para link simbólico (os error 1314)");
+            return;
+        }
+        panic!("falha ao criar link: {err}");
+    }
+    let e = sem_ignorados(r.caminho());
+    assert_eq!(
+        motivos_de(&e, "atalho"),
+        ["link simbólico para fora do repositório"]
+    );
+}
