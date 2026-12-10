@@ -10,7 +10,9 @@ mod comum;
 use assert_cmd::Command;
 use comum::RepoTeste;
 use repoguard::catalogo::{self, NivelRegra};
-use repoguard::conectores::segredos::{Segredos, interpretar_relatorio, mapear, varrer};
+use repoguard::conectores::segredos::{
+    Segredos, interpretar_relatorio, mapear, mapear_ate, varrer, varrer_ate,
+};
 use repoguard::escopo::{Escopo, montar_escopo};
 use repoguard::ferramentas;
 use repoguard::materializar::Origem;
@@ -18,6 +20,7 @@ use repoguard::modelo::{Critica, Grupo, Local, Nivel};
 use repoguard::validador::{SaidaValidador, Validador};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 // ---------------------------------------------------------------------------------------------------
 // Apoio
@@ -420,6 +423,74 @@ fn linha_ilegivel_nao_agrupa() {
     ]);
     let (crit, _) = mapear(&achados, &origens, curta.path());
     assert_eq!(crit.len(), 2, "{crit:?}");
+}
+
+#[test]
+fn prazo_vencido_no_mapeamento_nao_le_arquivos_nem_esconde_achados() {
+    // Mesmo cenário de três versões iguais: com o prazo vencido nenhum arquivo é lido e cada achado sai
+    // como crítica própria (mais críticas, nunca menos).
+    let t = token(13);
+    let pasta = pasta_com(&[
+        (
+            "historico/000001/a.env",
+            format!(
+                "A=1
+K={t}
+"
+            ),
+        ),
+        (
+            "historico/000002/a.env",
+            format!(
+                "A=1
+K={t}
+"
+            ),
+        ),
+    ]);
+    let origens = vec![
+        origem(
+            "historico/000001/a.env",
+            Grupo::Historico,
+            "a.env",
+            Some("c1"),
+        ),
+        origem(
+            "historico/000002/a.env",
+            Grupo::Historico,
+            "a.env",
+            Some("c2"),
+        ),
+    ];
+    let json = serde_json::json!([
+        { "RuleID": "r", "File": "historico/000001/a.env", "StartLine": 2 },
+        { "RuleID": "r", "File": "historico/000002/a.env", "StartLine": 2 },
+    ])
+    .to_string();
+    let achados = interpretar_relatorio(Some(2), Some(json.as_bytes())).unwrap();
+    let (agrupado, _) = mapear_ate(&achados, &origens, pasta.path(), None);
+    assert_eq!(resumo(&agrupado), vec![("a.env", Some(2), "c1")]);
+    let (crit, nv) = mapear_ate(&achados, &origens, pasta.path(), Some(Instant::now()));
+    assert!(nv.is_empty(), "{nv:?}");
+    assert_eq!(
+        resumo(&crit),
+        vec![("a.env", Some(2), "c1"), ("a.env", Some(2), "c2")]
+    );
+    sem_valor_em(&crit, &t);
+}
+
+#[test]
+fn prazo_vencido_na_materializacao_nao_roda_o_gitleaks() {
+    let r = RepoTeste::novo();
+    r.escrever(
+        "a.txt", "x
+",
+    );
+    r.commit("um");
+    // Binário inexistente: se o Gitleaks fosse chamado, o erro seria outro.
+    let bin = r.caminho().join("nao-existe-gitleaks");
+    let e = varrer_ate(&escopo_de(&r), Some(&bin), Instant::now()).unwrap_err();
+    assert_eq!(e, "gitleaks: tempo esgotado na materialização do escopo");
 }
 
 fn sem_valor_em(crit: &[Critica], valor: &str) {

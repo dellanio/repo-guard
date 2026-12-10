@@ -8,12 +8,14 @@ mod comum;
 use comum::RepoTeste;
 use repoguard::escopo::{Escopo, montar_escopo};
 use repoguard::materializar::{
-    LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, Materializado, materializar,
+    LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, MOTIVO_TEMPO, Materializado,
+    limpar_pastas_velhas, materializar, materializar_ate,
 };
 use repoguard::modelo::Grupo;
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, Instant, SystemTime};
 
 fn escopo_de(r: &RepoTeste) -> Escopo {
     montar_escopo(r.caminho(), &[]).unwrap()
@@ -371,4 +373,129 @@ fn pasta_e_apagada_ao_sair_de_escopo() {
     );
     drop(m);
     assert!(!Path::new(&caminho).exists());
+}
+
+#[test]
+fn prazo_vencido_para_a_materializacao_e_nao_deixa_pasta() {
+    let r = RepoTeste::novo();
+    r.escrever(
+        "a.txt", "um
+",
+    );
+    r.commit("um");
+    r.escrever(
+        "a.txt", "dois
+",
+    );
+    r.commit("dois");
+    r.nota("uma nota");
+    r.escrever(
+        "b.txt",
+        "nao rastreado
+",
+    );
+
+    // Orçamento mínimo: o prazo já venceu quando a montagem começa.
+    let m = materializar_ate(
+        &escopo_de(&r),
+        LIMITE_MATERIALIZACAO_BYTES,
+        Some(Instant::now()),
+    )
+    .unwrap();
+    assert!(m.esgotado);
+    assert!(m.origens.is_empty(), "{:?}", m.origens);
+    assert_eq!(m.cobertura.itens_varridos, 0);
+    let tempo: Vec<_> = m
+        .nao_verificados
+        .iter()
+        .filter(|n| n.motivo == MOTIVO_TEMPO)
+        .collect();
+    assert_eq!(tempo.len(), 1, "{:?}", m.nao_verificados);
+    assert!(tempo[0].validador.is_empty());
+    let caminho = m.pasta.path().to_path_buf();
+    drop(m);
+    assert!(!caminho.exists(), "a pasta parcial ficou para trás");
+
+    // Prazo folgado: nada muda.
+    let m = materializar_ate(
+        &escopo_de(&r),
+        LIMITE_MATERIALIZACAO_BYTES,
+        Some(Instant::now() + Duration::from_secs(600)),
+    )
+    .unwrap();
+    assert!(!m.esgotado);
+    assert!(m.nao_verificados.iter().all(|n| n.motivo != MOTIVO_TEMPO));
+    assert_eq!(origem(&m, Grupo::Rastreado, "a.txt").len(), 1);
+    assert_eq!(origem(&m, Grupo::NaoRastreado, "b.txt").len(), 1);
+    assert_eq!(origem(&m, Grupo::Historico, "a.txt").len(), 1);
+    assert_eq!(
+        m.origens
+            .iter()
+            .filter(|o| o.local.grupo == Grupo::Notes)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn limpeza_apaga_so_pastas_velhas_com_o_nome_do_repo_guard() {
+    let d = tempfile::tempdir().unwrap();
+    let pasta = |n: &str| {
+        let p = d.path().join(n);
+        fs::create_dir(&p).unwrap();
+        fs::write(p.join("dentro.txt"), "x").unwrap();
+        p
+    };
+    let nossas = [
+        pasta(".repoguard-mat-abc123"),
+        pasta(".repoguard-gitleaks-XYZ789"),
+    ];
+    let alheias = [
+        pasta("outra-coisa"),
+        pasta(".repoguard-mat-abc"),        // sufixo curto
+        pasta(".repoguard-mat-abc1234"),    // sufixo longo
+        pasta(".repoguard-mat-ab.123"),     // caractere fora do formato
+        pasta("x.repoguard-mat-abc123"),    // prefixo no meio
+        pasta(".repoguard-materia-abc123"), // outro prefixo
+    ];
+    let arquivo = d.path().join(".repoguard-mat-arq123");
+    fs::write(&arquivo, "arquivo comum").unwrap();
+    // Link (ou junção) com o nosso nome para uma pasta de fora: não é seguido nem apagado o alvo.
+    let alvo = tempfile::tempdir().unwrap();
+    fs::write(alvo.path().join("precioso.txt"), "x").unwrap();
+    let link = d.path().join(".repoguard-mat-lnk123");
+    let tem_link = comum::link_pasta(alvo.path(), &link);
+
+    // Tudo recém-criado: nada tem mais de 1 hora.
+    let agora = SystemTime::now();
+    assert_eq!(
+        limpar_pastas_velhas(d.path(), agora, Duration::from_secs(3600)),
+        0
+    );
+    for p in nossas.iter().chain(&alheias) {
+        assert!(p.is_dir(), "{}", p.display());
+    }
+
+    // Duas horas depois: só as duas pastas nossas somem.
+    let depois = agora + Duration::from_secs(7200);
+    assert_eq!(
+        limpar_pastas_velhas(d.path(), depois, Duration::from_secs(3600)),
+        2
+    );
+    for p in &nossas {
+        assert!(!p.exists(), "{}", p.display());
+    }
+    for p in &alheias {
+        assert!(p.join("dentro.txt").is_file(), "{}", p.display());
+    }
+    assert!(arquivo.is_file());
+    assert!(alvo.path().join("precioso.txt").is_file());
+    if tem_link {
+        assert!(fs::symlink_metadata(&link).is_ok(), "o link foi apagado");
+    }
+    // Pasta inexistente: nada a fazer, sem pânico.
+    assert_eq!(
+        limpar_pastas_velhas(&d.path().join("nao-existe"), depois, Duration::ZERO),
+        0
+    );
 }

@@ -19,17 +19,18 @@ use crate::escopo::Escopo;
 use crate::ferramentas::executar::{LIMITE_SAIDA_BYTES, TIMEOUT_FERRAMENTA, rodar};
 use crate::ferramentas::{self, Ferramenta};
 use crate::materializar::{
-    LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, Origem, materializar,
+    LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, MOTIVO_TEMPO, Origem, limpar_pastas_velhas,
+    materializar_ate,
 };
 use crate::modelo::{Critica, Evidencia, Grupo, NaoVerificado};
 use crate::validador::{Contexto, SaidaValidador, Validador, depuracao};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const ID: &str = "segredos";
 const FERRAMENTA: &str = "gitleaks";
@@ -38,10 +39,15 @@ const REGRA_HISTORICO: &str = "segredos.segredo-no-historico";
 
 /// Código de saída pedido ao Gitleaks quando há achados (o padrão, `1`, também é o de erro).
 const CODIGO_ACHADOS: i32 = 2;
-/// Tempo total do conector (materialização + Gitleaks), abaixo dos 120 s do executor: assim o
-/// processo do Gitleaks é morto e as pastas temporárias são apagadas pelo próprio conector, em vez de
-/// ficarem para trás se o executor desistir e o `scan` terminar antes da thread.
+/// Prazo do conector, abaixo dos 120 s do executor. A materialização confere o prazo a cada arquivo,
+/// blob e nota; o Gitleaks recebe só o tempo que sobra (e é morto ao fim dele); o agrupamento do
+/// histórico deixa de ler arquivos quando o prazo vence. Assim, no caso comum, o conector termina antes
+/// do executor e apaga as próprias pastas temporárias. Não é garantia absoluta: uma única leitura que
+/// trave além do prazo ainda pode fazer o executor desistir e o processo sair com a pasta no disco;
+/// por isso cada varredura começa apagando as pastas do repo-guard com mais de `IDADE_PASTA_VELHA`.
 const ORCAMENTO: Duration = Duration::from_secs(110);
+/// Idade a partir da qual uma pasta temporária do repo-guard é considerada abandonada.
+const IDADE_PASTA_VELHA: Duration = Duration::from_secs(3600);
 /// Tempo mínimo que precisa sobrar para valer a pena iniciar o Gitleaks.
 const MINIMO_FERRAMENTA: Duration = Duration::from_secs(5);
 /// Tamanho máximo de um `RuleID` na evidência.
@@ -84,12 +90,27 @@ impl Validador for Segredos {
     }
 }
 
-/// Materializa o escopo, roda o Gitleaks `bin` sobre a pasta e mapeia os achados. `None` (Gitleaks
-/// ausente) é `Err` com a instrução do `doctor --install`.
+/// Materializa o escopo, roda o Gitleaks `bin` sobre a pasta e mapeia os achados, tudo dentro de
+/// `ORCAMENTO`. `None` (Gitleaks ausente) é `Err` com a instrução do `doctor --install`.
 pub fn varrer(escopo: &Escopo, bin: Option<&Path>) -> Result<SaidaValidador, String> {
-    let inicio = Instant::now();
+    varrer_ate(escopo, bin, Instant::now() + ORCAMENTO)
+}
+
+/// Como `varrer`, com o prazo explícito. Se o prazo vencer na materialização, a pasta parcial não é
+/// varrida: é apagada e o resultado é `Err` de tempo esgotado (o núcleo transforma em
+/// `nao_verificado`).
+pub fn varrer_ate(
+    escopo: &Escopo,
+    bin: Option<&Path>,
+    prazo: Instant,
+) -> Result<SaidaValidador, String> {
     let bin = bin.ok_or_else(msg_ausente)?;
-    let mut m = materializar(escopo, LIMITE_MATERIALIZACAO_BYTES)?;
+    limpar_pastas_velhas(&std::env::temp_dir(), SystemTime::now(), IDADE_PASTA_VELHA);
+    let esgotado = || format!("gitleaks: {MOTIVO_TEMPO} do escopo");
+    let mut m = materializar_ate(escopo, LIMITE_MATERIALIZACAO_BYTES, Some(prazo))?;
+    if m.esgotado {
+        return Err(esgotado());
+    }
     for nv in &mut m.nao_verificados {
         nv.validador = ID.to_string();
     }
@@ -131,9 +152,9 @@ pub fn varrer(escopo: &Escopo, bin: Option<&Path>) -> Result<SaidaValidador, Str
         "--max-target-megabytes".into(),
         "5".into(),
     ];
-    let resta = ORCAMENTO.saturating_sub(inicio.elapsed());
+    let resta = prazo.saturating_duration_since(Instant::now());
     if resta < MINIMO_FERRAMENTA {
-        return Err("gitleaks: tempo esgotado na materialização do escopo".to_string());
+        return Err(esgotado());
     }
     let s = rodar(bin, &args, &cwd, resta.min(TIMEOUT_FERRAMENTA))
         .map_err(|e| format!("gitleaks: {e}"))?;
@@ -147,7 +168,7 @@ pub fn varrer(escopo: &Escopo, bin: Option<&Path>) -> Result<SaidaValidador, Str
             e
         }
     })?;
-    let (criticas, nao_verificados) = mapear(&achados, &m.origens, m.pasta.path());
+    let (criticas, nao_verificados) = mapear_ate(&achados, &m.origens, m.pasta.path(), Some(prazo));
     saida.criticas = criticas;
     saida.nao_verificados.extend(nao_verificados);
     Ok(saida)
@@ -227,28 +248,36 @@ fn regra_segura(r: &str) -> String {
     if s.is_empty() { "_".to_string() } else { s }
 }
 
-/// SHA-256 da linha `linha` (1-based) do arquivo materializado `relativo`, só para a chave de
-/// agrupamento: os bytes da linha são lidos, resumidos e descartados aqui, nunca guardados nem
-/// mostrados. `None` se a linha não existir ou o arquivo não puder ser lido.
-fn hash_da_linha(pasta: &Path, relativo: &str, linha: u32) -> Option<[u8; 32]> {
-    if linha == 0 {
-        return None;
-    }
+/// SHA-256 das linhas `linhas` (1-based) do arquivo materializado `relativo`, só para a chave de
+/// agrupamento: o arquivo é lido uma vez e os bytes de cada linha pedida são resumidos e descartados
+/// aqui, nunca guardados nem mostrados. Linha inexistente (ou arquivo ilegível) fica fora do mapa.
+fn hashes_das_linhas(
+    pasta: &Path,
+    relativo: &str,
+    linhas: &BTreeSet<u32>,
+) -> HashMap<u32, [u8; 32]> {
+    let mut hashes = HashMap::new();
     let caminho = relativo
         .split('/')
         .fold(pasta.to_path_buf(), |p, c| p.join(c));
     let mut bytes = Vec::new();
-    std::fs::File::open(caminho)
-        .ok()?
-        .take(LIMITE_ARQUIVO_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
-    let hash = bytes
-        .split(|&b| b == b'\n')
-        .nth(linha as usize - 1)
-        .map(|l| Sha256::digest(l).into());
+    let lido = std::fs::File::open(caminho)
+        .and_then(|f| f.take(LIMITE_ARQUIVO_BYTES + 1).read_to_end(&mut bytes));
+    if lido.is_err() {
+        return hashes;
+    }
+    for (i, l) in bytes.split(|&b| b == b'\n').enumerate() {
+        let n = i as u64 + 1;
+        if n > u64::from(linhas.last().copied().unwrap_or(0)) {
+            break;
+        }
+        let n = n as u32;
+        if linhas.contains(&n) {
+            hashes.insert(n, Sha256::digest(l).into());
+        }
+    }
     drop(bytes);
-    hash
+    hashes
 }
 
 /// Acha a origem de um `File` do Gitleaks: separadores normalizados para `/` e o caminho aceito
@@ -279,6 +308,18 @@ pub fn mapear(
     origens: &[Origem],
     pasta: &Path,
 ) -> (Vec<Critica>, Vec<NaoVerificado>) {
+    mapear_ate(achados, origens, pasta, None)
+}
+
+/// Como `mapear`, com prazo: cada arquivo do histórico é lido uma vez só (as linhas pedidas são
+/// resumidas juntas) e, depois do prazo, nenhum arquivo é lido e os achados restantes saem sem
+/// agrupar (mais críticas, nunca menos).
+pub fn mapear_ate(
+    achados: &[AchadoGitleaks],
+    origens: &[Origem],
+    pasta: &Path,
+    prazo: Option<Instant>,
+) -> (Vec<Critica>, Vec<NaoVerificado>) {
     let tabela: HashMap<&str, (usize, &Origem)> = origens
         .iter()
         .enumerate()
@@ -298,13 +339,34 @@ pub fn mapear(
     }
     mapeados.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
 
+    // Linhas pedidas por arquivo do histórico: cada arquivo é lido uma vez, na primeira vez em que
+    // aparece (os achados estão ordenados por origem).
+    let mut pedidas: HashMap<usize, BTreeSet<u32>> = HashMap::new();
+    for (i, linha, _, o) in &mapeados {
+        if o.local.grupo == Grupo::Historico && *linha > 0 {
+            pedidas.entry(*i).or_default().insert(*linha);
+        }
+    }
+    let mut cache: HashMap<usize, HashMap<u32, [u8; 32]>> = HashMap::new();
+
     let mut vistos_historico: HashSet<(String, String, u32, [u8; 32])> = HashSet::new();
     let mut criticas = Vec::new();
-    for (_, linha, regra, o) in mapeados {
+    for (i, linha, regra, o) in mapeados {
         let grupo = o.local.grupo;
-        if grupo == Grupo::Historico
-            && let Some(hash) = hash_da_linha(pasta, &o.relativo_na_pasta, linha)
-        {
+        let hash = if grupo != Grupo::Historico || linha == 0 {
+            None
+        } else if let Some(h) = cache.get(&i) {
+            h.get(&linha).copied()
+        } else if prazo.is_some_and(|p| Instant::now() >= p) {
+            None
+        } else {
+            let linhas = pedidas.remove(&i).unwrap_or_default();
+            let h = hashes_das_linhas(pasta, &o.relativo_na_pasta, &linhas);
+            let r = h.get(&linha).copied();
+            cache.insert(i, h);
+            r
+        };
+        if let Some(hash) = hash {
             let arquivo = o.local.arquivo.clone().unwrap_or_default();
             if !vistos_historico.insert((arquivo, regra.clone(), linha, hash)) {
                 continue;
