@@ -763,12 +763,8 @@ fn detect_e_scan_concordam_na_aplicabilidade() {
 /// Commits antigos (anteriores à tarefa que montou os valores das fixtures em tempo de execução) cujo
 /// texto ainda dispara o Gitleaks no histórico. Reescrever o histórico fica para antes de publicar;
 /// nessa hora esta lista some e o teste passa a exigir histórico limpo.
-// TEMPORÁRIO: remover esta lista (e a exceção no laço abaixo) quando o histórico for reescrito sem
-// esses commits; depois disso, qualquer crítica de `segredos` na auto-varredura reprova o teste.
-const COMMITS_ANTIGOS_COM_FIXTURE_LITERAL: [&str; 3] = ["fcc3f9d3", "3fb28392", "af7103a0"];
-
-/// Auto-varredura: o próprio repositório, com o Gitleaks real, não tem segredo no código atual nem em
-/// commit novo. Exige `REPOGUARD_TESTES_FERRAMENTAS=1` e as ferramentas instaladas (a pasta vem de
+/// Auto-varredura: o próprio repositório, com o Gitleaks real, não tem segredo no código atual nem
+/// no histórico. Exige `REPOGUARD_TESTES_FERRAMENTAS=1` e as ferramentas instaladas (a pasta vem de
 /// `REPOGUARD_TOOLS_DIR`, herdada do ambiente).
 #[test]
 fn auto_varredura_sem_segredos() {
@@ -805,18 +801,15 @@ fn auto_varredura_sem_segredos() {
         matches!(segredos["estado"].as_str(), Some("ok" | "com_criticas")),
         "segredos precisa ter rodado de verdade: {segredos}"
     );
-    for c in v["criticas"].as_array().unwrap() {
-        let regra = c["regra"].as_str().unwrap();
-        if !regra.starts_with("segredos.") {
-            continue;
-        }
-        let commit = c["commit"].as_str().unwrap_or("");
-        assert!(
-            regra == "segredos.segredo-no-historico"
-                && COMMITS_ANTIGOS_COM_FIXTURE_LITERAL
-                    .iter()
-                    .any(|p| commit.starts_with(p)),
-            "crítica inesperada de segredos: {c}"
-        );
-    }
+    let achados: Vec<&Value> = v["criticas"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["regra"].as_str().unwrap_or("").starts_with("segredos."))
+        .collect();
+    assert!(achados.is_empty(), "segredo na auto-varredura: {achados:?}");
+    assert_eq!(
+        segredos["estado"], "ok",
+        "segredos precisa sair ok: {segredos}"
+    );
 }
