@@ -189,6 +189,21 @@ fn parse_yaml<T: serde::de::DeserializeOwned + Default>(
     serde_yaml_ng::from_str(texto).map_err(|e| erro_yaml(arquivo, &e))
 }
 
+/// Como `parse_yaml`, mas sem repetir a mensagem do serde, que pode citar o valor lido.
+fn parse_yaml_sem_valores<T: serde::de::DeserializeOwned + Default>(
+    arquivo: &Path,
+    texto: &str,
+) -> Result<T, ErroConfig> {
+    parse_yaml(arquivo, texto).map_err(|e| match e {
+        ErroConfig::Yaml { arquivo, linha, .. } => ErroConfig::Yaml {
+            arquivo,
+            linha,
+            mensagem: "estrutura inválida da denylist".to_string(),
+        },
+        outro => outro,
+    })
+}
+
 fn ler(arquivo: &Path) -> Result<Option<String>, ErroConfig> {
     match std::fs::read_to_string(arquivo) {
         Ok(t) => Ok(Some(t)),
@@ -422,5 +437,5 @@ pub fn carregar_denylist_de(caminho: &Path) -> Result<Option<Denylist>, ErroConf
     let Some(texto) = ler(caminho)? else {
         return Ok(None);
     };
-    parse_yaml(caminho, &texto).map(Some)
+    parse_yaml_sem_valores(caminho, &texto).map(Some)
 }

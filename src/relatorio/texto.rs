@@ -53,26 +53,32 @@ fn lista_stacks(v: &[Stack]) -> String {
     }
 }
 
-pub(super) fn renderizar(r: &Relatorio) -> String {
-    let a = &r.avaliacao;
+pub(super) fn resumo(r: &Relatorio) -> String {
     let mut o = String::new();
-    let _ = writeln!(
-        o,
-        "repoguard {} — perfil {}, repositório {}",
-        r.versao_repoguard,
-        nome(&r.perfil),
-        nome(&r.visibilidade)
-    );
-    let _ = writeln!(o, "Stacks: {}", lista_stacks(&r.stacks));
-    let _ = writeln!(o);
-
-    // 1. Resumo
     let _ = writeln!(o, "Segurança: {}", linha_seguranca(r));
     let _ = writeln!(o, "Publicação: {}", linha_publicacao(r));
     let _ = writeln!(o, "Administrativo: {}", linha_administrativo(r));
     for obs in observacoes(r) {
         let _ = writeln!(o, "Observação: {obs}");
     }
+    o
+}
+
+pub(super) fn renderizar(r: &Relatorio) -> String {
+    let a = &r.avaliacao;
+    let mut o = String::new();
+    let _ = writeln!(
+        o,
+        "repoguard {} — perfil {}, visibilidade: {}",
+        r.versao_repoguard,
+        nome(&r.perfil),
+        nome_visibilidade(r.visibilidade)
+    );
+    let _ = writeln!(o, "Stacks: {}", lista_stacks(&r.stacks));
+    let _ = writeln!(o);
+
+    // 1. Resumo
+    o.push_str(&resumo(r));
 
     // 2. Exceções e permissões
     let _ = writeln!(o, "\n== Exceções e permissões ==");

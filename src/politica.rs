@@ -13,7 +13,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 const REGRA_AGENTE: &str = "arquivos-proibidos.rastro-de-agente";
-const PRAZO_MAXIMO_WAIVER_DIAS: u64 = 90;
+pub const PRAZO_MAXIMO_WAIVER_DIAS: u64 = 90;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -92,7 +92,7 @@ pub struct Avaliacao {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum SituacaoWaiver {
+pub enum SituacaoWaiver {
     Valido,
     Invalido,
     Vencido,
@@ -102,7 +102,8 @@ fn preenchido(s: &Option<String>) -> bool {
     s.as_deref().is_some_and(|t| !t.trim().is_empty())
 }
 
-fn situacao(w: &Waiver, hoje: NaiveDate) -> SituacaoWaiver {
+/// Situação de um waiver em `hoje`: válido, vencido ou inválido (campos faltando ou prazo > 90 dias).
+pub fn situacao_waiver(w: &Waiver, hoje: NaiveDate) -> SituacaoWaiver {
     let Some(expira) = w.expira_em else {
         return SituacaoWaiver::Invalido;
     };
@@ -254,7 +255,11 @@ pub fn avaliar(
     let presentes: Vec<&str> = resultados.iter().map(|r| r.id.as_str()).collect();
 
     // Waivers: situação e críticas de waiver inválido/vencido.
-    let situacoes: Vec<SituacaoWaiver> = cfg.waivers.iter().map(|w| situacao(w, hoje)).collect();
+    let situacoes: Vec<SituacaoWaiver> = cfg
+        .waivers
+        .iter()
+        .map(|w| situacao_waiver(w, hoje))
+        .collect();
     let waivers_ativos: Vec<usize> = situacoes
         .iter()
         .enumerate()

@@ -391,3 +391,98 @@ fn detect_lista_stacks_e_validadores() {
             .and(predicate::str::contains("ainda não disponível")),
     );
 }
+
+#[test]
+fn denylist_malformada_nao_vaza_valor_no_doctor_nem_no_scan() {
+    let r = repo(true);
+    let arq = r.caminho().join("..").join("denylist-vaza-teste.yml");
+    std::fs::write(&arq, "literais: SEGREDO-X\n").unwrap();
+    for args in [vec!["doctor"], vec!["scan"]] {
+        let mut c = rg(r.caminho());
+        c.env("REPOGUARD_DENYLIST", &arq).args(&args);
+        let o = c.output().unwrap();
+        assert_eq!(o.status.code(), Some(3), "{args:?}");
+        let tudo = format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert!(!tudo.contains("SEGREDO-X"), "{args:?}: {tudo}");
+    }
+    let _ = std::fs::remove_file(&arq);
+}
+
+#[test]
+fn waiver_add_recusa_caminhos_inseguros_e_campos_em_branco() {
+    let r = repo(true);
+    for extra in [
+        vec!["--arquivo", "../fora.txt"],
+        vec!["--arquivo", r"a\b.txt"],
+        vec!["--arquivo", "/etc/passwd"],
+        vec!["--pasta", "../x"],
+        vec!["--pasta", "C:/x"],
+    ] {
+        waiver_add(&r, "dados-pessoais.email", &extra, 10).code(3);
+    }
+    rg(r.caminho())
+        .args([
+            "waiver",
+            "add",
+            "--regra",
+            "dependencias",
+            "--escopo-repositorio",
+        ])
+        .args(["--motivo", "  ", "--autor", "dono", "--expira-em"])
+        .arg(data_em(10))
+        .assert()
+        .code(3);
+    rg(r.caminho())
+        .args([
+            "waiver",
+            "add",
+            "--regra",
+            "dependencias",
+            "--escopo-repositorio",
+        ])
+        .args(["--motivo", "x", "--autor", "", "--expira-em"])
+        .arg(data_em(10))
+        .assert()
+        .code(3);
+    assert!(!r.caminho().join(".repoguard.yml").exists());
+}
+
+#[test]
+fn waiver_list_marca_vencido() {
+    let r = repo(true);
+    r.escrever(
+        ".repoguard.yml",
+        "waivers:\n  - id: dependencias\n    escopo: repositorio\n    motivo: m\n    autor: a\n    expira_em: 2020-01-01\n",
+    );
+    rg(r.caminho())
+        .args(["waiver", "list"])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("vencido"));
+}
+
+#[test]
+fn perfil_rebaixado_aparece_na_saida() {
+    let r = repo(true);
+    r.escrever(".repoguard.yml", "perfil: padrao\n");
+    r.commit("cfg");
+    rg(r.caminho())
+        .args(["scan", "--profile", "poc"])
+        .assert()
+        .stdout(predicate::str::contains(
+            "perfil rebaixado de padrao para poc",
+        ));
+}
+
+#[test]
+fn cabecalho_usa_visibilidade_com_acento() {
+    let r = repo(true);
+    rg(r.caminho())
+        .args(["scan", "--publico"])
+        .assert()
+        .stdout(predicate::str::contains("visibilidade: pública"));
+}

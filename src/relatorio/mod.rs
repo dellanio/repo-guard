@@ -193,6 +193,20 @@ pub(crate) fn nome<T: Serialize>(v: &T) -> String {
         .to_string()
 }
 
+/// Visibilidade para leitura humana, com acento.
+pub(crate) fn nome_visibilidade(v: Visibilidade) -> &'static str {
+    match v {
+        Visibilidade::Publica => "pública",
+        Visibilidade::Privada => "privada",
+    }
+}
+
+/// Bloco de resumo do relatório em texto (3 linhas de resumo e as observações).
+pub fn resumo(r: &Relatorio) -> String {
+    let n = neutralizado(r, false);
+    texto::resumo(&n)
+}
+
 pub(crate) fn observacoes(r: &Relatorio) -> Vec<String> {
     let mut v = r.observacoes.clone();
     if !r.visibilidade_informada

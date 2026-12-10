@@ -8,8 +8,8 @@ use repoguard::config::{
 };
 use repoguard::escopo::{descobrir_raiz, montar_escopo};
 use repoguard::modelo::{Categoria, Nivel, Perfil, Visibilidade};
-use repoguard::politica::LimiteFalha;
-use repoguard::relatorio::{Formato, renderizar};
+use repoguard::politica::{LimiteFalha, PRAZO_MAXIMO_WAIVER_DIAS, SituacaoWaiver, situacao_waiver};
+use repoguard::relatorio::{Formato, renderizar, resumo};
 use repoguard::scan::{
     OpcoesScan, executar_scan, hoje_utc, nome_perfil, nome_visibilidade, stacks_sem_validador,
 };
@@ -22,7 +22,6 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const SAIDA_ERRO: u8 = 3;
-const PRAZO_MAXIMO_DIAS: u64 = 90;
 
 /// Orquestra scanners de segurança locais e emite um relatório sobre um repositório.
 #[derive(Parser)]
@@ -159,7 +158,7 @@ struct ArgsWaiverAdd {
     regra: String,
     #[arg(long)]
     arquivo: Option<String>,
-    #[arg(long, requires = "arquivo")]
+    #[arg(long)]
     linha: Option<u32>,
     #[arg(long = "alvo-github")]
     alvo_github: bool,
@@ -260,7 +259,7 @@ fn cmd_scan(a: ArgsScan) -> ExitCode {
                     arquivo.display()
                 ));
             }
-            print!("{}", renderizar(&relatorio, Formato::Texto).resumo());
+            print!("{}", resumo(&relatorio));
             println!("Relatório gravado em {}", arquivo.display());
         }
         None => {
@@ -269,32 +268,6 @@ fn cmd_scan(a: ArgsScan) -> ExitCode {
     }
     let _ = std::io::stdout().flush();
     ExitCode::from(relatorio.avaliacao.codigo_saida.clamp(0, 255) as u8)
-}
-
-trait Resumo {
-    fn resumo(&self) -> String;
-}
-
-impl Resumo for String {
-    /// Bloco do resumo do relatório em texto: as linhas entre a primeira e a segunda linha em branco.
-    fn resumo(&self) -> String {
-        let mut saida = String::new();
-        let mut brancas = 0;
-        for l in self.lines() {
-            if l.trim().is_empty() {
-                brancas += 1;
-                if brancas == 2 {
-                    break;
-                }
-                continue;
-            }
-            if brancas == 1 {
-                saida.push_str(l);
-                saida.push('\n');
-            }
-        }
-        saida
-    }
 }
 
 // ---- init ----
@@ -441,6 +414,14 @@ fn hash_da_linha(linha: &str) -> String {
     hex::encode(Sha256::digest(linha.trim().as_bytes()))[..12].to_string()
 }
 
+fn caminho_relativo_seguro(c: &str) -> bool {
+    !c.is_empty()
+        && !c.contains('\\')
+        && !c.starts_with('/')
+        && !c.contains(':')
+        && !c.split('/').any(|s| s == "..")
+}
+
 fn cmd_waiver_add(a: ArgsWaiverAdd) -> ExitCode {
     if catalogo::buscar(&a.regra).is_none() && validador::esperado(&a.regra).is_none() {
         return erro(format!(
@@ -448,14 +429,27 @@ fn cmd_waiver_add(a: ArgsWaiverAdd) -> ExitCode {
             a.regra
         ));
     }
+    if a.motivo.trim().is_empty() || a.autor.trim().is_empty() {
+        return erro("--motivo e --autor não podem ficar em branco");
+    }
+    for caminho in [a.arquivo.as_deref(), a.pasta.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        if !caminho_relativo_seguro(caminho) {
+            return erro(format!(
+                "caminho inválido '{caminho}': use um caminho relativo à raiz, com '/', sem '..'"
+            ));
+        }
+    }
     if a.linha.is_some() && a.arquivo.is_none() {
         return erro("--linha exige --arquivo");
     }
     let hoje = hoje_utc();
-    let limite = hoje + Days::new(PRAZO_MAXIMO_DIAS);
-    if a.expira_em < hoje || a.expira_em > limite {
+    let limite = hoje.checked_add_days(Days::new(PRAZO_MAXIMO_WAIVER_DIAS));
+    if a.expira_em < hoje || limite.is_none_or(|l| a.expira_em > l) {
         return erro(format!(
-            "expira-em deve estar entre {hoje} e {limite} (prazo máximo de {PRAZO_MAXIMO_DIAS} dias)"
+            "expira-em deve ser de hoje ({hoje}) até {PRAZO_MAXIMO_WAIVER_DIAS} dias depois"
         ));
     }
     let raiz = match descobrir_raiz(&a.caminho) {
@@ -467,7 +461,6 @@ fn cmd_waiver_add(a: ArgsWaiverAdd) -> ExitCode {
         Err(e) => return erro(e),
     };
     let alcance = if let Some(arquivo) = a.arquivo {
-        let arquivo = arquivo.replace('\\', "/");
         let hash_linha = match a.linha {
             None => None,
             Some(n) => {
@@ -492,7 +485,7 @@ fn cmd_waiver_add(a: ArgsWaiverAdd) -> ExitCode {
     } else if a.alvo_github {
         AlcanceWaiver::Github
     } else if let Some(p) = a.pasta {
-        AlcanceWaiver::Pasta(p.replace('\\', "/"))
+        AlcanceWaiver::Pasta(p)
     } else {
         AlcanceWaiver::Repositorio
     };
@@ -527,19 +520,10 @@ fn descricao_alcance(a: &AlcanceWaiver) -> String {
 }
 
 fn status_waiver(w: &Waiver, hoje: NaiveDate) -> &'static str {
-    let (Some(expira), Some(_), Some(_)) = (w.expira_em, &w.motivo, &w.autor) else {
-        return "inválido";
-    };
-    let preenchido = |o: &Option<String>| o.as_deref().is_some_and(|s| !s.trim().is_empty());
-    if !preenchido(&w.motivo) || !preenchido(&w.autor) {
-        return "inválido";
-    }
-    if expira < hoje {
-        "vencido"
-    } else if expira > hoje + Days::new(PRAZO_MAXIMO_DIAS) {
-        "inválido"
-    } else {
-        "válido"
+    match situacao_waiver(w, hoje) {
+        SituacaoWaiver::Valido => "válido",
+        SituacaoWaiver::Vencido => "vencido",
+        SituacaoWaiver::Invalido => "inválido",
     }
 }
 

@@ -14,10 +14,10 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
     let mut o = String::new();
     let _ = writeln!(
         o,
-        "# Relatório repoguard {}\n\nPerfil `{}`, repositório {}. Stacks: {}.\n",
+        "# Relatório repoguard {}\n\nPerfil `{}`, visibilidade {}. Stacks: {}.\n",
         r.versao_repoguard,
         nome(&r.perfil),
-        nome(&r.visibilidade),
+        nome_visibilidade(r.visibilidade),
         if r.stacks.is_empty() {
             "nenhuma".to_string()
         } else {
