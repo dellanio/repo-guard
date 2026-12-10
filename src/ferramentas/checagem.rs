@@ -9,10 +9,13 @@ use std::collections::BTreeMap;
 /// Uma ferramenta do manifesto que algum conector aplicável precisa e que não foi encontrada.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FerramentaAusente {
+    #[serde(rename = "tool")]
     pub ferramenta: String,
     /// A versão do manifesto.
+    #[serde(rename = "version")]
     pub versao: String,
     /// Ids dos conectores que usam a ferramenta, em ordem alfabética.
+    #[serde(rename = "connectors")]
     pub conectores: Vec<String>,
 }
 

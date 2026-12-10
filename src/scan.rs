@@ -73,15 +73,15 @@ fn posto(p: Perfil) -> u8 {
 pub fn nome_perfil(p: Perfil) -> &'static str {
     match p {
         Perfil::Poc => "poc",
-        Perfil::Padrao => "padrao",
-        Perfil::Producao => "producao",
+        Perfil::Padrao => "standard",
+        Perfil::Producao => "production",
     }
 }
 
 pub fn nome_visibilidade(v: Visibilidade) -> &'static str {
     match v {
-        Visibilidade::Publica => "publica",
-        Visibilidade::Privada => "privada",
+        Visibilidade::Publica => "public",
+        Visibilidade::Privada => "private",
     }
 }
 

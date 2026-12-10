@@ -196,11 +196,11 @@ fn arquivo_secreto() -> (tempfile::TempDir, PathBuf) {
 }
 
 fn tem_link_fora(v: &Value, nome: &str) -> bool {
-    v["cobertura"]["fora"]
+    v["coverage"]["excluded"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|i| i["o_que"] == nome && i["motivo"] == "link simbólico para fora do repositório")
+        .any(|i| i["what"] == nome && i["reason"] == "link simbólico para fora do repositório")
 }
 
 #[test]
@@ -241,7 +241,7 @@ fn symlink_no_indice_nao_e_seguido() {
     assert!(
         tem_link_fora(&v, "link"),
         "link do índice ausente da cobertura: {}",
-        v["cobertura"]
+        v["coverage"]
     );
 }
 
@@ -297,7 +297,7 @@ fn symlink_em_disco_nao_e_seguido() {
     assert!(
         tem_link_fora(&v, "atalho.txt"),
         "link ausente da cobertura: {}",
-        v["cobertura"]
+        v["coverage"]
     );
 }
 
@@ -338,11 +338,11 @@ fn scan_com_gitleaks_nao_executa_nada_do_repositorio() {
         "o scan com o Gitleaks executou código do repositório avaliado"
     );
     let v: Value = serde_json::from_str(&stdout).unwrap();
-    let s = v["validadores"]
+    let s = v["validators"]
         .as_array()
         .unwrap()
         .iter()
         .find(|x| x["id"] == "secrets")
         .unwrap();
-    assert_eq!(s["estado"], "com_criticas", "o Gitleaks não varreu: {s}");
+    assert_eq!(s["status"], "has_findings", "o Gitleaks não varreu: {s}");
 }

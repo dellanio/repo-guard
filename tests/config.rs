@@ -28,7 +28,7 @@ fn publico_true_equivale_a_visibilidade_publica() {
     assert_eq!(r.unwrap().visibilidade, Some(Visibilidade::Publica));
     let (_d, r) = com_yaml("publico: false\n");
     assert_eq!(r.unwrap().visibilidade, Some(Visibilidade::Privada));
-    let (_d, r) = com_yaml("visibilidade: privada\nperfil: producao\ngithub:\n  repo: a/b\n");
+    let (_d, r) = com_yaml("visibilidade: private\nperfil: production\ngithub:\n  repo: a/b\n");
     let c = r.unwrap();
     assert_eq!(c.visibilidade, Some(Visibilidade::Privada));
     assert_eq!(c.perfil, Some(Perfil::Producao));
@@ -37,7 +37,7 @@ fn publico_true_equivale_a_visibilidade_publica() {
 
 #[test]
 fn chave_desconhecida_e_erro() {
-    let (_d, r) = com_yaml("perfil: padrao\nperfill: x\n");
+    let (_d, r) = com_yaml("perfil: standard\nperfill: x\n");
     match r {
         Err(ErroConfig::Yaml { linha, arquivo, .. }) => {
             assert_eq!(linha, 2);
@@ -266,7 +266,7 @@ fn erro_de_yaml_nao_ecoa_valores() {
     for yaml in [
         format!("perfil: {VALOR} abc\n"),
         format!("releases_publicos: \"{VALOR} abc\"\n"),
-        format!("perfil: padrao\n{VALOR}: 1\n"),
+        format!("perfil: standard\n{VALOR}: 1\n"),
         format!("waivers:\n  - id: z\n    escopo: repositorio\n    linha: {VALOR}\n"),
         format!("waivers:\n  - id: z\n    alvo: {VALOR}\n"),
         format!("waivers:\n  - id: z\n    escopo: {VALOR}\n"),
@@ -281,12 +281,12 @@ fn erro_de_yaml_nao_ecoa_valores() {
 
 #[test]
 fn erro_de_yaml_mantem_arquivo_linha_e_tipo() {
-    let (_d, r) = com_yaml(&format!("perfil: padrao\nvisibilidade: {VALOR}\n"));
+    let (_d, r) = com_yaml(&format!("perfil: standard\nvisibilidade: {VALOR}\n"));
     let e = r.unwrap_err();
     let m = e.to_string();
     assert!(m.contains(".repoguard.yml:2:"), "{m}");
     assert!(m.contains("valor não aceito"), "{m}");
-    assert!(m.contains("publica"), "a lista do esquema ajuda: {m}");
+    assert!(m.contains("public"), "a lista do esquema ajuda: {m}");
 }
 
 #[test]

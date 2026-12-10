@@ -36,7 +36,7 @@ pub struct CoberturaEscopo {
     pub commits: u64,
     pub refs: u64,
     pub notas: u64,
-    /// `"completo"`, `"raso"` ou `"sem_git"`.
+    /// `"complete"`, `"shallow"` ou `"no_git"`.
     pub historico: &'static str,
     /// Só o nome da pasta raiz, sem o caminho local: é o que sai no JSON e no Markdown.
     pub raiz: String,
@@ -55,9 +55,9 @@ pub struct CoberturaEscopo {
 impl CoberturaEscopo {
     pub fn de(escopo: &Escopo) -> Self {
         let (historico, c) = match &escopo.historico {
-            EstadoHistorico::SemGit => ("sem_git", None),
-            EstadoHistorico::Raso => ("raso", None),
-            EstadoHistorico::Completo(h) => ("completo", Some(h.contagem())),
+            EstadoHistorico::SemGit => ("no_git", None),
+            EstadoHistorico::Raso => ("shallow", None),
+            EstadoHistorico::Completo(h) => ("complete", Some(h.contagem())),
         };
         let raiz = escopo
             .raiz
@@ -491,15 +491,15 @@ pub(crate) fn criticas_ordenadas(r: &Relatorio) -> Vec<&CriticaAvaliada> {
 pub(crate) fn tipo_de(e: &EstadoCritica) -> (&'static str, Option<&'static str>) {
     fn t(t: Tipo) -> &'static str {
         match t {
-            Tipo::Erro => "erro",
-            Tipo::Aviso => "aviso",
+            Tipo::Erro => "error",
+            Tipo::Aviso => "warning",
             Tipo::Info => "info",
         }
     }
     match e {
         EstadoCritica::Ativa(x) => (t(*x), None),
-        EstadoCritica::Aceita { tipo_que_teria, .. } => ("aceito", Some(t(*tipo_que_teria))),
-        EstadoCritica::Permitida { tipo_que_teria } => ("permitido", Some(t(*tipo_que_teria))),
+        EstadoCritica::Aceita { tipo_que_teria, .. } => ("accepted", Some(t(*tipo_que_teria))),
+        EstadoCritica::Permitida { tipo_que_teria } => ("allowed", Some(t(*tipo_que_teria))),
     }
 }
 
@@ -529,12 +529,12 @@ pub(crate) fn agentes_usados(r: &Relatorio) -> Vec<&AgentePermitido> {
 pub(crate) fn alcance_str(a: &AlcanceWaiver) -> String {
     match a {
         AlcanceWaiver::Arquivo { arquivo, linha, .. } => match linha {
-            Some(l) => format!("arquivo:{arquivo}:{l}"),
-            None => format!("arquivo:{arquivo}"),
+            Some(l) => format!("file:{arquivo}:{l}"),
+            None => format!("file:{arquivo}"),
         },
         AlcanceWaiver::Github => "github".to_string(),
-        AlcanceWaiver::Pasta(p) => format!("pasta:{p}"),
-        AlcanceWaiver::Repositorio => "repositorio".to_string(),
+        AlcanceWaiver::Pasta(p) => format!("folder:{p}"),
+        AlcanceWaiver::Repositorio => "repository".to_string(),
     }
 }
 
@@ -585,9 +585,9 @@ pub(crate) fn textos(regra: &str) -> Textos {
 pub(crate) fn estado_validador(e: &EstadoValidador) -> (&'static str, Option<String>) {
     match e {
         EstadoValidador::Ok => ("ok", None),
-        EstadoValidador::ComCriticas => ("com_criticas", None),
-        EstadoValidador::NaoVerificado(nv) => ("nao_verificado", Some(nv.motivo.clone())),
-        EstadoValidador::Pulado(m) => ("pulado", Some(m.clone())),
+        EstadoValidador::ComCriticas => ("has_findings", None),
+        EstadoValidador::NaoVerificado(nv) => ("not_verified", Some(nv.motivo.clone())),
+        EstadoValidador::Pulado(m) => ("skipped", Some(m.clone())),
     }
 }
 

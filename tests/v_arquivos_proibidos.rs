@@ -122,7 +122,7 @@ fn claude_rastreado_e_rastro_de_agente() {
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     assert_eq!(c[0].local.grupo, Grupo::Rastreado);
     assert_eq!(c[0].local.arquivo.as_deref(), Some(".claude/"));
-    assert_eq!(c[0].evidencia.como_str(), "1 arquivo");
+    assert_eq!(c[0].evidencia.como_str(), "1 file");
 }
 
 #[test]
@@ -136,7 +136,7 @@ fn pasta_com_muitos_arquivos_vira_uma_critica() {
     let c = da_regra(&s, "forbidden-files.agent-trace");
     assert_eq!(c.len(), 1);
     assert_eq!(c[0].local.arquivo.as_deref(), Some(".claude/"));
-    assert_eq!(c[0].evidencia.como_str(), "30 arquivos");
+    assert_eq!(c[0].evidencia.como_str(), "30 files");
 }
 
 #[test]
@@ -403,7 +403,7 @@ fn owner_denylist_no_projeto_e_dado_pessoal_mascarado() {
     let s = rodar(&r);
     let c = da_regra(&s, "personal-data.private-term");
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
-    assert_eq!(c[0].evidencia.como_str(), "[MASCARADO:denylist]");
+    assert_eq!(c[0].evidencia.como_str(), "[REDACTED:denylist]");
     assert_eq!(c[0].local.grupo, Grupo::NaoRastreado);
 }
 
@@ -513,8 +513,8 @@ fn arquivo_de_agente_dentro_de_pasta_de_agente_entra_no_agregado() {
     assert_eq!(
         c,
         vec![
-            (".superpowers/".to_string(), "1 arquivo".to_string()),
-            ("docs/origem/".to_string(), "2 arquivos".to_string())
+            (".superpowers/".to_string(), "1 file".to_string()),
+            ("docs/origem/".to_string(), "2 files".to_string())
         ]
     );
 }

@@ -7,9 +7,9 @@ pub(super) fn linha_publicacao(r: &Relatorio) -> String {
     use crate::politica::PodePublicar::*;
     match r.avaliacao.pode_publicar {
         None => "não se aplica (repositório privado)".to_string(),
-        Some(Sim) => "pode_publicar = sim".to_string(),
-        Some(Nao) => "pode_publicar = nao".to_string(),
-        Some(NaoVerificado) => "pode_publicar = nao_verificado".to_string(),
+        Some(Sim) => "can_publish = yes".to_string(),
+        Some(Nao) => "can_publish = no".to_string(),
+        Some(NaoVerificado) => "can_publish = not_verified".to_string(),
     }
 }
 
@@ -19,10 +19,10 @@ pub(super) fn linha_administrativo(r: &Relatorio) -> String {
     match a.administrativo {
         Ok => "ok".to_string(),
         ComCriticas => format!(
-            "com_criticas ({} erros, {} avisos)",
+            "has_findings ({} erros, {} avisos)",
             a.administrativo_erros, a.administrativo_avisos
         ),
-        NaoVerificado => "nao_verificado".to_string(),
+        NaoVerificado => "not_verified".to_string(),
     }
 }
 
@@ -36,12 +36,12 @@ pub(super) fn linha_seguranca(r: &Relatorio) -> String {
 
 pub(super) fn descricao_historico(c: &CoberturaEscopo) -> String {
     match c.historico {
-        "completo" => format!(
-            "completo ({} commits, {} refs, {} notes)",
+        "complete" => format!(
+            "complete ({} commits, {} refs, {} notes)",
             c.commits, c.refs, c.notas
         ),
-        "raso" => "raso (clone raso: histórico não verificado)".to_string(),
-        _ => "sem_git (a pasta não é um repositório Git)".to_string(),
+        "shallow" => "shallow (clone raso: histórico não verificado)".to_string(),
+        _ => "no_git (a pasta não é um repositório Git)".to_string(),
     }
 }
 

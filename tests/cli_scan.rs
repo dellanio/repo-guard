@@ -53,11 +53,11 @@ fn json(r: &RepoTeste, extra: &[&str]) -> (i32, Value) {
 }
 
 fn tem_regra(v: &Value, regra: &str) -> bool {
-    v["criticas"]
+    v["findings"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|c| c["regra"] == regra)
+        .any(|c| c["rule"] == regra)
 }
 
 #[test]
@@ -65,7 +65,7 @@ fn scan_repo_limpo_e_nao_verificado() {
     let r = repo(true);
     let (codigo, v) = json(&r, &[]);
     assert_eq!(codigo, 2, "{v}");
-    assert_eq!(v["veredito"], "nao_verificado");
+    assert_eq!(v["verdict"], "not_verified");
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn scan_ignorados_listados() {
     r.escrever("fixtures/a.txt", "x\n");
     r.commit("cfg");
     let (_, v) = json(&r, &[]);
-    let globs: Vec<&str> = v["ignorados"]
+    let globs: Vec<&str> = v["ignored"]
         .as_array()
         .unwrap()
         .iter()
@@ -127,15 +127,15 @@ fn public_e_sinonimo() {
     let (c1, a) = json(&r, &["--publico"]);
     let (c2, b) = json(&r, &["--public"]);
     assert_eq!(c1, c2);
-    assert_eq!(a["visibilidade"], "publica");
-    assert_eq!(b["visibilidade"], "publica");
+    assert_eq!(a["visibility"], "public");
+    assert_eq!(b["visibility"], "public");
     assert!(tem_regra(&b, "hygiene.missing-contributing"));
 }
 
 #[test]
 fn config_invalida_sai_3() {
     let r = repo(true);
-    r.escrever(".repoguard.yml", "perfil: padrao\nchave_inventada: 1\n");
+    r.escrever(".repoguard.yml", "perfil: standard\nchave_inventada: 1\n");
     rg(r.caminho())
         .arg("scan")
         .assert()
@@ -184,7 +184,7 @@ fn out_grava_arquivo_e_imprime_resumo() {
     );
     assert!(!out.contains("== Não verificado =="), "{out}");
     let v: Value = serde_json::from_slice(&std::fs::read(&saida).unwrap()).unwrap();
-    assert_eq!(v["veredito"], "nao_verificado");
+    assert_eq!(v["verdict"], "not_verified");
     let _ = std::fs::remove_file(&saida);
 }
 
@@ -203,8 +203,8 @@ fn init_nao_interativo_cria_arquivo() {
         .assert()
         .code(0);
     let texto = std::fs::read_to_string(r.caminho().join(".repoguard.yml")).unwrap();
-    assert!(texto.contains("perfil: producao"), "{texto}");
-    assert!(texto.contains("privada"), "{texto}");
+    assert!(texto.contains("perfil: production"), "{texto}");
+    assert!(texto.contains("private"), "{texto}");
     assert!(texto.contains("dono/repo"), "{texto}");
 }
 
@@ -213,7 +213,7 @@ fn init_sem_flags_grava_perfil_padrao_sem_visibilidade() {
     let r = repo(true);
     rg(r.caminho()).arg("init").assert().code(0);
     let texto = std::fs::read_to_string(r.caminho().join(".repoguard.yml")).unwrap();
-    assert!(texto.contains("perfil: padrao"), "{texto}");
+    assert!(texto.contains("perfil: standard"), "{texto}");
     assert!(!texto.contains("visibilidade"), "{texto}");
 }
 
@@ -231,7 +231,7 @@ fn init_recusa_sobrescrever() {
         .assert()
         .code(0);
     let texto = std::fs::read_to_string(r.caminho().join(".repoguard.yml")).unwrap();
-    assert!(texto.contains("perfil: producao"), "{texto}");
+    assert!(texto.contains("perfil: production"), "{texto}");
 }
 
 fn data_em(dias: i64) -> String {
@@ -276,7 +276,7 @@ fn waiver_add_valido_aparece_no_topo() {
     .stderr(predicate::str::contains("comentários"));
     let (codigo, v) = json(&r, &[]);
     assert_eq!(codigo, 2, "{v}");
-    let ids: Vec<&str> = v["waivers_ativos"]
+    let ids: Vec<&str> = v["active_waivers"]
         .as_array()
         .unwrap()
         .iter()
@@ -475,13 +475,13 @@ fn waiver_list_marca_vencido() {
 #[test]
 fn perfil_rebaixado_aparece_na_saida() {
     let r = repo(true);
-    r.escrever(".repoguard.yml", "perfil: padrao\n");
+    r.escrever(".repoguard.yml", "perfil: standard\n");
     r.commit("cfg");
     rg(r.caminho())
         .args(["scan", "--profile", "poc"])
         .assert()
         .stdout(predicate::str::contains(
-            "perfil rebaixado de padrao para poc",
+            "perfil rebaixado de standard para poc",
         ));
 }
 
@@ -507,16 +507,16 @@ fn fora_de_validador_aparece_nos_tres_formatos() {
     let r = repo(true);
     r.escrever("solto.bin", b"abc\0def");
     let (_, v) = json(&r, &[]);
-    let ign = v["validadores"]
+    let ign = v["validators"]
         .as_array()
         .unwrap()
         .iter()
         .find(|x| x["id"] == "loose-suppressions")
         .unwrap();
-    let fora = ign["cobertura"]["fora"].as_array().unwrap();
+    let fora = ign["coverage"]["excluded"].as_array().unwrap();
     assert!(
         fora.iter()
-            .any(|f| f["motivo"] == "binário: conteúdo não lido" && f["o_que"].is_string()),
+            .any(|f| f["reason"] == "binário: conteúdo não lido" && f["what"].is_string()),
         "{ign}"
     );
     for formato in ["text", "markdown"] {
@@ -566,8 +566,8 @@ fn relatorio_nao_traz_caminho_local_absoluto() {
         }
         if formato == "json" {
             let v: Value = serde_json::from_str(&s).unwrap();
-            assert_eq!(v["cobertura"]["raiz"], nome.as_str());
-            assert_eq!(v["cobertura"]["pedido"], "sub/dir");
+            assert_eq!(v["coverage"]["root"], nome.as_str());
+            assert_eq!(v["coverage"]["requested"], "sub/dir");
         } else {
             assert!(s.contains("`sub/dir`"), "{s}");
         }
@@ -647,19 +647,19 @@ const LINHA_HISTORICO: &str = "conteúdo de arquivos só no histórico (binário
 fn conferir_a_mao_avisa_conteudo_so_no_historico() {
     let r = repo(true);
     let (_, v) = json(&r, &[]);
-    let mao = v["conferir_a_mao"].as_array().unwrap();
-    assert!(!mao.iter().any(|x| x["o_que"] == LINHA_HISTORICO), "{v}");
+    let mao = v["manual_review"].as_array().unwrap();
+    assert!(!mao.iter().any(|x| x["what"] == LINHA_HISTORICO), "{v}");
 
     r.escrever("velho.bin", "x");
     r.commit("velho");
     r.remover("velho.bin");
     r.commit("remove");
     let (_, v) = json(&r, &[]);
-    let mao = v["conferir_a_mao"].as_array().unwrap();
+    let mao = v["manual_review"].as_array().unwrap();
     assert!(
-        mao.iter().any(|x| x["o_que"] == LINHA_HISTORICO),
+        mao.iter().any(|x| x["what"] == LINHA_HISTORICO),
         "{}",
-        v["conferir_a_mao"]
+        v["manual_review"]
     );
 }
 
@@ -713,18 +713,18 @@ fn detect_e_scan_concordam_na_aplicabilidade() {
     );
     r.escrever(
         ".repoguard.yml",
-        "visibilidade: privada\ndesligados:\n  - hygiene\n  - android-build\n",
+        "visibilidade: private\ndesligados:\n  - hygiene\n  - android-build\n",
     );
     r.commit("android");
     let detect = situacoes_do_detect(&r);
     let (_, v) = json(&r, &[]);
-    for val in v["validadores"].as_array().unwrap() {
+    for val in v["validators"].as_array().unwrap() {
         let id = val["id"].as_str().unwrap();
         let sit = detect
             .get(id)
             .unwrap_or_else(|| panic!("detect não lista {id}"));
-        if val["estado"] == "pulado" {
-            let motivo = val["motivo"].as_str().unwrap_or("");
+        if val["status"] == "skipped" {
+            let motivo = val["reason"].as_str().unwrap_or("");
             // Pulado por `aplica` (sem candidatos): o `detect` só olha stack e configuração e
             // diz "rodaria"; o validador decide ao ver os arquivos.
             let sem_candidatos = id == "secure-defaults"
@@ -738,12 +738,12 @@ fn detect_e_scan_concordam_na_aplicabilidade() {
             assert!(
                 sit == "rodaria" || sit == "ainda não disponível",
                 "{id}: detect '{sit}' x scan {}",
-                val["estado"]
+                val["status"]
             );
         }
     }
     // Quem o scan não lista (só público ou fora da stack) o detect diz que não se aplica.
-    let listados: Vec<&str> = v["validadores"]
+    let listados: Vec<&str> = v["validators"]
         .as_array()
         .unwrap()
         .iter()
@@ -789,25 +789,25 @@ fn auto_varredura_sem_segredos() {
             String::from_utf8_lossy(&saida.stdout)
         )
     });
-    let segredos = v["validadores"]
+    let segredos = v["validators"]
         .as_array()
         .unwrap()
         .iter()
         .find(|x| x["id"] == "secrets")
         .expect("segredos precisa constar nos validadores");
     assert!(
-        matches!(segredos["estado"].as_str(), Some("ok" | "com_criticas")),
+        matches!(segredos["status"].as_str(), Some("ok" | "has_findings")),
         "segredos precisa ter rodado de verdade: {segredos}"
     );
-    let achados: Vec<&Value> = v["criticas"]
+    let achados: Vec<&Value> = v["findings"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|c| c["regra"].as_str().unwrap_or("").starts_with("secrets."))
+        .filter(|c| c["rule"].as_str().unwrap_or("").starts_with("secrets."))
         .collect();
     assert!(achados.is_empty(), "segredo na auto-varredura: {achados:?}");
     assert_eq!(
-        segredos["estado"], "ok",
+        segredos["status"], "ok",
         "segredos precisa sair ok: {segredos}"
     );
 }

@@ -148,7 +148,7 @@ fn gitignore_sem_bloco_build() {
 
 #[test]
 fn gitignore_sem_bloco_dados_locais() {
-    incompleto_sem("dados locais", ".env\ntarget\n.idea\ntmp\n");
+    incompleto_sem("local data", ".env\ntarget\n.idea\ntmp\n");
 }
 
 #[test]
@@ -158,7 +158,7 @@ fn gitignore_sem_bloco_ide() {
 
 #[test]
 fn gitignore_sem_bloco_capturas() {
-    incompleto_sem("capturas", ".env\ntarget\n*.log\n.idea\n");
+    incompleto_sem("screenshots", ".env\ntarget\n*.log\n.idea\n");
 }
 
 #[test]
@@ -254,7 +254,7 @@ fn dependabot_sem_github_actions_com_workflows() {
     assert_eq!(c.len(), 1);
     assert_eq!(
         c[0].evidencia.como_str(),
-        "dependabot sem o ecossistema github-actions"
+        "dependabot without the github-actions ecosystem"
     );
 }
 
@@ -334,10 +334,7 @@ fn gitattributes_sem_normalizacao() {
     let s = rodar(&r);
     let c = da_regra(&s, "hygiene.missing-gitattributes");
     assert_eq!(c.len(), 1);
-    assert_eq!(
-        c[0].evidencia.como_str(),
-        "sem normalização de fim de linha"
-    );
+    assert_eq!(c[0].evidencia.como_str(), "no line-ending normalization");
 }
 
 #[test]
@@ -357,8 +354,8 @@ fn readme_completo_nao_e_incompleto_e_incompleto_lista_faltas() {
     let c = da_regra(&s, "hygiene.incomplete-readme");
     assert_eq!(c.len(), 1);
     let ev = c[0].evidencia.como_str();
-    assert!(ev.contains("testes") && ev.contains("limitações"), "{ev}");
-    assert!(!ev.contains("instalação"), "{ev}");
+    assert!(ev.contains("tests") && ev.contains("limitations"), "{ev}");
+    assert!(!ev.contains("installation"), "{ev}");
 }
 
 #[test]
@@ -378,7 +375,7 @@ fn caminho_fixo_em_build_gradle() {
         .find(|x| x.local.arquivo.as_deref() == Some("local/build.gradle"))
         .unwrap();
     assert_eq!(g.local.linha, Some(2));
-    assert_eq!(g.evidencia.como_str(), "[MASCARADO:caminho]");
+    assert_eq!(g.evidencia.como_str(), "[REDACTED:path]");
     assert!(!format!("{:?}", s.criticas).contains("fulano"));
 }
 
@@ -390,7 +387,7 @@ fn security_md_com_email_e_critica() {
     let s = rodar(&r);
     let c = da_regra(&s, "hygiene.security-md-without-pvr");
     assert_eq!(c.len(), 1);
-    assert_eq!(c[0].evidencia.como_str(), "[MASCARADO:email]");
+    assert_eq!(c[0].evidencia.como_str(), "[REDACTED:email]");
     assert!(!format!("{:?}", s.criticas).contains("seg@exemplo.com"));
 }
 

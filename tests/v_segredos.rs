@@ -173,8 +173,15 @@ fn parser_ignora_campos_extras_e_nunca_le_secret() {
     assert_eq!(crit[0].local.commit, None);
     assert_eq!(
         crit[0].evidencia.como_str(),
-        "[MASCARADO:gitleaks:github-pat]"
+        "[REDACTED:gitleaks:github-pat]"
     );
+    assert!(
+        crit[0]
+            .evidencia
+            .como_str()
+            .starts_with("[REDACTED:gitleaks:")
+    );
+    assert!(!tudo.contains("MASCARADO"), "{tudo}");
     assert_eq!(crit[0].ferramenta, "gitleaks");
     assert_eq!(crit[0].nivel_origem, None);
 
@@ -183,7 +190,7 @@ fn parser_ignora_campos_extras_e_nunca_le_secret() {
     assert_eq!(crit[1].local.commit.as_deref(), Some("c1"));
     assert_eq!(
         crit[1].evidencia.como_str(),
-        "[MASCARADO:gitleaks:generic-api-key]"
+        "[REDACTED:gitleaks:generic-api-key]"
     );
 
     assert_eq!(crit[2].regra, NO_HISTORICO);
@@ -257,7 +264,7 @@ fn rule_id_estranho_e_neutralizado_na_evidencia() {
     let (crit, _) = mapear(&a, &origens_exemplo(), Path::new("inexistente"));
     let ev = crit[0].evidencia.como_str();
     assert!(
-        ev.strip_prefix("[MASCARADO:gitleaks:")
+        ev.strip_prefix("[REDACTED:gitleaks:")
             .and_then(|r| r.strip_suffix(']'))
             .is_some_and(|r| r
                 .bytes()
@@ -559,16 +566,16 @@ fn sem_gitleaks_e_nao_verificado_com_instrucao() {
         .output()
         .unwrap();
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
-    let s = v["validadores"]
+    let s = v["validators"]
         .as_array()
         .unwrap()
         .iter()
         .find(|x| x["id"] == "secrets")
         .unwrap();
-    assert_eq!(s["estado"], "nao_verificado", "{s}");
-    assert_eq!(s["ferramenta"], "gitleaks");
+    assert_eq!(s["status"], "not_verified", "{s}");
+    assert_eq!(s["tool"], "gitleaks");
     assert!(
-        s["motivo"]
+        s["reason"]
             .as_str()
             .unwrap()
             .contains("repoguard doctor --install"),
@@ -610,7 +617,7 @@ fn segredo_no_codigo_e_critica_critico_mascarada() {
     assert_eq!(rastreado.local.commit, None);
     assert_eq!(
         rastreado.evidencia.como_str(),
-        "[MASCARADO:gitleaks:github-pat]"
+        "[REDACTED:gitleaks:github-pat]"
     );
     assert_eq!(rastreado.ferramenta, "gitleaks");
     let solto = c
@@ -866,4 +873,11 @@ fn controle_positivo_gitleaks_obedece_config_na_raiz() {
     )
     .unwrap();
     assert_eq!(rodar_em(allow.path()).0, Some(0));
+}
+
+#[test]
+fn evidencia_mascarada_em_ingles() {
+    let e = repoguard::modelo::Evidencia::mascarada("gitleaks:github-pat");
+    assert!(e.como_str().starts_with("[REDACTED:gitleaks:"));
+    assert!(!e.como_str().contains("MASCARADO"));
 }

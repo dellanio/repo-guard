@@ -4,7 +4,7 @@
 //! Onde procura: nos rastreados (`Grupo::Rastreado`), nos caminhos que só existem no histórico
 //! (`Grupo::Historico`, sem commit) e, só para arquivos de segurança, nos não rastreados e não
 //! ignorados (`Grupo::NaoRastreado`). Nunca mostra conteúdo de arquivo: a evidência é o padrão que
-//! casou, ou `[MASCARADO:denylist]` para o `owner-denylist.yml`.
+//! casou, ou `[REDACTED:denylist]` para o `owner-denylist.yml`.
 //!
 //! Decisão de agregação: `rastro-de-agente` gera **uma crítica por pasta de agente** (por grupo), com
 //! `arquivo` = `"<pasta>/"` (ex.: `.claude/`) e evidência `"N arquivos"`. Arquivos soltos de agente
@@ -197,9 +197,9 @@ fn heuristica_cliente_cloud(texto: &str) -> Option<&'static str> {
     if tem_firebase_config(texto) {
         Some("firebaseConfig")
     } else if tem_supabase_anon(texto) {
-        Some("chave anon do Supabase")
+        Some("Supabase anon key")
     } else if tem_sentry_dsn(texto) {
-        Some("DSN do Sentry")
+        Some("Sentry DSN")
     } else {
         None
     }
@@ -426,7 +426,7 @@ impl Validador for ArquivosProibidos {
                     "forbidden-files.large-binary",
                     grupo,
                     caminho,
-                    Evidencia::texto("acima de 5 MiB"),
+                    Evidencia::texto("larger than 5 MiB"),
                 ));
             }
             if let Some(p) = CLOUD.casa(caminho) {
@@ -466,9 +466,9 @@ impl Validador for ArquivosProibidos {
                 Grupo::Historico
             };
             let ev = if n == 1 {
-                "1 arquivo".to_string()
+                "1 file".to_string()
             } else {
-                format!("{n} arquivos")
+                format!("{n} files")
             };
             acc.push(critica(
                 "forbidden-files.agent-trace",

@@ -139,15 +139,15 @@ fn scan_avisa_no_stderr_e_json_fica_limpo() {
         .output()
         .unwrap();
     let v: Value = serde_json::from_slice(&o.stdout).expect("stdout é JSON válido");
-    assert_eq!(v["schema_version"], 2);
-    let aus = v["ferramentas_ausentes"].as_array().unwrap();
+    assert_eq!(v["schema_version"], 3);
+    let aus = v["missing_tools"].as_array().unwrap();
     assert!(aus.iter().any(|a| {
-        a["ferramenta"] == "gitleaks"
-            && a["conectores"]
+        a["tool"] == "gitleaks"
+            && a["connectors"]
                 .as_array()
                 .unwrap()
                 .contains(&"secrets".into())
-            && a["versao"].is_string()
+            && a["version"].is_string()
     }));
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(
@@ -187,7 +187,7 @@ fn scan_sem_ausentes_nao_imprime_aviso() {
         .output()
         .unwrap();
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
-    assert_eq!(v["ferramentas_ausentes"].as_array().unwrap().len(), 0);
+    assert_eq!(v["missing_tools"].as_array().unwrap().len(), 0);
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(!err.contains("Faltam"), "{err}");
 }

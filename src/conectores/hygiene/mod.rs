@@ -146,7 +146,7 @@ fn avaliar_gitignore(texto: Option<&str>, stacks: &[Stack]) -> (bool, Vec<&'stat
             "*.log", "logs", "*.jsonl", "*.sqlite", "*.db", "*.dump", ".cache",
         ],
     ) {
-        faltando.push("dados locais");
+        faltando.push("local data");
     }
     if !cobre(
         &linhas,
@@ -159,7 +159,7 @@ fn avaliar_gitignore(texto: Option<&str>, stacks: &[Stack]) -> (bool, Vec<&'stat
             "Desktop.ini",
         ],
     ) {
-        faltando.push("IDE/SO");
+        faltando.push("IDE/OS");
     }
     let rascunho = linhas.iter().any(|l| l.starts_with("rascunho"));
     if !rascunho
@@ -176,7 +176,7 @@ fn avaliar_gitignore(texto: Option<&str>, stacks: &[Stack]) -> (bool, Vec<&'stat
             ],
         )
     {
-        faltando.push("capturas/rascunhos");
+        faltando.push("screenshots/drafts");
     }
     (sem_segredos, faltando)
 }
@@ -226,16 +226,16 @@ fn secoes_faltando(readme: &str) -> Vec<&'static str> {
     let tem = |ks: &[&str]| titulos.iter().any(|t| ks.iter().any(|k| t.contains(k)));
     let mut f = Vec::new();
     if !tem(&["install", "instala"]) {
-        f.push("instalação");
+        f.push("installation");
     }
     if !tem(&["build", "compil"]) {
         f.push("build");
     }
     if !tem(&["test", "teste"]) {
-        f.push("testes");
+        f.push("tests");
     }
     if !tem(&["limita"]) {
-        f.push("limitações");
+        f.push("limitations");
     }
     f
 }
@@ -433,7 +433,7 @@ impl Validador for Higiene {
             .min();
         let readme = readme.map(|(_, c)| c);
         match readme {
-            None => crit.push(ausencia("missing-readme", "nenhum README na raiz")),
+            None => crit.push(ausencia("missing-readme", "no README at the root")),
             Some(r) => {
                 if let Some(t) = ler_texto(r) {
                     let f = secoes_faltando(&t);
@@ -443,7 +443,7 @@ impl Validador for Higiene {
                             Grupo::Rastreado,
                             Some(r),
                             None,
-                            Evidencia::texto(format!("faltam seções: {}", f.join(", "))),
+                            Evidencia::texto(format!("missing sections: {}", f.join(", "))),
                         ));
                     }
                 }
@@ -457,7 +457,7 @@ impl Validador for Higiene {
         match security {
             None => crit.push(ausencia(
                 "missing-security-md",
-                "nenhum SECURITY.md na raiz ou em .github/",
+                "no SECURITY.md at the root or in .github/",
             )),
             Some(s) => {
                 if let Some(t) = ler_texto(s) {
@@ -475,7 +475,7 @@ impl Validador for Higiene {
                             Grupo::Rastreado,
                             Some(s),
                             None,
-                            Evidencia::texto("não aponta para security/advisories/new"),
+                            Evidencia::texto("does not point to security/advisories/new"),
                         ));
                     }
                 }
@@ -497,16 +497,16 @@ impl Validador for Higiene {
         };
         if sem_segredos {
             let motivo = if gi.is_some() {
-                ".gitignore não cobre .env"
+                ".gitignore does not cover .env"
             } else {
-                "sem .gitignore na raiz"
+                "no .gitignore at the root"
             };
             crit.push(ausencia("gitignore-without-secrets", motivo));
         }
         if !faltando.is_empty() {
             crit.push(ausencia(
                 "incomplete-gitignore",
-                &format!("faltam blocos: {}", faltando.join(", ")),
+                &format!("missing blocks: {}", faltando.join(", ")),
             ));
         }
 
@@ -527,9 +527,9 @@ impl Validador for Higiene {
         }
         for (raiz, n) in pastas {
             let ev = if n == 1 {
-                "1 arquivo".to_string()
+                "1 file".to_string()
             } else {
-                format!("{n} arquivos")
+                format!("{n} files")
             };
             crit.push(critica(
                 "agent-folder-not-ignored",
@@ -567,9 +567,9 @@ impl Validador for Higiene {
         }
         if !algum_pr && !invalido {
             let motivo = if workflows.is_empty() {
-                "nenhum workflow em .github/workflows"
+                "no workflow in .github/workflows"
             } else {
-                "nenhum workflow roda em pull_request"
+                "no workflow runs on pull_request"
             };
             crit.push(ausencia("missing-pr-ci", motivo));
         }
@@ -583,7 +583,7 @@ impl Validador for Higiene {
         match dependabot {
             None if !renovate => crit.push(ausencia(
                 "missing-dependabot",
-                "sem dependabot.yml nem renovate.json",
+                "no dependabot.yml or renovate.json",
             )),
             Some(d) if !renovate && !workflows.is_empty() => {
                 if let Some(t) = ler_texto(d)
@@ -591,7 +591,7 @@ impl Validador for Higiene {
                 {
                     crit.push(ausencia(
                         "missing-dependabot",
-                        "dependabot sem o ecossistema github-actions",
+                        "dependabot without the github-actions ecosystem",
                     ));
                 }
             }
@@ -602,13 +602,13 @@ impl Validador for Higiene {
         if !existe_ci("CONTRIBUTING.md") && !existe_ci(".github/CONTRIBUTING.md") {
             crit.push(ausencia(
                 "missing-contributing",
-                "nenhum CONTRIBUTING.md na raiz ou em .github/",
+                "no CONTRIBUTING.md at the root or in .github/",
             ));
         }
         if !existe(".gitattributes") {
             crit.push(ausencia(
                 "missing-gitattributes",
-                "nenhum .gitattributes na raiz",
+                "no .gitattributes at the root",
             ));
         } else if ler_texto(".gitattributes").is_some_and(|t| !tem_normalizacao(&t)) {
             crit.push(critica(
@@ -616,7 +616,7 @@ impl Validador for Higiene {
                 Grupo::Rastreado,
                 Some(".gitattributes"),
                 None,
-                Evidencia::texto("sem normalização de fim de linha"),
+                Evidencia::texto("no line-ending normalization"),
             ));
         }
 
@@ -638,7 +638,7 @@ impl Validador for Higiene {
                             Grupo::Rastreado,
                             Some(c),
                             Some(n as u32 + 1),
-                            Evidencia::mascarada("caminho"),
+                            Evidencia::mascarada("path"),
                         ));
                     }
                 }
@@ -667,9 +667,9 @@ impl Validador for Higiene {
                     nomes.push("…");
                 }
                 let prefixo = if chaves.is_some() {
-                    "faltam no .env.example"
+                    "missing from .env.example"
                 } else {
-                    "sem .env.example; variáveis lidas"
+                    "no .env.example; variables read"
                 };
                 crit.push(critica(
                     "env-example-mismatch",

@@ -19,7 +19,9 @@ pub const PRAZO_MAXIMO_WAIVER_DIAS: u64 = 90;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Tipo {
+    #[serde(rename = "error")]
     Erro,
+    #[serde(rename = "warning")]
     Aviso,
     Info,
 }
@@ -44,17 +46,24 @@ pub struct CriticaAvaliada {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Veredito {
+    #[serde(rename = "safe")]
     Seguro,
+    #[serde(rename = "safe_with_remarks")]
     ComRessalvas,
+    #[serde(rename = "not_verified")]
     NaoVerificado,
+    #[serde(rename = "unsafe")]
     Inseguro,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PodePublicar {
+    #[serde(rename = "yes")]
     Sim,
+    #[serde(rename = "no")]
     Nao,
+    #[serde(rename = "not_verified")]
     NaoVerificado,
 }
 
@@ -62,7 +71,9 @@ pub enum PodePublicar {
 #[serde(rename_all = "snake_case")]
 pub enum EstadoAdministrativo {
     Ok,
+    #[serde(rename = "has_findings")]
     ComCriticas,
+    #[serde(rename = "not_verified")]
     NaoVerificado,
 }
 

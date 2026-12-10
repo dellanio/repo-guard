@@ -10,7 +10,7 @@
 //! - recebe um arquivo de ignore vazio e `--ignore-gitleaks-allow` (os comentários de supressão inline
 //!   do Gitleaks não valem);
 //! - `--redact` e uma struct de leitura sem `Secret`, `Match` nem `Fragment`: o valor nunca entra numa
-//!   estrutura do repo-guard. A evidência é `[MASCARADO:gitleaks:<regra>]`.
+//!   estrutura do repo-guard. A evidência é `[REDACTED:gitleaks:<regra>]`.
 //!
 //! Códigos de saída (`--exit-code 2`): `0` = sem achados, `2` = achados; qualquer outro, sinal, timeout
 //! ou relatório que não concorde com o código é falha (o núcleo transforma em `nao_verificado`).

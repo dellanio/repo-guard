@@ -72,7 +72,7 @@ fn cobertura() -> CoberturaEscopo {
         commits: 5,
         refs: 3,
         notas: 1,
-        historico: "completo",
+        historico: "complete",
         raiz: "repo".to_string(),
         pedido: None,
         raiz_local: "~/tmp/repo".to_string(),
@@ -186,76 +186,76 @@ fn json_tem_chaves_da_especificacao() {
     let o = v.as_object().unwrap();
     let esperadas = [
         "schema_version",
-        "versao_repoguard",
-        "veredito",
-        "perfil",
-        "visibilidade",
+        "repoguard_version",
+        "verdict",
+        "profile",
+        "visibility",
         "stacks",
-        "avaliacao_parcial",
-        "resumo",
-        "observacoes",
-        "ferramentas_ausentes",
-        "cobertura",
-        "validadores",
-        "criticas",
-        "waivers_ativos",
-        "agentes_permitidos",
-        "desligados",
-        "ignorados",
+        "partial_evaluation",
+        "summary",
+        "remarks",
+        "missing_tools",
+        "coverage",
+        "validators",
+        "findings",
+        "active_waivers",
+        "allowed_agents",
+        "disabled",
+        "ignored",
         "github",
-        "nao_verificado",
-        "conferir_a_mao",
+        "not_verified",
+        "manual_review",
     ];
     for k in esperadas {
         assert!(o.contains_key(k), "falta a chave {k}");
     }
     assert_eq!(o.len(), esperadas.len(), "chaves extras: {:?}", o.keys());
-    assert_eq!(v["schema_version"], 2);
+    assert_eq!(v["schema_version"], 3);
     for k in [
-        "seguranca",
-        "ressalva",
-        "pode_publicar",
-        "administrativo",
-        "administrativo_erros",
-        "administrativo_avisos",
+        "security",
+        "caveat",
+        "can_publish",
+        "administrative",
+        "administrative_errors",
+        "administrative_warnings",
     ] {
-        assert!(v["resumo"].get(k).is_some(), "falta resumo.{k}");
+        assert!(v["summary"].get(k).is_some(), "falta summary.{k}");
     }
-    assert_eq!(v["resumo"]["pode_publicar"], "sim");
-    let c = &v["criticas"][0];
+    assert_eq!(v["summary"]["can_publish"], "yes");
+    let c = &v["findings"][0];
     for k in [
         "id",
-        "regra",
-        "categoria",
-        "nivel",
-        "tipo",
-        "tipo_que_teria",
-        "arquivo",
-        "linha",
+        "rule",
+        "category",
+        "level",
+        "type",
+        "would_be_type",
+        "file",
+        "line",
         "commit",
-        "grupo",
-        "evidencia",
-        "titulo",
-        "por_que",
-        "como_corrigir",
-        "como_verificar",
-        "ferramenta",
+        "group",
+        "evidence",
+        "title",
+        "why",
+        "how_to_fix",
+        "how_to_verify",
+        "tool",
         "waiver",
     ] {
-        assert!(c.get(k).is_some(), "falta criticas[].{k}");
+        assert!(c.get(k).is_some(), "falta findings[].{k}");
     }
-    assert_eq!(c["tipo"], "aceito");
-    assert_eq!(c["tipo_que_teria"], "erro");
-    assert_eq!(c["waiver"]["autor"], "fulano");
-    assert_eq!(c["evidencia"], "[MASCARADO:cpf]");
-    assert_eq!(v["waivers_ativos"][0]["alcance"], "arquivo:docs/a.md:3");
-    assert_eq!(v["agentes_permitidos"].as_array().unwrap().len(), 0);
-    assert_eq!(v["github"]["validado"], false);
-    assert_eq!(v["github"]["nota"], "GitHub não validado: não informado");
-    assert_eq!(v["ignorados"][0]["quantidade"], 3);
-    assert_eq!(v["cobertura"]["historico"], "completo");
-    assert!(v["validadores"][0]["estado"].is_string());
-    assert_eq!(v["avaliacao_parcial"][0], "go");
+    assert_eq!(c["type"], "accepted");
+    assert_eq!(c["would_be_type"], "error");
+    assert_eq!(c["waiver"]["author"], "fulano");
+    assert_eq!(c["evidence"], "[REDACTED:cpf]");
+    assert_eq!(v["active_waivers"][0]["scope"], "file:docs/a.md:3");
+    assert_eq!(v["allowed_agents"].as_array().unwrap().len(), 0);
+    assert_eq!(v["github"]["validated"], false);
+    assert_eq!(v["github"]["note"], "GitHub não validado: não informado");
+    assert_eq!(v["ignored"][0]["count"], 3);
+    assert_eq!(v["coverage"]["history"], "complete");
+    assert!(v["validators"][0]["status"].is_string());
+    assert_eq!(v["partial_evaluation"][0], "go");
 }
 
 #[test]
@@ -264,7 +264,7 @@ fn seguro_traz_ressalva_de_regua() {
         let t = renderizar(&limpo(Perfil::Padrao), f);
         assert!(
             t.contains(
-                "segundo a régua `padrao` e os validadores listados; não é garantia de segurança"
+                "segundo a régua `standard` e os validadores listados; não é garantia de segurança"
             ),
             "{t}"
         );
@@ -274,9 +274,9 @@ fn seguro_traz_ressalva_de_regua() {
     }
     let v: serde_json::Value =
         serde_json::from_str(&renderizar(&limpo(Perfil::Poc), Formato::Json)).unwrap();
-    assert_eq!(v["veredito"], "seguro");
+    assert_eq!(v["verdict"], "safe");
     assert!(
-        v["resumo"]["ressalva"]
+        v["summary"]["caveat"]
             .as_str()
             .unwrap()
             .contains("não é garantia de segurança")
@@ -340,7 +340,7 @@ fn valor_sensivel_nunca_aparece() {
     for f in [Formato::Texto, Formato::Json, Formato::Markdown] {
         let t = renderizar(&r, f);
         assert!(!t.contains(CPF), "vazou em {f:?}");
-        assert!(t.contains("[MASCARADO:cpf]"), "sem máscara em {f:?}");
+        assert!(t.contains("[REDACTED:cpf]"), "sem máscara em {f:?}");
     }
 }
 
@@ -385,10 +385,10 @@ fn ignorados_aparecem_nas_tres_saidas() {
         assert!(t.contains("fixtures/.env"), "{f:?}: {t}");
     }
     let v: serde_json::Value = serde_json::from_str(&renderizar(&r, Formato::Json)).unwrap();
-    assert_eq!(v["ignorados"][0]["glob"], "fixtures/**");
-    assert_eq!(v["ignorados"][0]["quantidade"], 3);
-    assert_eq!(v["ignorados"][0]["caminhos"].as_array().unwrap().len(), 3);
-    assert_eq!(v["ignorados"][0]["nao_ignoraveis"][0], "fixtures/.env");
+    assert_eq!(v["ignored"][0]["glob"], "fixtures/**");
+    assert_eq!(v["ignored"][0]["count"], 3);
+    assert_eq!(v["ignored"][0]["paths"].as_array().unwrap().len(), 3);
+    assert_eq!(v["ignored"][0]["non_ignorable"][0], "fixtures/.env");
 }
 
 #[test]
@@ -401,7 +401,7 @@ fn visibilidade_nao_informada_gera_observacao() {
     assert!(t.contains("visibilidade não informada: assumida privada"));
     assert!(t.contains("perfil rebaixado de padrao para poc"));
     let v: serde_json::Value = serde_json::from_str(&renderizar(&r, Formato::Json)).unwrap();
-    let obs = v["observacoes"].as_array().unwrap();
+    let obs = v["remarks"].as_array().unwrap();
     assert_eq!(obs.len(), 2);
     assert!(
         obs[0]
@@ -420,7 +420,7 @@ fn cobertura_de_escopo_de_repositorio_git() {
     repo.escrever("b.txt", "solto");
     let e = montar_escopo(repo.caminho(), &[]).unwrap();
     let c = CoberturaEscopo::de(&e);
-    assert_eq!(c.historico, "completo");
+    assert_eq!(c.historico, "complete");
     assert_eq!(c.rastreados, 1);
     assert_eq!(c.nao_rastreados, 1);
     assert_eq!(c.commits, 1);
@@ -430,7 +430,7 @@ fn cobertura_de_escopo_de_repositorio_git() {
     std::fs::write(sem.path().join("x"), "1").unwrap();
     let e = montar_escopo(sem.path(), &[]).unwrap();
     let c = CoberturaEscopo::de(&e);
-    assert_eq!(c.historico, "sem_git");
+    assert_eq!(c.historico, "no_git");
     assert_eq!(c.commits, 0);
 }
 
@@ -482,12 +482,12 @@ fn nao_verificado_inteiro_aparece_nas_tres_saidas() {
         assert!(!t.contains("aceito por waiver"));
     }
     let v = json_de(&r);
-    let n = &v["nao_verificado"][0];
-    assert_eq!(n["validador"], "ai-traces");
-    assert_eq!(n["o_que"], "o_que inteiro");
-    assert_eq!(n["motivo"], "motivo de o_que inteiro");
-    assert_eq!(n["como_resolver"], "resolva o_que inteiro");
-    assert_eq!(n["aceito"], false);
+    let n = &v["not_verified"][0];
+    assert_eq!(n["validator"], "ai-traces");
+    assert_eq!(n["what"], "o_que inteiro");
+    assert_eq!(n["reason"], "motivo de o_que inteiro");
+    assert_eq!(n["how_to_resolve"], "resolva o_que inteiro");
+    assert_eq!(n["accepted"], false);
 }
 
 #[test]
@@ -526,12 +526,12 @@ fn nao_verificado_parcial_e_aceito_aparecem() {
         assert!(!linha_ativa.contains("aceito"), "{linha_ativa}");
     }
     let v = json_de(&r);
-    let lista = v["nao_verificado"].as_array().unwrap();
+    let lista = v["not_verified"].as_array().unwrap();
     assert_eq!(lista.len(), 2);
-    assert_eq!(lista[0]["o_que"], "historico raso");
-    assert_eq!(lista[0]["aceito"], false);
-    assert_eq!(lista[1]["o_que"], "notes ilegiveis");
-    assert_eq!(lista[1]["aceito"], true);
+    assert_eq!(lista[0]["what"], "historico raso");
+    assert_eq!(lista[0]["accepted"], false);
+    assert_eq!(lista[1]["what"], "notes ilegiveis");
+    assert_eq!(lista[1]["accepted"], true);
 }
 
 #[test]
@@ -557,15 +557,15 @@ fn criticas_saem_ordenadas() {
         vec![],
     );
     let v = json_de(&r);
-    let obtido: Vec<(String, String, u64)> = v["criticas"]
+    let obtido: Vec<(String, String, u64)> = v["findings"]
         .as_array()
         .unwrap()
         .iter()
         .map(|c| {
             (
-                c["regra"].as_str().unwrap().to_string(),
-                c["arquivo"].as_str().unwrap().to_string(),
-                c["linha"].as_u64().unwrap(),
+                c["rule"].as_str().unwrap().to_string(),
+                c["file"].as_str().unwrap().to_string(),
+                c["line"].as_u64().unwrap(),
             )
         })
         .collect();
@@ -582,15 +582,15 @@ fn criticas_saem_ordenadas() {
     .map(|(a, b, c)| (a.to_string(), b.to_string(), *c))
     .collect();
     assert_eq!(obtido, esperado);
-    let cats: Vec<&str> = v["criticas"]
+    let cats: Vec<&str> = v["findings"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|c| c["categoria"].as_str().unwrap())
+        .map(|c| c["category"].as_str().unwrap())
         .collect();
-    assert_eq!(cats[0], "seguranca");
-    assert_eq!(cats[5], "publicacao");
-    assert_eq!(cats[6], "administrativa");
+    assert_eq!(cats[0], "security");
+    assert_eq!(cats[5], "publication");
+    assert_eq!(cats[6], "administrative");
 }
 
 #[test]
@@ -641,7 +641,7 @@ fn caracteres_de_controle_sao_neutralizados() {
     let bruto = renderizar(&r, Formato::Json);
     assert!(!bruto.contains('\x1b'));
     assert_eq!(
-        json_de(&r)["criticas"][0]["arquivo"],
+        json_de(&r)["findings"][0]["file"],
         "pasta/arq\x1b[31m\nnome`x.md"
     );
 }
@@ -699,9 +699,9 @@ fn json_da_critica_traz_commit() {
         vec![],
     );
     let v = json_de(&r);
-    let cs = v["criticas"].as_array().unwrap();
-    let a = cs.iter().find(|c| c["arquivo"] == "a.md").unwrap();
-    let b = cs.iter().find(|c| c["arquivo"] == "b.md").unwrap();
+    let cs = v["findings"].as_array().unwrap();
+    let a = cs.iter().find(|c| c["file"] == "a.md").unwrap();
+    let b = cs.iter().find(|c| c["file"] == "b.md").unwrap();
     assert_eq!(a["commit"], "0123456789abcdef");
     assert!(b.as_object().unwrap().contains_key("commit"));
     assert!(b["commit"].is_null());
@@ -720,10 +720,10 @@ fn desligados_aparecem_no_topo() {
         assert!(topo.contains("desligados"), "{f:?}: {topo}");
         assert!(topo.contains("sast"), "{f:?}: {topo}");
     }
-    assert_eq!(json_de(&r)["desligados"], serde_json::json!(["sast"]));
+    assert_eq!(json_de(&r)["disabled"], serde_json::json!(["sast"]));
 
     let r = limpo(Perfil::Padrao);
-    assert_eq!(json_de(&r)["desligados"], serde_json::json!([]));
+    assert_eq!(json_de(&r)["disabled"], serde_json::json!([]));
 }
 
 #[test]
@@ -860,17 +860,17 @@ fn mao_completa(arquivo: &str, motivo: &str) -> ConferirAMao {
 }
 
 #[test]
-fn json_v2_conferir_a_mao_e_objeto() {
+fn json_v3_conferir_a_mao_e_objeto() {
     let mut r = limpo(Perfil::Padrao);
     r.conferir_a_mao = vec![mao_completa("cfg/app.yml", "vem de $TLS_CA")];
     let v: serde_json::Value = serde_json::from_str(&renderizar(&r, Formato::Json)).unwrap();
-    assert_eq!(v["schema_version"], 2);
-    let o = &v["conferir_a_mao"][0];
-    assert_eq!(o["validador"], "tls");
-    assert_eq!(o["o_que"], "valor externo");
-    assert_eq!(o["motivo"], "vem de $TLS_CA");
-    assert_eq!(o["arquivo"], "cfg/app.yml");
-    assert_eq!(o["linha"], 12);
+    assert_eq!(v["schema_version"], 3);
+    let o = &v["manual_review"][0];
+    assert_eq!(o["validator"], "tls");
+    assert_eq!(o["what"], "valor externo");
+    assert_eq!(o["reason"], "vem de $TLS_CA");
+    assert_eq!(o["file"], "cfg/app.yml");
+    assert_eq!(o["line"], 12);
     assert_eq!(o.as_object().unwrap().len(), 5);
     for f in [Formato::Texto, Formato::Markdown] {
         let t = renderizar(&r, f);
@@ -913,4 +913,97 @@ fn conferir_a_mao_neutraliza_todos_os_campos() {
         !md.contains("`repo-alvo/y`"),
         "crase não neutralizada\n{md}"
     );
+}
+
+#[test]
+fn json_v3_chaves_em_ingles() {
+    let r = comum::RepoTeste::novo();
+    r.escrever("README.md", "# P\n");
+    r.escrever(".env", "A=1\n");
+    r.commit("base");
+    r.escrever("velho.bin", "x");
+    r.commit("velho");
+    r.remover("velho.bin");
+    r.commit("remove");
+    r.escrever("solto.bin", b"abc\0def");
+    let saida = assert_cmd::Command::cargo_bin("repoguard")
+        .unwrap()
+        .current_dir(r.caminho())
+        .env(
+            "REPOGUARD_DENYLIST",
+            r.caminho().join("nao-existe-denylist.yml"),
+        )
+        .args([
+            "scan",
+            "--publico",
+            "--format",
+            "json",
+            "--fail-on",
+            "never",
+        ])
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&saida.stdout).unwrap();
+    assert_eq!(v["schema_version"], 3);
+    for k in [
+        "repoguard_version",
+        "verdict",
+        "profile",
+        "visibility",
+        "summary",
+        "findings",
+        "manual_review",
+        "not_verified",
+        "validators",
+        "coverage",
+        "missing_tools",
+        "remarks",
+        "partial_evaluation",
+        "allowed_agents",
+        "disabled",
+        "ignored",
+        "active_waivers",
+    ] {
+        assert!(v.get(k).is_some(), "falta a chave {k}");
+    }
+    for k in [
+        "veredito",
+        "criticas",
+        "conferir_a_mao",
+        "resumo",
+        "cobertura",
+        "validadores",
+    ] {
+        assert!(v.get(k).is_none(), "chave antiga {k} ainda presente");
+    }
+    assert!(
+        ["safe", "safe_with_remarks", "not_verified", "unsafe"]
+            .contains(&v["verdict"].as_str().unwrap())
+    );
+    assert!(["yes", "no", "not_verified"].contains(&v["summary"]["can_publish"].as_str().unwrap()));
+    assert!(!v["manual_review"].as_array().unwrap().is_empty(), "{v}");
+    let validadores = v["validators"].as_array().unwrap();
+    assert!(
+        validadores
+            .iter()
+            .any(|x| !x["coverage"]["excluded"].as_array().unwrap().is_empty()),
+        "{v}"
+    );
+    let f = &v["findings"][0];
+    for k in [
+        "id",
+        "rule",
+        "level",
+        "category",
+        "type",
+        "title",
+        "why",
+        "how_to_fix",
+        "how_to_verify",
+        "evidence",
+        "tool",
+        "group",
+    ] {
+        assert!(f.get(k).is_some(), "finding sem {k}");
+    }
 }
