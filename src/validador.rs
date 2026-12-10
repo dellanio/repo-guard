@@ -7,8 +7,8 @@ use crate::modelo::{Categoria, Cobertura, Critica, NaoVerificado, Perfil, Visibi
 use crate::stack::Stack;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Tudo o que um validador pode consultar. Compartilhado como `Arc<Contexto>` entre threads.
@@ -150,10 +150,42 @@ fn nao_verificado_inteiro(id: &str, motivo: &str, como_resolver: &str) -> NaoVer
     }
 }
 
+/// Identidade lida do validador: id, ferramenta e versão.
+type Ident = (String, String, Option<String>);
+
 enum Mensagem {
     NaoAplica,
     Saida(Result<SaidaValidador, String>),
     Panico(String),
+}
+
+/// Lê id, ferramenta e versão um a um, cada leitura com seu `catch_unwind`. O que entrar em pânico fica
+/// com o valor padrão (o id do `Esperado` que o executor está processando) e o primeiro pânico é devolvido.
+fn ler_identidade(v: &dyn Validador, id_esperado: &str) -> (Ident, Option<String>) {
+    let mut primeiro = None;
+    let mut anota = |p: Box<dyn std::any::Any + Send>| {
+        primeiro.get_or_insert_with(|| texto_do_panico(p));
+    };
+    let id = catch_unwind(AssertUnwindSafe(|| v.id().to_string())).unwrap_or_else(|p| {
+        anota(p);
+        id_esperado.to_string()
+    });
+    let ferramenta =
+        catch_unwind(AssertUnwindSafe(|| v.ferramenta().to_string())).unwrap_or_else(|p| {
+            anota(p);
+            "repo-guard".to_string()
+        });
+    let versao = catch_unwind(AssertUnwindSafe(|| v.versao())).unwrap_or_else(|p| {
+        anota(p);
+        None
+    });
+    ((id, ferramenta, versao), primeiro)
+}
+
+/// Decide se o gancho de pânico imprime a linha genérica. Pânico em thread de validador não imprime:
+/// o executor já o captura e o transforma em `nao_verificado`.
+pub fn deve_imprimir_panico(nome_da_thread: Option<&str>) -> bool {
+    !nome_da_thread.is_some_and(|n| n.starts_with("validador:"))
 }
 
 fn texto_do_panico(p: Box<dyn std::any::Any + Send>) -> String {
@@ -181,11 +213,12 @@ fn motivo_do_panico(texto: &str) -> String {
     }
 }
 
-fn resultado_base(v: &dyn Validador, estado: EstadoValidador, ini: Instant) -> ResultadoValidador {
+fn resultado_base(ident: Ident, estado: EstadoValidador, ini: Instant) -> ResultadoValidador {
+    let (id, ferramenta, versao) = ident;
     ResultadoValidador {
-        id: v.id().to_string(),
-        ferramenta: v.ferramenta().to_string(),
-        versao: v.versao(),
+        id,
+        ferramenta,
+        versao,
         estado,
         duracao_ms: ini.elapsed().as_millis() as u64,
         cobertura: Cobertura::default(),
@@ -207,14 +240,15 @@ fn pulado(id: &str, motivo: &str) -> ResultadoValidador {
     }
 }
 
-fn aplicar_mensagem(v: &dyn Validador, msg: Mensagem, ini: Instant) -> ResultadoValidador {
-    let id = v.id();
+fn aplicar_mensagem(ident: Ident, msg: Mensagem, ini: Instant) -> ResultadoValidador {
+    let id = ident.0.clone();
+    let id = id.as_str();
     match msg {
         Mensagem::NaoAplica => {
-            resultado_base(v, EstadoValidador::Pulado("não se aplica".into()), ini)
+            resultado_base(ident, EstadoValidador::Pulado("não se aplica".into()), ini)
         }
         Mensagem::Panico(m) => resultado_base(
-            v,
+            ident,
             EstadoValidador::NaoVerificado(nao_verificado_inteiro(
                 id,
                 &motivo_do_panico(&m),
@@ -223,7 +257,7 @@ fn aplicar_mensagem(v: &dyn Validador, msg: Mensagem, ini: Instant) -> Resultado
             ini,
         ),
         Mensagem::Saida(Err(m)) => resultado_base(
-            v,
+            ident,
             EstadoValidador::NaoVerificado(nao_verificado_inteiro(
                 id,
                 &m,
@@ -243,7 +277,7 @@ fn aplicar_mensagem(v: &dyn Validador, msg: Mensagem, ini: Instant) -> Resultado
             } else {
                 EstadoValidador::Ok
             };
-            let mut r = resultado_base(v, estado, ini);
+            let mut r = resultado_base(ident, estado, ini);
             r.cobertura = s.cobertura;
             r.nao_verificados = s.nao_verificados;
             r.criticas = s.criticas;
@@ -265,7 +299,8 @@ pub fn executar_todos(
     let mut pendentes = Vec::new();
 
     for v in impls {
-        let id = v.id();
+        // Falha ao ler o id aqui (fora da thread) é rara; o id padrão evita derrubar o scan.
+        let id = catch_unwind(AssertUnwindSafe(|| v.id())).unwrap_or("desconhecido");
         implementados.push(id.to_string());
         if privada && esperado(id).is_some_and(|x| x.so_publico) {
             continue;
@@ -278,43 +313,82 @@ pub fn executar_todos(
         let (tx, rx) = mpsc::channel();
         let ini = Instant::now();
         let (vt, ct) = (Arc::clone(&v), Arc::clone(&ctx));
-        std::thread::spawn(move || {
-            let r = catch_unwind(AssertUnwindSafe(|| {
-                if vt.aplica(&ct) {
-                    Mensagem::Saida(vt.executar(&ct))
-                } else {
-                    Mensagem::NaoAplica
+        let id_esperado = id.to_string();
+        let ident_pronta: Arc<Mutex<Option<Ident>>> = Arc::new(Mutex::new(None));
+        let (ident_t, id_t) = (Arc::clone(&ident_pronta), id_esperado.clone());
+        let spawn = std::thread::Builder::new()
+            .name(format!("validador:{id}"))
+            .spawn(move || {
+                // id, ferramenta e versão são lidos aqui dentro: pânico neles vira `nao_verificado`.
+                let (ident, panico_ident) = ler_identidade(vt.as_ref(), &id_t);
+                if let Ok(mut g) = ident_t.lock() {
+                    *g = Some(ident);
                 }
-            }));
-            let _ = tx.send(r.unwrap_or_else(|p| Mensagem::Panico(texto_do_panico(p))));
-        });
-        pendentes.push((v, rx, ini));
+                let msg = match panico_ident {
+                    Some(m) => Mensagem::Panico(m),
+                    None => {
+                        let r = catch_unwind(AssertUnwindSafe(|| {
+                            if vt.aplica(&ct) {
+                                Mensagem::Saida(vt.executar(&ct))
+                            } else {
+                                Mensagem::NaoAplica
+                            }
+                        }));
+                        r.unwrap_or_else(|p| Mensagem::Panico(texto_do_panico(p)))
+                    }
+                };
+                let _ = tx.send(msg);
+            });
+        if let Err(e) = spawn {
+            let ident = (id_esperado.clone(), "repo-guard".to_string(), None);
+            let motivo = format!("não foi possível iniciar a thread: {e}");
+            resultados.insert(
+                id_esperado.clone(),
+                resultado_base(
+                    ident,
+                    EstadoValidador::NaoVerificado(nao_verificado_inteiro(
+                        &id_esperado,
+                        &motivo,
+                        "Reporte o problema; o validador não concluiu a verificação.",
+                    )),
+                    ini,
+                ),
+            );
+            continue;
+        }
+        pendentes.push((id_esperado, ident_pronta, rx, ini));
     }
 
-    for (v, rx, ini) in pendentes {
+    for (id_esperado, ident_pronta, rx, ini) in pendentes {
         let restante = timeout.saturating_sub(ini.elapsed());
-        let r = match rx.recv_timeout(restante) {
-            Ok(msg) => aplicar_mensagem(v.as_ref(), msg, ini),
+        let recebido = rx.recv_timeout(restante);
+        let ident = ident_pronta
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .unwrap_or_else(|| (id_esperado.clone(), "repo-guard".to_string(), None));
+        let r = match recebido {
+            Ok(msg) => aplicar_mensagem(ident, msg, ini),
             Err(mpsc::RecvTimeoutError::Timeout) => resultado_base(
-                v.as_ref(),
+                ident,
                 EstadoValidador::NaoVerificado(nao_verificado_inteiro(
-                    v.id(),
+                    &id_esperado,
                     "tempo esgotado",
                     "Rode de novo com um tempo limite maior ou um escopo menor.",
                 )),
                 ini,
             ),
             Err(mpsc::RecvTimeoutError::Disconnected) => resultado_base(
-                v.as_ref(),
+                ident,
                 EstadoValidador::NaoVerificado(nao_verificado_inteiro(
-                    v.id(),
+                    &id_esperado,
                     &motivo_do_panico("thread encerrada sem resultado"),
                     "Reporte o problema; o validador não concluiu a verificação.",
                 )),
                 ini,
             ),
         };
-        resultados.insert(v.id().to_string(), r);
+        resultados.insert(r.id.clone(), r);
     }
 
     let mut saida = Vec::new();

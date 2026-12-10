@@ -190,6 +190,10 @@ fn erro(msg: impl std::fmt::Display) -> ExitCode {
 /// uma linha genérica. O detalhe só sai com `REPOGUARD_DEBUG`.
 fn instalar_gancho_de_panico() {
     std::panic::set_hook(Box::new(|info| {
+        // Pânico em thread de validador já vira `nao_verificado`: sem linha genérica.
+        if !validador::deve_imprimir_panico(std::thread::current().name()) {
+            return;
+        }
         let mut err = std::io::stderr();
         let _ = if validador::depuracao() {
             writeln!(err, "erro interno do repoguard: {info}")

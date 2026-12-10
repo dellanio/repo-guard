@@ -109,6 +109,44 @@ fn tem_caminho_so_no_historico(escopo: &Escopo) -> bool {
     }
 }
 
+/// Observação quando a etapa do histórico estoura o tempo.
+pub const OBS_HISTORICO_ESGOTADO: &str = "verificação do histórico não concluída (tempo esgotado)";
+
+/// Roda a checagem do histórico numa thread com limite de tempo. Se estourar, falha fechado: a linha de
+/// `conferir_a_mao` entra mesmo assim e a observação avisa. A thread abandonada não segura nada que
+/// bloqueie o relatório (o resultado volta por canal; ela só termina sozinha).
+pub fn etapa_historico(
+    checa: impl FnOnce() -> bool + Send + 'static,
+    limite: Duration,
+    conferir_a_mao: &mut Vec<String>,
+    observacoes: &mut Vec<String>,
+) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let lancada = std::thread::Builder::new()
+        .name("validador:historico".to_string())
+        .spawn(move || {
+            let _ = tx.send(checa());
+        });
+    let so_historico = match lancada {
+        Ok(_) => match rx.recv_timeout(limite) {
+            Ok(b) => b,
+            // Pânico na checagem: a dúvida conta como "sim" (falha fechada).
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => true,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                observacoes.push(OBS_HISTORICO_ESGOTADO.to_string());
+                true
+            }
+        },
+        Err(_) => {
+            observacoes.push(OBS_HISTORICO_ESGOTADO.to_string());
+            true
+        }
+    };
+    if so_historico {
+        conferir_a_mao.push(CONFERIR_HISTORICO.to_string());
+    }
+}
+
 pub fn executar_scan(o: &OpcoesScan, hoje: NaiveDate) -> Result<Relatorio, ErroScan> {
     let raiz = descobrir_raiz(&o.caminho).map_err(ErroScan::Escopo)?;
     let cfg = carregar_config(&raiz)?;
@@ -134,11 +172,6 @@ pub fn executar_scan(o: &OpcoesScan, hoje: NaiveDate) -> Result<Relatorio, ErroS
         ));
     }
 
-    let mut conferir_a_mao = Vec::new();
-    if tem_caminho_so_no_historico(&escopo) {
-        conferir_a_mao.push(CONFERIR_HISTORICO.to_string());
-    }
-
     let cobertura = CoberturaEscopo::de(&escopo);
     let ignorados = escopo.ignorados.clone();
     let ctx = Arc::new(Contexto {
@@ -149,6 +182,14 @@ pub fn executar_scan(o: &OpcoesScan, hoje: NaiveDate) -> Result<Relatorio, ErroS
         config: cfg.clone(),
         denylist,
     });
+    let mut conferir_a_mao = Vec::new();
+    let ctx_hist = Arc::clone(&ctx);
+    etapa_historico(
+        move || tem_caminho_so_no_historico(&ctx_hist.escopo),
+        TEMPO_LIMITE,
+        &mut conferir_a_mao,
+        &mut observacoes,
+    );
     let resultados = executar_todos(validadores::todos(), ctx, TEMPO_LIMITE);
     let avaliacao = avaliar(&resultados, perfil, visibilidade, &cfg, o.fail_on, hoje);
 

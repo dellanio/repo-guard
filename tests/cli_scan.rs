@@ -671,3 +671,11 @@ fn waiver_list_neutraliza_caracteres_de_controle() {
     assert!(!out.contains('\x07'), "{out:?}");
     assert!(out.contains("vencido"), "{out}");
 }
+
+#[test]
+fn scan_limpo_nao_imprime_linha_generica_de_panico() {
+    let r = repo(true);
+    let saida = rg(r.caminho()).args(["scan"]).output().unwrap();
+    let err = String::from_utf8_lossy(&saida.stderr);
+    assert!(!err.contains("erro interno do repoguard"), "{err}");
+}

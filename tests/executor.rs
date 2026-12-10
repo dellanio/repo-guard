@@ -39,6 +39,7 @@ enum Comportamento {
     Dorme(u64),
     Achados,
     NaoAplica,
+    PanicoNaVersao,
 }
 
 struct Falso {
@@ -74,16 +75,24 @@ impl Validador for Falso {
     fn id(&self) -> &'static str {
         self.id
     }
+    fn versao(&self) -> Option<String> {
+        if matches!(self.c, Comportamento::PanicoNaVersao) {
+            panic!("versao explodiu");
+        }
+        None
+    }
     fn aplica(&self, _: &Contexto) -> bool {
         !matches!(self.c, Comportamento::NaoAplica)
     }
     fn executar(&self, _: &Contexto) -> Result<SaidaValidador, String> {
         match &self.c {
-            Comportamento::Vazio | Comportamento::NaoAplica => Ok(SaidaValidador {
-                criticas: vec![],
-                cobertura: Cobertura::default(),
-                nao_verificados: vec![],
-            }),
+            Comportamento::Vazio | Comportamento::NaoAplica | Comportamento::PanicoNaVersao => {
+                Ok(SaidaValidador {
+                    criticas: vec![],
+                    cobertura: Cobertura::default(),
+                    nao_verificados: vec![],
+                })
+            }
             Comportamento::Erro(m) => Err((*m).to_string()),
             Comportamento::Panico => panic!("explodiu"),
             Comportamento::Dorme(ms) => {
@@ -288,4 +297,51 @@ fn tabela_de_esperados() {
         Categoria::Administrativa
     );
     assert!(esperado("segred").is_none());
+}
+
+#[test]
+fn panico_em_versao_vira_nao_verificado() {
+    let r = executar_todos(
+        vec![
+            f("zeta", Comportamento::PanicoNaVersao),
+            f("omega", Comportamento::Achados),
+        ],
+        ctx_simples(),
+        T,
+    );
+    match &achar(&r, "zeta").estado {
+        EstadoValidador::NaoVerificado(n) => {
+            assert_eq!(n.validador, "zeta");
+            assert!(n.motivo.contains("pânico"), "{}", n.motivo);
+        }
+        e => panic!("esperava NaoVerificado, veio {e:?}"),
+    }
+    assert_eq!(achar(&r, "omega").estado, EstadoValidador::ComCriticas);
+}
+
+#[test]
+fn filtro_do_gancho_cala_threads_de_validador() {
+    use repoguard::validador::deve_imprimir_panico;
+    assert!(!deve_imprimir_panico(Some("validador:higiene")));
+    assert!(deve_imprimir_panico(Some("main")));
+    assert!(deve_imprimir_panico(None));
+}
+
+#[test]
+fn historico_lento_falha_fechado() {
+    use repoguard::scan::{CONFERIR_HISTORICO, OBS_HISTORICO_ESGOTADO, etapa_historico};
+    let (mut conferir, mut obs) = (vec![], vec![]);
+    let ini = Instant::now();
+    etapa_historico(
+        || {
+            std::thread::sleep(Duration::from_secs(5));
+            false
+        },
+        Duration::from_millis(100),
+        &mut conferir,
+        &mut obs,
+    );
+    assert!(ini.elapsed() < Duration::from_secs(3));
+    assert_eq!(conferir, vec![CONFERIR_HISTORICO.to_string()]);
+    assert_eq!(obs, vec![OBS_HISTORICO_ESGOTADO.to_string()]);
 }
