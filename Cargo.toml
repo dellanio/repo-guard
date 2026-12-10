@@ -1,0 +1,23 @@
+[package]
+name = "repoguard"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+description = "Orquestra scanners de segurança locais e emite um relatório sobre um repositório."
+license = "Apache-2.0"
+publish = false
+
+[lib]
+name = "repoguard"
+path = "src/lib.rs"
+
+[[bin]]
+name = "repoguard"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+
+[dev-dependencies]
+assert_cmd = "2"
+predicates = "3"
