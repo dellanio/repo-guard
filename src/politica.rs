@@ -440,10 +440,11 @@ pub fn avaliar(
         Some(LimiteFalha::Nivel(n)) => {
             avaliadas.iter().any(|c| {
                 matches!(c.estado, EstadoCritica::Ativa(_))
-                    && matches!(
-                        c.categoria,
-                        Categoria::Seguranca | Categoria::Administrativa
-                    )
+                    && match c.categoria {
+                        Categoria::Seguranca | Categoria::Administrativa => true,
+                        // Em privado a publicação é só aviso; em público conta como as demais.
+                        Categoria::Publicacao => !privada,
+                    }
                     && c.nivel >= n
             }) || pode_publicar == Some(PodePublicar::Nao)
         }

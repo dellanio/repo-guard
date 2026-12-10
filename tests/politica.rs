@@ -736,3 +736,27 @@ fn waiver_arquivo_com_linha_casa_na_linha_certa() {
     ));
     assert!(matches!(a.criticas[1].estado, EstadoCritica::Ativa(_)));
 }
+
+#[test]
+fn fail_on_conta_publicacao_em_repositorio_publico() {
+    let r = com_critica("dados-pessoais", crit("dados-pessoais.ip-privado"));
+    let f = |v| {
+        avaliar(
+            &r,
+            Perfil::Padrao,
+            v,
+            &cfg(),
+            Some(LimiteFalha::Nivel(Nivel::Baixo)),
+            hoje(),
+        )
+    };
+    // Público: a crítica de publicação `baixo` atinge o limite `baixo`.
+    let a = f(Visibilidade::Publica);
+    assert_eq!(a.pode_publicar, Some(PodePublicar::Sim));
+    assert_eq!(a.codigo_saida, 1);
+    // Privado: publicação é só aviso e não conta.
+    assert_eq!(f(Visibilidade::Privada).codigo_saida, 0);
+    // Sem a flag, nada muda.
+    let a = aval(&r, Perfil::Padrao, Visibilidade::Publica, &cfg());
+    assert_eq!(a.codigo_saida, 0);
+}
