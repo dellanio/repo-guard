@@ -759,3 +759,62 @@ fn detect_e_scan_concordam_na_aplicabilidade() {
     assert!(detect["autores"].starts_with("não se aplica"));
     assert!(detect["higiene"].starts_with("desligado"));
 }
+
+/// Commits antigos (anteriores à tarefa que montou os valores das fixtures em tempo de execução) cujo
+/// texto ainda dispara o Gitleaks no histórico. Reescrever o histórico fica para antes de publicar;
+/// nessa hora esta lista some e o teste passa a exigir histórico limpo.
+const COMMITS_ANTIGOS_COM_FIXTURE_LITERAL: [&str; 3] = ["fcc3f9d3", "3fb28392", "af7103a0"];
+
+/// Auto-varredura: o próprio repositório, com o Gitleaks real, não tem segredo no código atual nem em
+/// commit novo. Exige `REPOGUARD_TESTES_FERRAMENTAS=1` e as ferramentas instaladas (a pasta vem de
+/// `REPOGUARD_TOOLS_DIR`, herdada do ambiente).
+#[test]
+fn auto_varredura_sem_segredos() {
+    if std::env::var("REPOGUARD_TESTES_FERRAMENTAS").as_deref() != Ok("1") {
+        eprintln!(
+            "auto_varredura_sem_segredos: ignorado (defina REPOGUARD_TESTES_FERRAMENTAS=1 para rodar o Gitleaks)"
+        );
+        return;
+    }
+    let saida = rg(Path::new(env!("CARGO_MANIFEST_DIR")))
+        .args([
+            "scan",
+            "--publico",
+            "--format",
+            "json",
+            "--fail-on",
+            "never",
+        ])
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&saida.stdout).unwrap_or_else(|e| {
+        panic!(
+            "json inválido ({e}): {}",
+            String::from_utf8_lossy(&saida.stdout)
+        )
+    });
+    let segredos = v["validadores"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "segredos")
+        .expect("segredos precisa constar nos validadores");
+    assert!(
+        matches!(segredos["estado"].as_str(), Some("ok" | "com_criticas")),
+        "segredos precisa ter rodado de verdade: {segredos}"
+    );
+    for c in v["criticas"].as_array().unwrap() {
+        let regra = c["regra"].as_str().unwrap();
+        if !regra.starts_with("segredos.") {
+            continue;
+        }
+        let commit = c["commit"].as_str().unwrap_or("");
+        assert!(
+            regra == "segredos.segredo-no-historico"
+                && COMMITS_ANTIGOS_COM_FIXTURE_LITERAL
+                    .iter()
+                    .any(|p| commit.starts_with(p)),
+            "crítica inesperada de segredos: {c}"
+        );
+    }
+}

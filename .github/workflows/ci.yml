@@ -27,12 +27,33 @@ jobs:
       - name: Instalar rustfmt e clippy
         run: rustup component add rustfmt clippy
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      # As ferramentas externas ficam numa pasta temporária de caminho absoluto, trocada por
+      # REPOGUARD_TOOLS_DIR (só caminho absoluto vale). O cache é por versão do manifesto.
+      - name: Cache das ferramentas
+        id: cache-ferramentas
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/repoguard-tools
+          key: ferramentas-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/ferramentas/manifesto.yml') }}
+      - name: Instalar as ferramentas do manifesto
+        shell: bash
+        env:
+          REPOGUARD_TOOLS_DIR: ${{ runner.temp }}/repoguard-tools
+        run: cargo run --locked -- doctor --install
+      - name: Testes com as ferramentas reais
+        shell: bash
+        env:
+          REPOGUARD_TOOLS_DIR: ${{ runner.temp }}/repoguard-tools
+          REPOGUARD_TESTES_FERRAMENTAS: "1"
+        run: cargo test --locked
       - name: Auto-varredura do repo-guard
         if: ${{ runner.os == 'Linux' }}
         shell: bash
-        run: cargo run --release -- scan --publico --format markdown --fail-on never >> "$GITHUB_STEP_SUMMARY"
+        env:
+          REPOGUARD_TOOLS_DIR: ${{ runner.temp }}/repoguard-tools
+        run: cargo run --locked --release -- scan --publico --format markdown --fail-on never >> "$GITHUB_STEP_SUMMARY"
 
   # O runner ubuntu-24.04-arm exige repositório público ou plano pago.
   # Enquanto o repositório for privado, o job é pulado em vez de ficar parado na fila.
@@ -48,5 +69,24 @@ jobs:
       - name: Instalar rustfmt e clippy
         run: rustup component add rustfmt clippy
       - run: cargo fmt --check
-      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      # As ferramentas externas ficam numa pasta temporária de caminho absoluto, trocada por
+      # REPOGUARD_TOOLS_DIR (só caminho absoluto vale). O cache é por versão do manifesto.
+      - name: Cache das ferramentas
+        id: cache-ferramentas
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/repoguard-tools
+          key: ferramentas-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('src/ferramentas/manifesto.yml') }}
+      - name: Instalar as ferramentas do manifesto
+        shell: bash
+        env:
+          REPOGUARD_TOOLS_DIR: ${{ runner.temp }}/repoguard-tools
+        run: cargo run --locked -- doctor --install
+      - name: Testes com as ferramentas reais
+        shell: bash
+        env:
+          REPOGUARD_TOOLS_DIR: ${{ runner.temp }}/repoguard-tools
+          REPOGUARD_TESTES_FERRAMENTAS: "1"
+        run: cargo test --locked

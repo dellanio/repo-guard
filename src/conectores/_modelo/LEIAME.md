@@ -3,6 +3,9 @@
 Cada verificação do repo-guard é um conector: uma pasta `src/conectores/<id>/`, embutida no binário no
 build (§4.2 do desenho). Esta pasta é o ponto de partida. O `build.rs` ignora pastas que começam com `_`.
 
+O guia completo, com o esquema do `conector.yml` campo a campo, o manifesto de ferramentas e a lista de
+aceite, está em [`docs/conectores.md`](../../../docs/conectores.md). Este arquivo é só o resumo.
+
 ## Como criar um conector
 
 1. Copie esta pasta para `src/conectores/<id>/`, com `<id>` em minúsculas, dígitos e `-`.
