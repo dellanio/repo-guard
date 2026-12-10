@@ -276,6 +276,25 @@ fn tipo_nucleo_so_para_donos_listados() {
 }
 
 #[test]
+fn modelo_e_ignorado_pelo_build() {
+    let pasta = pasta_conectores().join("_modelo");
+    for f in ["conector.yml", "mod.rs", "LEIAME.md"] {
+        assert!(pasta.join(f).is_file(), "_modelo/{f} ausente");
+    }
+    // O modelo é uma declaração válida (serve de ponto de partida)...
+    let texto = std::fs::read_to_string(pasta.join("conector.yml")).unwrap();
+    let d = esquema::ler("src/conectores/_modelo/conector.yml", "exemplo", &texto).unwrap();
+    assert_eq!(d.id, "exemplo");
+    // ...mas não entra no catálogo nem nos esperados.
+    assert!(esperado("exemplo").is_none());
+    assert!(esperado("_modelo").is_none());
+    for r in catalogo::todas() {
+        assert!(!r.id.starts_with("exemplo."), "{}", r.id);
+        assert_ne!(r.dono, "exemplo");
+    }
+}
+
+#[test]
 fn termo_privado_pertence_a_arquivos_proibidos() {
     let r = catalogo::buscar("dados-pessoais.termo-privado").unwrap();
     assert_eq!(r.dono, "arquivos-proibidos");

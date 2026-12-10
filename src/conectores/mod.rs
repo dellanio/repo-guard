@@ -11,6 +11,11 @@ mod higiene;
 #[path = "ignores-soltos/mod.rs"]
 mod ignores_soltos;
 
+/// O modelo só compila nos testes, para não envelhecer sem aviso; nunca é registrado.
+#[cfg(test)]
+#[path = "_modelo/mod.rs"]
+mod modelo;
+
 pub use arquivos_proibidos::ArquivosProibidos;
 pub use higiene::Higiene;
 pub use ignores_soltos::IgnoresSoltos;
