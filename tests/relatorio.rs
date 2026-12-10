@@ -64,6 +64,8 @@ fn cobertura() -> CoberturaEscopo {
         raiz: "repo".to_string(),
         pedido: None,
         raiz_local: "~/tmp/repo".to_string(),
+        raiz_absoluta: std::path::PathBuf::from("/tmp/repo"),
+        home: None,
         fora: vec![ItemFora {
             o_que: "big.bin".to_string(),
             motivo: "acima do limite de tamanho".to_string(),
@@ -752,4 +754,87 @@ fn markdown_escapa_html_fora_de_codigo() {
     assert!(md.contains("&lt;script&gt;"), "{md}");
     // O texto não muda no terminal nem no JSON.
     assert!(renderizar(&r, Formato::Texto).contains("<script>m</script>"));
+}
+
+fn com_caminhos(
+    raiz: &std::path::Path,
+    home: &std::path::Path,
+    usar: &dyn Fn(&str) -> String,
+) -> Relatorio {
+    let mut r = limpo(Perfil::Padrao);
+    r.cobertura.raiz = "repo-alvo".to_string();
+    r.cobertura.raiz_absoluta = raiz.to_path_buf();
+    r.cobertura.home = Some(home.to_path_buf());
+    let r_str = raiz.display().to_string();
+    let h_str = home.display().to_string();
+    let nv = NaoVerificado {
+        validador: "higiene".to_string(),
+        o_que: "historico".to_string(),
+        motivo: usar(&format!(
+            "falha ao abrir {r_str}/.git/objects/pack: acesso negado"
+        )),
+        como_resolver: "rode de novo".to_string(),
+    };
+    r.avaliacao.nao_verificados.push(nv.clone());
+    r.resultados[0].nao_verificados.push(nv);
+    r.cobertura.fora.push(ItemFora {
+        o_que: "x".to_string(),
+        motivo: usar(&format!("sem permissao em {h_str}/outra/pasta")),
+    });
+    r.observacoes
+        .push(usar(&format!("config em {r_str}\\.repoguard.yml")));
+    r.conferir_a_mao.push(usar(&format!("veja \\\\?\\{r_str}")));
+    r
+}
+
+#[test]
+fn caminho_absoluto_de_erro_do_git_nao_aparece_em_nenhum_formato() {
+    let d = tempfile::tempdir().unwrap();
+    let raiz = d.path().join("repo-alvo");
+    std::fs::create_dir(&raiz).unwrap();
+    let home = d.path().join("casa-do-usuario");
+    std::fs::create_dir(&home).unwrap();
+    let rel = com_caminhos(&raiz, &home, &|s| s.to_string());
+    let raiz_s = raiz.display().to_string();
+    let home_s = home.display().to_string();
+    let raiz_barras = raiz_s.replace('\\', "/");
+    let home_barras = home_s.replace('\\', "/");
+    for f in [Formato::Texto, Formato::Json, Formato::Markdown] {
+        let s = renderizar(&rel, f);
+        for proibido in [&raiz_s, &home_s, &raiz_barras, &home_barras] {
+            let json_escapado = proibido.replace('\\', "\\\\");
+            assert!(!s.contains(proibido.as_str()), "{f:?}: {proibido}\n{s}");
+            assert!(!s.contains(&json_escapado), "{f:?}: {json_escapado}");
+        }
+        assert!(s.contains("repo-alvo/.git/objects/pack"), "{f:?}\n{s}");
+        assert!(s.contains("~/outra/pasta"), "{f:?}\n{s}");
+    }
+}
+
+#[test]
+fn neutralizar_caminhos_cobre_barras_prefixo_verbatim_e_nao_toca_irmaos() {
+    use repoguard::relatorio::neutralizar_caminhos;
+    let d = tempfile::tempdir().unwrap();
+    let raiz = d.path().join("repo");
+    std::fs::create_dir(&raiz).unwrap();
+    let r = raiz.display().to_string();
+    let barras = r.replace('\\', "/");
+    let inv = r.replace('/', "\\");
+    let canon = std::fs::canonicalize(&raiz).unwrap().display().to_string();
+    for forma in [r.clone(), barras, inv, canon] {
+        let t = format!("erro em {forma}/.git e {forma}: fim e {forma}.");
+        let n = neutralizar_caminhos(&t, &raiz, None);
+        assert_eq!(n, "erro em repo/.git e repo: fim e repo.", "{forma}");
+    }
+    // Pasta irma cujo nome começa com o da raiz: não pode ser reescrita.
+    let irma = format!("abrindo {r}-outro/.git e {r}_x e {r}.d");
+    assert_eq!(neutralizar_caminhos(&irma, &raiz, None), irma);
+    // Home vira til; irma da home também fica intacta.
+    let home = d.path().join("h");
+    let h = home.display().to_string();
+    let t = format!("{h}/a e {h}2/b");
+    assert_eq!(
+        neutralizar_caminhos(&t, &raiz, Some(&home)),
+        format!("~/a e {h}2/b")
+    );
 }

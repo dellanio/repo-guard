@@ -344,3 +344,16 @@ fn salvar_nao_deixa_temporario() {
         .collect();
     assert_eq!(nomes, vec![".repoguard.yml"]);
 }
+
+#[test]
+fn erro_de_tipo_no_yml_nao_ecoa_valor_que_contem_expected() {
+    for yaml in [
+        "perfil: \"x, expected segredo-falso-123\"\n",
+        "perfil: \"x, expected one of segredo-falso-123\"\n",
+        "segredo-falso-123, expected y: 1\n",
+    ] {
+        let (_d, r) = com_yaml(yaml);
+        let m = r.expect_err(yaml).to_string();
+        assert!(!m.contains("segredo-falso-123"), "{yaml:?} -> {m}");
+    }
+}

@@ -16,7 +16,7 @@ use crate::stack::Stack;
 use crate::validador::{EstadoValidador, ResultadoValidador};
 use serde::Serialize;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Formato {
@@ -41,6 +41,11 @@ pub struct CoberturaEscopo {
     pub pedido: Option<String>,
     /// Caminho da raiz com a pasta pessoal trocada por `~`. Só para o texto do terminal.
     pub raiz_local: String,
+    /// Caminho absoluto da raiz. Nunca sai no relatório: serve só para tirar esse caminho dos textos
+    /// livres (mensagens de erro do `gix`, de validadores e de ferramentas).
+    pub raiz_absoluta: PathBuf,
+    /// Pasta pessoal do usuário, trocada por `~` nos textos livres.
+    pub home: Option<PathBuf>,
     pub fora: Vec<ItemFora>,
 }
 
@@ -67,6 +72,8 @@ impl CoberturaEscopo {
             raiz,
             pedido: pedido_relativo(&escopo.raiz, &escopo.pedido),
             raiz_local: caminho_com_til(&escopo.raiz, home.as_deref()),
+            raiz_absoluta: escopo.raiz.clone(),
+            home,
             fora: escopo.fora.clone(),
         }
     }
@@ -145,7 +152,7 @@ pub struct Relatorio {
 pub fn renderizar(r: &Relatorio, f: Formato) -> String {
     match f {
         Formato::Texto => texto::renderizar(&neutralizado(r, false)),
-        Formato::Json => json::renderizar(r),
+        Formato::Json => json::renderizar(&mapear_textos(r, &|s| caminhos_do_relatorio(r, s))),
         Formato::Markdown => markdown::renderizar(&neutralizado(r, true)),
     }
 }
@@ -153,19 +160,31 @@ pub fn renderizar(r: &Relatorio, f: Formato) -> String {
 /// Cópia do relatório com todo texto vindo do repositório avaliado em uma linha e sem caracteres de
 /// controle (ESC, CR, LF…), para que nome de arquivo ou texto de validador não injete sequências de
 /// terminal nem quebre o Markdown. Com `crase`, troca também a crase por apóstrofo, para que nada
-/// feche um trecho de código. O JSON não passa por aqui: o serde já escapa tudo.
+/// feche um trecho de código. Tira também o caminho local dos textos livres. O JSON não passa pela
+/// parte de controle (o serde já escapa tudo), mas passa pela troca de caminhos: ver `renderizar`.
 fn neutralizado(r: &Relatorio, crase: bool) -> Relatorio {
-    let l = |s: &str| {
+    let ctrl = |s: &str| {
         let t = uma_linha(s);
         if crase { t.replace('`', "'") } else { t }
     };
+    let mut n = mapear_textos(r, &|s| ctrl(&caminhos_do_relatorio(r, s)));
+    // O texto do terminal mostra a raiz com `~`: aqui o caminho é de propósito.
+    n.cobertura.raiz_local = ctrl(&r.cobertura.raiz_local);
+    n
+}
+
+fn caminhos_do_relatorio(r: &Relatorio, s: &str) -> String {
+    neutralizar_caminhos(s, &r.cobertura.raiz_absoluta, r.cobertura.home.as_deref())
+}
+
+/// Aplica `l` a todo texto do relatório que vem de fora (menos `raiz_local`, que o chamador trata).
+fn mapear_textos(r: &Relatorio, l: &dyn Fn(&str) -> String) -> Relatorio {
     let mut n = r.clone();
     n.versao_repoguard = l(&r.versao_repoguard);
     n.nota_github = l(&r.nota_github);
     n.observacoes = r.observacoes.iter().map(|s| l(s)).collect();
     n.conferir_a_mao = r.conferir_a_mao.iter().map(|s| l(s)).collect();
     n.cobertura.raiz = l(&r.cobertura.raiz);
-    n.cobertura.raiz_local = l(&r.cobertura.raiz_local);
     n.cobertura.pedido = r.cobertura.pedido.as_deref().map(&l);
     for f in &mut n.cobertura.fora {
         f.o_que = l(&f.o_que);
@@ -240,6 +259,95 @@ fn neutralizado(r: &Relatorio, crase: bool) -> Relatorio {
         g.motivo = l(&g.motivo);
     }
     n
+}
+
+/// Troca, em texto livre, a raiz absoluta pelo nome da pasta raiz e a pasta do usuário por `~`.
+/// Cobre `\` e `/`, o prefixo `\\?\` do Windows e a raiz canonicalizada. Só troca quando o caminho
+/// termina num limite de nome: a raiz `C:\x\repo` não mexe em `C:\x\repo-outro`.
+pub fn neutralizar_caminhos(texto: &str, raiz: &Path, home: Option<&Path>) -> String {
+    let nome_raiz = raiz
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "/".to_string());
+    let mut saida = texto.to_string();
+    for (caminho, troca) in [(Some(raiz), nome_raiz.as_str()), (home, "~")] {
+        let Some(caminho) = caminho else { continue };
+        for v in variantes(caminho) {
+            saida = trocar_caminho(&saida, &v, troca);
+        }
+    }
+    saida
+}
+
+/// Formas em que um caminho pode aparecer num texto, da mais longa para a mais curta.
+fn variantes(p: &Path) -> Vec<String> {
+    let mut bases = vec![p.to_path_buf()];
+    if let Ok(c) = fs::canonicalize(p) {
+        bases.push(c);
+    }
+    let mut v: Vec<String> = Vec::new();
+    for b in bases {
+        let barras = caminho_normalizado(&b);
+        let barras = barras.trim_end_matches('/').to_string();
+        if barras.is_empty() {
+            continue;
+        }
+        let invertidas = barras.replace('/', "\\");
+        v.push(format!("\\\\?\\{invertidas}"));
+        v.push(format!("//?/{barras}"));
+        v.push(invertidas);
+        v.push(barras);
+    }
+    v.sort_by_key(|x| std::cmp::Reverse(x.len()));
+    v.dedup();
+    v
+}
+
+fn caractere_de_nome(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '-' | '_')
+}
+
+/// Troca cada ocorrência de `caminho` em `texto` por `troca`, se a ocorrência acaba num limite de nome.
+fn trocar_caminho(texto: &str, caminho: &str, troca: &str) -> String {
+    let n = caminho.len();
+    let mut saida = String::with_capacity(texto.len());
+    let mut i = 0;
+    while i < texto.len() {
+        if let Some(trecho) = texto.get(i..i + n)
+            && igual_caminho(trecho, caminho)
+            && limite_de_nome(&texto[i + n..])
+        {
+            saida.push_str(troca);
+            i += n;
+            continue;
+        }
+        let c = texto[i..]
+            .chars()
+            .next()
+            .expect("i está num limite de char");
+        saida.push(c);
+        i += c.len_utf8();
+    }
+    saida
+}
+
+fn igual_caminho(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        a.eq_ignore_ascii_case(b)
+    } else {
+        a == b
+    }
+}
+
+/// O que vem depois do caminho não continua o nome da pasta (`-outro`, `_x`, `.d` seguidos de letra).
+fn limite_de_nome(resto: &str) -> bool {
+    let mut cs = resto.chars();
+    match cs.next() {
+        None => true,
+        Some(c) if caractere_de_nome(c) => false,
+        Some('.') => !cs.next().is_some_and(caractere_de_nome),
+        Some(_) => true,
+    }
 }
 
 fn nao_verificado(n: &NaoVerificado, l: &dyn Fn(&str) -> String) -> NaoVerificado {

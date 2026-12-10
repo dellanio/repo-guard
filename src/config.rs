@@ -194,7 +194,7 @@ fn mensagem_sem_valores(e: &serde_yaml_ng::Error) -> String {
         return "YAML inválido".to_string();
     };
     let lista = matches!(tipo, "chave desconhecida" | "valor não aceito")
-        .then(|| m.split_once(", expected ").map(|(_, aceitos)| aceitos))
+        .then(|| m.rsplit_once(", expected ").map(|(_, aceitos)| aceitos))
         .flatten()
         .map(|aceitos| aceitos.strip_prefix("one of ").unwrap_or(aceitos))
         .filter(|aceitos| !aceitos.is_empty());
