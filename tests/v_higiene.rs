@@ -4,6 +4,8 @@ use comum::RepoTeste;
 use repoguard::conectores::{Higiene, todos};
 use repoguard::config::ConfigProjeto;
 use repoguard::escopo::montar_escopo;
+use repoguard::i18n::Idioma;
+use repoguard::modelo::Texto;
 use repoguard::modelo::{Critica, Grupo, Perfil, Visibilidade};
 use repoguard::stack;
 use repoguard::validador::{Contexto, SaidaValidador, Validador};
@@ -134,7 +136,7 @@ fn sem_gitignore_evidencia_em_ingles() {
     let c = da_regra(&s, "hygiene.incomplete-gitignore");
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     assert_eq!(
-        c[0].evidencia.como_str(),
+        c[0].evidencia.em(Idioma::En),
         "missing blocks: build, local data, IDE/OS, screenshots/drafts"
     );
 }
@@ -148,9 +150,9 @@ fn incompleto_sem(linha_faltante_bloco: &str, conteudo: &str) {
     let c = da_regra(&s, "hygiene.incomplete-gitignore");
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     assert!(
-        c[0].evidencia.como_str().contains(linha_faltante_bloco),
+        c[0].evidencia.em(Idioma::En).contains(linha_faltante_bloco),
         "{}",
-        c[0].evidencia.como_str()
+        c[0].evidencia.em(Idioma::En)
     );
     assert!(!tem(&s, "hygiene.gitignore-without-secrets"));
 }
@@ -204,7 +206,7 @@ fn bloco_build_depende_da_stack() {
     let s = rodar(&r);
     let c = da_regra(&s, "hygiene.incomplete-gitignore");
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
-    assert!(c[0].evidencia.como_str().contains("build"));
+    assert!(c[0].evidencia.em(Idioma::En).contains("build"));
 
     let r = RepoTeste::novo();
     r.escrever("README.md", "x");
@@ -267,7 +269,7 @@ fn dependabot_sem_github_actions_com_workflows() {
     let c = da_regra(&s, "hygiene.missing-dependabot");
     assert_eq!(c.len(), 1);
     assert_eq!(
-        c[0].evidencia.como_str(),
+        c[0].evidencia.em(Idioma::En),
         "dependabot without the github-actions ecosystem"
     );
 }
@@ -317,8 +319,8 @@ fn workflow_com_yaml_invalido_e_nao_verificado() {
     assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
     let n = &s.nao_verificados[0];
     assert_eq!(n.validador, "hygiene");
-    assert_eq!(n.o_que, ".github/workflows/ci.yml");
-    assert_eq!(n.motivo, "workflow com YAML inválido");
+    assert_eq!(n.o_que, Texto::literal(".github/workflows/ci.yml"));
+    assert_eq!(n.motivo.chave(), "hygiene.invalid_workflow_yaml");
 }
 
 #[test]
@@ -348,7 +350,10 @@ fn gitattributes_sem_normalizacao() {
     let s = rodar(&r);
     let c = da_regra(&s, "hygiene.missing-gitattributes");
     assert_eq!(c.len(), 1);
-    assert_eq!(c[0].evidencia.como_str(), "no line-ending normalization");
+    assert_eq!(
+        c[0].evidencia.em(Idioma::En),
+        "no line-ending normalization"
+    );
 }
 
 #[test]
@@ -367,7 +372,7 @@ fn readme_completo_nao_e_incompleto_e_incompleto_lista_faltas() {
     let s = rodar(&r);
     let c = da_regra(&s, "hygiene.incomplete-readme");
     assert_eq!(c.len(), 1);
-    let ev = c[0].evidencia.como_str();
+    let ev = c[0].evidencia.em(Idioma::En);
     assert!(ev.contains("tests") && ev.contains("limitations"), "{ev}");
     assert!(!ev.contains("installation"), "{ev}");
 }
@@ -389,7 +394,7 @@ fn caminho_fixo_em_build_gradle() {
         .find(|x| x.local.arquivo.as_deref() == Some("local/build.gradle"))
         .unwrap();
     assert_eq!(g.local.linha, Some(2));
-    assert_eq!(g.evidencia.como_str(), "[REDACTED:path]");
+    assert_eq!(g.evidencia.em(Idioma::En), "[REDACTED:path]");
     assert!(!format!("{:?}", s.criticas).contains("fulano"));
 }
 
@@ -401,7 +406,7 @@ fn security_md_com_email_e_critica() {
     let s = rodar(&r);
     let c = da_regra(&s, "hygiene.security-md-without-pvr");
     assert_eq!(c.len(), 1);
-    assert_eq!(c[0].evidencia.como_str(), "[REDACTED:email]");
+    assert_eq!(c[0].evidencia.em(Idioma::En), "[REDACTED:email]");
     assert!(!format!("{:?}", s.criticas).contains("seg@exemplo.com"));
 }
 
@@ -438,7 +443,7 @@ fn env_example_incoerente_lista_so_nomes() {
     let s = rodar(&r);
     let c = da_regra(&s, "hygiene.env-example-mismatch");
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
-    let ev = c[0].evidencia.como_str();
+    let ev = c[0].evidencia.em(Idioma::En);
     for n in ["OUTRA", "PY2", "JS_VAR", "KT_VAR"] {
         assert!(ev.contains(n), "{ev}");
     }
@@ -459,8 +464,13 @@ fn env_example_coerente_sem_critica() {
 }
 
 fn nao_lido(s: &SaidaValidador, arq: &str) -> bool {
-    s.nao_verificados.iter().any(|n| n.o_que == arq)
-        && s.cobertura.fora.iter().any(|f| f.o_que == arq)
+    s.nao_verificados
+        .iter()
+        .any(|n| n.o_que == Texto::literal(arq))
+        && s.cobertura
+            .fora
+            .iter()
+            .any(|f| f.o_que == Texto::literal(arq))
 }
 
 #[test]
@@ -524,7 +534,7 @@ fn env_example_ilegivel_nao_gera_critica() {
     assert_eq!(
         s.nao_verificados
             .iter()
-            .filter(|n| n.o_que == ".env.example")
+            .filter(|n| n.o_que == Texto::literal(".env.example"))
             .count(),
         1
     );

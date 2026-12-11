@@ -74,3 +74,15 @@ rules:
       - "https://docs.rs/rustls/0.23.48/rustls/crypto/ring/fn.default_provider.html"
       - "https://docs.rs/rustls/0.23.48/rustls/crypto/aws_lc_rs/kx_group/index.html"
       - "https://www.rfc-editor.org/rfc/rfc10024.html"
+
+messages:
+  secure-defaults.not_applicable: "no TLS configuration, go.mod or Cargo.toml"
+  secure-defaults.unreadable: "unreadable: symbolic link, above the size limit or removed"
+  secure-defaults.invalid_toml: "invalid TOML: the file was not read"
+  secure-defaults.include_outside: "include outside the repository: not analyzed"
+  secure-defaults.external_value: "value of `{directive}` coming from outside the repository"
+  secure-defaults.value_resolved_at_runtime: "the value depends on an environment variable or a template, resolved only at run time"
+  # Evidence: the directive and its values are data; only the note is translated.
+  secure-defaults.no_tls13: "{value} (no TLSv1.3)"
+  secure-defaults.rustls_ring_only: "rustls default-features=false with ring, no aws_lc_rs"
+  secure-defaults.removed_key: "{value} (removed key; delete the line)"

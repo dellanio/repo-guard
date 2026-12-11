@@ -3,10 +3,10 @@ mod comum;
 use chrono::NaiveDate;
 use repoguard::config::{AgentePermitido, AlcanceWaiver, ConfigProjeto, Waiver};
 use repoguard::escopo::{Ignorado, montar_escopo};
-use repoguard::i18n::Idioma;
+use repoguard::i18n::{Idioma, msg};
 use repoguard::modelo::{
     Cobertura, ConferirAMao, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Perfil,
-    Visibilidade,
+    Texto, Visibilidade,
 };
 use repoguard::politica::avaliar;
 use repoguard::relatorio::{CoberturaEscopo, Formato, Relatorio, renderizar};
@@ -36,8 +36,8 @@ fn res(id: &str, estado: EstadoValidador, criticas: Vec<Critica>) -> ResultadoVa
 fn mao(o_que: &str) -> ConferirAMao {
     ConferirAMao {
         validador: "scope".to_string(),
-        o_que: o_que.to_string(),
-        motivo: "m".to_string(),
+        o_que: Texto::literal(o_que),
+        motivo: msg::scope_history_keeps_removed_files(),
         arquivo: None,
         linha: None,
     }
@@ -80,8 +80,8 @@ fn cobertura() -> CoberturaEscopo {
         raiz_absoluta: std::path::PathBuf::from("/tmp/repo"),
         home: None,
         fora: vec![ItemFora {
-            o_que: "big.bin".to_string(),
-            motivo: "acima do limite de tamanho".to_string(),
+            o_que: Texto::literal("big.bin"),
+            motivo: msg::coverage_too_large(),
         }],
     }
 }
@@ -105,7 +105,7 @@ fn montar(
         ignorados,
         resultados,
         avaliacao,
-        nota_github: "GitHub não validado: não informado".to_string(),
+        nota_github: msg::report_github_not_validated(),
         conferir_a_mao: vec![mao("Restrição de chaves no console do Firebase")],
         observacoes: vec![],
         ferramentas_ausentes: vec![],
@@ -238,6 +238,7 @@ fn json_tem_chaves_da_especificacao() {
         "commit",
         "group",
         "evidence",
+        "evidence_code",
         "title",
         "why",
         "how_to_fix",
@@ -254,7 +255,7 @@ fn json_tem_chaves_da_especificacao() {
     assert_eq!(v["active_waivers"][0]["scope"], "file:docs/a.md:3");
     assert_eq!(v["allowed_agents"].as_array().unwrap().len(), 0);
     assert_eq!(v["github"]["validated"], false);
-    assert_eq!(v["github"]["note"], "GitHub não validado: não informado");
+    assert_eq!(v["github"]["note"], "GitHub not validated: not provided");
     assert_eq!(v["ignored"][0]["count"], 3);
     assert_eq!(v["coverage"]["history"], "complete");
     assert!(v["validators"][0]["status"].is_string());
@@ -298,9 +299,9 @@ fn ordem_das_secoes_no_texto() {
         "ai-traces",
         EstadoValidador::NaoVerificado(NaoVerificado {
             validador: "ai-traces".to_string(),
-            o_que: "validador inteiro".to_string(),
-            motivo: "teste".to_string(),
-            como_resolver: "rode de novo".to_string(),
+            o_que: Texto::Msg(msg::validator_whole()),
+            motivo: msg::validator_failed("teste"),
+            como_resolver: msg::validator_fix_cause(),
         }),
         vec![],
     );
@@ -325,7 +326,7 @@ fn ordem_das_secoes_no_texto() {
             "Não verificado",
             "Cobertura",
             "Conferir à mão",
-            "GitHub não validado",
+            "GitHub not validated",
         ];
         let mut ult = 0;
         for a in ancoras {
@@ -399,18 +400,21 @@ fn visibilidade_nao_informada_gera_observacao() {
     let mut r = limpo(Perfil::Padrao);
     r.visibilidade_informada = false;
     r.observacoes
-        .push("perfil rebaixado de padrao para poc".to_string());
+        .push(msg::scan_profile_downgraded("standard", "poc"));
     let t = renderizar(&r, Formato::Texto);
-    assert!(t.contains("visibilidade não informada: assumida privada"));
-    assert!(t.contains("perfil rebaixado de padrao para poc"));
+    assert!(
+        t.contains("visibility not provided: assumed private"),
+        "{t}"
+    );
+    assert!(t.contains("profile downgraded from standard to poc"), "{t}");
     let v: serde_json::Value = serde_json::from_str(&renderizar(&r, Formato::Json)).unwrap();
     let obs = v["remarks"].as_array().unwrap();
     assert_eq!(obs.len(), 2);
     assert!(
-        obs[0]
+        obs[0]["text"]
             .as_str()
             .unwrap()
-            .contains("visibilidade não informada")
+            .contains("visibility not provided")
     );
 }
 
@@ -437,12 +441,13 @@ fn cobertura_de_escopo_de_repositorio_git() {
     assert_eq!(c.commits, 0);
 }
 
+/// Item com textos conhecidos: `validator.failed` e `history.read_error` só repetem o argumento.
 fn nv_texto(validador: &str, o_que: &str) -> NaoVerificado {
     NaoVerificado {
         validador: validador.to_string(),
-        o_que: o_que.to_string(),
-        motivo: format!("motivo de {o_que}"),
-        como_resolver: format!("resolva {o_que}"),
+        o_que: Texto::literal(o_que),
+        motivo: msg::validator_failed(format!("motivo de {o_que}")),
+        como_resolver: msg::history_read_error(format!("resolva {o_que}")),
     }
 }
 
@@ -615,15 +620,18 @@ fn caracteres_de_controle_sao_neutralizados() {
             nao_ignoraveis: vec![],
         }],
     );
-    r.observacoes.push("obs\x1b]0;titulo\x07fim".to_string());
+    r.observacoes.push(msg::scan_profile_downgraded(
+        "obs\x1b]0;titulo\x07fim",
+        "poc",
+    ));
     r.conferir_a_mao.push(mao("mao\r\nlinha"));
     r.cobertura.fora.push(ItemFora {
-        o_que: "fora\x1b[2J".to_string(),
-        motivo: "m\nm".to_string(),
+        o_que: Texto::literal("fora\x1b[2J"),
+        motivo: msg::history_read_error("m\nm"),
     });
     r.resultados[0].cobertura.fora.push(ItemFora {
-        o_que: "vfora\x1b[2J".to_string(),
-        motivo: "vm\x07\nvm".to_string(),
+        o_que: Texto::literal("vfora\x1b[2J"),
+        motivo: msg::history_read_error("vm\x07\nvm"),
     });
     for f in [Formato::Texto, Formato::Markdown] {
         let t = renderizar(&r, f);
@@ -745,8 +753,8 @@ fn markdown_escapa_html_fora_de_codigo() {
         vec![],
     );
     res_nv.cobertura.fora.push(ItemFora {
-        o_que: "x".to_string(),
-        motivo: "<i>v</i>".to_string(),
+        o_que: Texto::literal("x"),
+        motivo: msg::history_read_error("<i>v</i>"),
     });
     let mut r = montar(
         vec![res_nv],
@@ -756,8 +764,8 @@ fn markdown_escapa_html_fora_de_codigo() {
         vec![],
     );
     r.cobertura.fora.push(ItemFora {
-        o_que: "y".to_string(),
-        motivo: "<u>e</u>".to_string(),
+        o_que: Texto::literal("y"),
+        motivo: msg::history_read_error("<u>e</u>"),
     });
     let md = renderizar(&r, Formato::Markdown);
     for tag in ["<script>", "<img", "<b>", "<i>", "<u>"] {
@@ -781,20 +789,22 @@ fn com_caminhos(
     let h_str = home.display().to_string();
     let nv = NaoVerificado {
         validador: "hygiene".to_string(),
-        o_que: "historico".to_string(),
-        motivo: usar(&format!(
+        o_que: Texto::literal("historico"),
+        motivo: msg::history_read_error(usar(&format!(
             "falha ao abrir {r_str}/.git/objects/pack: acesso negado"
-        )),
-        como_resolver: "rode de novo".to_string(),
+        ))),
+        como_resolver: msg::history_fix_cause(),
     };
     r.avaliacao.nao_verificados.push(nv.clone());
     r.resultados[0].nao_verificados.push(nv);
     r.cobertura.fora.push(ItemFora {
-        o_que: "x".to_string(),
-        motivo: usar(&format!("sem permissao em {h_str}/outra/pasta")),
+        o_que: Texto::literal("x"),
+        motivo: msg::history_read_error(usar(&format!("sem permissao em {h_str}/outra/pasta"))),
     });
-    r.observacoes
-        .push(usar(&format!("config em {r_str}\\.repoguard.yml")));
+    r.observacoes.push(msg::scan_profile_downgraded(
+        usar(&format!("config em {r_str}\\.repoguard.yml")),
+        "poc",
+    ));
     r.conferir_a_mao
         .push(mao(&usar(&format!("veja \\\\?\\{r_str}"))));
     r
@@ -852,11 +862,11 @@ fn neutralizar_caminhos_cobre_barras_prefixo_verbatim_e_nao_toca_irmaos() {
     );
 }
 
-fn mao_completa(arquivo: &str, motivo: &str) -> ConferirAMao {
+fn mao_completa(arquivo: &str) -> ConferirAMao {
     ConferirAMao {
         validador: "tls".to_string(),
-        o_que: "valor externo".to_string(),
-        motivo: motivo.to_string(),
+        o_que: Texto::literal("valor externo"),
+        motivo: msg::secure_defaults_value_resolved_at_runtime(),
         arquivo: Some(arquivo.to_string()),
         linha: Some(12),
     }
@@ -865,20 +875,23 @@ fn mao_completa(arquivo: &str, motivo: &str) -> ConferirAMao {
 #[test]
 fn json_v3_conferir_a_mao_e_objeto() {
     let mut r = limpo(Perfil::Padrao);
-    r.conferir_a_mao = vec![mao_completa("cfg/app.yml", "vem de $TLS_CA")];
+    r.conferir_a_mao = vec![mao_completa("cfg/app.yml")];
     let v: serde_json::Value = serde_json::from_str(&renderizar(&r, Formato::Json)).unwrap();
     assert_eq!(v["schema_version"], 3);
     let o = &v["manual_review"][0];
+    let motivo =
+        "the value depends on an environment variable or a template, resolved only at run time";
+    assert_eq!(o["code"], "secure-defaults.value_resolved_at_runtime");
     assert_eq!(o["validator"], "tls");
     assert_eq!(o["what"], "valor externo");
-    assert_eq!(o["reason"], "vem de $TLS_CA");
+    assert_eq!(o["reason"], motivo);
     assert_eq!(o["file"], "cfg/app.yml");
     assert_eq!(o["line"], 12);
-    assert_eq!(o.as_object().unwrap().len(), 5);
+    assert_eq!(o.as_object().unwrap().len(), 6);
     for f in [Formato::Texto, Formato::Markdown] {
         let t = renderizar(&r, f);
         assert!(
-            t.contains("cfg/app.yml:12 — valor externo (vem de $TLS_CA)"),
+            t.contains(&format!("cfg/app.yml:12 — valor externo ({motivo})")),
             "{f:?}\n{t}"
         );
     }
@@ -895,8 +908,8 @@ fn conferir_a_mao_neutraliza_todos_os_campos() {
     r.cobertura.raiz_absoluta = raiz.clone();
     r.conferir_a_mao = vec![ConferirAMao {
         validador: format!("v\x1b[31m{raiz_s}"),
-        o_que: format!("o\x1b[2J{raiz_s}/x"),
-        motivo: format!("mot\r\nivo `{raiz_s}/y`"),
+        o_que: Texto::Literal(format!("o\x1b[2J{raiz_s}/x")),
+        motivo: msg::history_read_error(format!("mot\r\nivo `{raiz_s}/y`")),
         arquivo: Some(format!("{raiz_s}/a\x07b.yml")),
         linha: Some(1),
     }];
@@ -1000,5 +1013,310 @@ fn json_v3_chaves_em_ingles() {
         "group",
     ] {
         assert!(f.get(k).is_some(), "finding sem {k}");
+    }
+}
+
+// ---- Itens dinâmicos com chave e argumentos (Plano 3b, Tarefa 5) ----
+
+/// Relatório com um item de cada tipo dinâmico, montado à mão.
+fn com_itens_dinamicos() -> Relatorio {
+    let nv = NaoVerificado {
+        validador: "hygiene".to_string(),
+        o_que: Texto::literal("a.bin"),
+        motivo: msg::hygiene_file_not_read_binary(),
+        como_resolver: msg::hygiene_make_file_readable(),
+    };
+    let mut hy = res("hygiene", EstadoValidador::Ok, vec![]);
+    hy.nao_verificados.push(nv);
+    let mut ls = res("loose-suppressions", EstadoValidador::Ok, vec![]);
+    ls.cobertura.fora.push(ItemFora {
+        o_que: Texto::Msg(msg::loose_suppressions_binary_files(3)),
+        motivo: msg::loose_suppressions_binary_not_read(),
+    });
+    let ai = res(
+        "ai-traces",
+        EstadoValidador::NaoVerificado(NaoVerificado {
+            validador: "ai-traces".to_string(),
+            o_que: Texto::Msg(msg::validator_whole()),
+            motivo: msg::validator_not_available(),
+            como_resolver: msg::validator_update_when_released(),
+        }),
+        vec![],
+    );
+    let sast = res(
+        "sast",
+        EstadoValidador::Pulado(msg::validator_disabled()),
+        vec![],
+    );
+    let mut rs = todos_ok();
+    rs.retain(|x| !["hygiene", "loose-suppressions", "ai-traces", "sast"].contains(&x.id.as_str()));
+    rs.extend([hy, ls, ai, sast]);
+    let mut r = montar(
+        rs,
+        Perfil::Padrao,
+        Visibilidade::Publica,
+        ConfigProjeto::default(),
+        vec![],
+    );
+    r.conferir_a_mao = vec![ConferirAMao {
+        validador: "secure-defaults".to_string(),
+        o_que: Texto::Msg(msg::secure_defaults_external_value("ssl_ecdh_curve")),
+        motivo: msg::secure_defaults_value_resolved_at_runtime(),
+        arquivo: Some("nginx.conf".to_string()),
+        linha: Some(4),
+    }];
+    r
+}
+
+#[test]
+fn json_itens_dinamicos_tem_code() {
+    let r = com_itens_dinamicos();
+    let v = json_de(&r);
+
+    let nv = v["not_verified"].as_array().unwrap();
+    let parcial = nv.iter().find(|n| n["validator"] == "hygiene").unwrap();
+    assert_eq!(parcial["code"], "hygiene.file_not_read.binary");
+    assert_eq!(parcial["what"], "a.bin");
+    assert_eq!(parcial["reason"], "file not read: binary");
+    assert_eq!(
+        parcial
+            .as_object()
+            .unwrap()
+            .keys()
+            .next()
+            .map(String::as_str),
+        Some("code"),
+        "code vem primeiro: {parcial}"
+    );
+    let inteiro = nv.iter().find(|n| n["validator"] == "ai-traces").unwrap();
+    assert_eq!(inteiro["code"], "validator.not_available");
+    assert_eq!(inteiro["what"], "whole validator");
+
+    let mao = &v["manual_review"][0];
+    assert_eq!(mao["code"], "secure-defaults.value_resolved_at_runtime");
+    assert_eq!(
+        mao["what"],
+        "value of `ssl_ecdh_curve` coming from outside the repository"
+    );
+    assert_eq!(mao["file"], "nginx.conf");
+    assert_eq!(
+        mao.as_object().unwrap().keys().next().map(String::as_str),
+        Some("code")
+    );
+
+    let fora = &v["coverage"]["excluded"][0];
+    assert_eq!(fora["code"], "coverage.too_large");
+    assert_eq!(fora["what"], "big.bin");
+    assert_eq!(fora["reason"], "above the size limit");
+
+    let validadores = v["validators"].as_array().unwrap();
+    let achar = |id: &str| validadores.iter().find(|x| x["id"] == id).unwrap();
+    let vfora = &achar("loose-suppressions")["coverage"]["excluded"][0];
+    assert_eq!(vfora["code"], "loose-suppressions.binary_not_read");
+    assert_eq!(vfora["what"], "3 binary files");
+    assert_eq!(achar("sast")["reason_code"], "validator.disabled");
+    assert_eq!(achar("sast")["reason"], "disabled in the configuration");
+    assert_eq!(achar("ai-traces")["reason_code"], "validator.not_available");
+    assert!(achar("secrets")["reason_code"].is_null());
+    let chaves: Vec<&str> = achar("sast")
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let i = chaves.iter().position(|k| *k == "reason").unwrap();
+    assert_eq!(chaves[i + 1], "reason_code", "{chaves:?}");
+
+    // O code não depende do idioma; o texto, sim.
+    let mut pt = r.clone();
+    pt.idioma = Idioma::PtBr;
+    let vp = json_de(&pt);
+    let parcial = vp["not_verified"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["validator"] == "hygiene")
+        .unwrap()
+        .clone();
+    assert_eq!(parcial["code"], "hygiene.file_not_read.binary");
+    assert_eq!(parcial["reason"], "arquivo não lido: binário");
+    assert_eq!(
+        vp["coverage"]["excluded"][0]["reason"],
+        "acima do limite de tamanho"
+    );
+}
+
+#[test]
+fn remarks_tem_code_e_texto() {
+    let mut r = limpo(Perfil::Padrao);
+    r.visibilidade_informada = false;
+    r.observacoes
+        .push(msg::scan_profile_downgraded("standard", "poc"));
+    let v = json_de(&r);
+    assert_eq!(
+        v["remarks"],
+        serde_json::json!([
+            {
+                "code": "report.visibility_assumed_private",
+                "text": "visibility not provided: assumed private"
+            },
+            {
+                "code": "scan.profile_downgraded",
+                "text": "profile downgraded from standard to poc"
+            },
+        ])
+    );
+    // A observação da visibilidade não se repete se já estiver na lista (compara a chave).
+    let mut r2 = r.clone();
+    r2.observacoes
+        .insert(0, msg::report_visibility_assumed_private());
+    assert_eq!(json_de(&r2)["remarks"].as_array().unwrap().len(), 2);
+    // Ressalva e nota do GitHub não ganham code.
+    assert!(v["summary"]["caveat"].is_string());
+    assert_eq!(v["github"]["note"], "GitHub not validated: not provided");
+    let mut pt = r.clone();
+    pt.idioma = Idioma::PtBr;
+    let t = renderizar(&pt, Formato::Texto);
+    assert!(
+        t.contains("visibilidade não informada: assumida privada"),
+        "{t}"
+    );
+    assert!(t.contains("perfil rebaixado de standard para poc"), "{t}");
+}
+
+#[test]
+fn evidencia_msg_tem_evidence_code() {
+    let crits = vec![
+        critica(
+            "hygiene.missing-readme",
+            Evidencia::msg(msg::hygiene_no_readme()),
+            "README.md",
+            1,
+        ),
+        critica(
+            "hygiene.hardcoded-path-in-build",
+            Evidencia::mascarada("path"),
+            "build.gradle",
+            2,
+        ),
+        critica(
+            "hygiene.agent-folder-not-ignored",
+            Evidencia::texto("CLAUDE.md"),
+            "CLAUDE.md",
+            3,
+        ),
+    ];
+    let mut rs = todos_ok();
+    rs.retain(|x| x.id != "hygiene");
+    rs.push(res("hygiene", EstadoValidador::ComCriticas, crits));
+    let mut r = montar(
+        rs,
+        Perfil::Padrao,
+        Visibilidade::Publica,
+        ConfigProjeto::default(),
+        vec![],
+    );
+    let v = json_de(&r);
+    let achar = |v: &serde_json::Value, arq: &str| {
+        v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["file"] == arq)
+            .unwrap()
+            .clone()
+    };
+    let readme = achar(&v, "README.md");
+    assert_eq!(readme["evidence"], "no README at the root");
+    assert_eq!(readme["evidence_code"], "hygiene.no_readme");
+    let chaves: Vec<String> = readme.as_object().unwrap().keys().cloned().collect();
+    let i = chaves.iter().position(|k| k == "evidence").unwrap();
+    assert_eq!(chaves[i + 1], "evidence_code", "{chaves:?}");
+    assert!(achar(&v, "build.gradle")["evidence_code"].is_null());
+    assert_eq!(achar(&v, "build.gradle")["evidence"], "[REDACTED:path]");
+    assert!(achar(&v, "CLAUDE.md")["evidence_code"].is_null());
+
+    r.idioma = Idioma::PtBr;
+    let vp = json_de(&r);
+    assert_eq!(achar(&vp, "README.md")["evidence"], "nenhum README na raiz");
+    assert_eq!(
+        achar(&vp, "README.md")["evidence_code"],
+        "hygiene.no_readme"
+    );
+    assert_eq!(achar(&vp, "README.md")["id"], readme["id"]);
+    assert!(renderizar(&r, Formato::Texto).contains("nenhum README na raiz"));
+    assert!(renderizar(&r, Formato::Markdown).contains("nenhum README na raiz"));
+}
+
+#[test]
+fn argumento_com_controle_e_neutralizado() {
+    let arquivo = "a\u{1b}[31m`b`.txt";
+    let nv = NaoVerificado {
+        validador: "forbidden-files".to_string(),
+        o_que: Texto::literal(arquivo),
+        motivo: msg::forbidden_files_server_key_in_history(arquivo),
+        // Texto do catálogo com crase de propósito: não pode ser neutralizado.
+        como_resolver: msg::secrets_gitleaks_missing("8.0.0"),
+    };
+    let mut ff = res("forbidden-files", EstadoValidador::Ok, vec![]);
+    ff.nao_verificados.push(nv);
+    let mut rs = todos_ok();
+    rs.retain(|x| x.id != "forbidden-files");
+    rs.push(ff);
+    let base = montar(
+        rs,
+        Perfil::Padrao,
+        Visibilidade::Publica,
+        ConfigProjeto::default(),
+        vec![],
+    );
+    for idioma in [Idioma::En, Idioma::PtBr] {
+        let mut r = base.clone();
+        r.idioma = idioma;
+        let t = renderizar(&r, Formato::Texto);
+        assert!(!t.contains('\u{1b}'), "{idioma:?}: ESC no texto\n{t}");
+        assert!(t.contains("a\u{FFFD}[31m`b`.txt"), "{idioma:?}\n{t}");
+        let md = renderizar(&r, Formato::Markdown);
+        assert!(!md.contains('\u{1b}'), "{idioma:?}: ESC no Markdown");
+        assert!(!md.contains("`b`"), "{idioma:?}: crase do argumento\n{md}");
+        assert!(md.contains("a\u{FFFD}[31m'b'.txt"), "{idioma:?}\n{md}");
+        assert!(
+            md.contains("`repoguard doctor --install`"),
+            "{idioma:?}: crase do catálogo sumiu\n{md}"
+        );
+        // O JSON guarda o dado como está (o serde escapa).
+        let v = json_de(&r);
+        let n = &v["not_verified"][0];
+        assert_eq!(n["what"], arquivo);
+        assert_eq!(n["code"], "forbidden-files.server_key_in_history");
+    }
+}
+
+#[test]
+fn caminho_absoluto_em_argumento_some() {
+    let d = tempfile::tempdir().unwrap();
+    let raiz = d.path().join("repo-alvo");
+    std::fs::create_dir(&raiz).unwrap();
+    let raiz_s = raiz.display().to_string();
+    let mut r = limpo(Perfil::Padrao);
+    r.cobertura.raiz = "repo-alvo".to_string();
+    r.cobertura.raiz_absoluta = raiz.clone();
+    let nv = NaoVerificado {
+        validador: "secrets".to_string(),
+        o_que: Texto::Msg(msg::scope_history()),
+        motivo: msg::history_read_error(format!("falha ao abrir {raiz_s}/.git/objects: negado")),
+        como_resolver: msg::history_fix_cause(),
+    };
+    r.avaliacao.nao_verificados.push(nv);
+    for idioma in [Idioma::En, Idioma::PtBr] {
+        r.idioma = idioma;
+        for f in [Formato::Texto, Formato::Json, Formato::Markdown] {
+            let s = renderizar(&r, f);
+            for proibido in [raiz_s.clone(), raiz_s.replace('\\', "/")] {
+                assert!(!s.contains(&proibido), "{f:?}: {proibido}\n{s}");
+                assert!(!s.contains(&proibido.replace('\\', "\\\\")), "{f:?}");
+            }
+            assert!(s.contains("repo-alvo/.git/objects"), "{f:?}\n{s}");
+        }
     }
 }

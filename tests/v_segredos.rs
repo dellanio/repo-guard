@@ -14,8 +14,9 @@ use repoguard::conectores::segredos::{
 };
 use repoguard::escopo::{Escopo, montar_escopo};
 use repoguard::ferramentas;
+use repoguard::i18n::{Idioma, msg, t};
 use repoguard::materializar::Origem;
-use repoguard::modelo::{Critica, Grupo, Local, Nivel};
+use repoguard::modelo::{Critica, Grupo, Local, Nivel, Texto};
 use repoguard::validador::{SaidaValidador, Validador};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -169,13 +170,13 @@ fn parser_ignora_campos_extras_e_nunca_le_secret() {
     assert_eq!(crit[0].local.linha, Some(3));
     assert_eq!(crit[0].local.commit, None);
     assert_eq!(
-        crit[0].evidencia.como_str(),
+        crit[0].evidencia.em(Idioma::En),
         "[REDACTED:gitleaks:github-pat]"
     );
     assert!(
         crit[0]
             .evidencia
-            .como_str()
+            .em(Idioma::En)
             .starts_with("[REDACTED:gitleaks:")
     );
     assert!(!tudo.contains("MASCARADO"), "{tudo}");
@@ -186,7 +187,7 @@ fn parser_ignora_campos_extras_e_nunca_le_secret() {
     assert_eq!(crit[1].local.grupo, Grupo::Historico);
     assert_eq!(crit[1].local.commit.as_deref(), Some("c1"));
     assert_eq!(
-        crit[1].evidencia.como_str(),
+        crit[1].evidencia.em(Idioma::En),
         "[REDACTED:gitleaks:generic-api-key]"
     );
 
@@ -239,14 +240,18 @@ fn achado_sem_origem_vira_nao_verificado() {
         assert!(crit.is_empty(), "{file}");
         assert_eq!(nv.len(), 1, "{file}");
         assert_eq!(nv[0].validador, "secrets");
-        assert_eq!(nv[0].o_que, "achado do gitleaks sem origem conhecida");
-        assert!(nv[0].motivo.contains("github-pat"), "{}", nv[0].motivo);
+        assert_eq!(
+            nv[0].o_que,
+            Texto::Msg(msg::secrets_finding_without_origin())
+        );
+        assert_eq!(
+            nv[0].motivo,
+            msg::secrets_findings_outside_origin_table(1, "github-pat")
+        );
+        let motivo = t(Idioma::En, &nv[0].motivo);
+        assert!(motivo.contains("github-pat"), "{motivo}");
         if !file.is_empty() {
-            assert!(
-                !nv[0].motivo.contains(file),
-                "caminho no motivo: {}",
-                nv[0].motivo
-            );
+            assert!(!motivo.contains(file), "caminho no motivo: {motivo}");
         }
     }
 }
@@ -259,7 +264,7 @@ fn rule_id_estranho_e_neutralizado_na_evidencia() {
     )
     .unwrap();
     let (crit, _) = mapear(&a, &origens_exemplo(), Path::new("inexistente"));
-    let ev = crit[0].evidencia.como_str();
+    let ev = crit[0].evidencia.em(Idioma::En);
     assert!(
         ev.strip_prefix("[REDACTED:gitleaks:")
             .and_then(|r| r.strip_suffix(']'))
@@ -494,7 +499,7 @@ fn prazo_vencido_na_materializacao_nao_roda_o_gitleaks() {
     // Binário inexistente: se o Gitleaks fosse chamado, o erro seria outro.
     let bin = r.caminho().join("nao-existe-gitleaks");
     let e = varrer_ate(&escopo_de(&r), Some(&bin), Instant::now()).unwrap_err();
-    assert_eq!(e, "gitleaks: tempo esgotado na materialização do escopo");
+    assert_eq!(e, msg::secrets_materialization_timeout());
 }
 
 fn sem_valor_em(crit: &[Critica], valor: &str) {
@@ -546,6 +551,8 @@ fn sem_gitleaks_e_nao_verificado_com_instrucao() {
     std::fs::write(d.path().join("a.txt"), "x").unwrap();
     let escopo = Escopo::para_teste(d.path().to_path_buf(), vec!["a.txt".into()], vec![]);
     let e = varrer(&escopo, None).unwrap_err();
+    assert_eq!(e.chave(), "secrets.gitleaks_missing");
+    let e = t(Idioma::En, &e);
     assert!(e.contains("repoguard doctor --install"), "{e}");
     assert!(e.contains("gitleaks"), "{e}");
 
@@ -612,7 +619,7 @@ fn segredo_no_codigo_e_critica_critico_mascarada() {
     assert_eq!(rastreado.local.linha, Some(3));
     assert_eq!(rastreado.local.commit, None);
     assert_eq!(
-        rastreado.evidencia.como_str(),
+        rastreado.evidencia.em(Idioma::En),
         "[REDACTED:gitleaks:github-pat]"
     );
     assert_eq!(rastreado.ferramenta, "gitleaks");
@@ -873,6 +880,6 @@ fn controle_positivo_gitleaks_obedece_config_na_raiz() {
 #[test]
 fn evidencia_mascarada_em_ingles() {
     let e = repoguard::modelo::Evidencia::mascarada("gitleaks:github-pat");
-    assert!(e.como_str().starts_with("[REDACTED:gitleaks:"));
-    assert!(!e.como_str().contains("MASCARADO"));
+    assert!(e.em(Idioma::En).starts_with("[REDACTED:gitleaks:"));
+    assert!(!e.em(Idioma::En).contains("MASCARADO"));
 }

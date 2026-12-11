@@ -4,6 +4,7 @@ use comum::RepoTeste;
 use repoguard::conectores::{ArquivosProibidos, todos};
 use repoguard::config::ConfigProjeto;
 use repoguard::escopo::montar_escopo;
+use repoguard::i18n::Idioma;
 use repoguard::modelo::{Critica, Grupo, Perfil, Visibilidade};
 use repoguard::stack;
 use repoguard::validador::{Contexto, SaidaValidador, Validador};
@@ -54,7 +55,7 @@ fn keystore_no_historico_e_critica_de_historico() {
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     assert_eq!(c[0].local.grupo, Grupo::Historico);
     assert_eq!(c[0].local.arquivo.as_deref(), Some("app/release.jks"));
-    assert_eq!(c[0].evidencia.como_str(), "*.jks");
+    assert_eq!(c[0].evidencia.em(Idioma::En), "*.jks");
     assert!(s.nao_verificados.is_empty());
 }
 
@@ -122,7 +123,7 @@ fn claude_rastreado_e_rastro_de_agente() {
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     assert_eq!(c[0].local.grupo, Grupo::Rastreado);
     assert_eq!(c[0].local.arquivo.as_deref(), Some(".claude/"));
-    assert_eq!(c[0].evidencia.como_str(), "1 file");
+    assert_eq!(c[0].evidencia.em(Idioma::En), "1 file");
 }
 
 #[test]
@@ -136,7 +137,7 @@ fn pasta_com_muitos_arquivos_vira_uma_critica() {
     let c = da_regra(&s, "forbidden-files.agent-trace");
     assert_eq!(c.len(), 1);
     assert_eq!(c[0].local.arquivo.as_deref(), Some(".claude/"));
-    assert_eq!(c[0].evidencia.como_str(), "30 files");
+    assert_eq!(c[0].evidencia.em(Idioma::En), "30 files");
 }
 
 #[test]
@@ -148,7 +149,7 @@ fn arquivo_de_agente_usa_o_padrao_como_evidencia() {
     let c = da_regra(&s, "forbidden-files.agent-trace");
     assert_eq!(c.len(), 1);
     assert_eq!(c[0].local.arquivo.as_deref(), Some("sub/AGENTS.md"));
-    assert_eq!(c[0].evidencia.como_str(), "AGENTS.md");
+    assert_eq!(c[0].evidencia.em(Idioma::En), "AGENTS.md");
 }
 
 #[test]
@@ -249,9 +250,9 @@ fn historico_raso_gera_nao_verificado_parcial() {
     assert_eq!(s.nao_verificados.len(), 1);
     let nv = &s.nao_verificados[0];
     assert_eq!(nv.validador, "forbidden-files");
-    assert_eq!(nv.o_que, "histórico");
-    assert_eq!(nv.motivo, "clone raso: o histórico não foi avaliado");
-    assert!(nv.como_resolver.contains("fetch-depth: 0"));
+    assert_eq!(nv.o_que.codigo(), Some("scope.history"));
+    assert_eq!(nv.motivo.chave(), "history.shallow");
+    assert_eq!(nv.como_resolver.chave(), "history.fix_shallow");
     assert!(s.cobertura.itens_varridos > 0);
 }
 
@@ -270,10 +271,7 @@ fn pasta_sem_git_gera_nao_verificado_parcial() {
     };
     let s = ArquivosProibidos.executar(&c).unwrap();
     assert_eq!(s.nao_verificados.len(), 1);
-    assert_eq!(
-        s.nao_verificados[0].motivo,
-        "pasta sem Git: o histórico não foi avaliado"
-    );
+    assert_eq!(s.nao_verificados[0].motivo.chave(), "history.no_git");
     assert_eq!(da_regra(&s, "forbidden-files.committed-env").len(), 1);
 }
 
@@ -403,7 +401,7 @@ fn owner_denylist_no_projeto_e_dado_pessoal_mascarado() {
     let s = rodar(&r);
     let c = da_regra(&s, "personal-data.private-term");
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
-    assert_eq!(c[0].evidencia.como_str(), "[REDACTED:denylist]");
+    assert_eq!(c[0].evidencia.em(Idioma::En), "[REDACTED:denylist]");
     assert_eq!(c[0].local.grupo, Grupo::NaoRastreado);
 }
 
@@ -505,7 +503,7 @@ fn arquivo_de_agente_dentro_de_pasta_de_agente_entra_no_agregado() {
         .map(|c| {
             (
                 c.local.arquivo.clone().unwrap(),
-                c.evidencia.como_str().to_string(),
+                c.evidencia.em(Idioma::En).to_string(),
             )
         })
         .collect();
@@ -570,12 +568,15 @@ fn config_cliente_cloud_so_no_historico_e_critica_de_historico() {
     let nv: Vec<_> = s
         .nao_verificados
         .iter()
-        .filter(|n| n.motivo == "conteúdo só no histórico não avaliado nesta versão")
+        .filter(|n| n.motivo.chave() == "forbidden-files.history_only_content")
         .collect();
     assert_eq!(nv.len(), 1, "{:?}", s.nao_verificados);
     assert_eq!(nv[0].validador, "forbidden-files");
     assert!(
-        nv[0].o_que.contains("app/google-services.json"),
+        nv[0]
+            .o_que
+            .em(Idioma::En)
+            .contains("app/google-services.json"),
         "{:?}",
         nv[0]
     );

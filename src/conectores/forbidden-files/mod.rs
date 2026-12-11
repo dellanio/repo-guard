@@ -12,7 +12,8 @@
 //! reportada como rastreada não é repetida como histórico.
 
 use crate::escopo::{Escopo, EstadoHistorico};
-use crate::modelo::{Cobertura, Critica, Evidencia, Grupo, Local, NaoVerificado};
+use crate::i18n::{Msg, msg};
+use crate::modelo::{Cobertura, Critica, Evidencia, Grupo, Local, NaoVerificado, Texto};
 use crate::padroes_proibidos::{
     Agente, PADROES_ARTEFATO_BUILD, PADROES_CHAVE_ASSINATURA, PADROES_CONFIG_CLIENTE_CLOUD,
     PADROES_DENYLIST, PADROES_ENV, PADROES_GOOGLE_SERVICES, PADROES_LOCAL_PROPERTIES,
@@ -25,7 +26,6 @@ use std::sync::LazyLock;
 
 const ID: &str = "forbidden-files";
 const LIMITE_GRANDE: u64 = 5 * 1024 * 1024;
-const MOTIVO_SO_HISTORICO: &str = "conteúdo só no histórico não avaliado nesta versão";
 
 pub struct ArquivosProibidos;
 
@@ -221,12 +221,12 @@ impl Acumulador {
     }
 }
 
-fn nv_historico(motivo: &str, como_resolver: &str) -> NaoVerificado {
+fn nv_historico(motivo: Msg, como_resolver: Msg) -> NaoVerificado {
     NaoVerificado {
         validador: ID.to_string(),
-        o_que: "histórico".to_string(),
-        motivo: motivo.to_string(),
-        como_resolver: como_resolver.to_string(),
+        o_que: Texto::Msg(msg::scope_history()),
+        motivo,
+        como_resolver,
     }
 }
 
@@ -262,7 +262,7 @@ impl Validador for ArquivosProibidos {
         true
     }
 
-    fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, String> {
+    fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
         let escopo = &ctx.escopo;
         let mut saida = SaidaValidador::default();
         let mut acc = Acumulador {
@@ -274,18 +274,19 @@ impl Validador for ArquivosProibidos {
         let mut historicos: BTreeSet<String> = BTreeSet::new();
         match &escopo.historico {
             EstadoHistorico::Raso => saida.nao_verificados.push(nv_historico(
-                "clone raso: o histórico não foi avaliado",
-                "use fetch-depth: 0 (ou git fetch --unshallow)",
+                msg::history_shallow(),
+                msg::history_fix_shallow(),
             )),
             EstadoHistorico::SemGit => saida.nao_verificados.push(nv_historico(
-                "pasta sem Git: o histórico não foi avaliado",
-                "rode dentro de um repositório Git para avaliar o histórico",
+                msg::history_no_git(),
+                msg::history_fix_no_git(),
             )),
             EstadoHistorico::Completo(h) => match h.caminhos_historicos() {
                 Ok(c) => historicos = c,
-                Err(e) => saida
-                    .nao_verificados
-                    .push(nv_historico(&e, "corrija a causa indicada e rode de novo")),
+                Err(e) => saida.nao_verificados.push(nv_historico(
+                    msg::history_read_error(e),
+                    msg::history_fix_cause(),
+                )),
             },
         }
         let rastreados: HashSet<&str> = escopo.rastreados.iter().map(String::as_str).collect();
@@ -361,11 +362,9 @@ impl Validador for ArquivosProibidos {
                 // O conteúdo de um blob só do histórico não é lido nesta versão: fica registrado.
                 saida.nao_verificados.push(NaoVerificado {
                     validador: ID.to_string(),
-                    o_que: format!("chave de servidor em {caminho} (só no histórico)"),
-                    motivo: MOTIVO_SO_HISTORICO.to_string(),
-                    como_resolver: "confira o arquivo no histórico e, se tiver chave de servidor, \
-                                    revogue a chave e reescreva o histórico"
-                        .to_string(),
+                    o_que: Texto::Msg(msg::forbidden_files_server_key_in_history(caminho)),
+                    motivo: msg::forbidden_files_history_only_content(),
+                    como_resolver: msg::forbidden_files_check_server_key_in_history(),
                 });
             }
             if let Some(p) = GOOGLE.casa(caminho)
@@ -426,7 +425,7 @@ impl Validador for ArquivosProibidos {
                     "forbidden-files.large-binary",
                     grupo,
                     caminho,
-                    Evidencia::texto("larger than 5 MiB"),
+                    Evidencia::msg(msg::forbidden_files_larger_than_limit()),
                 ));
             }
             if let Some(p) = CLOUD.casa(caminho) {
@@ -465,16 +464,11 @@ impl Validador for ArquivosProibidos {
             } else {
                 Grupo::Historico
             };
-            let ev = if n == 1 {
-                "1 file".to_string()
-            } else {
-                format!("{n} files")
-            };
             acc.push(critica(
                 "forbidden-files.agent-trace",
                 grupo,
                 &raiz,
-                Evidencia::texto(ev),
+                Evidencia::msg(msg::forbidden_files_agent_folder_files(n)),
             ));
         }
 

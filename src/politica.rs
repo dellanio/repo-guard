@@ -178,13 +178,16 @@ fn waiver_de_validador_casa(w: &Waiver, nv: &NaoVerificado, presentes: &[&str]) 
     }
 }
 
+/// `id` público da crítica: `sha256(regra|arquivo|linha|evidência)`, 12 primeiros hex. Para evidência
+/// descritiva entra a chave com os argumentos (`chave(arg=valor,...)`), não o texto montado, para que o
+/// mesmo achado tenha o mesmo `id` em qualquer idioma.
 fn id_estavel(c: &Critica) -> String {
     let entrada = format!(
         "{}|{}|{}|{}",
         c.regra,
         c.local.arquivo.as_deref().unwrap_or(""),
         c.local.linha.map(|l| l.to_string()).unwrap_or_default(),
-        c.evidencia.como_str()
+        c.evidencia.para_id()
     );
     let hash = Sha256::digest(entrada.as_bytes());
     hex::encode(hash)[..12].to_string()

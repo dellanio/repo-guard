@@ -8,7 +8,8 @@
 //! tamanho), nunca execute nada do repositório avaliado, não acesse a rede, emita só regras do próprio
 //! conector e declare na cobertura o que varreu e o que ficou de fora, com o motivo.
 
-use crate::modelo::{Cobertura, Critica, Evidencia, Grupo, ItemFora, Local};
+use crate::i18n::{Msg, msg};
+use crate::modelo::{Cobertura, Critica, Evidencia, Grupo, ItemFora, Local, Texto};
 use crate::validador::{Contexto, SaidaValidador, Validador};
 
 pub struct Exemplo;
@@ -27,15 +28,24 @@ impl Validador for Exemplo {
         true
     }
 
-    fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, String> {
+    /// Frase para pessoas nunca vai pronta: o validador guarda uma mensagem (`Msg`, chave e argumentos)
+    /// e o relatório monta o texto no idioma escolhido. `Err` com uma mensagem vira `nao_verificado`.
+    fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
         let escopo = &ctx.escopo;
         let mut saida = SaidaValidador::default();
         let mut varridos = 0u64;
-        let mut ilegiveis = 0u64;
+        let mut fora = Vec::new();
         for caminho in &escopo.rastreados {
             // Leia o conteúdo só se precisar; `None` = acima do limite, link simbólico ou ilegível.
             let Some(_bytes) = escopo.ler(caminho) else {
-                ilegiveis += 1;
+                // Caminho é dado: `Texto::Literal`, nunca traduzido. O motivo é uma mensagem. Num
+                // conector de verdade use as do seu `messages:` (`msg::example_file_too_large(...)`,
+                // gerada do `conector.yml`); o modelo usa uma do núcleo porque `_template` fica fora
+                // do build.
+                fora.push(ItemFora {
+                    o_que: Texto::literal(caminho),
+                    motivo: msg::coverage_unreadable(),
+                });
                 continue;
             };
             varridos += 1;
@@ -49,18 +59,12 @@ impl Validador for Exemplo {
                         linha: None,
                         commit: None,
                     },
-                    // Nunca o valor encontrado: use `Evidencia::mascarada` para dado sensível.
+                    // Nunca o valor encontrado: use `Evidencia::mascarada` para dado sensível,
+                    // `Evidencia::texto` para dado (o nome que casou) e `Evidencia::msg` para frase.
                     evidencia: Evidencia::texto(ALVO),
                     ferramenta: "repo-guard".to_string(),
                 });
             }
-        }
-        let mut fora = Vec::new();
-        if ilegiveis > 0 {
-            fora.push(ItemFora {
-                o_que: format!("{ilegiveis} arquivos"),
-                motivo: "fora: acima do limite de tamanho, link simbólico ou ilegível".to_string(),
-            });
         }
         // Zero itens varridos vira `nao_verificado` no núcleo, nunca `ok`.
         saida.cobertura = Cobertura {

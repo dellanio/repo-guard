@@ -3,8 +3,22 @@
 use super::*;
 use serde_json::{Value, json};
 
+/// Um item de `cobertura.fora`: `code` (a chave do motivo) primeiro.
+fn item_fora(f: &ItemFora, idioma: Idioma) -> Value {
+    json!({
+        "code": f.motivo.chave(),
+        "what": f.o_que.em(idioma),
+        "reason": t(idioma, &f.motivo),
+    })
+}
+
+fn itens_fora(fora: &[ItemFora], idioma: Idioma) -> Vec<Value> {
+    fora.iter().map(|f| item_fora(f, idioma)).collect()
+}
+
 pub(super) fn renderizar(r: &Relatorio) -> String {
     let a = &r.avaliacao;
+    let idioma = r.idioma;
     let criticas: Vec<Value> = criticas_ordenadas(r)
         .into_iter()
         .map(|c| {
@@ -29,7 +43,8 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
                 "line": c.critica.local.linha,
                 "commit": c.critica.local.commit,
                 "group": nome(&c.critica.local.grupo),
-                "evidence": c.critica.evidencia.como_str(),
+                "evidence": c.critica.evidencia.em(idioma),
+                "evidence_code": c.critica.evidencia.codigo(),
                 "title": t.titulo,
                 "why": t.por_que,
                 "how_to_fix": t.como_corrigir,
@@ -50,12 +65,13 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
                 "tool": v.ferramenta,
                 "version": v.versao,
                 "status": estado,
-                "reason": motivo,
+                "reason": motivo.map(|m| t(idioma, m)),
+                "reason_code": motivo.map(Msg::chave),
                 "duration_ms": v.duracao_ms,
                 "items_scanned": v.cobertura.itens_varridos,
                 "coverage": {
                     "items_scanned": v.cobertura.itens_varridos,
-                    "excluded": v.cobertura.fora,
+                    "excluded": itens_fora(&v.cobertura.fora, idioma),
                 },
             })
         })
@@ -99,13 +115,34 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         .chain(a.nao_verificados_aceitos.iter().map(|n| (n, true)))
         .map(|(n, aceito)| {
             json!({
+                "code": n.motivo.chave(),
                 "validator": n.validador,
-                "what": n.o_que,
-                "reason": n.motivo,
-                "how_to_resolve": n.como_resolver,
+                "what": n.o_que.em(idioma),
+                "reason": t(idioma, &n.motivo),
+                "how_to_resolve": t(idioma, &n.como_resolver),
                 "accepted": aceito,
             })
         })
+        .collect();
+
+    let conferir: Vec<Value> = r
+        .conferir_a_mao
+        .iter()
+        .map(|c| {
+            json!({
+                "code": c.motivo.chave(),
+                "validator": c.validador,
+                "what": c.o_que.em(idioma),
+                "reason": t(idioma, &c.motivo),
+                "file": c.arquivo,
+                "line": c.linha,
+            })
+        })
+        .collect();
+
+    let observacoes: Vec<Value> = observacoes(r)
+        .iter()
+        .map(|m| json!({ "code": m.chave(), "text": t(idioma, m) }))
         .collect();
 
     let c = &r.cobertura;
@@ -126,7 +163,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
             "administrative_errors": a.administrativo_erros,
             "administrative_warnings": a.administrativo_avisos,
         },
-        "remarks": observacoes(r),
+        "remarks": observacoes,
         "missing_tools": r.ferramentas_ausentes,
         "coverage": {
             "tracked": c.rastreados,
@@ -137,7 +174,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
             "history": c.historico,
             "root": c.raiz,
             "requested": c.pedido,
-            "excluded": c.fora,
+            "excluded": itens_fora(&c.fora, idioma),
         },
         "validators": validadores,
         "findings": criticas,
@@ -145,9 +182,9 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         "allowed_agents": agentes,
         "disabled": r.config.desligados,
         "ignored": ignorados,
-        "github": { "validated": false, "note": r.nota_github },
+        "github": { "validated": false, "note": t(idioma, &r.nota_github) },
         "not_verified": nao_verificado,
-        "manual_review": r.conferir_a_mao,
+        "manual_review": conferir,
     });
     let mut s = serde_json::to_string_pretty(&doc).expect("o relatório é serializável em JSON");
     s.push('\n');

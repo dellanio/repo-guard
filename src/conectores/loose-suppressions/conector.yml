@@ -15,3 +15,13 @@ rules:
     how_to_fix: "Fix the finding or record a waiver with a reason and a deadline."
     how_to_verify: "repoguard scan --format json (filter rule `loose-suppressions.suppression-comment`)"
     sources: []
+
+messages:
+  loose-suppressions.binary_files:
+    one: "{count} binary file"
+    other: "{count} binary files"
+  loose-suppressions.binary_not_read: "binary: content not read"
+  loose-suppressions.files:
+    one: "{count} file"
+    other: "{count} files"
+  loose-suppressions.not_read: "excluded: above the size limit, symbolic link or unreadable"

@@ -8,7 +8,8 @@ pub mod historico;
 
 pub use historico::{BlobIntroduzido, CommitInfo, ContagemHistorico, Historico, Nota, TagInfo};
 
-use crate::modelo::ItemFora;
+use crate::i18n::{Msg, msg};
+use crate::modelo::{ItemFora, Texto};
 use crate::padroes_proibidos::nunca_ignoravel;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use std::collections::{BTreeSet, HashSet};
@@ -22,19 +23,6 @@ use std::sync::atomic::AtomicBool;
 /// entra em `fora`.
 pub const LIMITE_BLOB_BYTES: u64 = 5 * 1024 * 1024;
 
-pub(crate) const MOTIVO_GRANDE: &str = "acima do limite de tamanho";
-const MOTIVO_LINK_FORA: &str = "link simbólico para fora do repositório";
-const MOTIVO_LINK_NAO_SEGUIDO: &str = "link simbólico não seguido";
-const MOTIVO_IGNORADO: &str = "ignorado em .repoguard.yml";
-const MOTIVO_SUBMODULO: &str = "submódulo não varrido";
-const MOTIVO_REPO_ANINHADO: &str = "repositório Git aninhado não varrido";
-const MOTIVO_ESPARSA: &str = "entrada esparsa do índice";
-const MOTIVO_ESPECIAL: &str = "arquivo especial não varrido";
-const MOTIVO_PASTA_NAO_VARRIDA: &str = "pasta não varrida";
-pub(crate) const MOTIVO_CAMINHO_INVALIDO: &str = "caminho inválido nesta plataforma";
-pub(crate) const MOTIVO_METADADOS: &str = "metadados ilegíveis";
-pub(crate) const MOTIVO_PAI_LINK: &str = "passa por link simbólico";
-pub(crate) const MOTIVO_AUSENTE: &str = "ausente na árvore de trabalho";
 const MSG_BARE: &str = "repositório sem árvore de trabalho (bare) não é suportado";
 
 /// Estado do histórico Git do escopo.
@@ -111,8 +99,33 @@ impl Escopo {
     /// Metadados de um caminho da árvore de trabalho sem seguir link simbólico em **nenhum** componente
     /// (`symlink_metadata` em cada um). Um link no último componente volta como link; um link no meio do
     /// caminho, caminho inválido ou metadado ilegível voltam como `Err` com o motivo.
-    pub fn metadados(&self, rel: &str) -> Result<fs::Metadata, &'static str> {
+    pub fn metadados(&self, rel: &str) -> Result<fs::Metadata, ErroMetadados> {
         metadados_sem_seguir(&self.raiz, rel)
+    }
+}
+
+/// Por que `Escopo::metadados` não devolveu os metadados de um caminho.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErroMetadados {
+    /// Caminho absoluto, com `..`, `.`, vazio ou inválido na plataforma.
+    CaminhoInvalido,
+    /// O sistema não deixou ler os metadados.
+    Ilegiveis,
+    /// Algum componente do meio do caminho é link simbólico.
+    PaiLink,
+    /// O arquivo (ou uma pasta do caminho) não existe na árvore de trabalho.
+    Ausente,
+}
+
+impl ErroMetadados {
+    /// O motivo, como item de `cobertura.fora`.
+    pub fn motivo(self) -> Msg {
+        match self {
+            ErroMetadados::CaminhoInvalido => msg::coverage_invalid_path(),
+            ErroMetadados::Ilegiveis => msg::coverage_unreadable_metadata(),
+            ErroMetadados::PaiLink => msg::coverage_through_symlink(),
+            ErroMetadados::Ausente => msg::coverage_missing_from_worktree(),
+        }
     }
 }
 
@@ -169,28 +182,30 @@ pub fn ler_sem_seguir(raiz: &Path, rel: &str, limite: u64) -> Result<Option<Vec<
     Ok(Some(buf))
 }
 
-fn metadados_sem_seguir(raiz: &Path, rel: &str) -> Result<fs::Metadata, &'static str> {
-    let componentes = componentes_seguros(rel).ok_or(MOTIVO_CAMINHO_INVALIDO)?;
+fn metadados_sem_seguir(raiz: &Path, rel: &str) -> Result<fs::Metadata, ErroMetadados> {
+    let componentes = componentes_seguros(rel).ok_or(ErroMetadados::CaminhoInvalido)?;
     let mut atual = raiz.to_path_buf();
     let total = componentes.len();
     for (i, c) in componentes.into_iter().enumerate() {
         atual.push(c);
         let meta = match fs::symlink_metadata(&atual) {
             Ok(m) => m,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(MOTIVO_AUSENTE),
-            Err(_) => return Err(MOTIVO_METADADOS),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(ErroMetadados::Ausente);
+            }
+            Err(_) => return Err(ErroMetadados::Ilegiveis),
         };
         if i + 1 == total {
             return Ok(meta);
         }
         if meta.file_type().is_symlink() {
-            return Err(MOTIVO_PAI_LINK);
+            return Err(ErroMetadados::PaiLink);
         }
         if !meta.is_dir() {
-            return Err(MOTIVO_AUSENTE);
+            return Err(ErroMetadados::Ausente);
         }
     }
-    Err(MOTIVO_CAMINHO_INVALIDO)
+    Err(ErroMetadados::CaminhoInvalido)
 }
 
 /// Divide um caminho relativo com `/` em componentes, recusando absolutos, `.`, `..`, vazios e,
@@ -416,7 +431,7 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, St
     let mut nao_rastreados = BTreeSet::new();
     let mut aninhados = BTreeSet::new();
     // Não rastreados que não são arquivo, link nem repositório: entram em `fora` com o motivo.
-    let mut outros: Vec<(String, &'static str)> = Vec::new();
+    let mut outros: Vec<(String, Msg)> = Vec::new();
     for (entrada, _) in coleta.unorded_entries {
         if entrada.status != gix::dir::entry::Status::Untracked {
             continue;
@@ -432,15 +447,15 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, St
             Some(Kind::Repository) => {
                 aninhados.insert(caminho);
             }
-            Some(Kind::Untrackable) => outros.push((caminho, MOTIVO_ESPECIAL)),
-            Some(Kind::Directory) => outros.push((caminho, MOTIVO_PASTA_NAO_VARRIDA)),
-            None => outros.push((caminho, MOTIVO_METADADOS)),
+            Some(Kind::Untrackable) => outros.push((caminho, msg::coverage_special_file())),
+            Some(Kind::Directory) => outros.push((caminho, msg::coverage_folder_not_scanned())),
+            None => outros.push((caminho, msg::coverage_unreadable_metadata())),
         }
     }
     if erros_leitura > 0 {
         fora.push(ItemFora {
-            o_que: "árvore de trabalho".to_string(),
-            motivo: format!("{erros_leitura} pasta(s) não puderam ser lidas"),
+            o_que: Texto::Msg(msg::scope_worktree()),
+            motivo: msg::coverage_unreadable_folders(erros_leitura as u64),
         });
     }
 
@@ -470,62 +485,66 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, St
     // lista de ignorados (nunca somem); os demais entram em `fora`.
     for s in filtrar(submodulos, &filtro, &mut casados) {
         fora.push(ItemFora {
-            o_que: s,
-            motivo: MOTIVO_SUBMODULO.to_string(),
+            o_que: Texto::Literal(s),
+            motivo: msg::coverage_submodule(),
         });
     }
     for a in filtrar(aninhados, &filtro, &mut casados) {
         fora.push(ItemFora {
-            o_que: a,
-            motivo: MOTIVO_REPO_ANINHADO.to_string(),
+            o_que: Texto::Literal(a),
+            motivo: msg::coverage_nested_repository(),
         });
     }
     for e in esparsas {
         fora.push(ItemFora {
-            o_que: e,
-            motivo: MOTIVO_ESPARSA.to_string(),
+            o_que: Texto::Literal(e),
+            motivo: msg::coverage_sparse_entry(),
         });
     }
-    let motivo_de: std::collections::HashMap<String, &'static str> =
-        outros.iter().cloned().collect();
+    let motivo_de: std::collections::HashMap<String, Msg> = outros.iter().cloned().collect();
     let outros = filtrar(
         outros.into_iter().map(|(c, _)| c).collect(),
         &filtro,
         &mut casados,
     );
     for c in outros {
-        let motivo = motivo_de.get(&c).copied().unwrap_or(MOTIVO_ESPECIAL);
+        let motivo = motivo_de
+            .get(&c)
+            .cloned()
+            .unwrap_or_else(msg::coverage_special_file);
         fora.push(ItemFora {
-            o_que: c,
-            motivo: motivo.to_string(),
+            o_que: Texto::Literal(c),
+            motivo,
         });
     }
     let todos: BTreeSet<&String> = rastreados.iter().chain(nao_rastreados.iter()).collect();
     inspecionar_disco(&raiz, todos, &mut links, &mut fora);
+    let chaves_de_link = [
+        msg::coverage_symlink_outside().chave(),
+        msg::coverage_symlink_not_followed().chave(),
+        msg::coverage_through_symlink().chave(),
+    ];
     for (caminho, id) in links_indice {
+        let deste = |f: &ItemFora| matches!(&f.o_que, Texto::Literal(c) if *c == caminho);
         // O disco já mostrou um link (ou um link no meio do caminho): vale o que o disco disse.
-        let ja_e_link = fora.iter().any(|f| {
-            f.o_que == caminho
-                && matches!(
-                    f.motivo.as_str(),
-                    MOTIVO_LINK_FORA | MOTIVO_LINK_NAO_SEGUIDO | MOTIVO_PAI_LINK
-                )
-        });
+        let ja_e_link = fora
+            .iter()
+            .any(|f| deste(f) && chaves_de_link.contains(&f.motivo.chave()));
         if !rastreados.contains(&caminho) || ja_e_link {
             continue;
         }
         // Senão (arquivo comum com o texto do alvo, ausente…), o índice diz que é link: troca o motivo.
-        fora.retain(|f| f.o_que != caminho);
+        fora.retain(|f| !deste(f));
         let alvo = repo.find_object(id).ok().map(|o| o.data.clone());
         let motivo = match alvo {
             Some(a) if !alvo_do_link_sai_da_raiz(&caminho, &String::from_utf8_lossy(&a)) => {
-                MOTIVO_LINK_NAO_SEGUIDO
+                msg::coverage_symlink_not_followed()
             }
-            _ => MOTIVO_LINK_FORA,
+            _ => msg::coverage_symlink_outside(),
         };
         fora.push(ItemFora {
-            o_que: caminho,
-            motivo: motivo.to_string(),
+            o_que: Texto::Literal(caminho),
+            motivo,
         });
     }
     if let EstadoHistorico::Completo(h) = &historico {
@@ -575,8 +594,8 @@ fn montar_sem_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, St
             };
             if nome == ".git" {
                 fora.push(ItemFora {
-                    o_que: rel,
-                    motivo: MOTIVO_REPO_ANINHADO.to_string(),
+                    o_que: Texto::Literal(rel),
+                    motivo: msg::coverage_nested_repository(),
                 });
             } else if tipo.is_dir() {
                 pilha.push((e.path(), rel));
@@ -589,16 +608,16 @@ fn montar_sem_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, St
     }
     if erros > 0 {
         fora.push(ItemFora {
-            o_que: "pasta pedida".to_string(),
-            motivo: format!("{erros} entrada(s) não puderam ser lidas"),
+            o_que: Texto::Msg(msg::scope_requested_folder()),
+            motivo: msg::coverage_unreadable_entries(u64::from(erros)),
         });
     }
     let mut casados = vec![BTreeSet::new(); filtro.globs.len()];
     let nao_rastreados = filtrar(encontrados, &filtro, &mut casados);
     for c in filtrar(especiais, &filtro, &mut casados) {
         fora.push(ItemFora {
-            o_que: c,
-            motivo: MOTIVO_ESPECIAL.to_string(),
+            o_que: Texto::Literal(c),
+            motivo: msg::coverage_special_file(),
         });
     }
     let mut links = HashSet::new();
@@ -651,8 +670,8 @@ fn montar_ignorados(
         .map(|(glob, caminhos)| {
             if !caminhos.is_empty() {
                 fora.push(ItemFora {
-                    o_que: glob.clone(),
-                    motivo: MOTIVO_IGNORADO.to_string(),
+                    o_que: Texto::Literal(glob.clone()),
+                    motivo: msg::coverage_ignored(),
                 });
             }
             let nao_ignoraveis = caminhos
@@ -681,32 +700,32 @@ fn inspecionar_disco(
     let raiz_real = fs::canonicalize(raiz).ok();
     for rel in caminhos {
         let motivo = match metadados_sem_seguir(raiz, rel) {
-            Err(motivo) => {
-                if motivo == MOTIVO_PAI_LINK {
+            Err(erro) => {
+                if erro == ErroMetadados::PaiLink {
                     links.insert(rel.clone());
                 }
-                motivo
+                erro.motivo()
             }
             Ok(meta) if meta.file_type().is_symlink() => {
                 links.insert(rel.clone());
                 let completo = rel.split('/').fold(raiz.to_path_buf(), |p, c| p.join(c));
                 if link_sai_da_raiz(raiz, raiz_real.as_deref(), &completo) {
-                    MOTIVO_LINK_FORA
+                    msg::coverage_symlink_outside()
                 } else {
-                    MOTIVO_LINK_NAO_SEGUIDO
+                    msg::coverage_symlink_not_followed()
                 }
             }
             Ok(meta) if meta.is_file() => {
                 if meta.len() <= LIMITE_BLOB_BYTES {
                     continue;
                 }
-                MOTIVO_GRANDE
+                msg::coverage_too_large()
             }
-            Ok(_) => MOTIVO_ESPECIAL,
+            Ok(_) => msg::coverage_special_file(),
         };
         fora.push(ItemFora {
-            o_que: rel.clone(),
-            motivo: motivo.to_string(),
+            o_que: Texto::Literal(rel.clone()),
+            motivo,
         });
     }
 }

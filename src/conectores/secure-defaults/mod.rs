@@ -19,7 +19,8 @@ mod nginx;
 mod traefik;
 
 use crate::escopo::Escopo;
-use crate::modelo::{Cobertura, ConferirAMao, Critica, Evidencia, Grupo, ItemFora, Local};
+use crate::i18n::{Idioma, Msg, msg};
+use crate::modelo::{Cobertura, ConferirAMao, Critica, Evidencia, Grupo, ItemFora, Local, Texto};
 use crate::validador::{Contexto, SaidaValidador, Validador};
 use crate::valor_externo;
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -47,39 +48,40 @@ pub(crate) enum Achado {
     Critica {
         regra: &'static str,
         linha: u32,
-        evidencia: String,
+        evidencia: Evidencia,
     },
     Conferir {
-        o_que: String,
-        motivo: String,
+        o_que: Texto,
+        motivo: Msg,
         linha: u32,
     },
     /// Fora do escopo (vai para `cobertura.fora`).
     Fora { o_que: String },
 }
 
-/// Motivo do item de cobertura de um `include` fora do repositório.
-pub const MOTIVO_INCLUDE_FORA: &str = "include fora do repositório: não analisado";
-
 impl Achado {
     pub(crate) fn critica(regra: &'static str, linha: u32, partes: &[&str]) -> Self {
         Achado::Critica {
             regra,
             linha,
-            evidencia: evidencia(partes),
+            evidencia: Evidencia::texto(evidencia(partes)),
+        }
+    }
+
+    /// Lista de protocolos sem TLSv1.3: a diretiva e os valores, mais a nota traduzida.
+    pub(crate) fn sem_tls13(regra: &'static str, linha: u32, partes: &[&str]) -> Self {
+        Achado::Critica {
+            regra,
+            linha,
+            evidencia: Evidencia::msg(msg::secure_defaults_no_tls13(evidencia(partes))),
         }
     }
 
     /// Valor que vem de fora do repositório: não dá para julgar.
     pub(crate) fn externo(diretiva: &str, linha: u32) -> Self {
         Achado::Conferir {
-            o_que: format!(
-                "valor de `{}` vindo de fora do repositório",
-                limpar(diretiva)
-            ),
-            motivo:
-                "o valor depende de variável de ambiente ou de modelo, resolvido só na execução"
-                    .to_string(),
+            o_que: Texto::Msg(msg::secure_defaults_external_value(limpar(diretiva))),
+            motivo: msg::secure_defaults_value_resolved_at_runtime(),
             linha,
         }
     }
@@ -388,8 +390,8 @@ impl Validador for PadraoSeguro {
         ID
     }
 
-    fn motivo_nao_aplica(&self) -> &'static str {
-        "nenhuma configuração TLS, go.mod ou Cargo.toml"
+    fn motivo_nao_aplica(&self) -> Msg {
+        msg::secure_defaults_not_applicable()
     }
 
     fn aplica(&self, ctx: &Contexto) -> bool {
@@ -400,7 +402,7 @@ impl Validador for PadraoSeguro {
             .any(|c| !tipos_do_caminho(c).is_empty())
     }
 
-    fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, String> {
+    fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
         let escopo: &Escopo = &ctx.escopo;
         let raiz = escopo.raiz.to_string_lossy().into_owned();
         let todos: HashSet<&str> = escopo
@@ -434,9 +436,8 @@ impl Validador for PadraoSeguro {
             }
             let Some(bytes) = escopo.ler(caminho) else {
                 fora.push(ItemFora {
-                    o_que: caminho.clone(),
-                    motivo: "ilegível: link simbólico, acima do limite de tamanho ou removido"
-                        .to_string(),
+                    o_que: Texto::literal(caminho),
+                    motivo: msg::secure_defaults_unreadable(),
                 });
                 continue;
             };
@@ -462,7 +463,7 @@ impl Validador for PadraoSeguro {
                     Tipo::Cargo => match cargo::analisar(&texto) {
                         Ok(a) => achados.extend(a),
                         Err(motivo) => fora.push(ItemFora {
-                            o_que: caminho.clone(),
+                            o_que: Texto::literal(caminho),
                             motivo,
                         }),
                     },
@@ -479,13 +480,13 @@ impl Validador for PadraoSeguro {
                             regra.to_string(),
                             caminho.clone(),
                             linha,
-                            evidencia.clone(),
+                            evidencia.para_id(),
                         )) {
                             saida.criticas.push(Critica {
                                 regra: regra.to_string(),
                                 nivel_origem: None,
                                 local: local(grupo, caminho, linha),
-                                evidencia: Evidencia::texto(evidencia),
+                                evidencia,
                                 ferramenta: "repo-guard".to_string(),
                             });
                         }
@@ -495,7 +496,7 @@ impl Validador for PadraoSeguro {
                         motivo,
                         linha,
                     } => {
-                        if vistos_conferir.insert((caminho.clone(), linha, o_que.clone())) {
+                        if vistos_conferir.insert((caminho.clone(), linha, o_que.em(Idioma::En))) {
                             saida.conferir_a_mao.push(ConferirAMao {
                                 validador: ID.to_string(),
                                 o_que,
@@ -508,8 +509,8 @@ impl Validador for PadraoSeguro {
                     Achado::Fora { o_que } => {
                         if vistos_fora.insert(o_que.clone()) {
                             fora.push(ItemFora {
-                                o_que,
-                                motivo: MOTIVO_INCLUDE_FORA.to_string(),
+                                o_que: Texto::Literal(o_que),
+                                motivo: msg::secure_defaults_include_outside(),
                             });
                         }
                     }

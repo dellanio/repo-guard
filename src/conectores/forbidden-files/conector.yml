@@ -97,3 +97,12 @@ rules:
     how_to_fix: "Remove the file, use Git LFS or publish it as a Release asset."
     how_to_verify: "repoguard scan --format json (filter rule `forbidden-files.large-binary`); check with `git ls-files`"
     sources: []
+
+messages:
+  forbidden-files.larger_than_limit: "larger than 5 MiB"
+  forbidden-files.agent_folder_files:
+    one: "{count} file"
+    other: "{count} files"
+  forbidden-files.server_key_in_history: "server key in {path} (history only)"
+  forbidden-files.history_only_content: "content that exists only in history is not evaluated in this version"
+  forbidden-files.check_server_key_in_history: "check the file in history and, if it has a server key, revoke the key and rewrite history"

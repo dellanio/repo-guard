@@ -27,10 +27,9 @@
 //!
 //! Os `NaoVerificado` saem com `validador` vazio: quem chama (o conector) preenche com o próprio id.
 
-use crate::escopo::{
-    BlobIntroduzido, Escopo, EstadoHistorico, LIMITE_BLOB_BYTES, MOTIVO_GRANDE, MOTIVO_METADADOS,
-};
-use crate::modelo::{Cobertura, Grupo, ItemFora, Local, NaoVerificado};
+use crate::escopo::{BlobIntroduzido, Escopo, EstadoHistorico, LIMITE_BLOB_BYTES};
+use crate::i18n::{Msg, msg};
+use crate::modelo::{Cobertura, Grupo, ItemFora, Local, NaoVerificado, Texto};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
@@ -51,16 +50,6 @@ pub const LIMITE_ARQUIVO_BYTES: u64 = 5_000_000;
 const MAX_NOME: usize = 120;
 /// Extensão preservada ao encurtar um nome, se não passar disto (em bytes, com o ponto).
 const MAX_EXTENSAO: usize = 24;
-
-const MOTIVO_LINK: &str = "link simbólico não seguido";
-const MOTIVO_ILEGIVEL: &str = "ilegível";
-
-const O_QUE_ARVORE: &str = "árvore de trabalho";
-const O_QUE_HISTORICO: &str = "histórico";
-const O_QUE_NOTES: &str = "notes";
-
-/// Motivo do `NaoVerificado` quando o prazo vence durante a montagem.
-pub const MOTIVO_TEMPO: &str = "tempo esgotado na materialização";
 
 /// Prefixos das pastas temporárias do repo-guard (`tempfile` acrescenta 6 caracteres aleatórios).
 pub const PREFIXOS_TEMPORARIOS: [&str; 2] = [".repoguard-mat-", ".repoguard-gitleaks-"];
@@ -87,22 +76,18 @@ pub struct Materializado {
     pub esgotado: bool,
 }
 
-fn nv(o_que: &str, motivo: &str, como_resolver: &str) -> NaoVerificado {
+fn nv(o_que: Msg, motivo: Msg, como_resolver: Msg) -> NaoVerificado {
     NaoVerificado {
         validador: String::new(),
-        o_que: o_que.to_string(),
-        motivo: motivo.to_string(),
-        como_resolver: como_resolver.to_string(),
+        o_que: Texto::Msg(o_que),
+        motivo,
+        como_resolver,
     }
 }
 
-fn nv_limite(o_que: &str, grupo: &str) -> NaoVerificado {
-    nv(
-        o_que,
-        &format!("{grupo} acima do limite de materialização"),
-        "Reduza o escopo com `ignored` no .repoguard.yml (arquivos de segurança continuam no escopo) \
-         ou limpe o histórico; o limite é de 1 GiB por varredura.",
-    )
+/// Uma parte inteira (árvore, histórico ou notes) passou do limite total de materialização.
+fn nv_limite(o_que: Msg, motivo: Msg) -> NaoVerificado {
+    nv(o_que, motivo, msg::scan_materialization_limit_fix())
 }
 
 struct Montagem {
@@ -143,7 +128,7 @@ impl Montagem {
         nome: Option<&str>,
         conteudo: &[u8],
         local: Local,
-    ) -> Result<(), String> {
+    ) -> Result<(), Msg> {
         self.contador += 1;
         let numero = format!("{:06}", self.contador);
         let relativo = match nome {
@@ -154,11 +139,9 @@ impl Montagem {
             .split('/')
             .fold(self.raiz.clone(), |p, c| p.join(c));
         if let Some(pai) = destino.parent() {
-            fs::create_dir_all(pai)
-                .map_err(|e| format!("materialização: pasta temporária: {e}"))?;
+            fs::create_dir_all(pai).map_err(msg::scan_materialization_folder_failed)?;
         }
-        fs::write(&destino, conteudo)
-            .map_err(|e| format!("materialização: não foi possível gravar um arquivo: {e}"))?;
+        fs::write(&destino, conteudo).map_err(msg::scan_materialization_write_failed)?;
         self.total += conteudo.len() as u64;
         self.origens.push(Origem {
             relativo_na_pasta: relativo,
@@ -167,10 +150,10 @@ impl Montagem {
         Ok(())
     }
 
-    fn fora(&mut self, o_que: &str, motivo: &str) {
+    fn fora(&mut self, o_que: &str, motivo: Msg) {
         self.fora.push(ItemFora {
-            o_que: o_que.to_string(),
-            motivo: motivo.to_string(),
+            o_que: Texto::literal(o_que),
+            motivo,
         });
     }
 }
@@ -189,32 +172,33 @@ fn sha256(b: &[u8]) -> [u8; 32] {
 }
 
 /// Por que `Escopo::ler` não devolveu o conteúdo (sem ler o arquivo de novo).
-fn motivo_nao_lido(escopo: &Escopo, rel: &str) -> &'static str {
+fn motivo_nao_lido(escopo: &Escopo, rel: &str) -> Msg {
     match escopo.metadados(rel) {
-        Err(m) => m,
-        Ok(m) if m.file_type().is_symlink() => MOTIVO_LINK,
-        Ok(m) if m.is_file() && m.len() > LIMITE_BLOB_BYTES => MOTIVO_GRANDE,
-        Ok(m) if !m.is_file() => MOTIVO_METADADOS,
-        Ok(_) => MOTIVO_ILEGIVEL,
+        Err(e) => e.motivo(),
+        Ok(m) if m.file_type().is_symlink() => msg::coverage_symlink_not_followed(),
+        Ok(m) if m.is_file() && m.len() > LIMITE_BLOB_BYTES => msg::coverage_too_large(),
+        Ok(m) if !m.is_file() => msg::coverage_unreadable_metadata(),
+        Ok(_) => msg::coverage_unreadable(),
     }
 }
 
 /// Monta a pasta materializada do escopo, sem prazo. `limite_bytes` é o total de bytes materializados.
-pub fn materializar(escopo: &Escopo, limite_bytes: u64) -> Result<Materializado, String> {
+pub fn materializar(escopo: &Escopo, limite_bytes: u64) -> Result<Materializado, Msg> {
     materializar_ate(escopo, limite_bytes, None)
 }
 
 /// Como `materializar`, mas para quando `prazo` vence (conferido a cada arquivo da árvore, blob do
-/// histórico e nota): devolve o que montou, com `esgotado` e um `NaoVerificado` de `MOTIVO_TEMPO`.
+/// histórico e nota): devolve o que montou, com `esgotado` e um `NaoVerificado` de tempo esgotado
+/// (`scan.materialization_timeout`).
 pub fn materializar_ate(
     escopo: &Escopo,
     limite_bytes: u64,
     prazo: Option<Instant>,
-) -> Result<Materializado, String> {
+) -> Result<Materializado, Msg> {
     let pasta = tempfile::Builder::new()
         .prefix(".repoguard-mat-")
         .tempdir()
-        .map_err(|e| format!("materialização: não foi possível criar a pasta temporária: {e}"))?;
+        .map_err(msg::scan_materialization_create_failed)?;
     let mut m = Montagem {
         raiz: pasta.path().to_path_buf(),
         origens: Vec::new(),
@@ -249,11 +233,14 @@ pub fn materializar_ate(
             continue;
         };
         if bytes.len() as u64 > LIMITE_ARQUIVO_BYTES {
-            m.fora(rel, MOTIVO_GRANDE);
+            m.fora(rel, msg::coverage_too_large());
             continue;
         }
         if !m.cabe(bytes.len() as u64) {
-            nao_verificados.push(nv_limite(O_QUE_ARVORE, "árvore"));
+            nao_verificados.push(nv_limite(
+                msg::scope_worktree(),
+                msg::scan_materialization_limit_tree(),
+            ));
             break;
         }
         m.gravar(
@@ -268,21 +255,24 @@ pub fn materializar_ate(
     // Histórico e notes.
     match &escopo.historico {
         EstadoHistorico::Raso => nao_verificados.push(nv(
-            O_QUE_HISTORICO,
-            "clone raso: o histórico e as notes não foram avaliados",
-            "use fetch-depth: 0 (ou git fetch --unshallow)",
+            msg::scope_history(),
+            msg::history_shallow_with_notes(),
+            msg::history_fix_shallow(),
         )),
         EstadoHistorico::SemGit => nao_verificados.push(nv(
-            O_QUE_HISTORICO,
-            "pasta sem Git: o histórico não foi avaliado",
-            "rode dentro de um repositório Git para avaliar o histórico",
+            msg::scope_history(),
+            msg::history_no_git(),
+            msg::history_fix_no_git(),
         )),
         EstadoHistorico::Completo(_) if m.venceu() => {}
         EstadoHistorico::Completo(h) => {
             if m.estourou {
-                nao_verificados.push(nv_limite(O_QUE_HISTORICO, "histórico"));
+                nao_verificados.push(nv_limite(
+                    msg::scope_history(),
+                    msg::scan_materialization_limit_history(),
+                ));
             } else {
-                let mut erro: Option<String> = None;
+                let mut erro: Option<Msg> = None;
                 let mut estourou_aqui = false;
                 let resultado = h.blobs_introduzidos(&mut |b: BlobIntroduzido| {
                     if m.venceu() {
@@ -295,7 +285,7 @@ pub fn materializar_ate(
                         return ControlFlow::Continue(());
                     }
                     if b.conteudo.len() as u64 > LIMITE_ARQUIVO_BYTES {
-                        m.fora(&b.caminho, MOTIVO_GRANDE);
+                        m.fora(&b.caminho, msg::coverage_too_large());
                         return ControlFlow::Continue(());
                     }
                     if !m.cabe(b.conteudo.len() as u64) {
@@ -317,13 +307,16 @@ pub fn materializar_ate(
                 match resultado {
                     Ok(fora) => m.fora.extend(fora),
                     Err(e) => nao_verificados.push(nv(
-                        O_QUE_HISTORICO,
-                        &e,
-                        "corrija a causa indicada e rode de novo",
+                        msg::scope_history(),
+                        msg::history_read_error(e),
+                        msg::history_fix_cause(),
                     )),
                 }
                 if estourou_aqui {
-                    nao_verificados.push(nv_limite(O_QUE_HISTORICO, "histórico"));
+                    nao_verificados.push(nv_limite(
+                        msg::scope_history(),
+                        msg::scan_materialization_limit_history(),
+                    ));
                 }
             }
 
@@ -337,11 +330,15 @@ pub fn materializar_ate(
                         }
                         let bytes = n.texto.as_bytes();
                         if bytes.len() as u64 > LIMITE_ARQUIVO_BYTES {
-                            m.fora(&format!("{}:{}", n.referencia, n.alvo), MOTIVO_GRANDE);
+                            let o_que = format!("{}:{}", n.referencia, n.alvo);
+                            m.fora(&o_que, msg::coverage_too_large());
                             continue;
                         }
                         if !m.cabe(bytes.len() as u64) {
-                            nao_verificados.push(nv_limite(O_QUE_NOTES, "notes"));
+                            nao_verificados.push(nv_limite(
+                                msg::scope_notes(),
+                                msg::scan_materialization_limit_notes(),
+                            ));
                             break;
                         }
                         let l = local(Grupo::Notes, &n.referencia, Some(&n.alvo));
@@ -349,9 +346,9 @@ pub fn materializar_ate(
                     }
                 }
                 Some(Err(e)) => nao_verificados.push(nv(
-                    O_QUE_NOTES,
-                    &e,
-                    "corrija a causa indicada e rode de novo",
+                    msg::scope_notes(),
+                    msg::history_read_error(e),
+                    msg::history_fix_cause(),
                 )),
             }
         }
@@ -359,9 +356,9 @@ pub fn materializar_ate(
 
     if m.esgotado {
         nao_verificados.push(nv(
-            "escopo materializado",
-            MOTIVO_TEMPO,
-            "Reduza o escopo com `ignored` no .repoguard.yml (arquivos de segurança continuam no              escopo) ou limpe o histórico, e rode de novo.",
+            msg::scan_materialized_scope(),
+            msg::scan_materialization_timeout(),
+            msg::scan_materialization_timeout_fix(),
         ));
     }
     let cobertura = Cobertura {

@@ -8,3 +8,88 @@ cli.unknown_language: "unknown language: {value} (accepted: {accepted})"
 scan.missing_tools:
   one: "Missing {count} tool: {tools}"
   other: "Missing {count} tools: {tools}"
+
+# ---- Report items: what a validator could not verify, what to check by hand, what was left out ----
+
+# The core's own items (`scope`) and the "what" of whole areas.
+scope.worktree: "working tree"
+scope.requested_folder: "requested folder"
+scope.history: "history"
+scope.notes: "notes"
+scope.history_only_content: "content of files that exist only in history (large binaries, cloud client config) is not evaluated in this version"
+scope.history_keeps_removed_files: "history keeps files that are no longer in the tree"
+
+# Why an item was left out of the scan (`coverage.excluded[]`).
+coverage.too_large: "above the size limit"
+coverage.symlink_outside: "symbolic link pointing outside the repository"
+coverage.symlink_not_followed: "symbolic link not followed"
+coverage.ignored: "ignored in .repoguard.yml"
+coverage.submodule: "submodule not scanned"
+coverage.nested_repository: "nested Git repository not scanned"
+coverage.sparse_entry: "sparse index entry"
+coverage.special_file: "special file not scanned"
+coverage.folder_not_scanned: "folder not scanned"
+coverage.invalid_path: "invalid path on this platform"
+coverage.unreadable_metadata: "unreadable metadata"
+coverage.through_symlink: "goes through a symbolic link"
+coverage.missing_from_worktree: "missing from the working tree"
+coverage.unreadable: "unreadable"
+coverage.unreadable_folders:
+  one: "{count} folder could not be read"
+  other: "{count} folders could not be read"
+coverage.unreadable_entries:
+  one: "{count} entry could not be read"
+  other: "{count} entries could not be read"
+
+# Git history.
+history.broken_ref: "broken ref"
+history.object_missing: "object missing from the repository"
+history.note_too_large: "note above the size limit"
+history.note_missing: "missing note"
+history.unreadable_ref: "unreadable ref ({error})"
+history.unreadable_notes_ref: "unreadable notes ref ({error})"
+history.shallow: "shallow clone: history was not evaluated"
+history.shallow_with_notes: "shallow clone: history and notes were not evaluated"
+history.fix_shallow: "use fetch-depth: 0 (or git fetch --unshallow)"
+history.no_git: "folder without Git: history was not evaluated"
+history.fix_no_git: "run inside a Git repository to evaluate history"
+history.read_error: "{error}"
+history.fix_cause: "fix the cause shown and run again"
+
+# The validator runner.
+validator.whole: "whole validator"
+validator.not_applicable: "not applicable"
+validator.disabled: "disabled in the configuration"
+validator.not_available: "validator not available yet in this version"
+validator.update_when_released: "Update repoguard when the validator is released."
+validator.nothing_scanned: "nothing was scanned"
+validator.check_covered_files: "Check that the repository has files this validator covers."
+validator.failed: "{error}"
+validator.fix_cause: "Fix the cause shown and run again."
+validator.panic: "validator panicked"
+validator.panic_with_text: "validator panicked: {text}"
+validator.thread_failed: "could not start the thread: {error}"
+validator.report_incomplete: "Report the problem; the validator did not finish the check."
+validator.timeout: "timed out"
+validator.rerun_with_more_time: "Run again with a longer time limit or a smaller scope."
+validator.foreign_finding: "finding outside its owner"
+validator.foreign_rule: "internal error: rule {rule} does not belong to {validator}"
+validator.report_foreign_rule: "Report the problem; the validator emitted a rule it does not own."
+
+# The scan itself: remarks and the materialized copy of the scope.
+scan.profile_downgraded: "profile downgraded from {from} to {to}"
+scan.history_check_timeout: "history check not finished (timed out)"
+scan.materialized_scope: "materialized scope"
+scan.materialization_timeout: "timed out during materialization"
+scan.materialization_timeout_fix: "Narrow the scope with `ignored` in .repoguard.yml (security files stay in scope) or clean the history, and run again."
+scan.materialization_limit_tree: "working tree above the materialization limit"
+scan.materialization_limit_history: "history above the materialization limit"
+scan.materialization_limit_notes: "notes above the materialization limit"
+scan.materialization_limit_fix: "Narrow the scope with `ignored` in .repoguard.yml (security files stay in scope) or clean the history; the limit is 1 GiB per scan."
+scan.materialization_create_failed: "materialization: could not create the temporary folder: {error}"
+scan.materialization_folder_failed: "materialization: temporary folder: {error}"
+scan.materialization_write_failed: "materialization: could not write a file: {error}"
+
+# Remarks and notes of the report.
+report.visibility_assumed_private: "visibility not provided: assumed private"
+report.github_not_validated: "GitHub not validated: not provided"

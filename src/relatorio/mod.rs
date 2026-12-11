@@ -1,7 +1,12 @@
 //! Relatório (§4.9 do desenho) em texto, JSON e Markdown.
 //!
-//! Regra de ouro: a evidência de uma crítica só sai por `Evidencia::como_str()`, que já vem
-//! mascarada quando o valor é sensível. Nenhum renderizador tem outro caminho até o valor.
+//! Regra de ouro: a evidência de uma crítica só sai por `Evidencia::em()`, que já vem mascarada quando
+//! o valor é sensível. Nenhum renderizador tem outro caminho até o valor.
+//!
+//! Itens dinâmicos (não verificado, conferir à mão, fora da varredura, motivo de validador pulado,
+//! observações, nota do GitHub e evidência descritiva) carregam chave e argumentos (`Msg`); o texto só
+//! é montado aqui, no idioma do relatório (`t(r.idioma, ...)`), depois da neutralização dos
+//! argumentos e literais. O texto do catálogo nunca passa pela neutralização.
 
 mod json;
 mod markdown;
@@ -11,10 +16,8 @@ use crate::catalogo;
 use crate::config::{AgentePermitido, AlcanceWaiver, ConfigProjeto, Waiver};
 use crate::escopo::{Escopo, EstadoHistorico, Ignorado};
 use crate::ferramentas::checagem::FerramentaAusente;
-use crate::i18n::Idioma;
-use crate::modelo::{
-    Categoria, ConferirAMao, Evidencia, ItemFora, NaoVerificado, Perfil, Visibilidade,
-};
+use crate::i18n::{Idioma, Msg, msg, t};
+use crate::modelo::{Categoria, ConferirAMao, ItemFora, NaoVerificado, Perfil, Visibilidade};
 use crate::politica::{Avaliacao, CriticaAvaliada, EstadoCritica, Tipo, Veredito};
 use crate::stack::Stack;
 use crate::validador::{EstadoValidador, ResultadoValidador};
@@ -146,10 +149,11 @@ pub struct Relatorio {
     pub ignorados: Vec<Ignorado>,
     pub resultados: Vec<ResultadoValidador>,
     pub avaliacao: Avaliacao,
-    pub nota_github: String,
+    /// Nota da seção GitHub (resume outros campos: não ganha `code` no JSON).
+    pub nota_github: Msg,
     pub conferir_a_mao: Vec<ConferirAMao>,
     /// Avisos de contexto, mostrados logo após o resumo (rebaixe de perfil, visibilidade assumida…).
-    pub observacoes: Vec<String>,
+    pub observacoes: Vec<Msg>,
     /// Ferramentas que conectores aplicáveis precisam e não estão instaladas.
     pub ferramentas_ausentes: Vec<FerramentaAusente>,
     pub config: ConfigProjeto,
@@ -185,12 +189,14 @@ fn caminhos_do_relatorio(r: &Relatorio, s: &str) -> String {
     neutralizar_caminhos(s, &r.cobertura.raiz_absoluta, r.cobertura.home.as_deref())
 }
 
-/// Aplica `l` a todo texto do relatório que vem de fora (menos `raiz_local`, que o chamador trata).
+/// Aplica `l` a todo texto do relatório que vem de fora (menos `raiz_local`, que o chamador trata): aos
+/// campos de texto, aos literais e aos argumentos de cada mensagem. O texto do catálogo não passa por
+/// `l`: é montado depois, no idioma do relatório.
 fn mapear_textos(r: &Relatorio, l: &dyn Fn(&str) -> String) -> Relatorio {
     let mut n = r.clone();
     n.versao_repoguard = l(&r.versao_repoguard);
-    n.nota_github = l(&r.nota_github);
-    n.observacoes = r.observacoes.iter().map(|s| l(s)).collect();
+    n.nota_github = r.nota_github.mapear_args(l);
+    n.observacoes = r.observacoes.iter().map(|m| m.mapear_args(l)).collect();
     n.ferramentas_ausentes = r
         .ferramentas_ausentes
         .iter()
@@ -203,10 +209,7 @@ fn mapear_textos(r: &Relatorio, l: &dyn Fn(&str) -> String) -> Relatorio {
     n.conferir_a_mao = r.conferir_a_mao.iter().map(|c| conferir(c, &l)).collect();
     n.cobertura.raiz = l(&r.cobertura.raiz);
     n.cobertura.pedido = r.cobertura.pedido.as_deref().map(&l);
-    for f in &mut n.cobertura.fora {
-        f.o_que = l(&f.o_que);
-        f.motivo = l(&f.motivo);
-    }
+    n.cobertura.fora = r.cobertura.fora.iter().map(|f| fora(f, l)).collect();
     for i in &mut n.ignorados {
         i.glob = l(&i.glob);
         i.caminhos = i.caminhos.iter().map(|s| l(s)).collect();
@@ -220,13 +223,10 @@ fn mapear_textos(r: &Relatorio, l: &dyn Fn(&str) -> String) -> Relatorio {
             EstadoValidador::NaoVerificado(nv) => {
                 EstadoValidador::NaoVerificado(nao_verificado(nv, &l))
             }
-            EstadoValidador::Pulado(m) => EstadoValidador::Pulado(l(m)),
+            EstadoValidador::Pulado(m) => EstadoValidador::Pulado(m.mapear_args(l)),
             e => e.clone(),
         };
-        for f in &mut v.cobertura.fora {
-            f.o_que = l(&f.o_que);
-            f.motivo = l(&f.motivo);
-        }
+        v.cobertura.fora = v.cobertura.fora.iter().map(|f| fora(f, l)).collect();
         v.nao_verificados = v
             .nao_verificados
             .iter()
@@ -237,7 +237,7 @@ fn mapear_textos(r: &Relatorio, l: &dyn Fn(&str) -> String) -> Relatorio {
     for c in &mut n.avaliacao.criticas {
         c.critica.regra = l(&c.critica.regra);
         c.critica.ferramenta = l(&c.critica.ferramenta);
-        c.critica.evidencia = Evidencia::texto(l(c.critica.evidencia.como_str()));
+        c.critica.evidencia = c.critica.evidencia.mapear(l);
         c.critica.local.arquivo = c.critica.local.arquivo.as_deref().map(&l);
         c.critica.local.commit = c.critica.local.commit.as_deref().map(&l);
     }
@@ -368,39 +368,49 @@ fn limite_de_nome(resto: &str) -> bool {
     }
 }
 
-/// Aplica `l` a todo texto de um item de `conferir_a_mao`.
+/// Aplica `l` a todo texto de um item de `conferir_a_mao` (literais e argumentos).
 fn conferir(c: &ConferirAMao, l: &dyn Fn(&str) -> String) -> ConferirAMao {
     ConferirAMao {
         validador: l(&c.validador),
-        o_que: l(&c.o_que),
-        motivo: l(&c.motivo),
+        o_que: c.o_que.mapear(l),
+        motivo: c.motivo.mapear_args(l),
         arquivo: c.arquivo.as_deref().map(l),
         linha: c.linha,
     }
 }
 
-/// `arquivo:linha — o_que (motivo)`; sem arquivo, `o_que (motivo)`. `f` escapa cada trecho.
-fn linha_conferir(c: &ConferirAMao, f: impl Fn(&str) -> String) -> String {
+/// `arquivo:linha — o_que (motivo)`; sem arquivo, `o_que (motivo)`, no idioma do relatório. `f`
+/// escapa cada trecho.
+fn linha_conferir(c: &ConferirAMao, idioma: Idioma, f: impl Fn(&str) -> String) -> String {
     let local = match (&c.arquivo, c.linha) {
         (Some(a), Some(n)) => format!("{}:{n} — ", f(a)),
         (Some(a), None) => format!("{} — ", f(a)),
         _ => String::new(),
     };
-    format!("{local}{} ({})", f(&c.o_que), f(&c.motivo))
+    format!(
+        "{local}{} ({})",
+        f(&c.o_que.em(idioma)),
+        f(&t(idioma, &c.motivo))
+    )
 }
 
 fn nao_verificado(n: &NaoVerificado, l: &dyn Fn(&str) -> String) -> NaoVerificado {
     NaoVerificado {
         validador: l(&n.validador),
-        o_que: l(&n.o_que),
-        motivo: l(&n.motivo),
-        como_resolver: l(&n.como_resolver),
+        o_que: n.o_que.mapear(l),
+        motivo: n.motivo.mapear_args(l),
+        como_resolver: n.como_resolver.mapear_args(l),
+    }
+}
+
+fn fora(f: &ItemFora, l: &dyn Fn(&str) -> String) -> ItemFora {
+    ItemFora {
+        o_que: f.o_que.mapear(l),
+        motivo: f.motivo.mapear_args(l),
     }
 }
 
 // ---- Helpers compartilhados pelos três formatos ----
-
-pub(crate) const MSG_VISIBILIDADE: &str = "visibilidade não informada: assumida privada";
 
 /// Nome serializado (snake_case ou minúsculo) de um valor com `Serialize`.
 pub fn nome<T: Serialize>(v: &T) -> String {
@@ -425,14 +435,13 @@ pub fn resumo(r: &Relatorio) -> String {
     texto::resumo(&n)
 }
 
-pub(crate) fn observacoes(r: &Relatorio) -> Vec<String> {
+/// As observações do relatório, com a de visibilidade assumida na frente quando a visibilidade não
+/// foi informada (e ainda não está na lista: compara a chave).
+pub(crate) fn observacoes(r: &Relatorio) -> Vec<Msg> {
     let mut v = r.observacoes.clone();
-    if !r.visibilidade_informada
-        && !v
-            .iter()
-            .any(|o| o.starts_with("visibilidade não informada"))
-    {
-        v.insert(0, MSG_VISIBILIDADE.to_string());
+    let visibilidade = msg::report_visibility_assumed_private();
+    if !r.visibilidade_informada && !v.iter().any(|o| o.chave() == visibilidade.chave()) {
+        v.insert(0, visibilidade);
     }
     v
 }
@@ -560,13 +569,13 @@ pub(crate) fn local_str(c: &CriticaAvaliada) -> String {
     s
 }
 
-/// `(estado, motivo)` de um validador.
-pub(crate) fn estado_validador(e: &EstadoValidador) -> (&'static str, Option<String>) {
+/// `(estado, motivo)` de um validador. O motivo só existe em `not_verified` e `skipped`.
+pub(crate) fn estado_validador(e: &EstadoValidador) -> (&'static str, Option<&Msg>) {
     match e {
         EstadoValidador::Ok => ("ok", None),
         EstadoValidador::ComCriticas => ("has_findings", None),
-        EstadoValidador::NaoVerificado(nv) => ("not_verified", Some(nv.motivo.clone())),
-        EstadoValidador::Pulado(m) => ("skipped", Some(m.clone())),
+        EstadoValidador::NaoVerificado(nv) => ("not_verified", Some(&nv.motivo)),
+        EstadoValidador::Pulado(m) => ("skipped", Some(m)),
     }
 }
 

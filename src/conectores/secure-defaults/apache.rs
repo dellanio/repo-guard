@@ -54,10 +54,10 @@ fn avaliar_protocolos(diretiva: &str, args: &[String], linha: u32, saida: &mut V
     if let Some(p) = antigos.first() {
         saida.push(Achado::critica(PROTOCOLO_ANTIGO, linha, &[diretiva, p]));
     } else if !tem_externo && !literais.is_empty() && !tls13 {
-        saida.push(Achado::critica(
+        saida.push(Achado::sem_tls13(
             PROTOCOLO_ANTIGO,
             linha,
-            &[diretiva, &args.join(" "), "(no TLSv1.3)"],
+            &[diretiva, &args.join(" ")],
         ));
     }
     if tem_externo {

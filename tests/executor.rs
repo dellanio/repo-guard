@@ -1,7 +1,9 @@
 use repoguard::config::ConfigProjeto;
 use repoguard::escopo::montar_escopo;
+use repoguard::i18n::{Idioma, Msg, msg};
 use repoguard::modelo::{
-    Categoria, Cobertura, Critica, Evidencia, Grupo, Local, NaoVerificado, Perfil, Visibilidade,
+    Categoria, Cobertura, Critica, Evidencia, Grupo, Local, NaoVerificado, Perfil, Texto,
+    Visibilidade,
 };
 use repoguard::stack::Stack;
 use repoguard::validador::{
@@ -75,9 +77,9 @@ fn critica_de(regra: &str) -> Critica {
 fn nv(id: &str) -> NaoVerificado {
     NaoVerificado {
         validador: id.into(),
-        o_que: "parte".into(),
-        motivo: "m".into(),
-        como_resolver: "r".into(),
+        o_que: Texto::literal("parte"),
+        motivo: msg::validator_failed("m"),
+        como_resolver: msg::validator_fix_cause(),
     }
 }
 
@@ -97,7 +99,7 @@ impl Validador for Falso {
     fn aplica(&self, _: &Contexto) -> bool {
         !matches!(self.c, Comportamento::NaoAplica)
     }
-    fn executar(&self, _: &Contexto) -> Result<SaidaValidador, String> {
+    fn executar(&self, _: &Contexto) -> Result<SaidaValidador, Msg> {
         match &self.c {
             Comportamento::Vazio
             | Comportamento::NaoAplica
@@ -108,11 +110,11 @@ impl Validador for Falso {
                 nao_verificados: vec![],
                 conferir_a_mao: vec![],
             }),
-            Comportamento::Erro(m) => Err((*m).to_string()),
+            Comportamento::Erro(m) => Err(msg::validator_failed(m)),
             Comportamento::Panico => panic!("explodiu"),
             Comportamento::Dorme(ms) => {
                 std::thread::sleep(Duration::from_millis(*ms));
-                Err("tarde demais".into())
+                Err(msg::validator_failed("tarde demais"))
             }
             Comportamento::Achados => Ok(SaidaValidador {
                 criticas: vec![critica_de(&regra_de(self.id))],
@@ -144,9 +146,9 @@ fn validador_vazio_vira_nao_verificado() {
     let r = executar_todos(vec![f("zeta", Comportamento::Vazio)], ctx_simples(), T);
     match &achar(&r, "zeta").estado {
         EstadoValidador::NaoVerificado(n) => {
-            assert_eq!(n.motivo, "nada foi varrido");
+            assert_eq!(n.motivo.chave(), "validator.nothing_scanned");
             assert_eq!(n.validador, "zeta");
-            assert_eq!(n.o_que, "validador inteiro");
+            assert_eq!(n.o_que, Texto::Msg(msg::validator_whole()));
         }
         e => panic!("esperava NaoVerificado, veio {e:?}"),
     }
@@ -160,7 +162,9 @@ fn erro_vira_nao_verificado() {
         T,
     );
     match &achar(&r, "zeta").estado {
-        EstadoValidador::NaoVerificado(n) => assert_eq!(n.motivo, "deu ruim"),
+        EstadoValidador::NaoVerificado(n) => {
+            assert_eq!(n.motivo, msg::validator_failed("deu ruim"))
+        }
         e => panic!("{e:?}"),
     }
 }
@@ -171,7 +175,7 @@ fn panico_vira_nao_verificado() {
     match &achar(&r, "zeta").estado {
         EstadoValidador::NaoVerificado(n) => {
             // O texto do pânico pode carregar dado do repositório: não vai para o relatório.
-            assert_eq!(n.motivo, "pânico no validador");
+            assert_eq!(n.motivo, msg::validator_panic());
             assert!(!format!("{n:?}").contains("explodiu"), "{n:?}");
         }
         e => panic!("{e:?}"),
@@ -191,7 +195,7 @@ fn timeout_vira_nao_verificado() {
         "esperou a thread"
     );
     match &achar(&r, "zeta").estado {
-        EstadoValidador::NaoVerificado(n) => assert_eq!(n.motivo, "tempo esgotado"),
+        EstadoValidador::NaoVerificado(n) => assert_eq!(n.motivo.chave(), "validator.timeout"),
         e => panic!("{e:?}"),
     }
 }
@@ -202,12 +206,12 @@ fn desligado_vira_pulado() {
     let r = executar_todos(vec![f("zeta", Comportamento::Achados)], c, T);
     assert_eq!(
         achar(&r, "zeta").estado,
-        EstadoValidador::Pulado("desligado na configuração".into())
+        EstadoValidador::Pulado(msg::validator_disabled())
     );
     // esperado e sem implementação, mas desligado: Pulado, não NaoVerificado
     assert_eq!(
         achar(&r, "secrets").estado,
-        EstadoValidador::Pulado("desligado na configuração".into())
+        EstadoValidador::Pulado(msg::validator_disabled())
     );
 }
 
@@ -216,7 +220,7 @@ fn nao_aplica_vira_pulado() {
     let r = executar_todos(vec![f("zeta", Comportamento::NaoAplica)], ctx_simples(), T);
     assert_eq!(
         achar(&r, "zeta").estado,
-        EstadoValidador::Pulado("não se aplica".into())
+        EstadoValidador::Pulado(msg::validator_not_applicable())
     );
 }
 
@@ -225,7 +229,7 @@ fn esperado_sem_implementacao_vira_nao_verificado() {
     let r = executar_todos(vec![], ctx_simples(), T);
     match &achar(&r, "secrets").estado {
         EstadoValidador::NaoVerificado(n) => {
-            assert_eq!(n.motivo, "validador ainda não disponível nesta versão");
+            assert_eq!(n.motivo.chave(), "validator.not_available");
             assert_eq!(n.validador, "secrets");
         }
         e => panic!("{e:?}"),
@@ -253,7 +257,9 @@ fn autores_so_em_publico() {
     assert!(r.iter().all(|x| x.id != "authors"));
     let r = executar_todos(vec![], ctx(vec![], Visibilidade::Publica, &[]), T);
     match &achar(&r, "authors").estado {
-        EstadoValidador::NaoVerificado(n) => assert!(n.motivo.contains("ainda não disponível")),
+        EstadoValidador::NaoVerificado(n) => {
+            assert_eq!(n.motivo.chave(), "validator.not_available")
+        }
         e => panic!("{e:?}"),
     }
     // implementado e so_publico em scan privado: omitido por inteiro
@@ -328,7 +334,7 @@ fn panico_em_versao_vira_nao_verificado() {
     match &achar(&r, "zeta").estado {
         EstadoValidador::NaoVerificado(n) => {
             assert_eq!(n.validador, "zeta");
-            assert!(n.motivo.contains("pânico"), "{}", n.motivo);
+            assert_eq!(n.motivo.chave(), "validator.panic", "{:?}", n.motivo);
         }
         e => panic!("esperava NaoVerificado, veio {e:?}"),
     }
@@ -348,7 +354,7 @@ fn filtro_do_gancho_cala_threads_de_validador() {
 
 #[test]
 fn historico_lento_falha_fechado() {
-    use repoguard::scan::{CONFERIR_HISTORICO, OBS_HISTORICO_ESGOTADO, etapa_historico};
+    use repoguard::scan::etapa_historico;
     let (mut conferir, mut obs) = (vec![], vec![]);
     let ini = Instant::now();
     etapa_historico(
@@ -362,9 +368,12 @@ fn historico_lento_falha_fechado() {
     );
     assert!(ini.elapsed() < Duration::from_secs(3));
     assert_eq!(conferir.len(), 1);
-    assert_eq!(conferir[0].o_que, CONFERIR_HISTORICO);
+    assert_eq!(
+        conferir[0].o_que.codigo(),
+        Some("scope.history_only_content")
+    );
     assert_eq!(conferir[0].validador, "scope");
-    assert_eq!(obs, vec![OBS_HISTORICO_ESGOTADO.to_string()]);
+    assert_eq!(obs, vec![msg::scan_history_check_timeout()]);
 }
 
 #[test]
@@ -410,7 +419,7 @@ impl Validador for Emissor {
     fn aplica(&self, _: &Contexto) -> bool {
         true
     }
-    fn executar(&self, _: &Contexto) -> Result<SaidaValidador, String> {
+    fn executar(&self, _: &Contexto) -> Result<SaidaValidador, Msg> {
         Ok(SaidaValidador {
             criticas: self.criticas.clone(),
             cobertura: Cobertura {
@@ -441,17 +450,17 @@ fn critica_de_regra_alheia_vira_nao_verificado() {
     let fora: Vec<&NaoVerificado> = h
         .nao_verificados
         .iter()
-        .filter(|n| n.o_que == "crítica fora do dono")
+        .filter(|n| n.o_que.codigo() == Some("validator.foreign_finding"))
         .collect();
     assert_eq!(fora.len(), 2, "{:?}", h.nao_verificados);
     assert_eq!(fora[0].validador, "hygiene");
     assert_eq!(
         fora[0].motivo,
-        "erro interno: a regra secrets.secret-in-code não pertence a hygiene"
+        msg::validator_foreign_rule("secrets.secret-in-code", "hygiene")
     );
     assert_eq!(
         fora[1].motivo,
-        "erro interno: a regra nao.existe não pertence a hygiene"
+        msg::validator_foreign_rule("nao.existe", "hygiene")
     );
 }
 
@@ -499,7 +508,7 @@ fn criticas_repetidas_viram_uma() {
     // Igual em (regra, grupo, arquivo, linha, commit) vira uma, mesmo com evidência diferente;
     // fica a primeira.
     assert_eq!(h.criticas.len(), 2, "{:?}", h.criticas);
-    assert_eq!(h.criticas[0].evidencia.como_str(), "e");
+    assert_eq!(h.criticas[0].evidencia.em(Idioma::En), "e");
     assert_eq!(h.criticas[1].local.linha, Some(2));
 }
 
@@ -513,11 +522,11 @@ impl Validador for Impostor {
     fn aplica(&self, _: &Contexto) -> bool {
         true
     }
-    fn executar(&self, _: &Contexto) -> Result<SaidaValidador, String> {
+    fn executar(&self, _: &Contexto) -> Result<SaidaValidador, Msg> {
         let item = |validador: &str| repoguard::modelo::ConferirAMao {
             validador: validador.to_string(),
-            o_que: "algo".to_string(),
-            motivo: "porque".to_string(),
+            o_que: Texto::literal("algo"),
+            motivo: msg::validator_failed("porque"),
             arquivo: None,
             linha: None,
         };

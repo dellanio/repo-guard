@@ -638,7 +638,7 @@ fn perfil_rebaixado_aparece_na_saida() {
         .args(["scan", "--profile", "poc"])
         .assert()
         .stdout(predicate::str::contains(
-            "perfil rebaixado de standard para poc",
+            "profile downgraded from standard to poc",
         ));
 }
 
@@ -673,12 +673,14 @@ fn fora_de_validador_aparece_nos_tres_formatos() {
     let fora = ign["coverage"]["excluded"].as_array().unwrap();
     assert!(
         fora.iter()
-            .any(|f| f["reason"] == "binário: conteúdo não lido" && f["what"].is_string()),
+            .any(|f| f["code"] == "loose-suppressions.binary_not_read"
+                && f["reason"] == "binary: content not read"
+                && f["what"].is_string()),
         "{ign}"
     );
     for formato in ["text", "markdown"] {
         let s = saida(&r, formato);
-        assert!(s.contains("binário: conteúdo não lido"), "{formato}: {s}");
+        assert!(s.contains("binary: content not read"), "{formato}: {s}");
     }
 }
 
@@ -798,7 +800,7 @@ fn waiver_add_linha_nao_le_por_pasta_ligada() {
     assert!(!r.caminho().join(".repoguard.yml").exists());
 }
 
-const LINHA_HISTORICO: &str = "conteúdo de arquivos só no histórico (binários grandes, config de cliente cloud) não é avaliado nesta versão";
+const LINHA_HISTORICO: &str = "content of files that exist only in history (large binaries, cloud client config) is not evaluated in this version";
 
 #[test]
 fn conferir_a_mao_avisa_conteudo_so_no_historico() {
@@ -806,6 +808,11 @@ fn conferir_a_mao_avisa_conteudo_so_no_historico() {
     let (_, v) = json(&r, &[]);
     let mao = v["manual_review"].as_array().unwrap();
     assert!(!mao.iter().any(|x| x["what"] == LINHA_HISTORICO), "{v}");
+    assert!(
+        !mao.iter()
+            .any(|x| x["code"] == "scope.history_keeps_removed_files"),
+        "{v}"
+    );
 
     r.escrever("velho.bin", "x");
     r.commit("velho");
@@ -881,14 +888,14 @@ fn detect_e_scan_concordam_na_aplicabilidade() {
             .get(id)
             .unwrap_or_else(|| panic!("detect não lista {id}"));
         if val["status"] == "skipped" {
-            let motivo = val["reason"].as_str().unwrap_or("");
+            let motivo = val["reason_code"].as_str().unwrap_or("");
             // Pulado por `aplica` (sem candidatos): o `detect` só olha stack e configuração e
             // diz "rodaria"; o validador decide ao ver os arquivos.
             let sem_candidatos = id == "secure-defaults"
                 && sit == "rodaria"
-                && motivo == "nenhuma configuração TLS, go.mod ou Cargo.toml";
+                && motivo == "secure-defaults.not_applicable";
             assert!(
-                sem_candidatos || (sit.starts_with("desligado") && motivo.contains("desligado")),
+                sem_candidatos || (sit.starts_with("desligado") && motivo == "validator.disabled"),
                 "{id}: detect '{sit}' x scan '{motivo}'"
             );
         } else {

@@ -1,8 +1,9 @@
 //! Leitura do histórico Git com `gix`: commits de todas as refs, tags anotadas, caminhos que já
 //! existiram, blobs introduzidos e Git Notes. Nada é executado e nenhum filtro é aplicado.
 
-use super::{FiltroIgnorados, LIMITE_BLOB_BYTES, MOTIVO_GRANDE, texto_erro};
-use crate::modelo::ItemFora;
+use super::{FiltroIgnorados, LIMITE_BLOB_BYTES, texto_erro};
+use crate::i18n::msg;
+use crate::modelo::{ItemFora, Texto};
 use gix::ObjectId;
 use std::collections::{BTreeSet, HashSet};
 use std::fmt;
@@ -10,10 +11,6 @@ use std::ops::ControlFlow;
 use std::sync::OnceLock;
 
 const PREFIXO_NOTAS: &str = "refs/notes/";
-const MOTIVO_AUSENTE: &str = "objeto ausente no repositório";
-const MOTIVO_REF_QUEBRADA: &str = "ref quebrada";
-const MOTIVO_NOTA_GRANDE: &str = "nota acima do limite de tamanho";
-const MOTIVO_NOTA_AUSENTE: &str = "nota ausente";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitInfo {
@@ -126,8 +123,8 @@ impl Historico {
                 Ok(r) => r,
                 Err(e) => {
                     fora.push(ItemFora {
-                        o_que: format!("ref ilegível ({e})"),
-                        motivo: MOTIVO_REF_QUEBRADA.to_string(),
+                        o_que: Texto::Msg(msg::history_unreadable_ref(e)),
+                        motivo: msg::history_broken_ref(),
                     });
                     continue;
                 }
@@ -139,8 +136,8 @@ impl Historico {
             match r.peel_to_id() {
                 Ok(id) => pontas.classificar(&local, nome, id.detach(), &mut fora),
                 Err(_) => fora.push(ItemFora {
-                    o_que: nome,
-                    motivo: MOTIVO_REF_QUEBRADA.to_string(),
+                    o_que: Texto::Literal(nome),
+                    motivo: msg::history_broken_ref(),
                 }),
             }
         }
@@ -151,13 +148,13 @@ impl Historico {
             Ok(head) => match head.into_peeled_id() {
                 Ok(id) => pontas.classificar(&local, "HEAD".to_string(), id.detach(), &mut fora),
                 Err(_) => fora.push(ItemFora {
-                    o_que: "HEAD".to_string(),
-                    motivo: MOTIVO_REF_QUEBRADA.to_string(),
+                    o_que: Texto::Literal("HEAD".to_string()),
+                    motivo: msg::history_broken_ref(),
                 }),
             },
             Err(_) => fora.push(ItemFora {
-                o_que: "HEAD".to_string(),
-                motivo: MOTIVO_REF_QUEBRADA.to_string(),
+                o_que: Texto::Literal("HEAD".to_string()),
+                motivo: msg::history_broken_ref(),
             }),
         }
         let ordem = ordenar_commits(&local, pontas.commits)?;
@@ -407,8 +404,8 @@ impl Historico {
                 Ok(r) => r,
                 Err(e) => {
                     fora.push(ItemFora {
-                        o_que: format!("ref de notas ilegível ({e})"),
-                        motivo: MOTIVO_REF_QUEBRADA.to_string(),
+                        o_que: Texto::Msg(msg::history_unreadable_notes_ref(e)),
+                        motivo: msg::history_broken_ref(),
                     });
                     continue;
                 }
@@ -416,8 +413,8 @@ impl Historico {
             let referencia = r.name().as_bstr().to_string();
             let Ok(ponta) = r.peel_to_id() else {
                 fora.push(ItemFora {
-                    o_que: referencia,
-                    motivo: MOTIVO_REF_QUEBRADA.to_string(),
+                    o_que: Texto::Literal(referencia),
+                    motivo: msg::history_broken_ref(),
                 });
                 continue;
             };
@@ -454,15 +451,15 @@ impl Historico {
                             .map_err(texto_erro("não foi possível ler uma nota"))?
                         else {
                             fora.push(ItemFora {
-                                o_que: format!("{referencia}:{alvo}"),
-                                motivo: MOTIVO_NOTA_AUSENTE.to_string(),
+                                o_que: Texto::Literal(format!("{referencia}:{alvo}")),
+                                motivo: msg::history_note_missing(),
                             });
                             continue;
                         };
                         if cab.size() > LIMITE_BLOB_BYTES {
                             fora.push(ItemFora {
-                                o_que: format!("{referencia}:{alvo}"),
-                                motivo: MOTIVO_NOTA_GRANDE.to_string(),
+                                o_que: Texto::Literal(format!("{referencia}:{alvo}")),
+                                motivo: msg::history_note_too_large(),
                             });
                             continue;
                         }
@@ -519,8 +516,8 @@ impl Pontas {
             // Tag já foi descascada por `peel_to_id`; não sobra nada a varrer.
             Ok(gix::object::Kind::Tag) => {}
             Err(_) => fora.push(ItemFora {
-                o_que: nome,
-                motivo: MOTIVO_REF_QUEBRADA.to_string(),
+                o_que: Texto::Literal(nome),
+                motivo: msg::history_broken_ref(),
             }),
         }
     }
@@ -540,15 +537,15 @@ fn entregar(
         .try_find_header(id)
         .map_err(texto_erro("não foi possível ler um blob"))?;
     let motivo = match cabecalho {
-        None => Some(MOTIVO_AUSENTE),
-        Some(c) if c.size() > LIMITE_BLOB_BYTES => Some(MOTIVO_GRANDE),
+        None => Some(msg::history_object_missing()),
+        Some(c) if c.size() > LIMITE_BLOB_BYTES => Some(msg::coverage_too_large()),
         Some(_) => None,
     };
     if let Some(motivo) = motivo {
         if fora_vistos.insert(caminho.clone()) {
             fora.push(ItemFora {
-                o_que: caminho,
-                motivo: motivo.to_string(),
+                o_que: Texto::Literal(caminho),
+                motivo,
             });
         }
         return Ok(ControlFlow::Continue(()));

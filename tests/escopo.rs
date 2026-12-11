@@ -4,6 +4,8 @@ use comum::{Isolamento, RepoTeste, git_em};
 use repoguard::escopo::{
     BlobIntroduzido, Escopo, EstadoHistorico, Historico, LIMITE_BLOB_BYTES, montar_escopo,
 };
+use repoguard::i18n::Idioma;
+use repoguard::modelo::Texto;
 use repoguard::padroes_proibidos::nunca_ignoravel;
 use std::fs;
 use std::ops::ControlFlow;
@@ -198,11 +200,9 @@ fn blob_grande_fica_fora() {
     r.escrever("pequeno.txt", "ok");
     r.commit("grande");
     let e = sem_ignorados(r.caminho());
-    assert!(
-        e.fora
-            .iter()
-            .any(|f| f.o_que == "grande.bin" && f.motivo == "acima do limite de tamanho")
-    );
+    assert!(e.fora.iter().any(
+        |f| f.o_que == Texto::literal("grande.bin") && f.motivo.chave() == "coverage.too_large"
+    ));
     assert!(e.ler("grande.bin").is_none());
     let h = historico(&e);
     let (blobs, fora) = todos_blobs(h);
@@ -212,10 +212,9 @@ fn blob_grande_fica_fora() {
             .iter()
             .any(|b| b.caminho == "pequeno.txt" && b.conteudo == b"ok")
     );
-    assert!(
-        fora.iter()
-            .any(|f| f.o_que == "grande.bin" && f.motivo == "acima do limite de tamanho")
-    );
+    assert!(fora.iter().any(
+        |f| f.o_que == Texto::literal("grande.bin") && f.motivo.chave() == "coverage.too_large"
+    ));
 }
 
 #[test]
@@ -330,11 +329,9 @@ fn ignorados_saem_do_escopo_e_ficam_visiveis() {
             .any(|c| c == "fixtures/solto.txt")
     );
     assert!(e.ignorados[0].nao_ignoraveis.is_empty());
-    assert!(
-        e.fora
-            .iter()
-            .any(|f| f.o_que == "fixtures/**" && f.motivo == "ignorado em .repoguard.yml")
-    );
+    assert!(e.fora.iter().any(
+        |f| f.o_que == Texto::literal("fixtures/**") && f.motivo.chave() == "coverage.ignored"
+    ));
 }
 
 #[test]
@@ -448,13 +445,14 @@ fn link_simbolico_para_fora_fica_fora_e_nao_e_lido() {
     assert!(e.nao_rastreados.iter().any(|c| c == "link.txt"));
     assert!(e.ler("link.txt").is_none());
     assert!(e.ler("link_dentro.txt").is_none());
-    assert!(e.fora.iter().any(
-        |f| f.o_que == "link.txt" && f.motivo == "link simbólico para fora do repositório"
-    ));
+    assert!(
+        e.fora.iter().any(|f| f.o_que == Texto::literal("link.txt")
+            && f.motivo.chave() == "coverage.symlink_outside")
+    );
     // Link para dentro também não é seguido, e isso fica registrado.
     assert_eq!(
         motivos_de(&e, "link_dentro.txt"),
-        ["link simbólico não seguido"]
+        ["coverage.symlink_not_followed"]
     );
 }
 
@@ -567,9 +565,8 @@ fn juncao_para_fora_nao_e_seguida() {
     assert!(e.ler("juncao").is_none());
     assert!(e.nao_rastreados.iter().any(|c| c == "juncao"));
     assert!(
-        e.fora
-            .iter()
-            .any(|f| f.o_que == "juncao" && f.motivo == "link simbólico para fora do repositório")
+        e.fora.iter().any(|f| f.o_que == Texto::literal("juncao")
+            && f.motivo.chave() == "coverage.symlink_outside")
     );
 }
 
@@ -604,7 +601,7 @@ fn ignorado_so_no_historico_tambem_aparece() {
     r.commit("dois");
     let e = montar_escopo(r.caminho(), &["velho/**".to_string()]).unwrap();
     assert_eq!(e.ignorados[0].caminhos, vec!["velho/a.txt"]);
-    assert!(e.fora.iter().any(|f| f.o_que == "velho/**"));
+    assert!(e.fora.iter().any(|f| f.o_que == Texto::literal("velho/**")));
     assert!(
         !historico(&e)
             .caminhos_historicos()
@@ -619,11 +616,9 @@ fn arquivo_grande_nao_rastreado_fica_fora() {
     r.escrever("grande.dat", vec![0u8; (LIMITE_BLOB_BYTES + 1) as usize]);
     let e = sem_ignorados(r.caminho());
     assert_eq!(e.nao_rastreados, vec!["grande.dat"]);
-    assert!(
-        e.fora
-            .iter()
-            .any(|f| f.o_que == "grande.dat" && f.motivo == "acima do limite de tamanho")
-    );
+    assert!(e.fora.iter().any(
+        |f| f.o_que == Texto::literal("grande.dat") && f.motivo.chave() == "coverage.too_large"
+    ));
     assert!(e.ler("grande.dat").is_none());
 }
 
@@ -647,10 +642,10 @@ fn nota_grande_fica_fora() {
     let h = historico(&e);
     assert!(h.notas().unwrap().is_empty());
     assert!(
-        e.fora
-            .iter()
-            .any(|f| f.o_que.starts_with("refs/notes/commits:")
-                && f.motivo == "nota acima do limite de tamanho"),
+        e.fora.iter().any(
+            |f| f.o_que.em(Idioma::En).starts_with("refs/notes/commits:")
+                && f.motivo.chave() == "history.note_too_large"
+        ),
         "{:?}",
         e.fora
     );
@@ -697,7 +692,8 @@ fn ref_quebrada_fica_fora_e_varredura_continua() {
     assert!(
         e.fora
             .iter()
-            .any(|f| f.o_que == "refs/remotes/origin/HEAD" && f.motivo == "ref quebrada"),
+            .any(|f| f.o_que == Texto::literal("refs/remotes/origin/HEAD")
+                && f.motivo.chave() == "history.broken_ref"),
         "{:?}",
         e.fora
     );
@@ -728,11 +724,12 @@ fn link_no_indice(r: &RepoTeste, nome: &str, alvo: &str) {
     r.git(&["commit", "-q", "-m", "link"]);
 }
 
-fn motivos_de(e: &Escopo, nome: &str) -> Vec<String> {
+/// As chaves dos motivos de `nome` em `cobertura.fora`.
+fn motivos_de(e: &Escopo, nome: &str) -> Vec<&'static str> {
     e.fora
         .iter()
-        .filter(|f| f.o_que == nome)
-        .map(|f| f.motivo.clone())
+        .filter(|f| f.o_que == Texto::literal(nome))
+        .map(|f| f.motivo.chave())
         .collect()
 }
 
@@ -747,8 +744,8 @@ fn link_do_indice_e_registrado_na_cobertura() {
     link_no_indice(&r, "abs", "/etc/passwd");
     link_no_indice(&r, "unidade", "C:/x");
     let e = sem_ignorados(r.caminho());
-    assert_eq!(motivos_de(&e, "dentro"), ["link simbólico não seguido"]);
-    let fora = "link simbólico para fora do repositório";
+    assert_eq!(motivos_de(&e, "dentro"), ["coverage.symlink_not_followed"]);
+    let fora = "coverage.symlink_outside";
     assert_eq!(motivos_de(&e, "sub/sai"), [fora]);
     assert_eq!(motivos_de(&e, "abs"), [fora]);
     assert_eq!(motivos_de(&e, "unidade"), [fora]);
@@ -778,10 +775,7 @@ fn link_no_indice_e_no_disco_sem_duplicar() {
         panic!("falha ao criar link: {err}");
     }
     let e = sem_ignorados(r.caminho());
-    assert_eq!(
-        motivos_de(&e, "atalho"),
-        ["link simbólico para fora do repositório"]
-    );
+    assert_eq!(motivos_de(&e, "atalho"), ["coverage.symlink_outside"]);
 }
 
 #[test]
@@ -795,7 +789,7 @@ fn link_de_pasta_para_dentro_fica_fora_como_nao_seguido() {
     let e = sem_ignorados(r.caminho());
     assert_eq!(
         motivos_de(&e, "atalho"),
-        ["link simbólico não seguido"],
+        ["coverage.symlink_not_followed"],
         "{:?}",
         e.fora
     );
@@ -818,14 +812,16 @@ fn pasta_pai_ligada_fica_fora_e_nao_e_medida() {
     let e = sem_ignorados(r.caminho());
     assert_eq!(
         motivos_de(&e, "dir/grande.bin"),
-        ["passa por link simbólico"],
+        ["coverage.through_symlink"],
         "{:?}",
         e.fora
     );
     assert!(e.ler("dir/grande.bin").is_none());
     assert_eq!(
-        e.metadados("dir/grande.bin").err(),
-        Some("passa por link simbólico")
+        e.metadados("dir/grande.bin")
+            .err()
+            .map(|m| m.motivo().chave()),
+        Some("coverage.through_symlink")
     );
     assert!(e.metadados("b.txt").is_ok());
 }
@@ -838,7 +834,7 @@ fn rastreado_apagado_do_disco_fica_fora() {
     r.commit("um");
     r.remover("a.txt");
     let e = sem_ignorados(r.caminho());
-    assert_eq!(motivos_de(&e, "a.txt"), ["ausente na árvore de trabalho"]);
+    assert_eq!(motivos_de(&e, "a.txt"), ["coverage.missing_from_worktree"]);
     assert!(motivos_de(&e, "b.txt").is_empty());
 }
 
@@ -854,7 +850,9 @@ fn repo_aninhado_ignorado_aparece_nos_ignorados() {
     fs::write(aninhado.join("x.txt"), "x").unwrap();
     let e = montar_escopo(r.caminho(), &["vendor/**".to_string()]).unwrap();
     assert!(
-        !e.fora.iter().any(|f| f.o_que == "vendor/lib"),
+        !e.fora
+            .iter()
+            .any(|f| f.o_que == Texto::literal("vendor/lib")),
         "ignorado não fica em fora: {:?}",
         e.fora
     );
@@ -867,7 +865,8 @@ fn repo_aninhado_ignorado_aparece_nos_ignorados() {
     assert!(
         e.fora
             .iter()
-            .any(|f| f.o_que == "vendor/**" && f.motivo == "ignorado em .repoguard.yml")
+            .any(|f| f.o_que == Texto::literal("vendor/**")
+                && f.motivo.chave() == "coverage.ignored")
     );
 }
 
@@ -883,7 +882,7 @@ fn entrada_esparsa_do_indice_fica_fora() {
     let esparsas: Vec<_> = e
         .fora
         .iter()
-        .filter(|f| f.motivo == "entrada esparsa do índice")
+        .filter(|f| f.motivo.chave() == "coverage.sparse_entry")
         .collect();
     if esparsas.is_empty() && e.rastreados.iter().any(|c| c == "b/y.txt") {
         eprintln!("teste ignorado: o git não gravou índice esparso");
@@ -892,7 +891,7 @@ fn entrada_esparsa_do_indice_fica_fora() {
     assert!(
         esparsas
             .iter()
-            .any(|f| f.o_que.trim_end_matches('/') == "b"),
+            .any(|f| f.o_que.em(Idioma::En).trim_end_matches('/') == "b"),
         "{:?}",
         e.fora
     );
@@ -916,7 +915,7 @@ fn arquivo_especial_fica_fora() {
     let e = sem_ignorados(r.caminho());
     assert_eq!(
         motivos_de(&e, "fila"),
-        ["arquivo especial não varrido"],
+        ["coverage.special_file"],
         "{:?}",
         e.fora
     );
@@ -933,7 +932,7 @@ fn arquivo_especial_fica_fora() {
     let e = sem_ignorados(d.path());
     assert_eq!(
         motivos_de(&e, "fila"),
-        ["arquivo especial não varrido"],
+        ["coverage.special_file"],
         "{:?}",
         e.fora
     );
@@ -968,7 +967,7 @@ fn caminho_invalido_no_windows_fica_fora() {
     let e = sem_ignorados(r.caminho());
     assert_eq!(
         motivos_de(&e, "dois:pontos.txt"),
-        ["caminho inválido nesta plataforma"],
+        ["coverage.invalid_path"],
         "{:?}",
         e.fora
     );

@@ -4,6 +4,8 @@
 //! de `target.*`). Dependência `workspace = true` é julgada na tabela do workspace.
 
 use super::{Achado, RUSTLS};
+use crate::i18n::{Msg, msg};
+use crate::modelo::Evidencia;
 use toml::{Table, Value};
 
 const PROVIDERS_HIBRIDOS: [&str; 4] = ["aws_lc_rs", "aws-lc-rs", "fips", "prefer-post-quantum"];
@@ -69,10 +71,10 @@ fn linha_da_dependencia(texto: &str, chave: &str) -> u32 {
     1
 }
 
-pub(super) fn analisar(texto: &str) -> Result<Vec<Achado>, String> {
+pub(super) fn analisar(texto: &str) -> Result<Vec<Achado>, Msg> {
     let raiz: Table = texto
         .parse()
-        .map_err(|_| "TOML inválido: o arquivo não foi lido".to_string())?;
+        .map_err(|_| msg::secure_defaults_invalid_toml())?;
     let mut achados: Vec<(String, bool)> = Vec::new();
     if let Some(Value::Table(t)) = raiz.get("dependencies") {
         varrer(t, &mut achados);
@@ -95,11 +97,11 @@ pub(super) fn analisar(texto: &str) -> Result<Vec<Achado>, String> {
         .into_iter()
         .map(|(chave, _)| {
             let linha = linha_da_dependencia(texto, &chave);
-            Achado::critica(
-                RUSTLS,
+            Achado::Critica {
+                regra: RUSTLS,
                 linha,
-                &["rustls", "default-features=false with ring, no aws_lc_rs"],
-            )
+                evidencia: Evidencia::msg(msg::secure_defaults_rustls_ring_only()),
+            }
         })
         .collect())
 }

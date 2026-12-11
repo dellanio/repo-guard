@@ -2,10 +2,12 @@
 //!
 //! Chaves e valores vêm do registro de viabilidade (go.dev/doc/godebug). As chaves já removidas
 //! (`tlsrsakex`, `tls3des`, `tls10server`, `tlsunsafeekm`, `x509sha1`) ainda enfraquecem build com
-//! toolchain antiga e quebram o build em toolchain nova: são acusadas com a mensagem "chave
-//! removida; remova a linha".
+//! toolchain antiga e quebram o build em toolchain nova: são acusadas com a mensagem
+//! `secure-defaults.removed_key` ("chave removida; remova a linha").
 
 use super::{Achado, GODEBUG, evidencia};
+use crate::i18n::msg;
+use crate::modelo::Evidencia;
 
 /// Pares `chave=valor` que enfraquecem; o `bool` marca chave removida da toolchain.
 const FRACOS: [(&str, &str, bool); 10] = [
@@ -45,14 +47,16 @@ fn avaliar(prefixo: &str, entrada: &str, linha: u32, saida: &mut Vec<Achado>) {
     let (chave, valor) = (chave.trim(), valor.trim());
     if let Some(removida) = enfraquece(chave, valor) {
         let par = format!("{chave}={valor}");
-        let mut partes = vec![prefixo, par.as_str()];
-        if removida {
-            partes.push("(chave removida; remova a linha)");
-        }
+        let texto = evidencia(&[prefixo, par.as_str()]);
+        let evidencia = if removida {
+            Evidencia::msg(msg::secure_defaults_removed_key(texto))
+        } else {
+            Evidencia::texto(texto)
+        };
         saida.push(Achado::Critica {
             regra: GODEBUG,
             linha,
-            evidencia: evidencia(&partes),
+            evidencia,
         });
     }
 }

@@ -25,3 +25,14 @@ secure-defaults.rustls-without-post-quantum:
   title: "`rustls` sem o provider com troca de chaves pós-quântica"
   why: "O provider `ring` do rustls não oferece `X25519MLKEM768`; com `default-features = false` e só `ring`, o cliente e o servidor negociam apenas grupos clássicos."
   how_to_fix: "Ligue a feature `aws_lc_rs` (ou `aws-lc-rs`) do `rustls`, ou deixe os recursos padrão."
+
+messages:
+  secure-defaults.not_applicable: "nenhuma configuração TLS, go.mod ou Cargo.toml"
+  secure-defaults.unreadable: "ilegível: link simbólico, acima do limite de tamanho ou removido"
+  secure-defaults.invalid_toml: "TOML inválido: o arquivo não foi lido"
+  secure-defaults.include_outside: "include fora do repositório: não analisado"
+  secure-defaults.external_value: "valor de `{directive}` vindo de fora do repositório"
+  secure-defaults.value_resolved_at_runtime: "o valor depende de variável de ambiente ou de modelo, resolvido só na execução"
+  secure-defaults.no_tls13: "{value} (sem TLSv1.3)"
+  secure-defaults.rustls_ring_only: "rustls default-features=false com ring, sem aws_lc_rs"
+  secure-defaults.removed_key: "{value} (chave removida; remova a linha)"

@@ -5,7 +5,8 @@
 //! crítica por linha; a evidência é só o marcador, nunca o resto da linha. Para `@SuppressLint(`, o
 //! marcador inclui o id de segurança encontrado.
 
-use crate::modelo::{Cobertura, Critica, Evidencia, Grupo, ItemFora, Local};
+use crate::i18n::{Msg, msg};
+use crate::modelo::{Cobertura, Critica, Evidencia, Grupo, ItemFora, Local, Texto};
 use crate::validador::{Contexto, SaidaValidador, Validador};
 
 pub struct IgnoresSoltos;
@@ -62,7 +63,7 @@ impl Validador for IgnoresSoltos {
         true
     }
 
-    fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, String> {
+    fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
         let escopo = &ctx.escopo;
         let mut saida = SaidaValidador::default();
         let mut varridos = 0u64;
@@ -110,14 +111,14 @@ impl Validador for IgnoresSoltos {
         let mut fora: Vec<ItemFora> = Vec::new();
         if binarios > 0 {
             fora.push(ItemFora {
-                o_que: format!("{binarios} arquivos binários"),
-                motivo: "binário: conteúdo não lido".to_string(),
+                o_que: Texto::Msg(msg::loose_suppressions_binary_files(binarios)),
+                motivo: msg::loose_suppressions_binary_not_read(),
             });
         }
         if ilegiveis > 0 {
             fora.push(ItemFora {
-                o_que: format!("{ilegiveis} arquivos"),
-                motivo: "fora: acima do limite de tamanho, link simbólico ou ilegível".to_string(),
+                o_que: Texto::Msg(msg::loose_suppressions_files(ilegiveis)),
+                motivo: msg::loose_suppressions_not_read(),
             });
         }
         saida.cobertura = Cobertura {

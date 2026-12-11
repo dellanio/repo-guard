@@ -18,11 +18,12 @@
 use crate::escopo::Escopo;
 use crate::ferramentas::executar::{LIMITE_SAIDA_BYTES, TIMEOUT_FERRAMENTA, rodar};
 use crate::ferramentas::{self, Ferramenta};
+use crate::i18n::{Idioma, Msg, msg, t};
 use crate::materializar::{
-    LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, MOTIVO_TEMPO, Origem, limpar_pastas_velhas,
+    LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, Origem, limpar_pastas_velhas,
     materializar_ate,
 };
-use crate::modelo::{Critica, Evidencia, Grupo, NaoVerificado};
+use crate::modelo::{Critica, Evidencia, Grupo, NaoVerificado, Texto};
 use crate::validador::{Contexto, SaidaValidador, Validador, depuracao};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -59,12 +60,8 @@ fn gitleaks() -> Option<&'static Ferramenta> {
     ferramentas::buscar(FERRAMENTA)
 }
 
-fn msg_ausente() -> String {
-    let versao = gitleaks().map_or("", |g| g.versao);
-    format!(
-        "gitleaks {versao} não está instalado na pasta de ferramentas do repo-guard; \
-         rode `repoguard doctor --install`"
-    )
+fn msg_ausente() -> Msg {
+    msg::secrets_gitleaks_missing(gitleaks().map_or("", |g| g.versao))
 }
 
 impl Validador for Segredos {
@@ -84,7 +81,7 @@ impl Validador for Segredos {
         true
     }
 
-    fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, String> {
+    fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
         let bin = gitleaks().and_then(ferramentas::localizar);
         varrer(&ctx.escopo, bin.as_deref())
     }
@@ -92,7 +89,7 @@ impl Validador for Segredos {
 
 /// Materializa o escopo, roda o Gitleaks `bin` sobre a pasta e mapeia os achados, tudo dentro de
 /// `ORCAMENTO`. `None` (Gitleaks ausente) é `Err` com a instrução do `doctor --install`.
-pub fn varrer(escopo: &Escopo, bin: Option<&Path>) -> Result<SaidaValidador, String> {
+pub fn varrer(escopo: &Escopo, bin: Option<&Path>) -> Result<SaidaValidador, Msg> {
     varrer_ate(escopo, bin, Instant::now() + ORCAMENTO)
 }
 
@@ -103,10 +100,10 @@ pub fn varrer_ate(
     escopo: &Escopo,
     bin: Option<&Path>,
     prazo: Instant,
-) -> Result<SaidaValidador, String> {
+) -> Result<SaidaValidador, Msg> {
     let bin = bin.ok_or_else(msg_ausente)?;
     limpar_pastas_velhas(&std::env::temp_dir(), SystemTime::now(), IDADE_PASTA_VELHA);
-    let esgotado = || format!("gitleaks: {MOTIVO_TEMPO} do escopo");
+    let esgotado = msg::secrets_materialization_timeout;
     let mut m = materializar_ate(escopo, LIMITE_MATERIALIZACAO_BYTES, Some(prazo))?;
     if m.esgotado {
         return Err(esgotado());
@@ -128,12 +125,12 @@ pub fn varrer_ate(
     let aux = tempfile::Builder::new()
         .prefix(".repoguard-gitleaks-")
         .tempdir()
-        .map_err(|e| format!("gitleaks: não foi possível criar a pasta temporária: {e}"))?;
+        .map_err(msg::secrets_temp_folder_create_failed)?;
     let cwd = aux.path().join("cwd");
-    std::fs::create_dir(&cwd).map_err(|e| format!("gitleaks: pasta temporária: {e}"))?;
+    std::fs::create_dir(&cwd).map_err(msg::secrets_temp_folder_failed)?;
     let relatorio = aux.path().join("relatorio.json");
     let ignore = aux.path().join("vazio.gitleaksignore");
-    std::fs::write(&ignore, b"").map_err(|e| format!("gitleaks: pasta temporária: {e}"))?;
+    std::fs::write(&ignore, b"").map_err(msg::secrets_temp_folder_failed)?;
 
     let args: Vec<OsString> = vec![
         "dir".into(),
@@ -156,14 +153,15 @@ pub fn varrer_ate(
     if resta < MINIMO_FERRAMENTA {
         return Err(esgotado());
     }
-    let s = rodar(bin, &args, &cwd, resta.min(TIMEOUT_FERRAMENTA))
-        .map_err(|e| format!("gitleaks: {e}"))?;
+    let s =
+        rodar(bin, &args, &cwd, resta.min(TIMEOUT_FERRAMENTA)).map_err(msg::secrets_run_failed)?;
     let bytes = ler_relatorio(&relatorio)?;
     let achados = interpretar_relatorio(s.codigo, bytes.as_deref()).map_err(|e| {
         if depuracao() {
+            // Saída de depuração: o motivo vai em inglês, com o stderr do Gitleaks.
             let err = String::from_utf8_lossy(&s.stderr);
             let err: String = err.chars().take(2000).collect();
-            format!("{e} (stderr: {err})")
+            msg::secrets_rejected_with_stderr(t(Idioma::En, &e), err)
         } else {
             e
         }
@@ -175,22 +173,19 @@ pub fn varrer_ate(
 }
 
 /// Lê o relatório, se existir, com o mesmo limite da saída do processo.
-fn ler_relatorio(caminho: &Path) -> Result<Option<Vec<u8>>, String> {
+fn ler_relatorio(caminho: &Path) -> Result<Option<Vec<u8>>, Msg> {
     let arquivo = match std::fs::File::open(caminho) {
         Ok(a) => a,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("gitleaks: relatório ilegível: {e}")),
+        Err(e) => return Err(msg::secrets_report_unreadable(e)),
     };
     let mut buf = Vec::new();
     arquivo
         .take(LIMITE_SAIDA_BYTES as u64 + 1)
         .read_to_end(&mut buf)
-        .map_err(|e| format!("gitleaks: relatório ilegível: {e}"))?;
+        .map_err(msg::secrets_report_unreadable)?;
     if buf.len() > LIMITE_SAIDA_BYTES {
-        return Err(format!(
-            "gitleaks: relatório acima de {} MiB",
-            LIMITE_SAIDA_BYTES >> 20
-        ));
+        return Err(msg::secrets_report_too_large(LIMITE_SAIDA_BYTES >> 20));
     }
     Ok(Some(buf))
 }
@@ -215,20 +210,18 @@ pub struct AchadoGitleaks {
 pub fn interpretar_relatorio(
     codigo: Option<i32>,
     relatorio: Option<&[u8]>,
-) -> Result<Vec<AchadoGitleaks>, String> {
-    let codigo = codigo.ok_or("gitleaks: o processo terminou sem código de saída")?;
+) -> Result<Vec<AchadoGitleaks>, Msg> {
+    let codigo = codigo.ok_or_else(msg::secrets_no_exit_code)?;
     if codigo != 0 && codigo != CODIGO_ACHADOS {
-        return Err(format!("gitleaks: saiu com o código {codigo} (falha)"));
+        return Err(msg::secrets_exit_code_failure(codigo));
     }
-    let bytes = relatorio.ok_or("gitleaks: o relatório não foi gravado")?;
-    let achados: Vec<AchadoGitleaks> = serde_json::from_slice(bytes)
-        .map_err(|_| "gitleaks: relatório JSON ilegível".to_string())?;
+    let bytes = relatorio.ok_or_else(msg::secrets_report_not_written)?;
+    let achados: Vec<AchadoGitleaks> =
+        serde_json::from_slice(bytes).map_err(|_| msg::secrets_report_json_unreadable())?;
     match (codigo, achados.is_empty()) {
         (0, true) | (CODIGO_ACHADOS, false) => Ok(achados),
-        (0, false) => Err("gitleaks: código 0 (sem achados) com achados no relatório".to_string()),
-        _ => Err(format!(
-            "gitleaks: código {CODIGO_ACHADOS} (achados) com o relatório vazio"
-        )),
+        (0, false) => Err(msg::secrets_code_zero_with_findings()),
+        _ => Err(msg::secrets_findings_code_empty_report(CODIGO_ACHADOS)),
     }
 }
 
@@ -391,14 +384,9 @@ pub fn mapear_ate(
         .into_iter()
         .map(|(regra, n)| NaoVerificado {
             validador: ID.to_string(),
-            o_que: "achado do gitleaks sem origem conhecida".to_string(),
-            motivo: format!(
-                "{n} achado(s) da regra {regra} do gitleaks num arquivo fora da tabela de origem"
-            ),
-            como_resolver:
-                "Reporte o problema e rode o gitleaks à mão no repositório para localizar \
-                            o achado."
-                    .to_string(),
+            o_que: Texto::Msg(msg::secrets_finding_without_origin()),
+            motivo: msg::secrets_findings_outside_origin_table(n, regra),
+            como_resolver: msg::secrets_report_and_run_by_hand(),
         })
         .collect();
     (criticas, nao_verificados)

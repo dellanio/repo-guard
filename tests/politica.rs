@@ -1,7 +1,8 @@
 use chrono::{Days, NaiveDate};
 use repoguard::config::{AgentePermitido, AlcanceWaiver, ConfigProjeto, Waiver};
+use repoguard::i18n::msg;
 use repoguard::modelo::{
-    Categoria, Cobertura, Critica, Evidencia, Grupo, Local, NaoVerificado, Nivel, Perfil,
+    Categoria, Cobertura, Critica, Evidencia, Grupo, Local, NaoVerificado, Nivel, Perfil, Texto,
     Visibilidade,
 };
 use repoguard::politica::*;
@@ -28,9 +29,9 @@ fn res(id: &str, estado: EstadoValidador, criticas: Vec<Critica>) -> ResultadoVa
 fn nv(id: &str) -> NaoVerificado {
     NaoVerificado {
         validador: id.to_string(),
-        o_que: "validador inteiro".to_string(),
-        motivo: "teste".to_string(),
-        como_resolver: "nada".to_string(),
+        o_que: Texto::Msg(msg::validator_whole()),
+        motivo: msg::validator_failed("teste"),
+        como_resolver: msg::validator_fix_cause(),
     }
 }
 
@@ -252,7 +253,7 @@ fn waiver_com_91_dias_e_invalido() {
         Some(".repoguard.yml")
     );
     assert_eq!(
-        inv[0].critica.evidencia.como_str(),
+        inv[0].critica.evidencia.em(repoguard::i18n::Idioma::En),
         "secrets.secret-in-code"
     );
     assert_eq!(inv[0].categoria, Categoria::Administrativa);
@@ -396,7 +397,7 @@ fn waiver_aceita_nao_verificado() {
 fn waiver_de_validador_aceita_parcial() {
     let mut ap = res("forbidden-files", EstadoValidador::Ok, vec![]);
     ap.nao_verificados.push(NaoVerificado {
-        o_que: "histórico raso".into(),
+        o_que: Texto::literal("histórico raso"),
         ..nv("forbidden-files")
     });
     let r = com(todos_ok(), ap);
@@ -406,7 +407,10 @@ fn waiver_de_validador_aceita_parcial() {
     let a = aval(&r, Perfil::Padrao, Visibilidade::Publica, &c);
     assert!(a.nao_verificados.is_empty());
     assert_eq!(a.nao_verificados_aceitos.len(), 1);
-    assert_eq!(a.nao_verificados_aceitos[0].o_que, "histórico raso");
+    assert_eq!(
+        a.nao_verificados_aceitos[0].o_que,
+        Texto::literal("histórico raso")
+    );
     assert_eq!(a.veredito, Veredito::ComRessalvas);
     assert_eq!(a.codigo_saida, 0);
 }
@@ -573,7 +577,7 @@ fn rastro_ia_nao_verificado_e_administrativo() {
 fn parcial_raso_pesa() {
     let mut ap = res("forbidden-files", EstadoValidador::ComCriticas, vec![]);
     ap.nao_verificados.push(NaoVerificado {
-        o_que: "histórico raso".into(),
+        o_que: Texto::literal("histórico raso"),
         ..nv("forbidden-files")
     });
     let r = com(todos_ok(), ap);
@@ -751,8 +755,8 @@ fn fail_on_conta_publicacao_em_repositorio_publico() {
 fn mao_de(validador: &str) -> repoguard::modelo::ConferirAMao {
     repoguard::modelo::ConferirAMao {
         validador: validador.to_string(),
-        o_que: "valor vem de variável de ambiente".to_string(),
-        motivo: "não dá para conferir daqui".to_string(),
+        o_que: Texto::Msg(msg::secure_defaults_external_value("ssl_ciphers")),
+        motivo: msg::secure_defaults_value_resolved_at_runtime(),
         arquivo: Some("config.yml".to_string()),
         linha: Some(3),
     }
@@ -833,4 +837,69 @@ fn waiver_de_conector_de_nucleo_continua_valido() {
     }
     let w = waiver_repo("segredos.segredo-no-codigo", Some(hoje() + Days::new(5)));
     assert!(situacao_waiver(&w, hoje()) == SituacaoWaiver::Invalido);
+}
+
+#[test]
+fn id_igual_em_qualquer_idioma() {
+    use repoguard::i18n::Idioma;
+    use repoguard::relatorio::{CoberturaEscopo, Formato, Relatorio, renderizar};
+    use sha2::{Digest, Sha256};
+
+    let mut c = crit("hygiene.incomplete-readme");
+    c.local.arquivo = Some("README.md".to_string());
+    c.evidencia = Evidencia::msg(msg::hygiene_missing_sections("tests, limitations"));
+    let r = com_critica("hygiene", c);
+    let a = aval(&r, Perfil::Padrao, Visibilidade::Publica, &cfg());
+    let id = a.criticas[0].id_estavel.clone();
+
+    // A entrada do hash é a chave com os argumentos em ordem, não o texto montado.
+    let entrada = "hygiene.incomplete-readme|README.md||hygiene.missing_sections(sections=tests, limitations)";
+    let esperado = hex::encode(Sha256::digest(entrada.as_bytes()))[..12].to_string();
+    assert_eq!(id, esperado);
+
+    let relatorio = |idioma: Idioma| Relatorio {
+        versao_repoguard: "0.1.0".to_string(),
+        perfil: Perfil::Padrao,
+        visibilidade: Visibilidade::Publica,
+        visibilidade_informada: true,
+        stacks: vec![],
+        avaliacao_parcial: vec![],
+        cobertura: CoberturaEscopo {
+            rastreados: 1,
+            nao_rastreados: 0,
+            commits: 0,
+            refs: 0,
+            notas: 0,
+            historico: "no_git",
+            raiz: "repo".to_string(),
+            pedido: None,
+            raiz_local: "repo".to_string(),
+            raiz_absoluta: std::path::PathBuf::from("/tmp/repo"),
+            home: None,
+            fora: vec![],
+        },
+        ignorados: vec![],
+        resultados: r.clone(),
+        avaliacao: a.clone(),
+        nota_github: msg::report_github_not_validated(),
+        conferir_a_mao: vec![],
+        observacoes: vec![],
+        ferramentas_ausentes: vec![],
+        config: cfg(),
+        idioma,
+    };
+    let json = |idioma| -> serde_json::Value {
+        serde_json::from_str(&renderizar(&relatorio(idioma), Formato::Json)).unwrap()
+    };
+    let (en, pt) = (json(Idioma::En), json(Idioma::PtBr));
+    assert_eq!(en["findings"][0]["id"], id);
+    assert_eq!(pt["findings"][0]["id"], id);
+    assert_eq!(
+        en["findings"][0]["evidence"],
+        "missing sections: tests, limitations"
+    );
+    assert_eq!(
+        pt["findings"][0]["evidence"],
+        "faltam seções: tests, limitations"
+    );
 }

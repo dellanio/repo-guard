@@ -7,11 +7,12 @@ mod comum;
 
 use comum::RepoTeste;
 use repoguard::escopo::{Escopo, montar_escopo};
+use repoguard::i18n::msg;
 use repoguard::materializar::{
-    LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, MOTIVO_TEMPO, Materializado,
-    limpar_pastas_velhas, materializar, materializar_ate,
+    LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, Materializado, limpar_pastas_velhas,
+    materializar, materializar_ate,
 };
-use repoguard::modelo::Grupo;
+use repoguard::modelo::{Grupo, Texto};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
@@ -133,7 +134,11 @@ fn layout_usa_nomes_curtos_e_tabela_de_origem() {
     }
     assert_eq!(m.cobertura.itens_varridos, presentes.len() as u64);
     // Sem Git: o histórico fica não verificado.
-    assert!(m.nao_verificados.iter().any(|n| n.o_que == "histórico"));
+    assert!(
+        m.nao_verificados
+            .iter()
+            .any(|n| n.o_que == Texto::Msg(msg::scope_history()))
+    );
 }
 
 #[test]
@@ -226,11 +231,15 @@ fn raso_materializa_arvore_e_marca_historico_nao_verificado() {
     let nv: Vec<_> = m
         .nao_verificados
         .iter()
-        .filter(|n| n.o_que == "histórico")
+        .filter(|n| n.o_que == Texto::Msg(msg::scope_history()))
         .collect();
     assert_eq!(nv.len(), 1, "{:?}", m.nao_verificados);
-    assert!(nv[0].motivo.contains("raso"), "{}", nv[0].motivo);
-    assert!(nv[0].como_resolver.contains("fetch-depth: 0"));
+    assert!(
+        nv[0].motivo.chave().starts_with("history.shallow"),
+        "{:?}",
+        nv[0].motivo
+    );
+    assert_eq!(nv[0].como_resolver, msg::history_fix_shallow());
 }
 
 #[test]
@@ -254,10 +263,10 @@ fn limite_estourado_vira_nao_verificado_parcial() {
     let nv: Vec<_> = m
         .nao_verificados
         .iter()
-        .filter(|n| n.o_que == "histórico")
+        .filter(|n| n.o_que == Texto::Msg(msg::scope_history()))
         .collect();
     assert_eq!(nv.len(), 1, "{:?}", m.nao_verificados);
-    assert_eq!(nv[0].motivo, "histórico acima do limite de materialização");
+    assert_eq!(nv[0].motivo, msg::scan_materialization_limit_history());
     assert_eq!(m.cobertura.itens_varridos, 2);
 }
 
@@ -269,20 +278,17 @@ fn arvore_acima_do_limite_tambem_e_parcial() {
     r.commit("um");
     let m = materializar(&escopo_de(&r), 15).unwrap();
     assert_eq!(m.origens.len(), 1);
-    let motivos: Vec<(&str, &str)> = m
+    let motivos: Vec<(Option<&str>, &str)> = m
         .nao_verificados
         .iter()
-        .map(|n| (n.o_que.as_str(), n.motivo.as_str()))
+        .map(|n| (n.o_que.codigo(), n.motivo.chave()))
         .collect();
     assert!(
-        motivos.contains(&(
-            "árvore de trabalho",
-            "árvore acima do limite de materialização"
-        )),
+        motivos.contains(&(Some("scope.worktree"), "scan.materialization_limit_tree")),
         "{motivos:?}"
     );
     assert!(
-        motivos.contains(&("histórico", "histórico acima do limite de materialização")),
+        motivos.contains(&(Some("scope.history"), "scan.materialization_limit_history")),
         "{motivos:?}"
     );
 }
@@ -301,18 +307,21 @@ fn arquivo_acima_do_limite_do_gitleaks_vira_item_fora() {
     let m = materializar(&escopo, LIMITE_MATERIALIZACAO_BYTES).unwrap();
     assert_eq!(m.origens.len(), 2);
     assert!(origem(&m, Grupo::Rastreado, "grande.txt").is_empty());
-    let fora: Vec<(&str, &str)> = m
+    let fora: Vec<(Texto, &str)> = m
         .cobertura
         .fora
         .iter()
-        .map(|f| (f.o_que.as_str(), f.motivo.as_str()))
+        .map(|f| (f.o_que.clone(), f.motivo.chave()))
         .collect();
     assert!(
-        fora.contains(&("grande.txt", "acima do limite de tamanho")),
+        fora.contains(&(Texto::literal("grande.txt"), "coverage.too_large")),
         "{fora:?}"
     );
     assert!(
-        fora.contains(&("sumiu.txt", "ausente na árvore de trabalho")),
+        fora.contains(&(
+            Texto::literal("sumiu.txt"),
+            "coverage.missing_from_worktree"
+        )),
         "{fora:?}"
     );
 }
@@ -408,7 +417,7 @@ fn prazo_vencido_para_a_materializacao_e_nao_deixa_pasta() {
     let tempo: Vec<_> = m
         .nao_verificados
         .iter()
-        .filter(|n| n.motivo == MOTIVO_TEMPO)
+        .filter(|n| n.motivo.chave() == "scan.materialization_timeout")
         .collect();
     assert_eq!(tempo.len(), 1, "{:?}", m.nao_verificados);
     assert!(tempo[0].validador.is_empty());
@@ -424,7 +433,11 @@ fn prazo_vencido_para_a_materializacao_e_nao_deixa_pasta() {
     )
     .unwrap();
     assert!(!m.esgotado);
-    assert!(m.nao_verificados.iter().all(|n| n.motivo != MOTIVO_TEMPO));
+    assert!(
+        m.nao_verificados
+            .iter()
+            .all(|n| n.motivo.chave() != "scan.materialization_timeout")
+    );
     assert_eq!(origem(&m, Grupo::Rastreado, "a.txt").len(), 1);
     assert_eq!(origem(&m, Grupo::NaoRastreado, "b.txt").len(), 1);
     assert_eq!(origem(&m, Grupo::Historico, "a.txt").len(), 1);

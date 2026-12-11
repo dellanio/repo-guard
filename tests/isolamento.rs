@@ -200,7 +200,7 @@ fn tem_link_fora(v: &Value, nome: &str) -> bool {
         .as_array()
         .unwrap()
         .iter()
-        .any(|i| i["what"] == nome && i["reason"] == "link simbólico para fora do repositório")
+        .any(|i| i["what"] == nome && i["code"] == "coverage.symlink_outside")
 }
 
 #[test]

@@ -4,8 +4,9 @@
 use crate::catalogo;
 use crate::config::{ConfigProjeto, Denylist};
 use crate::escopo::Escopo;
+use crate::i18n::{Msg, msg};
 use crate::modelo::{
-    Categoria, Cobertura, ConferirAMao, Critica, NaoVerificado, Perfil, Visibilidade,
+    Categoria, Cobertura, ConferirAMao, Critica, NaoVerificado, Perfil, Texto, Visibilidade,
 };
 use crate::stack::Stack;
 use std::collections::{HashMap, HashSet};
@@ -42,11 +43,12 @@ pub trait Validador: Send + Sync {
         None
     }
     fn aplica(&self, ctx: &Contexto) -> bool;
-    /// Texto do estado `pulado` quando `aplica` devolve `false`.
-    fn motivo_nao_aplica(&self) -> &'static str {
-        "não se aplica"
+    /// Motivo do estado `pulado` quando `aplica` devolve `false`.
+    fn motivo_nao_aplica(&self) -> Msg {
+        msg::validator_not_applicable()
     }
-    fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, String>;
+    /// `Err` com o motivo vira `nao_verificado` do validador inteiro.
+    fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,7 +56,7 @@ pub enum EstadoValidador {
     Ok,
     ComCriticas,
     NaoVerificado(NaoVerificado),
-    Pulado(String),
+    Pulado(Msg),
 }
 
 #[derive(Clone, Debug)]
@@ -139,12 +141,12 @@ pub fn esperado(id: &str) -> Option<&'static Esperado> {
     VALIDADORES_ESPERADOS.iter().find(|x| x.id == id)
 }
 
-fn nao_verificado_inteiro(id: &str, motivo: &str, como_resolver: &str) -> NaoVerificado {
+fn nao_verificado_inteiro(id: &str, motivo: Msg, como_resolver: Msg) -> NaoVerificado {
     NaoVerificado {
         validador: id.to_string(),
-        o_que: "validador inteiro".to_string(),
-        motivo: motivo.to_string(),
-        como_resolver: como_resolver.to_string(),
+        o_que: Texto::Msg(msg::validator_whole()),
+        motivo,
+        como_resolver,
     }
 }
 
@@ -163,10 +165,9 @@ fn separar_criticas_alheias(id: &str, criticas: &mut Vec<Critica>) -> Vec<NaoVer
         .into_iter()
         .map(|regra| NaoVerificado {
             validador: id.to_string(),
-            o_que: "crítica fora do dono".to_string(),
-            motivo: format!("erro interno: a regra {regra} não pertence a {id}"),
-            como_resolver: "Reporte o problema; o validador emitiu uma regra de que não é dono."
-                .to_string(),
+            o_que: Texto::Msg(msg::validator_foreign_finding()),
+            motivo: msg::validator_foreign_rule(regra, id),
+            como_resolver: msg::validator_report_foreign_rule(),
         })
         .collect()
 }
@@ -189,8 +190,8 @@ fn deduplicar(criticas: &mut Vec<Critica>) {
 type Ident = (String, String, Option<String>);
 
 enum Mensagem {
-    NaoAplica(&'static str),
-    Saida(Result<SaidaValidador, String>),
+    NaoAplica(Msg),
+    Saida(Result<SaidaValidador, Msg>),
     Panico(String),
 }
 
@@ -229,7 +230,7 @@ fn texto_do_panico(p: Box<dyn std::any::Any + Send>) -> String {
     } else if let Some(s) = p.downcast_ref::<String>() {
         s.clone()
     } else {
-        "sem mensagem".to_string()
+        "no message".to_string()
     }
 }
 
@@ -240,11 +241,11 @@ pub fn depuracao() -> bool {
 
 /// Motivo do não verificado de um validador que entrou em pânico. O texto do pânico pode carregar dado
 /// do repositório (um trecho lido, um caminho), então só entra com `REPOGUARD_DEBUG`.
-fn motivo_do_panico(texto: &str) -> String {
+fn motivo_do_panico(texto: &str) -> Msg {
     if depuracao() {
-        format!("pânico no validador: {texto}")
+        msg::validator_panic_with_text(texto)
     } else {
-        "pânico no validador".to_string()
+        msg::validator_panic()
     }
 }
 
@@ -263,12 +264,12 @@ fn resultado_base(ident: Ident, estado: EstadoValidador, ini: Instant) -> Result
     }
 }
 
-fn pulado(id: &str, motivo: &str) -> ResultadoValidador {
+fn pulado(id: &str, motivo: Msg) -> ResultadoValidador {
     ResultadoValidador {
         id: id.to_string(),
         ferramenta: "repo-guard".to_string(),
         versao: None,
-        estado: EstadoValidador::Pulado(motivo.to_string()),
+        estado: EstadoValidador::Pulado(motivo),
         duracao_ms: 0,
         cobertura: Cobertura::default(),
         nao_verificados: vec![],
@@ -281,15 +282,13 @@ fn aplicar_mensagem(ident: Ident, msg: Mensagem, ini: Instant) -> ResultadoValid
     let id = ident.0.clone();
     let id = id.as_str();
     match msg {
-        Mensagem::NaoAplica(motivo) => {
-            resultado_base(ident, EstadoValidador::Pulado(motivo.into()), ini)
-        }
+        Mensagem::NaoAplica(motivo) => resultado_base(ident, EstadoValidador::Pulado(motivo), ini),
         Mensagem::Panico(m) => resultado_base(
             ident,
             EstadoValidador::NaoVerificado(nao_verificado_inteiro(
                 id,
-                &motivo_do_panico(&m),
-                "Reporte o problema; o validador não concluiu a verificação.",
+                motivo_do_panico(&m),
+                msg::validator_report_incomplete(),
             )),
             ini,
         ),
@@ -297,8 +296,8 @@ fn aplicar_mensagem(ident: Ident, msg: Mensagem, ini: Instant) -> ResultadoValid
             ident,
             EstadoValidador::NaoVerificado(nao_verificado_inteiro(
                 id,
-                &m,
-                "Corrija a causa indicada e rode de novo.",
+                m,
+                msg::validator_fix_cause(),
             )),
             ini,
         ),
@@ -315,8 +314,8 @@ fn aplicar_mensagem(ident: Ident, msg: Mensagem, ini: Instant) -> ResultadoValid
             } else if s.cobertura.itens_varridos == 0 {
                 EstadoValidador::NaoVerificado(nao_verificado_inteiro(
                     id,
-                    "nada foi varrido",
-                    "Confira se o repositório tem arquivos que este validador cobre.",
+                    msg::validator_nothing_scanned(),
+                    msg::validator_check_covered_files(),
                 ))
             } else {
                 EstadoValidador::Ok
@@ -359,7 +358,7 @@ pub fn executar_todos(
             continue;
         }
         if desligado(&ctx.config, id) {
-            resultados.insert(id.to_string(), pulado(id, "desligado na configuração"));
+            resultados.insert(id.to_string(), pulado(id, msg::validator_disabled()));
             continue;
         }
         let v: Arc<dyn Validador> = Arc::from(v);
@@ -394,15 +393,14 @@ pub fn executar_todos(
             });
         if let Err(e) = spawn {
             let ident = (id_esperado.clone(), "repo-guard".to_string(), None);
-            let motivo = format!("não foi possível iniciar a thread: {e}");
             resultados.insert(
                 id_esperado.clone(),
                 resultado_base(
                     ident,
                     EstadoValidador::NaoVerificado(nao_verificado_inteiro(
                         &id_esperado,
-                        &motivo,
-                        "Reporte o problema; o validador não concluiu a verificação.",
+                        msg::validator_thread_failed(e),
+                        msg::validator_report_incomplete(),
                     )),
                     ini,
                 ),
@@ -426,8 +424,8 @@ pub fn executar_todos(
                 ident,
                 EstadoValidador::NaoVerificado(nao_verificado_inteiro(
                     &id_esperado,
-                    "tempo esgotado",
-                    "Rode de novo com um tempo limite maior ou um escopo menor.",
+                    msg::validator_timeout(),
+                    msg::validator_rerun_with_more_time(),
                 )),
                 ini,
             ),
@@ -435,8 +433,8 @@ pub fn executar_todos(
                 ident,
                 EstadoValidador::NaoVerificado(nao_verificado_inteiro(
                     &id_esperado,
-                    &motivo_do_panico("thread encerrada sem resultado"),
-                    "Reporte o problema; o validador não concluiu a verificação.",
+                    motivo_do_panico("thread ended without a result"),
+                    msg::validator_report_incomplete(),
                 )),
                 ini,
             ),
@@ -456,16 +454,16 @@ pub fn executar_todos(
         match aplicabilidade(esp, &ctx.stacks, ctx.visibilidade, &ctx.config, false) {
             Aplicabilidade::StackAusente | Aplicabilidade::SoPublico => continue,
             Aplicabilidade::Desligado => {
-                saida.push(pulado(esp.id, "desligado na configuração"));
+                saida.push(pulado(esp.id, msg::validator_disabled()));
                 continue;
             }
             Aplicabilidade::NaoImplementado | Aplicabilidade::Roda => {}
         }
-        let mut r = pulado(esp.id, "");
+        let mut r = pulado(esp.id, msg::validator_not_available());
         r.estado = EstadoValidador::NaoVerificado(nao_verificado_inteiro(
             esp.id,
-            "validador ainda não disponível nesta versão",
-            "Atualize o repoguard quando o validador for lançado.",
+            msg::validator_not_available(),
+            msg::validator_update_when_released(),
         ));
         saida.push(r);
     }

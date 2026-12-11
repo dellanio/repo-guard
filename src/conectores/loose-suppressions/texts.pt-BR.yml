@@ -7,3 +7,13 @@ loose-suppressions.suppression-comment:
   title: "Comentário de supressão sem waiver"
   why: "`\x6eosemgrep`, `# \x6eosec` e similares silenciam scanners sem justificativa registrada."
   how_to_fix: "Corrija o achado ou registre um waiver com motivo e prazo."
+
+messages:
+  loose-suppressions.binary_files:
+    one: "{count} arquivos binários"
+    other: "{count} arquivos binários"
+  loose-suppressions.binary_not_read: "binário: conteúdo não lido"
+  loose-suppressions.files:
+    one: "{count} arquivos"
+    other: "{count} arquivos"
+  loose-suppressions.not_read: "fora: acima do limite de tamanho, link simbólico ou ilegível"

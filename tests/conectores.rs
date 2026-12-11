@@ -98,7 +98,7 @@ fn planejado_aparece_como_nao_verificado_ainda_nao_disponivel() {
             .unwrap_or_else(|| panic!("{} ausente", e.id));
         match &res.estado {
             EstadoValidador::NaoVerificado(nv) => {
-                assert_eq!(nv.motivo, "validador ainda não disponível nesta versão")
+                assert_eq!(nv.motivo.chave(), "validator.not_available")
             }
             outro => panic!("{}: {outro:?}", e.id),
         }

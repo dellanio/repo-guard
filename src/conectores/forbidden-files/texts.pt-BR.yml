@@ -45,3 +45,12 @@ forbidden-files.large-binary:
   title: "Binário grande versionado"
   why: "Binários grandes incham o repositório para sempre, mesmo se apagados depois."
   how_to_fix: "Remova o arquivo, use Git LFS ou publique-o como asset de Release."
+
+messages:
+  forbidden-files.larger_than_limit: "acima de 5 MiB"
+  forbidden-files.agent_folder_files:
+    one: "{count} arquivo"
+    other: "{count} arquivos"
+  forbidden-files.server_key_in_history: "chave de servidor em {path} (só no histórico)"
+  forbidden-files.history_only_content: "conteúdo só no histórico não avaliado nesta versão"
+  forbidden-files.check_server_key_in_history: "confira o arquivo no histórico e, se tiver chave de servidor, revogue a chave e reescreva o histórico"

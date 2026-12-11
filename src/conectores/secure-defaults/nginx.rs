@@ -110,10 +110,10 @@ fn avaliar_protocolos(diretiva: &str, args: &[String], linha: u32, saida: &mut V
         && !literais.is_empty()
         && !literais.iter().any(|p| p.eq_ignore_ascii_case("tlsv1.3"))
     {
-        saida.push(Achado::critica(
+        saida.push(Achado::sem_tls13(
             PROTOCOLO_ANTIGO,
             linha,
-            &[diretiva, &literais.join(" "), "(no TLSv1.3)"],
+            &[diretiva, &literais.join(" ")],
         ));
     }
     if tem_externo {

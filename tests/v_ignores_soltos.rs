@@ -4,6 +4,7 @@ use comum::RepoTeste;
 use repoguard::conectores::IgnoresSoltos;
 use repoguard::config::ConfigProjeto;
 use repoguard::escopo::montar_escopo;
+use repoguard::i18n::Idioma;
 use repoguard::modelo::{Perfil, Visibilidade};
 use repoguard::stack;
 use repoguard::validador::{Contexto, SaidaValidador, Validador};
@@ -38,9 +39,13 @@ fn nosemgrep_e_gitleaks_allow_com_linha() {
     let mut linhas: Vec<_> = s.criticas.iter().map(|c| c.local.linha.unwrap()).collect();
     linhas.sort();
     assert_eq!(linhas, vec![2, 4]);
-    let evs: Vec<_> = s.criticas.iter().map(|c| c.evidencia.como_str()).collect();
+    let evs: Vec<_> = s
+        .criticas
+        .iter()
+        .map(|c| c.evidencia.em(Idioma::En))
+        .collect();
     assert!(
-        evs.contains(&"nosemgrep") && evs.contains(&"gitleaks:allow"),
+        evs.iter().any(|e| e == "nosemgrep") && evs.iter().any(|e| e == "gitleaks:allow"),
         "{evs:?}"
     );
     assert_eq!(s.cobertura.itens_varridos, 1);

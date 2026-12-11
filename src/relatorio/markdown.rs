@@ -37,7 +37,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
     let _ = writeln!(o, "- **Publicação:** {}", linha_publicacao(r));
     let _ = writeln!(o, "- **Administrativo:** {}", linha_administrativo(r));
     for obs in observacoes(r) {
-        let _ = writeln!(o, "- _Observação:_ {}", md(&obs));
+        let _ = writeln!(o, "- _Observação:_ {}", md(&t(r.idioma, &obs)));
     }
     if let Some(l) = linha_ferramentas_ausentes(r) {
         let _ = writeln!(o, "- _Ferramentas ausentes:_ {}", md(&l));
@@ -150,7 +150,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
                 celula(&tipo_txt),
                 celula(&c.critica.regra),
                 celula(&local_str(c)),
-                celula(c.critica.evidencia.como_str()),
+                celula(&c.critica.evidencia.em(r.idioma)),
                 celula(&t.como_corrigir)
             );
         }
@@ -171,10 +171,10 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
             o,
             "- **{}** — {}: {}{}. Como resolver: {}",
             md(&n.validador),
-            md(&n.o_que),
-            md(&n.motivo),
+            md(&n.o_que.em(r.idioma)),
+            md(&t(r.idioma, &n.motivo)),
             if aceito { " (aceito por waiver)" } else { "" },
-            md(&n.como_resolver)
+            md(&t(r.idioma, &n.como_resolver))
         );
     }
 
@@ -205,7 +205,12 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
     } else {
         let _ = writeln!(o, "- Fora da varredura:");
         for f in &c.fora {
-            let _ = writeln!(o, "  - `{}`: {}", f.o_que, md(&f.motivo));
+            let _ = writeln!(
+                o,
+                "  - `{}`: {}",
+                f.o_que.em(r.idioma),
+                md(&t(r.idioma, &f.motivo))
+            );
         }
     }
     let _ = writeln!(o, "- Validadores:");
@@ -217,10 +222,17 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
             v.id,
             md(&v.ferramenta),
             estado,
-            motivo.map(|m| format!(" ({})", md(&m))).unwrap_or_default()
+            motivo
+                .map(|m| format!(" ({})", md(&t(r.idioma, m))))
+                .unwrap_or_default()
         );
         for f in &v.cobertura.fora {
-            let _ = writeln!(o, "    - fora: `{}`: {}", f.o_que, md(&f.motivo));
+            let _ = writeln!(
+                o,
+                "    - fora: `{}`: {}",
+                f.o_que.em(r.idioma),
+                md(&t(r.idioma, &f.motivo))
+            );
         }
     }
 
@@ -230,11 +242,11 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         let _ = writeln!(o, "nada");
     }
     for c in &r.conferir_a_mao {
-        let _ = writeln!(o, "- {}", linha_conferir(c, md));
+        let _ = writeln!(o, "- {}", linha_conferir(c, r.idioma, md));
     }
 
     // 8. GitHub
     let _ = writeln!(o, "\n## GitHub\n");
-    let _ = writeln!(o, "{}", md(&r.nota_github));
+    let _ = writeln!(o, "{}", md(&t(r.idioma, &r.nota_github)));
     o
 }

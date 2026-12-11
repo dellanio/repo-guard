@@ -11,7 +11,9 @@
 //! - `env-example-incoerente` varre arquivos-fonte rastreados atrás de leituras de variável de ambiente
 //!   (ignorando variáveis de plataforma como `PATH`, `HOME`, `NODE_ENV`) e só lista **nomes**.
 
-use crate::modelo::{Cobertura, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado};
+use crate::escopo::ErroMetadados;
+use crate::i18n::{Msg, msg};
+use crate::modelo::{Cobertura, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Texto};
 use crate::padroes_proibidos::{Agente, classificar_agente};
 use crate::stack::Stack;
 use crate::validador::{Contexto, SaidaValidador, Validador};
@@ -43,14 +45,8 @@ fn critica(
     }
 }
 
-fn ausencia(regra: &str, motivo: &str) -> Critica {
-    critica(
-        regra,
-        Grupo::Rastreado,
-        None,
-        None,
-        Evidencia::texto(motivo),
-    )
+fn ausencia(regra: &str, motivo: Msg) -> Critica {
+    critica(regra, Grupo::Rastreado, None, None, Evidencia::msg(motivo))
 }
 
 /// Ordem de preferência do README da raiz: `README.md`, `README`, depois `README.*` de texto.
@@ -70,12 +66,56 @@ fn prioridade_readme(caminho: &str) -> Option<u8> {
     }
 }
 
-fn motivo_nao_lido(escopo: &crate::escopo::Escopo, rel: &str) -> &'static str {
+/// Por que um arquivo existente não foi lido.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NaoLido {
+    Binario,
+    Link,
+    Grande,
+    Ilegivel,
+    Metadados(ErroMetadados),
+}
+
+impl NaoLido {
+    /// Motivo do item de `cobertura.fora`.
+    fn fora(self) -> Msg {
+        match self {
+            NaoLido::Binario => msg::hygiene_not_read_binary(),
+            NaoLido::Link => msg::hygiene_not_read_symlink(),
+            NaoLido::Grande => msg::hygiene_not_read_too_large(),
+            NaoLido::Ilegivel => msg::hygiene_not_read_unreadable(),
+            NaoLido::Metadados(e) => match e {
+                ErroMetadados::CaminhoInvalido => msg::hygiene_not_read_invalid_path(),
+                ErroMetadados::Ilegiveis => msg::hygiene_not_read_unreadable_metadata(),
+                ErroMetadados::PaiLink => msg::hygiene_not_read_through_symlink(),
+                ErroMetadados::Ausente => msg::hygiene_not_read_missing(),
+            },
+        }
+    }
+
+    /// Motivo do item de `nao_verificado`.
+    fn nao_verificado(self) -> Msg {
+        match self {
+            NaoLido::Binario => msg::hygiene_file_not_read_binary(),
+            NaoLido::Link => msg::hygiene_file_not_read_symlink(),
+            NaoLido::Grande => msg::hygiene_file_not_read_too_large(),
+            NaoLido::Ilegivel => msg::hygiene_file_not_read_unreadable(),
+            NaoLido::Metadados(e) => match e {
+                ErroMetadados::CaminhoInvalido => msg::hygiene_file_not_read_invalid_path(),
+                ErroMetadados::Ilegiveis => msg::hygiene_file_not_read_unreadable_metadata(),
+                ErroMetadados::PaiLink => msg::hygiene_file_not_read_through_symlink(),
+                ErroMetadados::Ausente => msg::hygiene_file_not_read_missing(),
+            },
+        }
+    }
+}
+
+fn motivo_nao_lido(escopo: &crate::escopo::Escopo, rel: &str) -> NaoLido {
     match escopo.metadados(rel) {
-        Ok(m) if m.file_type().is_symlink() => "link simbólico",
-        Ok(m) if m.len() > crate::escopo::LIMITE_BLOB_BYTES => "acima do limite de tamanho",
-        Ok(_) => "ilegível",
-        Err(motivo) => motivo,
+        Ok(m) if m.file_type().is_symlink() => NaoLido::Link,
+        Ok(m) if m.len() > crate::escopo::LIMITE_BLOB_BYTES => NaoLido::Grande,
+        Ok(_) => NaoLido::Ilegivel,
+        Err(e) => NaoLido::Metadados(e),
     }
 }
 
@@ -405,12 +445,12 @@ impl Validador for Higiene {
         true
     }
 
-    fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, String> {
+    fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
         let escopo = &ctx.escopo;
         let mut saida = SaidaValidador::default();
         let mut crit: Vec<Critica> = Vec::new();
         let varridos: RefCell<BTreeSet<String>> = RefCell::new(BTreeSet::new());
-        let falhas: RefCell<BTreeMap<String, &'static str>> = RefCell::new(BTreeMap::new());
+        let falhas: RefCell<BTreeMap<String, NaoLido>> = RefCell::new(BTreeMap::new());
 
         let todos: Vec<&str> = escopo
             .rastreados
@@ -424,7 +464,7 @@ impl Validador for Higiene {
         // `nao_verificado`) e devolve `None`: quem chama não decide nada sobre aquele arquivo.
         let ler_texto = |rel: &str| -> Option<String> {
             let motivo = match escopo.ler(rel) {
-                Some(b) if binario(&b) => "binário",
+                Some(b) if binario(&b) => NaoLido::Binario,
                 Some(b) => {
                     varridos.borrow_mut().insert(rel.to_string());
                     return Some(String::from_utf8_lossy(&b).into_owned());
@@ -443,7 +483,7 @@ impl Validador for Higiene {
             .min();
         let readme = readme.map(|(_, c)| c);
         match readme {
-            None => crit.push(ausencia("missing-readme", "no README at the root")),
+            None => crit.push(ausencia("missing-readme", msg::hygiene_no_readme())),
             Some(r) => {
                 if let Some(t) = ler_texto(r) {
                     let f = secoes_faltando(&t);
@@ -453,7 +493,7 @@ impl Validador for Higiene {
                             Grupo::Rastreado,
                             Some(r),
                             None,
-                            Evidencia::texto(format!("missing sections: {}", f.join(", "))),
+                            Evidencia::msg(msg::hygiene_missing_sections(f.join(", "))),
                         ));
                     }
                 }
@@ -467,7 +507,7 @@ impl Validador for Higiene {
         match security {
             None => crit.push(ausencia(
                 "missing-security-md",
-                "no SECURITY.md at the root or in .github/",
+                msg::hygiene_no_security_md(),
             )),
             Some(s) => {
                 if let Some(t) = ler_texto(s) {
@@ -485,7 +525,7 @@ impl Validador for Higiene {
                             Grupo::Rastreado,
                             Some(s),
                             None,
-                            Evidencia::texto("does not point to security/advisories/new"),
+                            Evidencia::msg(msg::hygiene_no_pvr_link()),
                         ));
                     }
                 }
@@ -507,16 +547,16 @@ impl Validador for Higiene {
         };
         if sem_segredos {
             let motivo = if gi.is_some() {
-                ".gitignore does not cover .env"
+                msg::hygiene_gitignore_without_env()
             } else {
-                "no .gitignore at the root"
+                msg::hygiene_no_gitignore()
             };
             crit.push(ausencia("gitignore-without-secrets", motivo));
         }
         if !faltando.is_empty() {
             crit.push(ausencia(
                 "incomplete-gitignore",
-                &format!("missing blocks: {}", faltando.join(", ")),
+                msg::hygiene_missing_gitignore_blocks(faltando.join(", ")),
             ));
         }
 
@@ -536,17 +576,12 @@ impl Validador for Higiene {
             }
         }
         for (raiz, n) in pastas {
-            let ev = if n == 1 {
-                "1 file".to_string()
-            } else {
-                format!("{n} files")
-            };
             crit.push(critica(
                 "agent-folder-not-ignored",
                 Grupo::NaoRastreado,
                 Some(&raiz),
                 None,
-                Evidencia::texto(ev),
+                Evidencia::msg(msg::hygiene_agent_folder_files(n)),
             ));
         }
 
@@ -567,9 +602,9 @@ impl Validador for Higiene {
                     if texto.is_some() {
                         saida.nao_verificados.push(NaoVerificado {
                             validador: ID.to_string(),
-                            o_que: (*w).to_string(),
-                            motivo: "workflow com YAML inválido".to_string(),
-                            como_resolver: "Corrija o YAML do workflow e rode de novo.".to_string(),
+                            o_que: Texto::literal(*w),
+                            motivo: msg::hygiene_invalid_workflow_yaml(),
+                            como_resolver: msg::hygiene_fix_workflow_yaml(),
                         });
                     }
                 }
@@ -577,9 +612,9 @@ impl Validador for Higiene {
         }
         if !algum_pr && !invalido {
             let motivo = if workflows.is_empty() {
-                "no workflow in .github/workflows"
+                msg::hygiene_no_workflow()
             } else {
-                "no workflow runs on pull_request"
+                msg::hygiene_no_pr_workflow()
             };
             crit.push(ausencia("missing-pr-ci", motivo));
         }
@@ -591,17 +626,16 @@ impl Validador for Higiene {
         let renovate =
             existe("renovate.json") || existe(".github/renovate.json") || existe("renovate.json5");
         match dependabot {
-            None if !renovate => crit.push(ausencia(
-                "missing-dependabot",
-                "no dependabot.yml or renovate.json",
-            )),
+            None if !renovate => {
+                crit.push(ausencia("missing-dependabot", msg::hygiene_no_dependabot()))
+            }
             Some(d) if !renovate && !workflows.is_empty() => {
                 if let Some(t) = ler_texto(d)
                     && !dependabot_tem_actions(&t)
                 {
                     crit.push(ausencia(
                         "missing-dependabot",
-                        "dependabot without the github-actions ecosystem",
+                        msg::hygiene_dependabot_without_actions(),
                     ));
                 }
             }
@@ -612,13 +646,13 @@ impl Validador for Higiene {
         if !existe_ci("CONTRIBUTING.md") && !existe_ci(".github/CONTRIBUTING.md") {
             crit.push(ausencia(
                 "missing-contributing",
-                "no CONTRIBUTING.md at the root or in .github/",
+                msg::hygiene_no_contributing(),
             ));
         }
         if !existe(".gitattributes") {
             crit.push(ausencia(
                 "missing-gitattributes",
-                "no .gitattributes at the root",
+                msg::hygiene_no_gitattributes(),
             ));
         } else if ler_texto(".gitattributes").is_some_and(|t| !tem_normalizacao(&t)) {
             crit.push(critica(
@@ -626,7 +660,7 @@ impl Validador for Higiene {
                 Grupo::Rastreado,
                 Some(".gitattributes"),
                 None,
-                Evidencia::texto("no line-ending normalization"),
+                Evidencia::msg(msg::hygiene_no_line_ending_normalization()),
             ));
         }
 
@@ -676,17 +710,18 @@ impl Validador for Higiene {
                 if faltam.len() > 20 {
                     nomes.push("…");
                 }
-                let prefixo = if chaves.is_some() {
-                    "missing from .env.example"
+                let nomes = nomes.join(", ");
+                let ev = if chaves.is_some() {
+                    msg::hygiene_env_example_missing_vars(nomes)
                 } else {
-                    "no .env.example; variables read"
+                    msg::hygiene_no_env_example(nomes)
                 };
                 crit.push(critica(
                     "env-example-mismatch",
                     Grupo::Rastreado,
                     exemplo,
                     None,
-                    Evidencia::texto(format!("{prefixo}: {}", nomes.join(", "))),
+                    Evidencia::msg(ev),
                 ));
             }
         }
@@ -697,18 +732,17 @@ impl Validador for Higiene {
                 .borrow()
                 .iter()
                 .map(|(c, m)| ItemFora {
-                    o_que: c.clone(),
-                    motivo: format!("não lido: {m}"),
+                    o_que: Texto::literal(c),
+                    motivo: m.fora(),
                 })
                 .collect(),
         };
         for (c, m) in falhas.borrow().iter() {
             saida.nao_verificados.push(NaoVerificado {
                 validador: ID.to_string(),
-                o_que: c.clone(),
-                motivo: format!("arquivo não lido: {m}"),
-                como_resolver: "Torne o arquivo legível (texto, até 5 MiB, sem link simbólico)."
-                    .to_string(),
+                o_que: Texto::literal(c),
+                motivo: m.nao_verificado(),
+                como_resolver: msg::hygiene_make_file_readable(),
             });
         }
         saida.criticas = crit;

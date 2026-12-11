@@ -4,6 +4,8 @@
 use repoguard::conectores::{PadraoSeguro, todos};
 use repoguard::config::ConfigProjeto;
 use repoguard::escopo::Escopo;
+use repoguard::i18n::Idioma;
+use repoguard::modelo::Texto;
 use repoguard::modelo::{Perfil, Visibilidade};
 use repoguard::validador::{Contexto, SaidaValidador, Validador};
 use std::fs;
@@ -88,7 +90,7 @@ fn nginx_lista_sem_hibrido_e_medio() {
     assert_eq!(c[0].local.arquivo.as_deref(), Some("nginx.conf"));
     assert_eq!(c[0].local.linha, Some(2));
     assert_eq!(
-        c[0].evidencia.como_str(),
+        c[0].evidencia.em(Idioma::En),
         "ssl_ecdh_curve X25519:prime256v1"
     );
 }
@@ -112,7 +114,7 @@ fn nginx_ssl_protocols_tlsv1_e_medio() {
     let s = rodar(&[("nginx.conf", "ssl_protocols TLSv1 TLSv1.2 TLSv1.3;\n")]);
     let c = de(&s, ANTIGO);
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
-    assert_eq!(c[0].evidencia.como_str(), "ssl_protocols TLSv1");
+    assert_eq!(c[0].evidencia.em(Idioma::En), "ssl_protocols TLSv1");
     // upstream também
     let s = rodar(&[("nginx.conf", "proxy_ssl_protocols SSLv3 TLSv1.3;\n")]);
     assert_eq!(de(&s, ANTIGO).len(), 1);
@@ -181,7 +183,12 @@ fn nginx_valor_externo_vai_para_conferir() {
     assert_eq!(s.conferir_a_mao.len(), 1, "{:?}", s.conferir_a_mao);
     assert_eq!(s.conferir_a_mao[0].arquivo.as_deref(), Some("nginx.conf"));
     assert_eq!(s.conferir_a_mao[0].linha, Some(1));
-    assert!(s.conferir_a_mao[0].o_que.contains("ssl_ecdh_curve"));
+    assert!(
+        s.conferir_a_mao[0]
+            .o_que
+            .em(Idioma::En)
+            .contains("ssl_ecdh_curve")
+    );
 }
 
 #[test]
@@ -200,16 +207,22 @@ fn nginx_externo_misturado_na_lista_de_protocolos() {
     assert_eq!(s.conferir_a_mao.len(), 1);
 }
 
-/// `(o_que, motivo)` dos itens de `cobertura.fora`.
-fn fora(s: &SaidaValidador) -> Vec<(&str, &str)> {
+/// `(o_que, chave do motivo)` dos itens de `cobertura.fora`; um `o_que` que é mensagem sai como chave.
+fn fora(s: &SaidaValidador) -> Vec<(&str, &'static str)> {
     s.cobertura
         .fora
         .iter()
-        .map(|f| (f.o_que.as_str(), f.motivo.as_str()))
+        .map(|f| {
+            let o_que = match &f.o_que {
+                Texto::Literal(t) => t.as_str(),
+                Texto::Msg(m) => m.chave(),
+            };
+            (o_que, f.motivo.chave())
+        })
         .collect()
 }
 
-const INCLUDE_FORA: &str = "include fora do repositório: não analisado";
+const INCLUDE_FORA: &str = "secure-defaults.include_outside";
 
 #[test]
 fn include_fora_do_repositorio_vai_para_cobertura_fora() {
@@ -268,7 +281,12 @@ fn valor_externo_em_diretiva_de_seguranca_continua_em_conferir() {
         "include /etc/nginx/mime.types;\nssl_protocols $PROTOCOLOS;\n",
     )]);
     assert_eq!(s.conferir_a_mao.len(), 1, "{:?}", s.conferir_a_mao);
-    assert!(s.conferir_a_mao[0].o_que.contains("ssl_protocols"));
+    assert!(
+        s.conferir_a_mao[0]
+            .o_que
+            .em(Idioma::En)
+            .contains("ssl_protocols")
+    );
     assert_eq!(fora(&s), vec![("/etc/nginx/mime.types", INCLUDE_FORA)]);
 }
 
@@ -322,7 +340,7 @@ fn evidencia_nao_leva_caractere_de_controle() {
     )]);
     let c = de(&s, GRUPOS);
     assert_eq!(c.len(), 1);
-    assert!(!c[0].evidencia.como_str().chars().any(char::is_control));
+    assert!(!c[0].evidencia.em(Idioma::En).chars().any(char::is_control));
 }
 
 // ---- Apache --------------------------------------------------------------------------------------
@@ -553,7 +571,7 @@ fn gomod_godebug_tlsmlkem_0_e_medio() {
     let c = de(&s, GODEBUG);
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     assert_eq!(c[0].local.linha, Some(7));
-    assert_eq!(c[0].evidencia.como_str(), "godebug tlsmlkem=0");
+    assert_eq!(c[0].evidencia.em(Idioma::En), "godebug tlsmlkem=0");
     let l = rodar(&[("go.mod", "module m\ngodebug tlssecpmlkem=0\n")]);
     assert_eq!(de(&l, GODEBUG).len(), 1);
 }
@@ -569,8 +587,8 @@ fn gomod_godebug_chaves_removidas_e_demais() {
         .into_iter()
         .filter(|c| {
             c.evidencia
-                .como_str()
-                .contains("chave removida; remova a linha")
+                .em(Idioma::En)
+                .contains("removed key; delete the line")
         })
         .count();
     assert_eq!(removida, 2);
@@ -585,7 +603,7 @@ fn go_debug_diretiva_e_medio() {
     let c = de(&s, GODEBUG);
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     assert_eq!(c[0].local.linha, Some(1));
-    assert_eq!(c[0].evidencia.como_str(), "//go:debug tlsmlkem=0");
+    assert_eq!(c[0].evidencia.em(Idioma::En), "//go:debug tlsmlkem=0");
     // fora de main é ignorada; depois do package também
     sem_criticas(&rodar(&[(
         "lib/x.go",
@@ -626,7 +644,7 @@ fn go_work_manda_no_godebug_do_gomod() {
     let c = de(&s, GODEBUG);
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     assert_eq!(c[0].local.arquivo.as_deref(), Some("go.work"));
-    assert_eq!(c[0].evidencia.como_str(), "godebug tlssha1=1");
+    assert_eq!(c[0].evidencia.em(Idioma::En), "godebug tlssha1=1");
     assert_eq!(s.cobertura.itens_varridos, 2);
     // go.work em diretório irmão não vale: o go.mod continua criticado
     let s = rodar(&[
@@ -736,7 +754,7 @@ fn candidato_ilegivel_vira_item_fora() {
     let s = PadraoSeguro.executar(&ctx).unwrap();
     assert_eq!(s.cobertura.itens_varridos, 1);
     assert_eq!(s.cobertura.fora.len(), 1);
-    assert_eq!(s.cobertura.fora[0].o_que, "nginx.conf");
+    assert_eq!(s.cobertura.fora[0].o_que.em(Idioma::En), "nginx.conf");
 }
 
 #[test]
@@ -806,7 +824,7 @@ fn sem_candidatos_o_executor_mostra_pulado_com_o_motivo() {
     let me = r.iter().find(|r| r.id == "secure-defaults").unwrap();
     assert_eq!(
         me.estado,
-        EstadoValidador::Pulado("nenhuma configuração TLS, go.mod ou Cargo.toml".to_string())
+        EstadoValidador::Pulado(repoguard::i18n::msg::secure_defaults_not_applicable())
     );
 }
 

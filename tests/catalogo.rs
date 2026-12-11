@@ -708,7 +708,10 @@ fn ids_unicos() {
 
 #[test]
 fn evidencia_mascarada_nao_contem_valor() {
-    assert_eq!(Evidencia::mascarada("cpf").como_str(), "[REDACTED:cpf]");
+    assert_eq!(
+        Evidencia::mascarada("cpf").em(repoguard::i18n::Idioma::En),
+        "[REDACTED:cpf]"
+    );
 }
 
 #[test]

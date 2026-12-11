@@ -4,8 +4,8 @@ use crate::conectores;
 use crate::config::{ErroConfig, carregar_config, carregar_denylist};
 use crate::escopo::{Escopo, EstadoHistorico, descobrir_raiz, montar_escopo};
 use crate::ferramentas::checagem::{FerramentaAusente, checar};
-use crate::i18n::Idioma;
-use crate::modelo::{ConferirAMao, Perfil, VALIDADOR_ESCOPO, Visibilidade};
+use crate::i18n::{Idioma, Msg, msg};
+use crate::modelo::{ConferirAMao, Perfil, Texto, VALIDADOR_ESCOPO, Visibilidade};
 use crate::politica::{LimiteFalha, avaliar};
 use crate::relatorio::{CoberturaEscopo, Relatorio};
 use crate::stack::{self, Stack};
@@ -97,15 +97,13 @@ pub fn stacks_sem_validador(stacks: &[Stack]) -> Vec<Stack> {
         .collect()
 }
 
-/// Linha fixa de `conferir_a_mao` quando há arquivo que só existe no histórico.
-pub const CONFERIR_HISTORICO: &str = "conteúdo de arquivos só no histórico (binários grandes, config de cliente cloud) não é avaliado nesta versão";
-
-/// O item de `conferir_a_mao` do histórico, emitido pelo próprio núcleo (validador `"scope"`).
+/// O item de `conferir_a_mao` do histórico, emitido pelo próprio núcleo (validador `"scope"`) quando há
+/// arquivo que só existe no histórico.
 pub fn conferir_historico() -> ConferirAMao {
     ConferirAMao {
         validador: VALIDADOR_ESCOPO.to_string(),
-        o_que: CONFERIR_HISTORICO.to_string(),
-        motivo: "o histórico guarda arquivos que já não estão na árvore".to_string(),
+        o_que: Texto::Msg(msg::scope_history_only_content()),
+        motivo: msg::scope_history_keeps_removed_files(),
         arquivo: None,
         linha: None,
     }
@@ -126,17 +124,14 @@ fn tem_caminho_so_no_historico(escopo: &Escopo) -> bool {
     }
 }
 
-/// Observação quando a etapa do histórico estoura o tempo.
-pub const OBS_HISTORICO_ESGOTADO: &str = "verificação do histórico não concluída (tempo esgotado)";
-
 /// Roda a checagem do histórico numa thread com limite de tempo. Se estourar, falha fechado: a linha de
-/// `conferir_a_mao` entra mesmo assim e a observação avisa. A thread abandonada não segura nada que
+/// `conferir_a_mao` entra mesmo assim e a observação (`scan.history_check_timeout`) avisa. A thread abandonada não segura nada que
 /// bloqueie o relatório (o resultado volta por canal; ela só termina sozinha).
 pub fn etapa_historico(
     checa: impl FnOnce() -> bool + Send + 'static,
     limite: Duration,
     conferir_a_mao: &mut Vec<ConferirAMao>,
-    observacoes: &mut Vec<String>,
+    observacoes: &mut Vec<Msg>,
 ) {
     let (tx, rx) = std::sync::mpsc::channel();
     let lancada = std::thread::Builder::new()
@@ -150,12 +145,12 @@ pub fn etapa_historico(
             // Pânico na checagem: a dúvida conta como "sim" (falha fechada).
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => true,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                observacoes.push(OBS_HISTORICO_ESGOTADO.to_string());
+                observacoes.push(msg::scan_history_check_timeout());
                 true
             }
         },
         Err(_) => {
-            observacoes.push(OBS_HISTORICO_ESGOTADO.to_string());
+            observacoes.push(msg::scan_history_check_timeout());
             true
         }
     };
@@ -206,10 +201,9 @@ pub fn executar_scan_com_aviso(
     if let (Some(flag), Some(configurado)) = (o.perfil, cfg.perfil)
         && posto(flag) < posto(configurado)
     {
-        observacoes.push(format!(
-            "perfil rebaixado de {} para {}",
+        observacoes.push(msg::scan_profile_downgraded(
             nome_perfil(configurado),
-            nome_perfil(flag)
+            nome_perfil(flag),
         ));
     }
 
@@ -250,7 +244,7 @@ pub fn executar_scan_com_aviso(
         ignorados,
         resultados,
         avaliacao,
-        nota_github: "GitHub não validado: não informado".to_string(),
+        nota_github: msg::report_github_not_validated(),
         conferir_a_mao,
         observacoes,
         ferramentas_ausentes,
