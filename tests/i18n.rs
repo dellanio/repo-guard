@@ -1,0 +1,314 @@
+//! Núcleo de i18n: idiomas, plural, montagem das mensagens e validação dos catálogos.
+
+use repoguard::i18n::esquema::{ler_catalogo, ler_traducao, validar_traducao};
+use repoguard::i18n::{Forma, Idioma, faltantes, forma_plural, formatar, msg, t};
+
+#[test]
+fn idioma_aceita_variacoes() {
+    assert_eq!(Idioma::de_codigo("pt-BR"), Some(Idioma::PtBr));
+    assert_eq!(Idioma::de_codigo("pt_br"), Some(Idioma::PtBr));
+    assert_eq!(Idioma::de_codigo("PT-br"), Some(Idioma::PtBr));
+    assert_eq!(Idioma::de_codigo("zh_CN"), Some(Idioma::ZhCn));
+    assert_eq!(Idioma::de_codigo("ZH_cn"), Some(Idioma::ZhCn));
+    assert_eq!(Idioma::de_codigo("EN"), Some(Idioma::En));
+    assert_eq!(Idioma::de_codigo("es"), Some(Idioma::Es));
+    assert_eq!(Idioma::de_codigo("fr"), Some(Idioma::Fr));
+    for desconhecido in ["pt", "zh", "de", "", "en-US", " en"] {
+        assert_eq!(Idioma::de_codigo(desconhecido), None, "{desconhecido:?}");
+    }
+}
+
+#[test]
+fn codigos_e_lista_de_aceitos() {
+    let codigos: Vec<&str> = Idioma::TODOS.iter().map(|i| i.codigo()).collect();
+    assert_eq!(codigos, ["en", "pt-BR", "es", "fr", "zh-CN"]);
+    assert_eq!(Idioma::aceitos(), "en, pt-BR, es, fr, zh-CN");
+    assert_eq!(Idioma::default(), Idioma::En);
+    for i in Idioma::TODOS {
+        assert_eq!(Idioma::de_codigo(i.codigo()), Some(i));
+    }
+}
+
+#[test]
+fn plural_por_idioma() {
+    assert_eq!(forma_plural(Idioma::En, 0), Forma::Other);
+    assert_eq!(forma_plural(Idioma::En, 1), Forma::One);
+    assert_eq!(forma_plural(Idioma::En, 2), Forma::Other);
+    assert_eq!(forma_plural(Idioma::Fr, 0), Forma::One);
+    assert_eq!(forma_plural(Idioma::Fr, 1), Forma::One);
+    assert_eq!(forma_plural(Idioma::Fr, 2), Forma::Other);
+    assert_eq!(forma_plural(Idioma::ZhCn, 1), Forma::Other);
+    assert_eq!(forma_plural(Idioma::Es, 1), Forma::One);
+    assert_eq!(forma_plural(Idioma::Es, 0), Forma::Other);
+    assert_eq!(forma_plural(Idioma::PtBr, 2), Forma::Other);
+    assert_eq!(forma_plural(Idioma::PtBr, 1), Forma::One);
+}
+
+#[test]
+fn mensagem_simples_e_plural_por_idioma() {
+    let m = msg::cli_unknown_language("en, pt-BR", "de");
+    assert_eq!(m.chave(), "cli.unknown_language");
+    assert_eq!(
+        m.args(),
+        [
+            ("accepted", "en, pt-BR".to_string()),
+            ("value", "de".to_string())
+        ]
+    );
+    assert_eq!(
+        t(Idioma::En, &m),
+        "unknown language: de (accepted: en, pt-BR)"
+    );
+    assert_eq!(
+        t(Idioma::PtBr, &m),
+        "idioma desconhecido: de (aceitos: en, pt-BR)"
+    );
+
+    assert_eq!(
+        t(Idioma::En, &msg::scan_missing_tools(1, "gitleaks")),
+        "Missing 1 tool: gitleaks"
+    );
+    assert_eq!(
+        t(Idioma::En, &msg::scan_missing_tools(0, "")),
+        "Missing 0 tools: "
+    );
+    assert_eq!(
+        t(Idioma::PtBr, &msg::scan_missing_tools(1, "gitleaks")),
+        "Falta 1 ferramenta: gitleaks"
+    );
+    assert_eq!(
+        t(
+            Idioma::PtBr,
+            &msg::scan_missing_tools(2, "gitleaks, semgrep")
+        ),
+        "Faltam 2 ferramentas: gitleaks, semgrep"
+    );
+}
+
+#[test]
+fn marcador_em_argumento_nao_e_expandido() {
+    let m = msg::cli_unknown_language("{value}", "{count}.txt");
+    assert_eq!(
+        t(Idioma::En, &m),
+        "unknown language: {count}.txt (accepted: {value})"
+    );
+    let m = msg::scan_missing_tools(2, "{count}.txt, {tools}.yml");
+    assert_eq!(
+        t(Idioma::En, &m),
+        "Missing 2 tools: {count}.txt, {tools}.yml"
+    );
+    assert_eq!(
+        t(Idioma::PtBr, &m),
+        "Faltam 2 ferramentas: {count}.txt, {tools}.yml"
+    );
+}
+
+#[test]
+fn chaves_soltas_sao_literais() {
+    let args = [("x", "X".to_string()), ("nao", "N".to_string())];
+    let modelo = "run: ${{ x }} {Nao} { x } {x-y} {} {{x}} {x";
+    assert_eq!(
+        formatar(modelo, &args),
+        "run: ${{ x }} {Nao} { x } {x-y} {} {X} {x"
+    );
+    // Marcador sem argumento fica como está.
+    assert_eq!(formatar("a {sem_valor} b", &args), "a {sem_valor} b");
+    assert_eq!(formatar("{x}{nao}", &args), "XN");
+}
+
+#[test]
+fn traducao_faltante_cai_no_ingles() {
+    let m = msg::cli_unknown_language("en", "xx");
+    assert_eq!(t(Idioma::Es, &m), t(Idioma::En, &m));
+    let m = msg::scan_missing_tools(1, "gitleaks");
+    assert_eq!(t(Idioma::Es, &m), "Missing 1 tool: gitleaks");
+    assert_eq!(t(Idioma::ZhCn, &m), "Missing 1 tool: gitleaks");
+}
+
+#[test]
+fn faltantes_por_idioma() {
+    assert!(faltantes(Idioma::En).is_empty());
+    assert!(
+        faltantes(Idioma::PtBr).is_empty(),
+        "{:?}",
+        faltantes(Idioma::PtBr)
+    );
+    let es = faltantes(Idioma::Es);
+    assert!(es.contains(&"cli.unknown_language"), "{es:?}");
+    assert!(es.contains(&"scan.missing_tools"), "{es:?}");
+}
+
+#[test]
+fn mapear_args_aplica_a_funcao_a_cada_argumento() {
+    let m = msg::scan_missing_tools(2, "a`b");
+    let n = m.mapear_args(&|s| s.replace('`', "'"));
+    assert_eq!(n.chave(), "scan.missing_tools");
+    assert_eq!(t(Idioma::En, &n), "Missing 2 tools: a'b");
+    assert_eq!(t(Idioma::En, &m), "Missing 2 tools: a`b");
+}
+
+const INGLES: &str = r#"
+cli.greeting: "Hello {name}"
+scan.files:
+  one: "{count} file in {path}"
+  other: "{count} files in {path}"
+"#;
+
+fn ingles() -> repoguard::i18n::esquema::Catalogo {
+    ler_catalogo("en.yml", INGLES).expect("catálogo inglês válido")
+}
+
+#[test]
+fn traducao_valida_nao_tem_erro() {
+    let tr = ler_traducao(
+        "src/i18n/pt-BR.yml",
+        "cli.greeting: \"Olá {name}\"\nscan.files:\n  one: \"um arquivo em {path}\"\n  other: \"{count} arquivos em {path}\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        validar_traducao("src/i18n/pt-BR.yml", &ingles(), &tr, "pt-BR"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn chave_sobrando_e_erro_com_arquivo_e_chave() {
+    let tr = ler_traducao("src/i18n/pt-BR.yml", "cli.old_greeting: \"Olá {name}\"\n").unwrap();
+    let erros = validar_traducao("src/i18n/pt-BR.yml", &ingles(), &tr, "pt-BR");
+    assert_eq!(erros.len(), 1, "{erros:?}");
+    assert!(erros[0].contains("src/i18n/pt-BR.yml"), "{erros:?}");
+    assert!(erros[0].contains("cli.old_greeting"), "{erros:?}");
+}
+
+#[test]
+fn marcador_diferente_do_ingles_e_erro() {
+    for texto in [
+        "cli.greeting: \"Olá {nome}\"\n",
+        "cli.greeting: \"Olá\"\n",
+        "cli.greeting: \"Olá {name} {extra}\"\n",
+        "scan.files:\n  one: \"um arquivo\"\n  other: \"{count} arquivos em {path}\"\n",
+        "scan.files:\n  one: \"um arquivo em {path}\"\n  other: \"arquivos em {path}\"\n",
+    ] {
+        let tr = ler_traducao("es.yml", texto).unwrap();
+        let erros = validar_traducao("es.yml", &ingles(), &tr, "es");
+        assert_eq!(erros.len(), 1, "{texto}: {erros:?}");
+        assert!(erros[0].contains("es.yml"), "{erros:?}");
+    }
+}
+
+#[test]
+fn forma_do_texto_diferente_do_ingles_e_erro() {
+    let tr = ler_traducao(
+        "fr.yml",
+        "cli.greeting:\n  one: \"x {name}\"\n  other: \"y {name}\"\n",
+    )
+    .unwrap();
+    assert_eq!(validar_traducao("fr.yml", &ingles(), &tr, "fr").len(), 1);
+    let tr = ler_traducao("fr.yml", "scan.files: \"{count} fichiers dans {path}\"\n").unwrap();
+    assert_eq!(validar_traducao("fr.yml", &ingles(), &tr, "fr").len(), 1);
+}
+
+#[test]
+fn plural_traduzido_sem_one_em_fr_e_erro() {
+    let tr = ler_traducao(
+        "fr.yml",
+        "scan.files:\n  other: \"{count} fichiers dans {path}\"\n",
+    )
+    .unwrap();
+    let erros = validar_traducao("fr.yml", &ingles(), &tr, "fr");
+    assert_eq!(erros.len(), 1, "{erros:?}");
+    assert!(erros[0].contains("scan.files"), "{erros:?}");
+    assert!(erros[0].contains("one"), "{erros:?}");
+}
+
+#[test]
+fn plural_em_zh_cn_so_com_other_e_valido() {
+    let tr = ler_traducao(
+        "zh-CN.yml",
+        "scan.files:\n  other: \"{path} 中有 {count} 个文件\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        validar_traducao("zh-CN.yml", &ingles(), &tr, "zh-CN"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn plural_ingles_sem_one_e_erro_de_leitura() {
+    let e = ler_catalogo("en.yml", "scan.files:\n  other: \"{count} files\"\n").unwrap_err();
+    assert!(e.contains("en.yml"), "{e}");
+    assert!(e.contains("scan.files"), "{e}");
+    assert!(e.contains("one"), "{e}");
+}
+
+#[test]
+fn catalogo_ingles_invalido_e_erro_de_leitura() {
+    for texto in [
+        // Chave fora do formato.
+        "Scan.Files: \"x\"\n",
+        "scan: \"x\"\n",
+        "scan..files: \"x\"\n",
+        // Texto vazio.
+        "scan.files: \"  \"\n",
+        // Campo desconhecido no plural.
+        "scan.files:\n  one: \"a\"\n  other: \"b\"\n  few: \"c\"\n",
+        // Valor que não é texto nem plural.
+        "scan.files: 3\n",
+        // Marcador que não serve de nome de parâmetro.
+        "scan.files: \"{type}\"\n",
+        // `one` com marcador que `other` não tem.
+        "scan.files:\n  one: \"{count} file {path}\"\n  other: \"{count} files\"\n",
+        // Não é um mapa.
+        "- a\n- b\n",
+    ] {
+        assert!(ler_catalogo("en.yml", texto).is_err(), "{texto}");
+    }
+    // `one` pode omitir `{count}`.
+    assert!(
+        ler_catalogo(
+            "en.yml",
+            "scan.files:\n  one: \"one file\"\n  other: \"{count} files\"\n"
+        )
+        .is_ok()
+    );
+    assert!(ler_catalogo("en.yml", "").unwrap().mensagens.is_empty());
+}
+
+#[test]
+fn arquivo_de_idioma_desconhecido_e_erro() {
+    let tr = ler_traducao("src/i18n/de.yml", "cli.greeting: \"Hallo {name}\"\n").unwrap();
+    let erros = validar_traducao("src/i18n/de.yml", &ingles(), &tr, "de");
+    assert_eq!(erros.len(), 1, "{erros:?}");
+    assert!(erros[0].contains("src/i18n/de.yml"), "{erros:?}");
+    assert!(erros[0].contains("`de`"), "{erros:?}");
+    // O inglês é a referência, nunca uma tradução.
+    let erros = validar_traducao("texts.en.yml", &ingles(), &tr, "en");
+    assert_eq!(erros.len(), 1, "{erros:?}");
+}
+
+/// Antes de uma release: `cargo test --locked -- --ignored translations_complete`.
+#[test]
+#[ignore = "release check: lists missing translations per language"]
+fn translations_complete() {
+    let mut faltando = Vec::new();
+    for idioma in Idioma::TODOS {
+        if idioma == Idioma::En {
+            continue;
+        }
+        let chaves = faltantes(idioma);
+        if !chaves.is_empty() {
+            faltando.push(format!(
+                "{} ({}): {}",
+                idioma.codigo(),
+                chaves.len(),
+                chaves.join(", ")
+            ));
+        }
+    }
+    assert!(
+        faltando.is_empty(),
+        "missing translations:\n{}",
+        faltando.join("\n")
+    );
+}

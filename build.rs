@@ -1,8 +1,10 @@
 //! Lê `src/conectores/*/conector.yml` (pula pastas que começam com `_`), valida com o mesmo esquema da
 //! biblioteca e gera `$OUT_DIR/catalogo_gerado.rs` com o catálogo de regras e os validadores esperados.
 //! Lê também `src/ferramentas/manifesto.yml` e gera `$OUT_DIR/ferramentas_gerado.rs` (`FERRAMENTAS`).
+//! Lê os catálogos de mensagens `src/i18n/<idioma>.yml`, valida contra o inglês e gera
+//! `$OUT_DIR/mensagens_gerado.rs` (uma função por mensagem e as tabelas por idioma).
 //! Uma declaração inválida, ou um conector que cita ferramenta fora do manifesto, quebra o build, nunca
-//! o scan.
+//! o scan. O mesmo vale para um catálogo de mensagens inválido.
 
 #[allow(dead_code)]
 #[path = "src/conectores/esquema.rs"]
@@ -12,7 +14,12 @@ mod esquema;
 #[path = "src/ferramentas/manifesto.rs"]
 mod manifesto;
 
+#[allow(dead_code)]
+#[path = "src/i18n/esquema.rs"]
+mod esquema_i18n;
+
 use esquema::{Categoria, Declaracao, Estado, Nivel};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -24,6 +31,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/conectores/esquema.rs");
     println!("cargo:rerun-if-changed=src/ferramentas/manifesto.yml");
     println!("cargo:rerun-if-changed=src/ferramentas/manifesto.rs");
+    println!("cargo:rerun-if-changed=src/i18n");
 
     let arquivo_manifesto = "src/ferramentas/manifesto.yml";
     let texto_manifesto = std::fs::read_to_string(dir_pacote.join(arquivo_manifesto))
@@ -46,7 +54,20 @@ fn main() {
         std::process::exit(1);
     }
 
+    let mensagens = match ler_mensagens(&dir_pacote.join("src/i18n"), &decls) {
+        Ok(m) => m,
+        Err(erros) => {
+            eprintln!("\ninvalid message catalog:\n{}\n", erros.join("\n"));
+            std::process::exit(1);
+        }
+    };
+
     let saida = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR"));
+    std::fs::write(
+        saida.join("mensagens_gerado.rs"),
+        gerar_mensagens(&mensagens),
+    )
+    .expect("failed to write mensagens_gerado.rs");
     std::fs::write(saida.join("catalogo_gerado.rs"), gerar(&decls))
         .expect("falha ao gravar catalogo_gerado.rs");
     std::fs::write(
@@ -247,6 +268,208 @@ fn gerar(decls: &[(String, Declaracao)]) -> String {
             categoria(d.categoria),
             lista(&ferramentas),
         );
+    }
+    s.push_str("];\n");
+    s
+}
+
+/// Catálogos de mensagens lidos e validados, um por idioma, na ordem de `esquema_i18n::IDIOMAS`
+/// (vazio quando o idioma não tem arquivo). O primeiro é o inglês.
+struct Mensagens {
+    catalogos: Vec<esquema_i18n::Catalogo>,
+    /// Nome da função gerada → chave.
+    funcoes: BTreeMap<String, String>,
+}
+
+/// Nome da função gerada para uma chave: `.` e `-` viram `_`.
+fn nome_de_funcao(chave: &str) -> String {
+    chave.replace(['.', '-'], "_")
+}
+
+/// Lê `src/i18n/*.yml`: recusa arquivo de idioma desconhecido, lê o inglês como referência, valida as
+/// traduções contra ele e confere as chaves (prefixo de conector, colisão de nome de função).
+fn ler_mensagens(pasta: &Path, decls: &[(String, Declaracao)]) -> Result<Mensagens, Vec<String>> {
+    let mut erros = Vec::new();
+    let mut arquivos: Vec<(String, PathBuf)> = Vec::new();
+    for entrada in std::fs::read_dir(pasta).unwrap_or_else(|e| panic!("src/i18n: {e}")) {
+        let caminho = entrada.expect("src/i18n: unreadable entry").path();
+        if caminho.extension().and_then(|e| e.to_str()) != Some("yml") {
+            continue;
+        }
+        let nome = caminho
+            .file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_string);
+        match nome {
+            Some(n) => arquivos.push((n, caminho)),
+            None => erros.push(format!("src/i18n/{:?}: file name is not UTF-8", caminho)),
+        }
+    }
+    arquivos.sort();
+
+    let mut textos: Vec<Option<(String, String)>> = vec![None; esquema_i18n::IDIOMAS.len()];
+    for (nome, caminho) in arquivos {
+        let arquivo = format!("src/i18n/{nome}");
+        println!("cargo:rerun-if-changed={arquivo}");
+        let codigo = nome.trim_end_matches(".yml");
+        let Some(i) = esquema_i18n::IDIOMAS.iter().position(|(c, _)| *c == codigo) else {
+            let aceitos: Vec<&str> = esquema_i18n::IDIOMAS.iter().map(|(c, _)| *c).collect();
+            erros.push(format!(
+                "{arquivo}: unknown language `{codigo}`; accepted: {}",
+                aceitos.join(", ")
+            ));
+            continue;
+        };
+        match std::fs::read_to_string(&caminho) {
+            Ok(t) => textos[i] = Some((arquivo, t)),
+            Err(e) => erros.push(format!("{arquivo}: could not read ({e})")),
+        }
+    }
+
+    let Some((arquivo_en, texto_en)) = textos[0].take() else {
+        erros.push("src/i18n/en.yml: missing (English is the reference catalog)".to_string());
+        return Err(erros);
+    };
+    let ingles = match esquema_i18n::ler_catalogo(&arquivo_en, &texto_en) {
+        Ok(c) => c,
+        Err(e) => {
+            erros.push(e);
+            return Err(erros);
+        }
+    };
+
+    let mut funcoes: BTreeMap<String, String> = BTreeMap::new();
+    for chave in ingles.mensagens.keys() {
+        let area = chave.split('.').next().unwrap_or_default();
+        if decls.iter().any(|(_, d)| d.id == area) {
+            erros.push(format!(
+                "{arquivo_en}: key `{chave}`: starts with connector id `{area}`; \
+                 connector messages live in the connector folder"
+            ));
+        }
+        let nome = nome_de_funcao(chave);
+        if let Some(outra) = funcoes.insert(nome.clone(), chave.clone()) {
+            erros.push(format!(
+                "{arquivo_en}: keys `{outra}` and `{chave}` both become function `msg::{nome}`"
+            ));
+        }
+    }
+
+    let mut catalogos = vec![ingles];
+    for ((codigo, _), texto) in esquema_i18n::IDIOMAS.iter().zip(textos).skip(1) {
+        let Some((arquivo, texto)) = texto else {
+            catalogos.push(esquema_i18n::Catalogo::default());
+            continue;
+        };
+        match esquema_i18n::ler_traducao(&arquivo, &texto) {
+            Ok(c) => {
+                erros.extend(esquema_i18n::validar_traducao(
+                    &arquivo,
+                    &catalogos[0],
+                    &c,
+                    codigo,
+                ));
+                catalogos.push(c);
+            }
+            Err(e) => {
+                erros.push(e);
+                catalogos.push(esquema_i18n::Catalogo::default());
+            }
+        }
+    }
+
+    if erros.is_empty() {
+        Ok(Mensagens { catalogos, funcoes })
+    } else {
+        Err(erros)
+    }
+}
+
+fn modelo_gerado(t: &esquema_i18n::Texto) -> String {
+    match t {
+        esquema_i18n::Texto::Simples(s) => format!("Modelo::Simples({})", lit(s)),
+        esquema_i18n::Texto::Plural { one, other } => format!(
+            "Modelo::Plural {{ one: {}, other: {} }}",
+            match one {
+                Some(o) => format!("Some({})", lit(o)),
+                None => "None".to_string(),
+            },
+            lit(other)
+        ),
+    }
+}
+
+/// O texto inglês como documentação da função gerada (num bloco `text`, para o rustdoc não
+/// interpretar marcadores nem crases).
+fn doc_gerada(t: &esquema_i18n::Texto) -> String {
+    let corpo = match t {
+        esquema_i18n::Texto::Simples(s) => s.clone(),
+        esquema_i18n::Texto::Plural { one, other } => format!(
+            "one: {}\nother: {other}",
+            one.as_deref().unwrap_or_default()
+        ),
+    };
+    let mut s = String::new();
+    for linha in format!("```text\n{corpo}\n```").lines() {
+        let _ = writeln!(s, "    #[doc = {}]", lit(&format!(" {linha}")));
+    }
+    s
+}
+
+fn gerar_mensagens(m: &Mensagens) -> String {
+    let ingles = &m.catalogos[0];
+    let mut s = String::new();
+    s.push_str("// Gerado pelo build.rs a partir de src/i18n/*.yml. Não edite.\n\n");
+    s.push_str(
+        "/// Uma função por mensagem do catálogo inglês: chave inexistente ou argumento faltando é erro\n\
+         /// de compilação. Parâmetros em ordem alfabética do marcador; `count` é o número do plural.\n\
+         #[allow(clippy::too_many_arguments)]\n\
+         pub mod msg {\n    use super::Msg;\n\n",
+    );
+    for (nome, chave) in &m.funcoes {
+        let texto = &ingles.mensagens[chave];
+        let params = texto.parametros();
+        let assinatura: Vec<String> = params
+            .iter()
+            .map(|p| {
+                if p == "count" {
+                    "count: u64".to_string()
+                } else {
+                    format!("{p}: impl ::std::fmt::Display")
+                }
+            })
+            .collect();
+        let args: Vec<String> = params
+            .iter()
+            .map(|p| format!("({}, {p}.to_string())", lit(p)))
+            .collect();
+        let contagem = match texto {
+            esquema_i18n::Texto::Plural { .. } => "Some(count)",
+            esquema_i18n::Texto::Simples(_) => "None",
+        };
+        s.push_str(&doc_gerada(texto));
+        let _ = writeln!(
+            s,
+            "    pub fn {nome}({}) -> Msg {{\n        Msg {{ chave: {}, args: vec![{}], contagem: {contagem} }}\n    }}\n",
+            assinatura.join(", "),
+            lit(chave),
+            args.join(", "),
+        );
+    }
+    s.push_str("}\n\n");
+
+    let _ = writeln!(
+        s,
+        "/// Modelos por idioma, na ordem de `Idioma::TODOS`, cada tabela ordenada por chave.\n\
+         static TABELAS: [&[(&str, Modelo)]; {}] = [",
+        m.catalogos.len()
+    );
+    for c in &m.catalogos {
+        s.push_str("    &[\n");
+        for (chave, texto) in &c.mensagens {
+            let _ = writeln!(s, "        ({}, {}),", lit(chave), modelo_gerado(texto));
+        }
+        s.push_str("    ],\n");
     }
     s.push_str("];\n");
     s

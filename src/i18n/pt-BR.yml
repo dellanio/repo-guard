@@ -1,0 +1,8 @@
+# Mensagens do núcleo em português do Brasil. Só chaves que existem em `en.yml`, com os mesmos
+# marcadores; chave faltando sai em inglês.
+
+cli.unknown_language: "idioma desconhecido: {value} (aceitos: {accepted})"
+
+scan.missing_tools:
+  one: "Falta {count} ferramenta: {tools}"
+  other: "Faltam {count} ferramentas: {tools}"

@@ -1,0 +1,10 @@
+# Core messages, in English: the reference catalog. Every key used in code exists here, and the text
+# here is what users see when a translation is missing. Keys are dotted by area (`scan.`, `report.`,
+# `cli.`...), lowercase, snake_case in each part. Placeholders are `{name}` with `name` in `[a-z_]+`;
+# a message with `one`/`other` is plural and receives `{count}`.
+
+cli.unknown_language: "unknown language: {value} (accepted: {accepted})"
+
+scan.missing_tools:
+  one: "Missing {count} tool: {tools}"
+  other: "Missing {count} tools: {tools}"

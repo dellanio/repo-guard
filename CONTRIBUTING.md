@@ -23,6 +23,15 @@ REPOGUARD_TEST_TOOLS=1 cargo test --locked
 If you changed the tools folder with `REPOGUARD_TOOLS_DIR`, use the same value (an absolute path) in both
 commands. Without `REPOGUARD_TEST_TOOLS=1`, the tests that need the real Gitleaks finish early and say why.
 
+## Before a release
+
+A missing translation never breaks the build or CI: the text comes out in English. Before a release, list
+what is still missing in each language and translate it:
+
+```
+cargo test --locked -- --ignored translations_complete
+```
+
 ## Project rules
 
 - `scan` is offline and never runs anything from the evaluated repository. Only `doctor --install` uses the
