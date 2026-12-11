@@ -390,6 +390,7 @@ repoguard doctor
 | `--format <text\|json\|markdown>` | 报告格式（默认：`text`） |
 | `--out <file>` | 将完整报告写入文件，只打印摘要 |
 | `--fail-on <critical\|high\|medium\|low\|never>` | 只改变退出码的阈值 |
+| `--lang <en\|pt-BR\|es\|fr\|zh-CN>` | 报告和消息的语言（全局选项，对任何命令有效；默认 `en`）。参见[报告语言](#报告语言) |
 
 ### 配置档
 

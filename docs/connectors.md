@@ -3,8 +3,8 @@
 This guide is for people who want to add a check to repo-guard. It is the reference for contributors; the
 [README](../README.md) summarizes what each connector does today and the known limitations.
 
-Note: the texts that repo-guard shows to users (rule titles, explanations, reports) are still written in
-Brazilian Portuguese for now. Names, IDs, keys and flags are in English.
+Note: the texts that repo-guard shows to users (rule titles, explanations, reports) are written in English
+and can be translated (see [Translating](#translating)). Names, IDs, keys and flags are in English.
 
 ## What a connector is
 

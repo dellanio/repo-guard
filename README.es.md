@@ -390,6 +390,7 @@ repoguard doctor
 | `--format <text\|json\|markdown>` | Formato del informe (por defecto: `text`) |
 | `--out <file>` | Escribe el informe completo en un archivo e imprime solo el resumen |
 | `--fail-on <critical\|high\|medium\|low\|never>` | Cambia solo el umbral del código de salida |
+| `--lang <en\|pt-BR\|es\|fr\|zh-CN>` | Idioma del informe y de los mensajes (opción global, vale en cualquier comando; por defecto `en`). Consulta [Idioma del informe](#idioma-del-informe) |
 
 ### Perfiles
 
