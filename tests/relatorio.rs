@@ -3,6 +3,7 @@ mod comum;
 use chrono::NaiveDate;
 use repoguard::config::{AgentePermitido, AlcanceWaiver, ConfigProjeto, Waiver};
 use repoguard::escopo::{Ignorado, montar_escopo};
+use repoguard::i18n::Idioma;
 use repoguard::modelo::{
     Cobertura, ConferirAMao, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Perfil,
     Visibilidade,
@@ -109,6 +110,7 @@ fn montar(
         observacoes: vec![],
         ferramentas_ausentes: vec![],
         config,
+        idioma: Idioma::default(),
     }
 }
 
@@ -186,6 +188,7 @@ fn json_tem_chaves_da_especificacao() {
     let o = v.as_object().unwrap();
     let esperadas = [
         "schema_version",
+        "language",
         "repoguard_version",
         "verdict",
         "profile",
@@ -926,8 +929,7 @@ fn json_v3_chaves_em_ingles() {
     r.remover("velho.bin");
     r.commit("remove");
     r.escrever("solto.bin", b"abc\0def");
-    let saida = assert_cmd::Command::cargo_bin("repoguard")
-        .unwrap()
+    let saida = comum::repoguard()
         .current_dir(r.caminho())
         .env(
             "REPOGUARD_DENYLIST",

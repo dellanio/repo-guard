@@ -4,7 +4,7 @@ use repoguard::i18n::Idioma;
 use repoguard::modelo::Categoria;
 use std::process::ExitCode;
 
-pub fn cmd_explain(id: &str) -> ExitCode {
+pub fn cmd_explain(id: &str, idioma: Idioma) -> ExitCode {
     let Some(r) = catalogo::buscar(id) else {
         return erro(format!("regra desconhecida: {id}"));
     };
@@ -17,7 +17,7 @@ pub fn cmd_explain(id: &str) -> ExitCode {
         NivelRegra::Fixo(n) => repoguard::relatorio::nome(&n),
         NivelRegra::DaOrigem => "do scanner".to_string(),
     };
-    let t = catalogo::textos(Idioma::En, r.id);
+    let t = catalogo::textos(idioma, r.id);
     println!("{} ({})", t.titulo, r.id);
     println!("Categoria: {categoria}");
     println!("Nível: {nivel}");

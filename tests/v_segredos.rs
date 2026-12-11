@@ -7,7 +7,6 @@
 
 mod comum;
 
-use assert_cmd::Command;
 use comum::RepoTeste;
 use repoguard::catalogo::{self, NivelRegra};
 use repoguard::conectores::segredos::{
@@ -555,8 +554,7 @@ fn sem_gitleaks_e_nao_verificado_com_instrucao() {
     r.escrever("a.txt", "x\n");
     r.commit("um");
     let ferramentas_vazia = tempfile::tempdir().unwrap();
-    let o = Command::cargo_bin("repoguard")
-        .unwrap()
+    let o = comum::repoguard()
         .current_dir(r.caminho())
         .env("REPOGUARD_TOOLS_DIR", ferramentas_vazia.path())
         .env("REPOGUARD_DENYLIST", r.caminho().join("nao-existe.yml"))
@@ -635,8 +633,7 @@ fn segredo_no_codigo_e_critica_critico_mascarada() {
 
     // Pelo CLI: o relatório nos três formatos não mostra o valor.
     for formato in ["json", "text", "markdown"] {
-        let o = Command::cargo_bin("repoguard")
-            .unwrap()
+        let o = comum::repoguard()
             .current_dir(r.caminho())
             .env("REPOGUARD_DENYLIST", r.caminho().join("nao-existe.yml"))
             .args(["scan", "--format", formato])

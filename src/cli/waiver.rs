@@ -7,6 +7,7 @@ use repoguard::config::{
     salvar_config,
 };
 use repoguard::escopo::descobrir_raiz;
+use repoguard::i18n::Idioma;
 use repoguard::politica::{PRAZO_MAXIMO_WAIVER_DIAS, SituacaoWaiver, situacao_waiver};
 use repoguard::relatorio::uma_linha;
 use repoguard::scan::hoje_utc;
@@ -79,7 +80,7 @@ fn caminho_relativo_seguro(c: &str) -> bool {
         && !c.split('/').any(|s| s == "..")
 }
 
-pub fn cmd_waiver_add(a: ArgsWaiverAdd) -> ExitCode {
+pub fn cmd_waiver_add(a: ArgsWaiverAdd, _idioma: Idioma) -> ExitCode {
     if catalogo::buscar(&a.regra).is_none() && !conector_conhecido(&a.regra) {
         return erro(format!(
             "regra desconhecida: {} (use um id do catálogo ou de validador)",
@@ -186,7 +187,7 @@ fn status_waiver(w: &Waiver, hoje: NaiveDate) -> &'static str {
     }
 }
 
-pub fn cmd_waiver_list(caminho: &Path) -> ExitCode {
+pub fn cmd_waiver_list(caminho: &Path, _idioma: Idioma) -> ExitCode {
     let raiz = match descobrir_raiz(caminho) {
         Ok(r) => r,
         Err(e) => return erro(e),

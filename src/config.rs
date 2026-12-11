@@ -1,6 +1,7 @@
 //! Configuração do projeto (`.repoguard.yml`) e denylist privada do dono.
 
 use crate::escopo::{ErroLeitura, LIMITE_BLOB_BYTES, ler_sem_seguir};
+use crate::i18n::Idioma;
 use crate::modelo::{Perfil, Visibilidade};
 use chrono::NaiveDate;
 use globset::Glob;
@@ -53,6 +54,8 @@ pub struct Waiver {
 pub struct ConfigProjeto {
     pub perfil: Option<Perfil>,
     pub visibilidade: Option<Visibilidade>,
+    /// Idioma dos textos para pessoas (`language:`); a flag e a variável de ambiente vencem.
+    pub idioma: Option<Idioma>,
     pub releases_publicos: u32,
     pub github_repo: Option<String>,
     pub desligados: Vec<String>,
@@ -66,6 +69,7 @@ impl Default for ConfigProjeto {
         Self {
             perfil: None,
             visibilidade: None,
+            idioma: None,
             releases_publicos: RELEASES_PADRAO,
             github_repo: None,
             desligados: vec![],
@@ -165,6 +169,8 @@ struct ConfigBruta {
     visibilidade: Option<Visibilidade>,
     #[serde(rename = "public", skip_serializing_if = "Option::is_none")]
     publico: Option<bool>,
+    #[serde(rename = "language", skip_serializing_if = "Option::is_none")]
+    idioma: Option<String>,
     #[serde(rename = "public_releases", skip_serializing_if = "Option::is_none")]
     releases_publicos: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -446,6 +452,15 @@ fn converter(b: ConfigBruta) -> Result<ConfigProjeto, String> {
         (None, Some(false)) => Some(Visibilidade::Privada),
         (None, None) => None,
     };
+    let idioma = match b.idioma.as_deref() {
+        None => None,
+        Some(c) => Some(Idioma::de_codigo(c).ok_or_else(|| {
+            format!(
+                "language: idioma desconhecido '{c}' (aceitos: {})",
+                Idioma::aceitos()
+            )
+        })?),
+    };
     for g in &b.ignorados {
         let glob = Glob::new(g).map_err(|e| format!("ignored: glob '{g}' inválido: {e}"))?;
         if glob.compile_matcher().is_match(NOME_CONFIG) {
@@ -470,6 +485,7 @@ fn converter(b: ConfigBruta) -> Result<ConfigProjeto, String> {
     Ok(ConfigProjeto {
         perfil: b.perfil,
         visibilidade,
+        idioma,
         releases_publicos: b.releases_publicos.unwrap_or(RELEASES_PADRAO),
         github_repo: b.github.and_then(|g| g.repo),
         desligados: b.desligados,
@@ -484,6 +500,18 @@ fn converter(b: ConfigBruta) -> Result<ConfigProjeto, String> {
             .collect(),
         waivers,
     })
+}
+
+/// O valor de `language:` do `.repoguard.yml` da raiz, sem validar. Leitura tolerante: arquivo ausente,
+/// ilegível, link, YAML quebrado, sem a chave ou com valor que não é texto → `None`. O erro do arquivo,
+/// se houver, é dado depois pela carga normal (`carregar_config`), já no idioma escolhido.
+pub fn idioma_do_repo(raiz: &Path) -> Option<String> {
+    let bytes = ler_arquivo_do_repo(raiz, NOME_CONFIG).ok()??;
+    let doc: serde_yaml_ng::Value = serde_yaml_ng::from_slice(&bytes).ok()?;
+    doc.as_mapping()?
+        .get("language")?
+        .as_str()
+        .map(str::to_string)
 }
 
 /// Lê `.repoguard.yml` na raiz; ausente devolve a configuração padrão.
@@ -535,6 +563,7 @@ fn texto_config(cfg: &ConfigProjeto) -> io::Result<String> {
         perfil: cfg.perfil,
         visibilidade: cfg.visibilidade,
         publico: None,
+        idioma: cfg.idioma.map(|i| i.codigo().to_string()),
         releases_publicos: (cfg.releases_publicos != RELEASES_PADRAO)
             .then_some(cfg.releases_publicos),
         github: cfg

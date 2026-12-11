@@ -6,13 +6,14 @@ use repoguard::ferramentas::instalar::baixar_https;
 use repoguard::ferramentas::{
     EstadoFerramenta, FERRAMENTAS, estado_em, instalar, pasta_ferramentas, plataforma_atual,
 };
+use repoguard::i18n::Idioma;
 use repoguard::modelo::{Perfil, Visibilidade};
 use repoguard::scan::{nome_perfil, nome_visibilidade};
 use repoguard::validador::VALIDADORES_ESPERADOS;
 use std::path::Path;
 use std::process::ExitCode;
 
-pub fn cmd_doctor(install: bool) -> ExitCode {
+pub fn cmd_doctor(install: bool, _idioma: Idioma) -> ExitCode {
     if install {
         return cmd_install();
     }

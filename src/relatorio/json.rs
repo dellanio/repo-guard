@@ -111,6 +111,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
     let c = &r.cobertura;
     let doc = json!({
         "schema_version": 3,
+        "language": r.idioma.codigo(),
         "repoguard_version": r.versao_repoguard,
         "verdict": nome(&a.veredito),
         "profile": nome(&r.perfil),

@@ -1,6 +1,7 @@
 use super::{PerfilArg, erro, visibilidade_da_flag};
 use clap::{ArgGroup, Args, ValueEnum};
 use repoguard::ferramentas::checagem::aviso;
+use repoguard::i18n::Idioma;
 use repoguard::modelo::Nivel;
 use repoguard::politica::LimiteFalha;
 use repoguard::relatorio::{Formato, renderizar, resumo};
@@ -67,12 +68,13 @@ pub struct ArgsScan {
     pub fail_on: Option<FailOnArg>,
 }
 
-pub fn cmd_scan(a: ArgsScan) -> ExitCode {
+pub fn cmd_scan(a: ArgsScan, idioma: Idioma) -> ExitCode {
     let opcoes = OpcoesScan {
         caminho: a.caminho,
         perfil: a.perfil.map(Into::into),
         visibilidade: visibilidade_da_flag(a.publico, a.privado),
         fail_on: a.fail_on.map(Into::into),
+        idioma,
     };
     let relatorio = match executar_scan_com_aviso(&opcoes, hoje_utc(), &|ausentes| {
         // No stderr, em qualquer formato: o stdout fica só com o relatório.

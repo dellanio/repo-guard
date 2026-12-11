@@ -153,6 +153,8 @@ pub struct Relatorio {
     /// Ferramentas que conectores aplicáveis precisam e não estão instaladas.
     pub ferramentas_ausentes: Vec<FerramentaAusente>,
     pub config: ConfigProjeto,
+    /// Idioma dos textos para pessoas; o JSON o declara em `language`.
+    pub idioma: Idioma,
 }
 
 pub fn renderizar(r: &Relatorio, f: Formato) -> String {

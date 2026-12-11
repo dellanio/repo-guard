@@ -2,6 +2,7 @@ use super::{erro, nome_stack};
 use repoguard::conectores;
 use repoguard::config::carregar_config;
 use repoguard::escopo::{descobrir_raiz, montar_escopo};
+use repoguard::i18n::Idioma;
 use repoguard::modelo::Visibilidade;
 use repoguard::scan::stacks_sem_validador;
 use repoguard::stack;
@@ -9,7 +10,7 @@ use repoguard::validador::{Aplicabilidade, VALIDADORES_ESPERADOS, aplicabilidade
 use std::path::Path;
 use std::process::ExitCode;
 
-pub fn cmd_detect(caminho: &Path) -> ExitCode {
+pub fn cmd_detect(caminho: &Path, _idioma: Idioma) -> ExitCode {
     let raiz = match descobrir_raiz(caminho) {
         Ok(r) => r,
         Err(e) => return erro(e),

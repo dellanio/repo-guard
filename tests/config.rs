@@ -2,6 +2,7 @@ mod comum;
 
 use chrono::NaiveDate;
 use repoguard::config::*;
+use repoguard::i18n::Idioma;
 use repoguard::modelo::{Perfil, Visibilidade};
 use std::fs;
 use tempfile::tempdir;
@@ -211,6 +212,7 @@ fn salvar_e_recarregar_preserva_valores() {
     let cfg = ConfigProjeto {
         perfil: Some(Perfil::Producao),
         visibilidade: Some(Visibilidade::Publica),
+        idioma: Some(Idioma::Fr),
         releases_publicos: 7,
         github_repo: Some("dono/repo".into()),
         desligados: vec!["hygiene".into()],
@@ -380,4 +382,52 @@ fn escopo_antigo_repositorio_e_invalido() {
         }
         outro => panic!("esperava Invalida, veio {outro:?}"),
     }
+}
+
+#[test]
+fn language_e_lido_e_aceita_variantes() {
+    let (_d, r) = com_yaml("language: pt_br\n");
+    assert_eq!(r.unwrap().idioma, Some(Idioma::PtBr));
+    let (_d, r) = com_yaml("language: ZH-cn\n");
+    assert_eq!(r.unwrap().idioma, Some(Idioma::ZhCn));
+    let (_d, r) = com_yaml("profile: poc\n");
+    assert_eq!(r.unwrap().idioma, None);
+}
+
+#[test]
+fn language_desconhecido_e_erro_que_cita_o_valor_e_os_aceitos() {
+    let (_d, r) = com_yaml("language: pt\n");
+    let Err(ErroConfig::Invalida(m)) = r else {
+        panic!("esperava configuração inválida");
+    };
+    assert!(m.contains("'pt'"), "{m}");
+    assert!(m.contains("en, pt-BR, es, fr, zh-CN"), "{m}");
+}
+
+#[test]
+fn language_e_regravado_com_o_codigo_canonico() {
+    let d = tempdir().unwrap();
+    let cfg = ConfigProjeto {
+        idioma: Some(Idioma::PtBr),
+        ..ConfigProjeto::default()
+    };
+    salvar_config(d.path(), &cfg).unwrap();
+    let texto = std::fs::read_to_string(d.path().join(".repoguard.yml")).unwrap();
+    assert!(texto.contains("language: pt-BR"), "{texto}");
+    assert_eq!(
+        carregar_config(d.path()).unwrap().idioma,
+        Some(Idioma::PtBr)
+    );
+}
+
+#[test]
+fn idioma_do_repo_e_tolerante() {
+    let d = tempdir().unwrap();
+    assert_eq!(idioma_do_repo(d.path()), None);
+    std::fs::write(d.path().join(".repoguard.yml"), "profile: [\n").unwrap();
+    assert_eq!(idioma_do_repo(d.path()), None);
+    std::fs::write(d.path().join(".repoguard.yml"), "language: 3\n").unwrap();
+    assert_eq!(idioma_do_repo(d.path()), None);
+    std::fs::write(d.path().join(".repoguard.yml"), "language: pt\n").unwrap();
+    assert_eq!(idioma_do_repo(d.path()), Some("pt".to_string()));
 }

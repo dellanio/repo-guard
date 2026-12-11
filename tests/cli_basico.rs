@@ -1,10 +1,10 @@
-use assert_cmd::Command;
+mod comum;
+
 use predicates::prelude::*;
 
 #[test]
 fn versao_responde() {
-    Command::cargo_bin("repoguard")
-        .unwrap()
+    comum::repoguard()
         .arg("--version")
         .assert()
         .success()
@@ -24,6 +24,7 @@ fn panico_fora_de_validador_sai_3_sem_detalhe() {
         .arg(pasta.path())
         .env("REPOGUARD_DENYLIST", pasta.path().join("nao-existe.yml"))
         .env_remove("REPOGUARD_DEBUG")
+        .env_remove("REPOGUARD_LANG")
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -39,8 +40,7 @@ fn panico_fora_de_validador_sai_3_sem_detalhe() {
 
 #[test]
 fn explain_mostra_fontes() {
-    Command::cargo_bin("repoguard")
-        .unwrap()
+    comum::repoguard()
         .args(["explain", "forbidden-files.signing-key"])
         .assert()
         .success()
@@ -52,8 +52,7 @@ fn explain_mostra_fontes() {
 
 #[test]
 fn explain_sem_fontes_nao_mostra_secao() {
-    Command::cargo_bin("repoguard")
-        .unwrap()
+    comum::repoguard()
         .args(["explain", "forbidden-files.large-binary"])
         .assert()
         .success()

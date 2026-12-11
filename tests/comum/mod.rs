@@ -6,6 +6,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use tempfile::TempDir;
 
+/// O binário do `repoguard` pronto para rodar, sem `REPOGUARD_LANG` herdada do ambiente de quem roda os
+/// testes: o idioma só muda quando o próprio teste o define.
+pub fn repoguard() -> assert_cmd::Command {
+    let mut c = assert_cmd::Command::cargo_bin("repoguard").expect("o binário repoguard existe");
+    c.env_remove("REPOGUARD_LANG");
+    c
+}
+
 /// Cria um link simbólico de arquivo. Devolve `false` (e avisa) quando o Windows não dá o privilégio
 /// (os error 1314): o teste que depende dele se pula.
 pub fn link_arquivo(alvo: &Path, link: &Path) -> bool {

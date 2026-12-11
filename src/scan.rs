@@ -4,6 +4,7 @@ use crate::conectores;
 use crate::config::{ErroConfig, carregar_config, carregar_denylist};
 use crate::escopo::{Escopo, EstadoHistorico, descobrir_raiz, montar_escopo};
 use crate::ferramentas::checagem::{FerramentaAusente, checar};
+use crate::i18n::Idioma;
 use crate::modelo::{ConferirAMao, Perfil, VALIDADOR_ESCOPO, Visibilidade};
 use crate::politica::{LimiteFalha, avaliar};
 use crate::relatorio::{CoberturaEscopo, Relatorio};
@@ -26,6 +27,8 @@ pub struct OpcoesScan {
     pub perfil: Option<Perfil>,
     pub visibilidade: Option<Visibilidade>,
     pub fail_on: Option<LimiteFalha>,
+    /// Idioma dos textos para pessoas do relatório (já escolhido por quem chama).
+    pub idioma: Idioma,
 }
 
 #[derive(Debug)]
@@ -252,5 +255,6 @@ pub fn executar_scan_com_aviso(
         observacoes,
         ferramentas_ausentes,
         config: cfg,
+        idioma: o.idioma,
     })
 }

@@ -1,9 +1,11 @@
+mod comum;
+
 use assert_cmd::Command;
 
 /// `explain` não lê repositório: roda de qualquer pasta.
 fn rg_sem_repo() -> Command {
     let pasta = std::env::temp_dir();
-    let mut c = Command::cargo_bin("repoguard").unwrap();
+    let mut c = comum::repoguard();
     c.current_dir(pasta);
     c
 }

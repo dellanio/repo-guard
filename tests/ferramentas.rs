@@ -7,6 +7,8 @@
 //! chamado de novo com o filtro de um teste auxiliar `#[ignore]` e a marca `MARCA`. Assim nenhum binário
 //! extra entra no pacote do produto e o teste não depende de shell nem de script por plataforma.
 
+mod comum;
+
 use assert_cmd::Command as CmdTeste;
 use repoguard::ferramentas::executar::{
     ErroProcesso, LIMITE_SAIDA_BYTES, VARIAVEIS_PERMITIDAS, rodar, rodar_com_limite,
@@ -879,7 +881,7 @@ fn timeout_da_ferramenta_e_100_s() {
 // ---------------------------------------------------------------------------------------------------
 
 fn doctor(pasta_ferramentas: &Path, cwd: &Path) -> CmdTeste {
-    let mut c = CmdTeste::cargo_bin("repoguard").unwrap();
+    let mut c = comum::repoguard();
     c.current_dir(cwd)
         .env("REPOGUARD_TOOLS_DIR", pasta_ferramentas)
         .env("REPOGUARD_DENYLIST", cwd.join("denylist-inexistente.yml"))

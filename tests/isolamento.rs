@@ -9,7 +9,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn rg(dir: &Path) -> Command {
-    let mut c = Command::cargo_bin("repoguard").unwrap();
+    let mut c = comum::repoguard();
     c.current_dir(dir)
         .env("REPOGUARD_DENYLIST", dir.join("nao-existe-denylist.yml"));
     c

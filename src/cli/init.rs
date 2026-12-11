@@ -2,6 +2,7 @@ use super::{PerfilArg, erro, visibilidade_da_flag};
 use clap::{ArgGroup, Args};
 use repoguard::config::{ConfigProjeto, salvar_config};
 use repoguard::escopo::descobrir_raiz;
+use repoguard::i18n::Idioma;
 use repoguard::modelo::{Perfil, Visibilidade};
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
@@ -39,7 +40,7 @@ fn perguntar(texto: &str) -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-pub fn cmd_init(a: ArgsInit) -> ExitCode {
+pub fn cmd_init(a: ArgsInit, _idioma: Idioma) -> ExitCode {
     let raiz = match descobrir_raiz(&a.caminho) {
         Ok(r) => r,
         Err(e) => return erro(e),

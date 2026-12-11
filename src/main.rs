@@ -3,6 +3,7 @@ mod cli;
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 use cli::SAIDA_ERRO;
+use cli::idioma::resolver_ou_sair;
 use cli::init::ArgsInit;
 use cli::scan::ArgsScan;
 use cli::waiver::{AcaoWaiver, cmd_waiver_add, cmd_waiver_list};
@@ -15,6 +16,10 @@ use std::process::ExitCode;
 #[derive(Parser)]
 #[command(name = "repoguard", version)]
 struct Cli {
+    /// Language of the output: en, pt-BR, es, fr or zh-CN (overrides REPOGUARD_LANG and `language:` in
+    /// `.repoguard.yml`; the default is en).
+    #[arg(long, value_name = "LANG", global = true)]
+    lang: Option<String>,
     #[command(subcommand)]
     comando: Comando,
 }
@@ -92,15 +97,32 @@ fn executar() -> ExitCode {
             };
         }
     };
+    // A pasta de onde o `language:` é lido: o caminho do comando, ou a pasta atual quando não há.
+    let pasta = match &cli.comando {
+        Comando::Scan(a) => a.caminho.clone(),
+        Comando::Init(a) => a.caminho.clone(),
+        Comando::Detect { caminho } => caminho.clone(),
+        Comando::Waiver {
+            acao: AcaoWaiver::Add(a),
+        } => a.caminho.clone(),
+        Comando::Waiver {
+            acao: AcaoWaiver::List { caminho },
+        } => caminho.clone(),
+        Comando::Explain { .. } | Comando::Doctor { .. } => PathBuf::from("."),
+    };
+    let idioma = match resolver_ou_sair(cli.lang.as_deref(), &pasta) {
+        Ok(i) => i,
+        Err(codigo) => return codigo,
+    };
     match cli.comando {
-        Comando::Scan(a) => cli::scan::cmd_scan(a),
-        Comando::Init(a) => cli::init::cmd_init(a),
-        Comando::Detect { caminho } => cli::detect::cmd_detect(&caminho),
-        Comando::Explain { regra } => cli::explain::cmd_explain(&regra),
+        Comando::Scan(a) => cli::scan::cmd_scan(a, idioma),
+        Comando::Init(a) => cli::init::cmd_init(a, idioma),
+        Comando::Detect { caminho } => cli::detect::cmd_detect(&caminho, idioma),
+        Comando::Explain { regra } => cli::explain::cmd_explain(&regra, idioma),
         Comando::Waiver { acao } => match acao {
-            AcaoWaiver::Add(a) => cmd_waiver_add(a),
-            AcaoWaiver::List { caminho } => cmd_waiver_list(&caminho),
+            AcaoWaiver::Add(a) => cmd_waiver_add(a, idioma),
+            AcaoWaiver::List { caminho } => cmd_waiver_list(&caminho, idioma),
         },
-        Comando::Doctor { install } => cli::doctor::cmd_doctor(install),
+        Comando::Doctor { install } => cli::doctor::cmd_doctor(install, idioma),
     }
 }
