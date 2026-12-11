@@ -1,8 +1,8 @@
 //! Leitura do histórico Git com `gix`: commits de todas as refs, tags anotadas, caminhos que já
 //! existiram, blobs introduzidos e Git Notes. Nada é executado e nenhum filtro é aplicado.
 
-use super::{FiltroIgnorados, LIMITE_BLOB_BYTES, texto_erro};
-use crate::i18n::msg;
+use super::{FiltroIgnorados, LIMITE_BLOB_BYTES};
+use crate::i18n::{Msg, msg};
 use crate::modelo::{ItemFora, Texto};
 use gix::ObjectId;
 use std::collections::{BTreeSet, HashSet};
@@ -66,7 +66,7 @@ pub struct Historico {
     /// Lacunas encontradas ao montar o histórico (refs quebradas, notas não lidas).
     fora: Vec<ItemFora>,
     /// Todos os caminhos que já existiram, sem aplicar `ignorados`; calculado na primeira necessidade.
-    caminhos: OnceLock<Result<BTreeSet<String>, String>>,
+    caminhos: OnceLock<Result<BTreeSet<String>, Msg>>,
 }
 
 impl fmt::Debug for Historico {
@@ -79,7 +79,7 @@ impl fmt::Debug for Historico {
 }
 
 /// Visita de uma raiz de travessia: `(origem, id da árvore)`.
-type VisitaRaiz<'a> = dyn FnMut(&str, ObjectId) -> Result<ControlFlow<()>, String> + 'a;
+type VisitaRaiz<'a> = dyn FnMut(&str, ObjectId) -> Result<ControlFlow<()>, Msg> + 'a;
 
 /// Uma entrada de árvore já copiada (sem empréstimo do buffer do objeto).
 struct EntradaArvore {
@@ -104,18 +104,13 @@ impl Historico {
     pub(crate) fn novo(
         repo: gix::ThreadSafeRepository,
         filtro: FiltroIgnorados,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Msg> {
         let local = repo.to_thread_local();
         let mut pontas = Pontas::default();
         let mut fora = Vec::new();
         let mut refs = 0u64;
-        let plataforma = local
-            .references()
-            .map_err(texto_erro("could not read the refs"))?;
-        for r in plataforma
-            .all()
-            .map_err(texto_erro("could not read the refs"))?
-        {
+        let plataforma = local.references().map_err(msg::history_err_read_refs)?;
+        for r in plataforma.all().map_err(msg::history_err_read_refs)? {
             refs += 1;
             // Ref ilegível ou pendurada (ex.: `refs/remotes/origin/HEAD` simbólica para ref apagada):
             // registra a lacuna e segue, em vez de perder a varredura inteira.
@@ -185,16 +180,18 @@ impl Historico {
 
     /// Todos os commits de todas as refs (inclui tags, remotos, stash; exclui `refs/notes/*`), sem repetir.
     /// Ordem: do mais novo para o mais antigo (filhos antes dos pais).
-    pub fn commits(&self) -> Result<Vec<CommitInfo>, String> {
+    pub fn commits(&self) -> Result<Vec<CommitInfo>, Msg> {
         let repo = self.repo.to_thread_local();
         let mut v = Vec::with_capacity(self.ordem.len());
         for id in self.ordem.iter().rev() {
             let c = repo
                 .find_commit(*id)
-                .map_err(texto_erro("could not read a commit"))?;
-            let autor = c.author().map_err(texto_erro("unreadable author"))?;
+                .map_err(msg::history_err_read_commit)?;
+            let autor = c.author().map_err(msg::history_err_unreadable_author)?;
             let autor_email = texto(autor.email).trim().to_string();
-            let committer = c.committer().map_err(texto_erro("unreadable committer"))?;
+            let committer = c
+                .committer()
+                .map_err(msg::history_err_unreadable_committer)?;
             let committer_email = texto(committer.email).trim().to_string();
             let mensagem = texto(c.message_raw_sloppy());
             v.push(CommitInfo {
@@ -208,17 +205,12 @@ impl Historico {
     }
 
     /// Tags anotadas apontadas por qualquer ref (menos notas), seguindo cadeias de tags, sem repetir.
-    pub fn tags_anotadas(&self) -> Result<Vec<TagInfo>, String> {
+    pub fn tags_anotadas(&self) -> Result<Vec<TagInfo>, Msg> {
         let repo = self.repo.to_thread_local();
         let mut vistos = HashSet::new();
         let mut v = Vec::new();
-        let plataforma = repo
-            .references()
-            .map_err(texto_erro("could not read the refs"))?;
-        for r in plataforma
-            .all()
-            .map_err(texto_erro("could not read the refs"))?
-        {
+        let plataforma = repo.references().map_err(msg::history_err_read_refs)?;
+        for r in plataforma.all().map_err(msg::history_err_read_refs)? {
             // Refs quebradas já viraram `ItemFora` em `novo`.
             let Ok(mut r) = r else { continue };
             if r.name().as_bstr().starts_with(PREFIXO_NOTAS.as_bytes()) {
@@ -235,10 +227,8 @@ impl Historico {
                 if cabecalho.kind() != gix::object::Kind::Tag || !vistos.insert(id) {
                     break;
                 }
-                let tag = repo
-                    .find_tag(id)
-                    .map_err(texto_erro("could not read a tag"))?;
-                let dec = tag.decode().map_err(texto_erro("unreadable tag"))?;
+                let tag = repo.find_tag(id).map_err(msg::history_err_read_tag)?;
+                let dec = tag.decode().map_err(msg::history_err_unreadable_tag)?;
                 let tagger_email = match dec.tagger() {
                     Ok(Some(s)) => Some(texto(s.email).trim().to_string()),
                     _ => None,
@@ -255,7 +245,7 @@ impl Historico {
     }
 
     /// Todo caminho que já existiu em algum commit, menos os ignorados (exceto os nunca ignoráveis).
-    pub fn caminhos_historicos(&self) -> Result<BTreeSet<String>, String> {
+    pub fn caminhos_historicos(&self) -> Result<BTreeSet<String>, Msg> {
         Ok(self
             .caminhos_brutos()?
             .iter()
@@ -264,14 +254,14 @@ impl Historico {
             .collect())
     }
 
-    pub(crate) fn caminhos_brutos(&self) -> Result<&BTreeSet<String>, String> {
+    pub(crate) fn caminhos_brutos(&self) -> Result<&BTreeSet<String>, Msg> {
         self.caminhos
             .get_or_init(|| self.calcular_caminhos())
             .as_ref()
             .map_err(Clone::clone)
     }
 
-    fn calcular_caminhos(&self) -> Result<BTreeSet<String>, String> {
+    fn calcular_caminhos(&self) -> Result<BTreeSet<String>, Msg> {
         let repo = self.repo.to_thread_local();
         let mut caminhos = BTreeSet::new();
         let mut arvores_vistas: HashSet<(ObjectId, String)> = HashSet::new();
@@ -302,7 +292,7 @@ impl Historico {
         &self,
         repo: &gix::Repository,
         f: &mut VisitaRaiz<'_>,
-    ) -> Result<ControlFlow<()>, String> {
+    ) -> Result<ControlFlow<()>, Msg> {
         for id in &self.ordem {
             let arvore = arvore_do_commit(repo, *id)?;
             if f(&id.to_string(), arvore)?.is_break() {
@@ -326,7 +316,7 @@ impl Historico {
     pub fn blobs_introduzidos(
         &self,
         f: &mut dyn FnMut(BlobIntroduzido) -> ControlFlow<()>,
-    ) -> Result<Vec<ItemFora>, String> {
+    ) -> Result<Vec<ItemFora>, Msg> {
         let repo = self.repo.to_thread_local();
         let mut fora = Vec::new();
         let mut fora_vistos: HashSet<String> = HashSet::new();
@@ -384,21 +374,19 @@ impl Historico {
 
     /// Notas de todas as refs `refs/notes/*`, inclusive versões antigas guardadas no histórico das
     /// notas, uma vez por (ref, objeto anotado, conteúdo). As versões mais recentes vêm primeiro.
-    pub fn notas(&self) -> Result<Vec<Nota>, String> {
+    pub fn notas(&self) -> Result<Vec<Nota>, Msg> {
         Ok(self.ler_notas()?.0)
     }
 
     /// Lê as notas e devolve também as lacunas: ref de notas quebrada, nota ausente ou grande demais.
-    fn ler_notas(&self) -> Result<(Vec<Nota>, Vec<ItemFora>), String> {
+    fn ler_notas(&self) -> Result<(Vec<Nota>, Vec<ItemFora>), Msg> {
         let repo = self.repo.to_thread_local();
         let mut v = Vec::new();
         let mut fora = Vec::new();
-        let plataforma = repo
-            .references()
-            .map_err(texto_erro("could not read the refs"))?;
+        let plataforma = repo.references().map_err(msg::history_err_read_refs)?;
         let prefixadas = plataforma
             .prefixed(PREFIXO_NOTAS)
-            .map_err(texto_erro("could not read the notes refs"))?;
+            .map_err(msg::history_err_read_notes_refs)?;
         for r in prefixadas {
             let mut r = match r {
                 Ok(r) => r,
@@ -428,11 +416,11 @@ impl Historico {
                 }
                 let commit = repo
                     .find_commit(c)
-                    .map_err(texto_erro("could not read a notes commit"))?;
+                    .map_err(msg::history_err_read_notes_commit)?;
                 fila.extend(commit.parent_ids().map(|p| p.detach()));
                 let arvore = commit
                     .tree_id()
-                    .map_err(texto_erro("notes commit without a tree"))?
+                    .map_err(msg::history_err_notes_commit_no_tree)?
                     .detach();
                 let mut pilha = vec![(arvore, String::new())];
                 while let Some((arvore, prefixo)) = pilha.pop() {
@@ -448,7 +436,7 @@ impl Historico {
                         }
                         let Some(cab) = repo
                             .try_find_header(e.id)
-                            .map_err(texto_erro("could not read a note"))?
+                            .map_err(msg::history_err_read_note)?
                         else {
                             fora.push(ItemFora {
                                 o_que: Texto::Literal(format!("{referencia}:{alvo}")),
@@ -465,7 +453,7 @@ impl Historico {
                         }
                         let dados = repo
                             .find_blob(e.id)
-                            .map_err(texto_erro("could not read a note"))?
+                            .map_err(msg::history_err_read_note)?
                             .detach()
                             .data;
                         v.push(Nota {
@@ -532,10 +520,10 @@ fn entregar(
     fora: &mut Vec<ItemFora>,
     fora_vistos: &mut HashSet<String>,
     f: &mut dyn FnMut(BlobIntroduzido) -> ControlFlow<()>,
-) -> Result<ControlFlow<()>, String> {
+) -> Result<ControlFlow<()>, Msg> {
     let cabecalho = repo
         .try_find_header(id)
-        .map_err(texto_erro("could not read a blob"))?;
+        .map_err(msg::history_err_read_blob)?;
     let motivo = match cabecalho {
         None => Some(msg::history_object_missing()),
         Some(c) if c.size() > LIMITE_BLOB_BYTES => Some(msg::coverage_too_large()),
@@ -552,7 +540,7 @@ fn entregar(
     }
     let conteudo = repo
         .find_blob(id)
-        .map_err(texto_erro("could not read a blob"))?
+        .map_err(msg::history_err_read_blob)?
         .detach()
         .data;
     Ok(f(BlobIntroduzido {
@@ -562,20 +550,18 @@ fn entregar(
     }))
 }
 
-fn arvore_do_commit(repo: &gix::Repository, id: ObjectId) -> Result<ObjectId, String> {
+fn arvore_do_commit(repo: &gix::Repository, id: ObjectId) -> Result<ObjectId, Msg> {
     Ok(repo
         .find_commit(id)
-        .map_err(texto_erro("could not read a commit"))?
+        .map_err(msg::history_err_read_commit)?
         .tree_id()
-        .map_err(texto_erro("commit without a tree"))?
+        .map_err(msg::history_err_commit_no_tree)?
         .detach())
 }
 
-fn ler_arvore(repo: &gix::Repository, id: ObjectId) -> Result<Vec<EntradaArvore>, String> {
-    let arvore = repo
-        .find_tree(id)
-        .map_err(texto_erro("could not read a tree"))?;
-    let dec = arvore.decode().map_err(texto_erro("unreadable tree"))?;
+fn ler_arvore(repo: &gix::Repository, id: ObjectId) -> Result<Vec<EntradaArvore>, Msg> {
+    let arvore = repo.find_tree(id).map_err(msg::history_err_read_tree)?;
+    let dec = arvore.decode().map_err(msg::history_err_unreadable_tree)?;
     Ok(dec
         .entries
         .iter()
@@ -589,11 +575,9 @@ fn ler_arvore(repo: &gix::Repository, id: ObjectId) -> Result<Vec<EntradaArvore>
 
 /// Percorre os commits a partir das pontas e devolve todos, sem repetir, com os pais antes dos filhos
 /// (pós-ordem iterativa, sem recursão). As pontas já foram classificadas como commits.
-fn ordenar_commits(repo: &gix::Repository, pontas: Vec<ObjectId>) -> Result<Vec<ObjectId>, String> {
-    let pais_de = |id: ObjectId| -> Result<Vec<ObjectId>, String> {
-        let c = repo
-            .find_commit(id)
-            .map_err(texto_erro("could not read a commit"))?;
+fn ordenar_commits(repo: &gix::Repository, pontas: Vec<ObjectId>) -> Result<Vec<ObjectId>, Msg> {
+    let pais_de = |id: ObjectId| -> Result<Vec<ObjectId>, Msg> {
+        let c = repo.find_commit(id).map_err(msg::history_err_read_commit)?;
         Ok(c.parent_ids().map(|p| p.detach()).collect())
     };
     let mut vistos: HashSet<ObjectId> = HashSet::new();

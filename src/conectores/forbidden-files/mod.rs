@@ -283,10 +283,9 @@ impl Validador for ArquivosProibidos {
             )),
             EstadoHistorico::Completo(h) => match h.caminhos_historicos() {
                 Ok(c) => historicos = c,
-                Err(e) => saida.nao_verificados.push(nv_historico(
-                    msg::history_read_error(e),
-                    msg::history_fix_cause(),
-                )),
+                Err(e) => saida
+                    .nao_verificados
+                    .push(nv_historico(e, msg::history_fix_cause())),
             },
         }
         let rastreados: HashSet<&str> = escopo.rastreados.iter().map(String::as_str).collect();

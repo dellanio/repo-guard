@@ -272,12 +272,6 @@ impl FiltroIgnorados {
     }
 }
 
-/// Contexto em inglês para um erro do `gix` que vira o argumento `{error}` de uma mensagem do histórico:
-/// é texto de diagnóstico, do mesmo tipo do que o próprio `gix` escreve, e não passa pelo catálogo.
-fn texto_erro<E: fmt::Display>(contexto: &'static str) -> impl Fn(E) -> String {
-    move |e| format!("{contexto}: {e}")
-}
-
 /// Raiz que `montar_escopo` usaria para `pedido`: a do repositório Git que contém a pasta
 /// (descoberta só com `gix`, sem o binário `git`) ou a própria pasta, se não houver repositório.
 pub fn descobrir_raiz(pedido: &Path) -> Result<PathBuf, Msg> {
@@ -454,9 +448,7 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, Ms
     let historico = if repo.is_shallow().map_err(msg::scope_shallow_check_failed)? {
         EstadoHistorico::Raso
     } else {
-        EstadoHistorico::Completo(
-            Historico::novo(seguro, filtro.clone()).map_err(msg::history_read_error)?,
-        )
+        EstadoHistorico::Completo(Historico::novo(seguro, filtro.clone())?)
     };
 
     let mut casados = vec![BTreeSet::new(); filtro.globs.len()];
@@ -465,7 +457,7 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, Ms
     if !filtro.vazio()
         && let EstadoHistorico::Completo(h) = &historico
     {
-        for caminho in h.caminhos_brutos().map_err(msg::history_read_error)? {
+        for caminho in h.caminhos_brutos()? {
             for i in filtro.casados(caminho) {
                 casados[i].insert(caminho.clone());
             }

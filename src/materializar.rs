@@ -306,11 +306,9 @@ pub fn materializar_ate(
                 }
                 match resultado {
                     Ok(fora) => m.fora.extend(fora),
-                    Err(e) => nao_verificados.push(nv(
-                        msg::scope_history(),
-                        msg::history_read_error(e),
-                        msg::history_fix_cause(),
-                    )),
+                    Err(e) => {
+                        nao_verificados.push(nv(msg::scope_history(), e, msg::history_fix_cause()))
+                    }
                 }
                 if estourou_aqui {
                     nao_verificados.push(nv_limite(
@@ -345,11 +343,9 @@ pub fn materializar_ate(
                         m.gravar("notes", None, bytes, l)?;
                     }
                 }
-                Some(Err(e)) => nao_verificados.push(nv(
-                    msg::scope_notes(),
-                    msg::history_read_error(e),
-                    msg::history_fix_cause(),
-                )),
+                Some(Err(e)) => {
+                    nao_verificados.push(nv(msg::scope_notes(), e, msg::history_fix_cause()))
+                }
             }
         }
     }

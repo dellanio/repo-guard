@@ -497,3 +497,16 @@ fn pt_br_singular_sem_marca_de_plural() {
     );
     assert_eq!(en(msg::doctor_denylist_exists(1)), "  exists, 1 entry");
 }
+
+#[test]
+fn contexto_de_erro_do_historico_sai_no_idioma_com_o_texto_do_gix() {
+    // Nossa frase vem do catálogo; só o texto do gix (`{error}`) fica como veio.
+    let m = msg::history_err_read_refs("gix: boom");
+    assert_eq!(m.chave(), "history.err_read_refs");
+    assert_eq!(t(Idioma::En, &m), "could not read the refs: gix: boom");
+    assert_eq!(
+        t(Idioma::PtBr, &m),
+        "não foi possível ler as refs: gix: boom"
+    );
+    assert!(!faltantes(Idioma::PtBr).contains(&"history.err_read_refs"));
+}
