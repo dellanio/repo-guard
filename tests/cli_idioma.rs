@@ -202,3 +202,109 @@ fn lang_aceito_em_todo_comando() {
         );
     }
 }
+
+/// Tira, em qualquer nível, os campos de texto para pessoas e a duração (varia a cada execução): o resto é contrato e não muda com o idioma.
+fn sem_textos(v: &mut Value) {
+    const TEXTOS: [&str; 12] = [
+        "language",
+        "title",
+        "why",
+        "how_to_fix",
+        "evidence",
+        "what",
+        "reason",
+        "how_to_resolve",
+        "text",
+        "caveat",
+        "note",
+        "duration_ms",
+    ];
+    match v {
+        Value::Object(m) => {
+            m.retain(|k, _| !TEXTOS.contains(&k.as_str()));
+            m.values_mut().for_each(sem_textos);
+        }
+        Value::Array(a) => a.iter_mut().for_each(sem_textos),
+        _ => {}
+    }
+}
+
+#[test]
+fn mesmo_scan_cinco_idiomas_mesmo_json() {
+    // Críticas de mais de um conector, sem depender do Gitleaks: `.env` versionado (forbidden-files)
+    // e higiene (sem SECURITY.md, sem .gitignore completo).
+    let r = comum::RepoTeste::novo();
+    r.escrever("README.md", "# P\n");
+    r.escrever(".env", "A=1\n");
+    r.commit("base");
+    let rodar = |lang: &str, fail_on: &str| {
+        rg(r.caminho())
+            .args(["scan", "--public", "--format", "json", "--fail-on", fail_on])
+            .args(["--lang", lang])
+            .output()
+            .unwrap()
+    };
+    let mut base: Option<Value> = None;
+    for lang in ["en", "pt-BR", "es", "fr", "zh-CN"] {
+        let o = rodar(lang, "never");
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{lang}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        let mut v: Value = serde_json::from_slice(&o.stdout).unwrap();
+        assert_eq!(v["language"], lang);
+        let conectores: std::collections::BTreeSet<&str> = v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["rule"].as_str().unwrap().split('.').next().unwrap())
+            .collect();
+        assert!(conectores.len() >= 2, "{lang}: {conectores:?}");
+        sem_textos(&mut v);
+        match &base {
+            None => base = Some(v),
+            Some(b) => assert_eq!(b, &v, "{lang} difere do inglês"),
+        }
+    }
+    let codigo_en = rodar("en", "high").status.code();
+    assert_ne!(codigo_en, Some(0));
+    for lang in ["pt-BR", "es", "fr", "zh-CN"] {
+        assert_eq!(rodar(lang, "high").status.code(), codigo_en, "{lang}");
+    }
+}
+
+#[test]
+fn explain_em_pt_br() {
+    let sem_repo = || {
+        let mut c = comum::repoguard();
+        c.current_dir(std::env::temp_dir());
+        c
+    };
+    let pt = sem_repo()
+        .args(["explain", "secrets.secret-in-code", "--lang", "pt-BR"])
+        .output()
+        .unwrap();
+    assert_eq!(pt.status.code(), Some(0));
+    let pt = String::from_utf8_lossy(&pt.stdout).to_string();
+    let titulo_pt =
+        repoguard::catalogo::textos(repoguard::i18n::Idioma::PtBr, "secrets.secret-in-code").titulo;
+    let titulo_en =
+        repoguard::catalogo::textos(repoguard::i18n::Idioma::En, "secrets.secret-in-code").titulo;
+    assert_ne!(titulo_pt, titulo_en);
+    assert!(pt.starts_with(&titulo_pt), "{pt}");
+    assert!(pt.contains("Nível: critical"), "{pt}");
+    assert!(pt.contains("Categoria: Segurança"), "{pt}");
+    assert!(pt.contains("Só público:"), "{pt}");
+
+    let en = sem_repo()
+        .args(["explain", "secrets.secret-in-code"])
+        .output()
+        .unwrap();
+    let en = String::from_utf8_lossy(&en.stdout).to_string();
+    assert!(en.starts_with(&titulo_en), "{en}");
+    assert!(en.contains("Level: critical"), "{en}");
+    assert!(en.contains("Category: Security"), "{en}");
+    assert!(en.contains("Public only:"), "{en}");
+}

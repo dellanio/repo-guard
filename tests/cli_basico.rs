@@ -44,7 +44,7 @@ fn explain_mostra_fontes() {
         .args(["explain", "forbidden-files.signing-key"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Fontes:"))
+        .stdout(predicate::str::contains("Sources:"))
         .stdout(predicate::str::contains(
             "\n  https://developer.android.com/studio/publish/app-signing\n",
         ));
@@ -56,5 +56,5 @@ fn explain_sem_fontes_nao_mostra_secao() {
         .args(["explain", "forbidden-files.large-binary"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Fontes:").not());
+        .stdout(predicate::str::contains("Sources:").not());
 }

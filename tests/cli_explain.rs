@@ -19,7 +19,7 @@ fn explain_regra_com_id_novo() {
     assert_eq!(s.status.code(), Some(0));
     let saida = String::from_utf8_lossy(&s.stdout);
     assert!(saida.contains("secrets.secret-in-history"));
-    assert!(saida.contains("Nível: critical"), "{saida}");
+    assert!(saida.contains("Level: critical"), "{saida}");
 }
 
 #[test]

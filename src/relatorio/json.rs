@@ -23,7 +23,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         .into_iter()
         .map(|c| {
             let (tipo, teria) = tipo_de(&c.estado);
-            let t = catalogo::textos(Idioma::En, &c.critica.regra);
+            let t = catalogo::textos(idioma, &c.critica.regra);
             let waiver = waiver_da(r, c).map(|w| {
                 json!({
                     "id": w.id,

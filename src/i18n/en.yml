@@ -93,3 +93,129 @@ scan.materialization_write_failed: "materialization: could not write a file: {er
 # Remarks and notes of the report.
 report.visibility_assumed_private: "visibility not provided: assumed private"
 report.github_not_validated: "GitHub not validated: not provided"
+
+# ---- Report: labels, section titles and status words of the text and Markdown renderers ----
+# Contract values (rule ids, profiles, `can_publish = yes|no|not_verified`, finding level and type,
+# tool names, paths) are not here: they stay literal in every language. Labels that end in `:` carry
+# their own colon, so each language can place it (French puts a space before it).
+
+report.label.security: "Security:"
+report.label.publication: "Publication:"
+report.label.administrative: "Administrative:"
+report.label.remark: "Remark:"
+report.label.missing_tools: "Missing tools:"
+
+report.verdict.safe: "safe"
+report.verdict.safe_with_remarks: "safe with remarks"
+report.verdict.not_verified: "not verified"
+report.verdict.unsafe: "unsafe"
+
+report.publish.not_applicable: "not applicable (private repository)"
+
+report.administrative_status.ok: "ok"
+report.administrative_status.has_findings: "has findings ({details})"
+report.administrative_status.not_verified: "not verified"
+
+report.error_count:
+  one: "{count} error"
+  other: "{count} errors"
+report.warning_count:
+  one: "{count} warning"
+  other: "{count} warnings"
+
+report.validator_status.ok: "ok"
+report.validator_status.has_findings: "has findings"
+report.validator_status.not_verified: "not verified"
+report.validator_status.skipped: "skipped"
+
+report.caveat.scale: "according to the `{profile}` scale and the validators listed; not a guarantee of security"
+report.caveat.poc: "poc profile: not for production"
+
+report.visibility.public: "public"
+report.visibility.private: "private"
+
+report.category.security: "Security"
+report.category.publication: "Publication"
+report.category.administrative: "Administrative"
+
+report.none: "none"
+report.none_f: "none"
+report.nothing: "nothing"
+
+report.text_header: "repoguard {version} — profile {profile}, visibility: {visibility}"
+report.stacks_line: "Stacks: {stacks}"
+report.md_title: "repoguard report {version}"
+report.md_intro: "Profile `{profile}`, visibility {visibility}. Stacks: {stacks}."
+
+report.section.summary: "Summary"
+report.section.exceptions: "Exceptions and permissions"
+report.section.partial: "Partial evaluation"
+report.section.findings: "Findings — {category} ({total})"
+report.section.not_verified: "Not verified"
+report.section.coverage: "Coverage"
+report.section.manual_review: "Check by hand"
+
+report.active_waivers: "Active waivers:"
+report.allowed_agents: "Allowed agents:"
+report.ignored_paths_heading: "Paths ignored in .repoguard.yml:"
+report.disabled_validators: "Validators turned off in .repoguard.yml:"
+report.waiver_line: "{id} at {scope}{warning}: {reason} (author {author}, expires on {expires})"
+report.waiver_whole_repo_text: "[WARNING: covers the whole repository]"
+report.waiver_whole_repo_md: "**(covers the whole repository)**"
+report.ignored_count:
+  one: "{count} path ignored"
+  other: "{count} paths ignored"
+report.and_more: "… and {count} more"
+report.not_ignorable: "still evaluated (cannot be ignored): {path}"
+report.partial_evaluation: "partial evaluation: {stacks} (stacks detected without a complete validator in this version)"
+
+report.finding.would_be: "{kind} (would be {would_be})"
+report.finding.evidence: "evidence:"
+report.finding.why: "why:"
+report.finding.how_to_fix: "how to fix:"
+report.finding.verify: "how to verify:"
+report.finding.tool: "tool: {tool} (id {id})"
+report.finding.waiver: "waiver: {reason} (author {author}, expires on {expires})"
+
+report.table.level: "Level"
+report.table.type: "Type"
+report.table.rule: "Rule"
+report.table.location: "Location"
+report.table.evidence: "Evidence"
+report.table.how_to_fix: "How to fix"
+
+report.accepted_by_waiver: "accepted by waiver"
+report.how_to_resolve: "how to resolve:"
+
+report.coverage.root: "root: {root}"
+report.coverage.root_requested: "root: {root} (requested folder: {folder})"
+report.coverage.requested: "requested folder: {folder}"
+report.coverage.files: "files: {tracked} tracked, {untracked} untracked"
+report.coverage.history: "history: {history}"
+report.coverage.excluded_none_in_scope: "left out of the scan: nothing in scope; what each validator left out is below"
+report.coverage.excluded_none: "left out of the scan: nothing"
+report.coverage.excluded: "left out of the scan:"
+report.coverage.validators: "validators:"
+report.coverage.validator_items:
+  one: "{count} item, {ms} ms"
+  other: "{count} items, {ms} ms"
+report.coverage.validator_excluded: "left out:"
+
+report.history.complete: "complete ({commits} commits, {refs} refs, {notes} notes)"
+report.history.shallow: "shallow (shallow clone: history not verified)"
+report.history.no_git: "no_git (the folder is not a Git repository)"
+
+report.missing_tools_hint: "{tools} (run: repoguard doctor --install)"
+
+# ---- explain ----
+
+explain.category: "Category: {category}"
+explain.level: "Level: {level}"
+explain.level_from_scanner: "from the scanner"
+explain.public_only: "Public only: {value}"
+explain.yes: "yes"
+explain.no: "no"
+explain.why: "Why: {text}"
+explain.how_to_fix: "How to fix: {text}"
+explain.verify: "How to verify: {text}"
+explain.sources: "Sources:"

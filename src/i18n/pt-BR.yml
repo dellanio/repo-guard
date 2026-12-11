@@ -85,3 +85,126 @@ scan.materialization_write_failed: "materialização: não foi possível gravar 
 
 report.visibility_assumed_private: "visibilidade não informada: assumida privada"
 report.github_not_validated: "GitHub não validado: não informado"
+
+# ---- Relatório: rótulos, títulos de seção e palavras de estado do texto e do Markdown ----
+
+report.label.security: "Segurança:"
+report.label.publication: "Publicação:"
+report.label.administrative: "Administrativo:"
+report.label.remark: "Observação:"
+report.label.missing_tools: "Ferramentas ausentes:"
+
+report.verdict.safe: "seguro"
+report.verdict.safe_with_remarks: "seguro com ressalvas"
+report.verdict.not_verified: "não verificado"
+report.verdict.unsafe: "inseguro"
+
+report.publish.not_applicable: "não se aplica (repositório privado)"
+
+report.administrative_status.ok: "ok"
+report.administrative_status.has_findings: "com críticas ({details})"
+report.administrative_status.not_verified: "não verificado"
+
+report.error_count:
+  one: "{count} erro"
+  other: "{count} erros"
+report.warning_count:
+  one: "{count} aviso"
+  other: "{count} avisos"
+
+report.validator_status.ok: "ok"
+report.validator_status.has_findings: "com críticas"
+report.validator_status.not_verified: "não verificado"
+report.validator_status.skipped: "pulado"
+
+report.caveat.scale: "segundo a régua `{profile}` e os validadores listados; não é garantia de segurança"
+report.caveat.poc: "perfil poc: não é para produção"
+
+report.visibility.public: "pública"
+report.visibility.private: "privada"
+
+report.category.security: "Segurança"
+report.category.publication: "Publicação"
+report.category.administrative: "Administrativa"
+
+report.none: "nenhum"
+report.none_f: "nenhuma"
+report.nothing: "nada"
+
+report.text_header: "repoguard {version} — perfil {profile}, visibilidade: {visibility}"
+report.stacks_line: "Stacks: {stacks}"
+report.md_title: "Relatório repoguard {version}"
+report.md_intro: "Perfil `{profile}`, visibilidade {visibility}. Stacks: {stacks}."
+
+report.section.summary: "Resumo"
+report.section.exceptions: "Exceções e permissões"
+report.section.partial: "Avaliação parcial"
+report.section.findings: "Críticas — {category} ({total})"
+report.section.not_verified: "Não verificado"
+report.section.coverage: "Cobertura"
+report.section.manual_review: "Conferir à mão"
+
+report.active_waivers: "Waivers ativos:"
+report.allowed_agents: "Agentes permitidos:"
+report.ignored_paths_heading: "Caminhos ignorados em .repoguard.yml:"
+report.disabled_validators: "Validadores desligados em .repoguard.yml:"
+report.waiver_line: "{id} em {scope}{warning}: {reason} (autor {author}, expira em {expires})"
+report.waiver_whole_repo_text: "[ATENÇÃO: cobre o repositório inteiro]"
+report.waiver_whole_repo_md: "**(cobre o repositório inteiro)**"
+report.ignored_count:
+  one: "{count} caminho ignorado"
+  other: "{count} caminhos ignorados"
+report.and_more: "… e mais {count}"
+report.not_ignorable: "continua avaliado (não ignorável): {path}"
+report.partial_evaluation: "avaliação parcial: {stacks} (stacks detectadas sem validador completo nesta versão)"
+
+report.finding.would_be: "{kind} (seria {would_be})"
+report.finding.evidence: "evidência:"
+report.finding.why: "por quê:"
+report.finding.how_to_fix: "como corrigir:"
+report.finding.verify: "como verificar:"
+report.finding.tool: "ferramenta: {tool} (id {id})"
+report.finding.waiver: "waiver: {reason} (autor {author}, expira em {expires})"
+
+report.table.level: "Nível"
+report.table.type: "Tipo"
+report.table.rule: "Regra"
+report.table.location: "Local"
+report.table.evidence: "Evidência"
+report.table.how_to_fix: "Como corrigir"
+
+report.accepted_by_waiver: "aceito por waiver"
+report.how_to_resolve: "como resolver:"
+
+report.coverage.root: "raiz: {root}"
+report.coverage.root_requested: "raiz: {root} (pasta pedida: {folder})"
+report.coverage.requested: "pasta pedida: {folder}"
+report.coverage.files: "arquivos: {tracked} rastreados, {untracked} não rastreados"
+report.coverage.history: "histórico: {history}"
+report.coverage.excluded_none_in_scope: "fora da varredura: nada no escopo; o que cada validador deixou de fora está abaixo"
+report.coverage.excluded_none: "fora da varredura: nada"
+report.coverage.excluded: "fora da varredura:"
+report.coverage.validators: "validadores:"
+report.coverage.validator_items:
+  one: "{count} item, {ms} ms"
+  other: "{count} itens, {ms} ms"
+report.coverage.validator_excluded: "fora:"
+
+report.history.complete: "complete ({commits} commits, {refs} refs, {notes} notes)"
+report.history.shallow: "shallow (clone raso: histórico não verificado)"
+report.history.no_git: "no_git (a pasta não é um repositório Git)"
+
+report.missing_tools_hint: "{tools} (rode: repoguard doctor --install)"
+
+# ---- explain ----
+
+explain.category: "Categoria: {category}"
+explain.level: "Nível: {level}"
+explain.level_from_scanner: "do scanner"
+explain.public_only: "Só público: {value}"
+explain.yes: "sim"
+explain.no: "não"
+explain.why: "Por quê: {text}"
+explain.how_to_fix: "Como corrigir: {text}"
+explain.verify: "Como verificar: {text}"
+explain.sources: "Fontes:"

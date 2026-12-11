@@ -323,10 +323,10 @@ fn out_grava_arquivo_e_imprime_resumo() {
     assert_eq!(o.status.code(), Some(2));
     let out = String::from_utf8_lossy(&o.stdout);
     assert!(
-        out.contains("Segurança:") && out.contains("Administrativo:"),
+        out.contains("Security:") && out.contains("Administrative:"),
         "{out}"
     );
-    assert!(!out.contains("== Não verificado =="), "{out}");
+    assert!(!out.contains("== Not verified =="), "{out}");
     let v: Value = serde_json::from_slice(&std::fs::read(&saida).unwrap()).unwrap();
     assert_eq!(v["verdict"], "not_verified");
     let _ = std::fs::remove_file(&saida);
@@ -533,7 +533,7 @@ fn explain_regra_conhecida() {
         .assert()
         .code(0)
         .stdout(
-            predicate::str::contains("CONTRIBUTING").and(predicate::str::contains("Como corrigir")),
+            predicate::str::contains("CONTRIBUTING").and(predicate::str::contains("How to fix")),
         );
 }
 
@@ -643,12 +643,12 @@ fn perfil_rebaixado_aparece_na_saida() {
 }
 
 #[test]
-fn cabecalho_usa_visibilidade_com_acento() {
+fn cabecalho_usa_visibilidade_no_idioma() {
     let r = repo(true);
     rg(r.caminho())
         .args(["scan", "--public"])
         .assert()
-        .stdout(predicate::str::contains("visibilidade: pública"));
+        .stdout(predicate::str::contains("visibility: public"));
 }
 
 fn saida(r: &RepoTeste, formato: &str) -> String {

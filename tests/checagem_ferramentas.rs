@@ -168,7 +168,7 @@ fn scan_texto_e_markdown_mostram_a_lista() {
             .output()
             .unwrap();
         let out = String::from_utf8_lossy(&o.stdout);
-        assert!(out.contains("Ferramentas ausentes"), "{formato}: {out}");
+        assert!(out.contains("Missing tools"), "{formato}: {out}");
         assert!(out.contains("gitleaks (secrets)"), "{formato}: {out}");
     }
 }

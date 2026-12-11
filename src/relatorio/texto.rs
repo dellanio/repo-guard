@@ -6,7 +6,7 @@ use std::fmt::Write;
 pub(super) fn linha_publicacao(r: &Relatorio) -> String {
     use crate::politica::PodePublicar::*;
     match r.avaliacao.pode_publicar {
-        None => "não se aplica (repositório privado)".to_string(),
+        None => t(r.idioma, &msg::report_publish_not_applicable()),
         Some(Sim) => "can_publish = yes".to_string(),
         Some(Nao) => "can_publish = no".to_string(),
         Some(NaoVerificado) => "can_publish = not_verified".to_string(),
@@ -16,163 +16,208 @@ pub(super) fn linha_publicacao(r: &Relatorio) -> String {
 pub(super) fn linha_administrativo(r: &Relatorio) -> String {
     use crate::politica::EstadoAdministrativo::*;
     let a = &r.avaliacao;
-    match a.administrativo {
-        Ok => "ok".to_string(),
-        ComCriticas => format!(
-            "has_findings ({} erros, {} avisos)",
-            a.administrativo_erros, a.administrativo_avisos
-        ),
-        NaoVerificado => "not_verified".to_string(),
-    }
+    let m = match a.administrativo {
+        Ok => msg::report_administrative_status_ok(),
+        ComCriticas => {
+            let detalhes = format!(
+                "{}, {}",
+                t(
+                    r.idioma,
+                    &msg::report_error_count(a.administrativo_erros.into())
+                ),
+                t(
+                    r.idioma,
+                    &msg::report_warning_count(a.administrativo_avisos.into())
+                )
+            );
+            msg::report_administrative_status_has_findings(detalhes)
+        }
+        NaoVerificado => msg::report_administrative_status_not_verified(),
+    };
+    t(r.idioma, &m)
 }
 
 pub(super) fn linha_seguranca(r: &Relatorio) -> String {
-    let v = nome(&r.avaliacao.veredito);
+    let v = t(r.idioma, &nome_veredito(&r.avaliacao.veredito));
     match ressalva(r) {
         s if s.is_empty() => v,
         s => format!("{v} ({s})"),
     }
 }
 
-pub(super) fn descricao_historico(c: &CoberturaEscopo) -> String {
-    match c.historico {
-        "complete" => format!(
-            "complete ({} commits, {} refs, {} notes)",
-            c.commits, c.refs, c.notas
-        ),
-        "shallow" => "shallow (clone raso: histórico não verificado)".to_string(),
-        _ => "no_git (a pasta não é um repositório Git)".to_string(),
-    }
+pub(super) fn descricao_historico(r: &Relatorio) -> String {
+    let c = &r.cobertura;
+    let m = match c.historico {
+        "complete" => msg::report_history_complete(c.commits, c.notas, c.refs),
+        "shallow" => msg::report_history_shallow(),
+        _ => msg::report_history_no_git(),
+    };
+    t(r.idioma, &m)
 }
 
-fn lista_stacks(v: &[Stack]) -> String {
+pub(super) fn lista_stacks(r: &Relatorio, v: &[Stack]) -> String {
     if v.is_empty() {
-        "nenhuma".to_string()
+        t(r.idioma, &msg::report_none_f())
     } else {
         v.iter().map(nome).collect::<Vec<_>>().join(", ")
     }
 }
 
 pub(super) fn resumo(r: &Relatorio) -> String {
+    let tr = |m: Msg| t(r.idioma, &m);
     let mut o = String::new();
-    let _ = writeln!(o, "Segurança: {}", linha_seguranca(r));
-    let _ = writeln!(o, "Publicação: {}", linha_publicacao(r));
-    let _ = writeln!(o, "Administrativo: {}", linha_administrativo(r));
+    let _ = writeln!(
+        o,
+        "{} {}",
+        tr(msg::report_label_security()),
+        linha_seguranca(r)
+    );
+    let _ = writeln!(
+        o,
+        "{} {}",
+        tr(msg::report_label_publication()),
+        linha_publicacao(r)
+    );
+    let _ = writeln!(
+        o,
+        "{} {}",
+        tr(msg::report_label_administrative()),
+        linha_administrativo(r)
+    );
     for obs in observacoes(r) {
-        let _ = writeln!(o, "Observação: {}", t(r.idioma, &obs));
+        let _ = writeln!(o, "{} {}", tr(msg::report_label_remark()), tr(obs));
     }
     if let Some(l) = linha_ferramentas_ausentes(r) {
-        let _ = writeln!(o, "Ferramentas ausentes: {l}");
+        let _ = writeln!(o, "{} {l}", tr(msg::report_label_missing_tools()));
     }
     o
 }
 
 pub(super) fn renderizar(r: &Relatorio) -> String {
     let a = &r.avaliacao;
+    let tr = |m: Msg| t(r.idioma, &m);
     let mut o = String::new();
     let _ = writeln!(
         o,
-        "repoguard {} — perfil {}, visibilidade: {}",
-        r.versao_repoguard,
-        nome(&r.perfil),
-        nome_visibilidade(r.visibilidade)
+        "{}",
+        tr(msg::report_text_header(
+            nome(&r.perfil),
+            &r.versao_repoguard,
+            tr(nome_visibilidade(r.visibilidade))
+        ))
     );
-    let _ = writeln!(o, "Stacks: {}", lista_stacks(&r.stacks));
+    let _ = writeln!(
+        o,
+        "{}",
+        tr(msg::report_stacks_line(lista_stacks(r, &r.stacks)))
+    );
     let _ = writeln!(o);
 
     // 1. Resumo
     o.push_str(&resumo(r));
 
     // 2. Exceções e permissões
-    let _ = writeln!(o, "\n== Exceções e permissões ==");
-    let _ = writeln!(o, "Waivers ativos:");
+    let _ = writeln!(o, "\n== {} ==", tr(msg::report_section_exceptions()));
+    let _ = writeln!(o, "{}", tr(msg::report_active_waivers()));
     let ws = waivers_ativos(r);
     if ws.is_empty() {
-        let _ = writeln!(o, "  nenhum");
+        let _ = writeln!(o, "  {}", tr(msg::report_none()));
     }
     for w in ws {
         let aviso = if matches!(w.alcance, AlcanceWaiver::Repositorio) {
-            " [ATENÇÃO: cobre o repositório inteiro]"
+            format!(" {}", tr(msg::report_waiver_whole_repo_text()))
         } else {
-            ""
+            String::new()
         };
         let _ = writeln!(
             o,
-            "  - {} em {}{}: {} (autor {}, expira em {})",
-            w.id,
-            alcance_str(&w.alcance),
-            aviso,
-            w.motivo.as_deref().unwrap_or("-"),
-            w.autor.as_deref().unwrap_or("-"),
-            expira_str(w).unwrap_or_else(|| "-".to_string())
+            "  - {}",
+            tr(msg::report_waiver_line(
+                w.autor.as_deref().unwrap_or("-"),
+                expira_str(w).unwrap_or_else(|| "-".to_string()),
+                &w.id,
+                w.motivo.as_deref().unwrap_or("-"),
+                alcance_str(&w.alcance),
+                aviso
+            ))
         );
     }
-    let _ = writeln!(o, "Agentes permitidos:");
+    let _ = writeln!(o, "{}", tr(msg::report_allowed_agents()));
     let ag = agentes_usados(r);
     if ag.is_empty() {
-        let _ = writeln!(o, "  nenhum");
+        let _ = writeln!(o, "  {}", tr(msg::report_none()));
     }
     for g in ag {
         let _ = writeln!(o, "  - {}: {}", g.caminho, g.motivo);
     }
-    let _ = writeln!(o, "Caminhos ignorados em .repoguard.yml:");
+    let _ = writeln!(o, "{}", tr(msg::report_ignored_paths_heading()));
     if r.ignorados.is_empty() {
-        let _ = writeln!(o, "  nenhum");
+        let _ = writeln!(o, "  {}", tr(msg::report_none()));
     }
     for i in &r.ignorados {
         let _ = writeln!(
             o,
-            "  - {}: {} caminho(s) ignorado(s)",
+            "  - {}: {}",
             i.glob,
-            i.caminhos.len()
+            tr(msg::report_ignored_count(i.caminhos.len() as u64))
         );
         let (lista, resto) = caminhos_listados(i);
         for c in lista {
             let _ = writeln!(o, "      {c}");
         }
         if resto > 0 {
-            let _ = writeln!(o, "      … e mais {resto}");
+            let _ = writeln!(o, "      {}", tr(msg::report_and_more(resto as u64)));
         }
         for n in &i.nao_ignoraveis {
-            let _ = writeln!(o, "      continua avaliado (não ignorável): {n}");
+            let _ = writeln!(o, "      {}", tr(msg::report_not_ignorable(n)));
         }
     }
 
-    let _ = writeln!(o, "Validadores desligados em .repoguard.yml:");
+    let _ = writeln!(o, "{}", tr(msg::report_disabled_validators()));
     if r.config.desligados.is_empty() {
-        let _ = writeln!(o, "  nenhum");
+        let _ = writeln!(o, "  {}", tr(msg::report_none()));
     }
     for d in &r.config.desligados {
         let _ = writeln!(o, "  - {d}");
     }
 
     // 3. Avaliação parcial
-    let _ = writeln!(o, "\n== Avaliação parcial ==");
+    let _ = writeln!(o, "\n== {} ==", tr(msg::report_section_partial()));
     if r.avaliacao_parcial.is_empty() {
-        let _ = writeln!(o, "nenhuma");
+        let _ = writeln!(o, "{}", tr(msg::report_none_f()));
     } else {
         let _ = writeln!(
             o,
-            "avaliação parcial: {} (stacks detectadas sem validador completo nesta versão)",
-            lista_stacks(&r.avaliacao_parcial)
+            "{}",
+            tr(msg::report_partial_evaluation(lista_stacks(
+                r,
+                &r.avaliacao_parcial
+            )))
         );
     }
 
     // 4. Críticas por categoria
     let todas = criticas_ordenadas(r);
-    for (cat, titulo) in CATEGORIAS {
+    for cat in CATEGORIAS {
         let doc: Vec<_> = todas.iter().filter(|c| c.categoria == cat).collect();
-        let _ = writeln!(o, "\n== Críticas — {titulo} ({}) ==", doc.len());
+        let _ = writeln!(
+            o,
+            "\n== {} ==",
+            tr(msg::report_section_findings(
+                tr(titulo_categoria(cat)),
+                doc.len()
+            ))
+        );
         if doc.is_empty() {
-            let _ = writeln!(o, "nenhuma");
+            let _ = writeln!(o, "{}", tr(msg::report_none_f()));
         }
         for c in doc {
             let (tipo, teria) = tipo_de(&c.estado);
             let tipo_txt = match teria {
-                Some(t) => format!("{tipo} (seria {t})"),
+                Some(w) => tr(msg::report_finding_would_be(tipo, w)),
                 None => tipo.to_string(),
             };
-            let t = catalogo::textos(Idioma::En, &c.critica.regra);
+            let tx = catalogo::textos(r.idioma, &c.critica.regra);
             let _ = writeln!(
                 o,
                 "[{}] {} — {} — {}",
@@ -181,42 +226,58 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
                 c.critica.regra,
                 local_str(c)
             );
-            let _ = writeln!(o, "    {}", t.titulo);
+            let _ = writeln!(o, "    {}", tx.titulo);
             let _ = writeln!(
                 o,
-                "    evidência: {}",
+                "    {} {}",
+                tr(msg::report_finding_evidence()),
                 uma_linha(&c.critica.evidencia.em(r.idioma))
             );
-            if !t.por_que.is_empty() {
-                let _ = writeln!(o, "    por quê: {}", t.por_que);
+            if !tx.por_que.is_empty() {
+                let _ = writeln!(o, "    {} {}", tr(msg::report_finding_why()), tx.por_que);
             }
-            if !t.como_corrigir.is_empty() {
-                let _ = writeln!(o, "    como corrigir: {}", t.como_corrigir);
+            if !tx.como_corrigir.is_empty() {
+                let _ = writeln!(
+                    o,
+                    "    {} {}",
+                    tr(msg::report_finding_how_to_fix()),
+                    tx.como_corrigir
+                );
             }
-            if !t.como_verificar.is_empty() {
-                let _ = writeln!(o, "    como verificar: {}", t.como_verificar);
+            if !tx.como_verificar.is_empty() {
+                let _ = writeln!(
+                    o,
+                    "    {} {}",
+                    tr(msg::report_finding_verify()),
+                    tx.como_verificar
+                );
             }
             let _ = writeln!(
                 o,
-                "    ferramenta: {} (id {})",
-                c.critica.ferramenta, c.id_estavel
+                "    {}",
+                tr(msg::report_finding_tool(
+                    &c.id_estavel,
+                    &c.critica.ferramenta
+                ))
             );
             if let Some(w) = waiver_da(r, c) {
                 let _ = writeln!(
                     o,
-                    "    waiver: {} (autor {}, expira em {})",
-                    w.motivo.as_deref().unwrap_or("-"),
-                    w.autor.as_deref().unwrap_or("-"),
-                    expira_str(w).unwrap_or_else(|| "-".to_string())
+                    "    {}",
+                    tr(msg::report_finding_waiver(
+                        w.autor.as_deref().unwrap_or("-"),
+                        expira_str(w).unwrap_or_else(|| "-".to_string()),
+                        w.motivo.as_deref().unwrap_or("-")
+                    ))
                 );
             }
         }
     }
 
     // 5. Não verificado
-    let _ = writeln!(o, "\n== Não verificado ==");
+    let _ = writeln!(o, "\n== {} ==", tr(msg::report_section_not_verified()));
     if a.nao_verificados.is_empty() && a.nao_verificados_aceitos.is_empty() {
-        let _ = writeln!(o, "nenhum");
+        let _ = writeln!(o, "{}", tr(msg::report_none()));
     }
     for (n, aceito) in a
         .nao_verificados
@@ -230,33 +291,43 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
             n.validador,
             n.o_que.em(r.idioma),
             t(r.idioma, &n.motivo),
-            if aceito { " (aceito por waiver)" } else { "" }
+            if aceito {
+                format!(" ({})", tr(msg::report_accepted_by_waiver()))
+            } else {
+                String::new()
+            }
         );
-        let _ = writeln!(o, "    como resolver: {}", t(r.idioma, &n.como_resolver));
+        let _ = writeln!(
+            o,
+            "    {} {}",
+            tr(msg::report_how_to_resolve()),
+            t(r.idioma, &n.como_resolver)
+        );
     }
 
     // 6. Cobertura
     let c = &r.cobertura;
-    let _ = writeln!(o, "\n== Cobertura ==");
-    let _ = writeln!(o, "raiz: {}", c.raiz_local);
+    let _ = writeln!(o, "\n== {} ==", tr(msg::report_section_coverage()));
+    let _ = writeln!(o, "{}", tr(msg::report_coverage_root(&c.raiz_local)));
     if let Some(p) = &c.pedido {
-        let _ = writeln!(o, "pasta pedida: {p}");
+        let _ = writeln!(o, "{}", tr(msg::report_coverage_requested(p)));
     }
     let _ = writeln!(
         o,
-        "arquivos: {} rastreados, {} não rastreados",
-        c.rastreados, c.nao_rastreados
+        "{}",
+        tr(msg::report_coverage_files(c.rastreados, c.nao_rastreados))
     );
-    let _ = writeln!(o, "histórico: {}", descricao_historico(c));
+    let _ = writeln!(
+        o,
+        "{}",
+        tr(msg::report_coverage_history(descricao_historico(r)))
+    );
     if c.fora.is_empty() && algum_validador_com_fora(r) {
-        let _ = writeln!(
-            o,
-            "fora da varredura: nada no escopo; o que cada validador deixou de fora está abaixo"
-        );
+        let _ = writeln!(o, "{}", tr(msg::report_coverage_excluded_none_in_scope()));
     } else if c.fora.is_empty() {
-        let _ = writeln!(o, "fora da varredura: nada");
+        let _ = writeln!(o, "{}", tr(msg::report_coverage_excluded_none()));
     } else {
-        let _ = writeln!(o, "fora da varredura:");
+        let _ = writeln!(o, "{}", tr(msg::report_coverage_excluded()));
         for f in &c.fora {
             let _ = writeln!(
                 o,
@@ -266,29 +337,32 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
             );
         }
     }
-    let _ = writeln!(o, "validadores:");
+    let _ = writeln!(o, "{}", tr(msg::report_coverage_validators()));
     for v in &r.resultados {
-        let (estado, motivo) = estado_validador(&v.estado);
+        let (_, motivo) = estado_validador(&v.estado);
         let _ = writeln!(
             o,
-            "  - {} ({}{}): {}{} — {} itens, {} ms",
+            "  - {} ({}{}): {}{} — {}",
             v.id,
             v.ferramenta,
             v.versao
                 .as_deref()
                 .map(|x| format!(" {x}"))
                 .unwrap_or_default(),
-            estado,
+            tr(nome_estado_validador(&v.estado)),
             motivo
                 .map(|m| format!(" ({})", t(r.idioma, m)))
                 .unwrap_or_default(),
-            v.cobertura.itens_varridos,
-            v.duracao_ms
+            tr(msg::report_coverage_validator_items(
+                v.cobertura.itens_varridos,
+                v.duracao_ms
+            ))
         );
         for f in &v.cobertura.fora {
             let _ = writeln!(
                 o,
-                "      fora: {}: {}",
+                "      {} {}: {}",
+                tr(msg::report_coverage_validator_excluded()),
                 f.o_que.em(r.idioma),
                 t(r.idioma, &f.motivo)
             );
@@ -296,9 +370,9 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
     }
 
     // 7. Conferir à mão
-    let _ = writeln!(o, "\n== Conferir à mão ==");
+    let _ = writeln!(o, "\n== {} ==", tr(msg::report_section_manual_review()));
     if r.conferir_a_mao.is_empty() {
-        let _ = writeln!(o, "nada");
+        let _ = writeln!(o, "{}", tr(msg::report_nothing()));
     }
     for c in &r.conferir_a_mao {
         let _ = writeln!(o, "- {}", linha_conferir(c, r.idioma, |s| s.to_string()));

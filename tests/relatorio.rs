@@ -268,13 +268,13 @@ fn seguro_traz_ressalva_de_regua() {
         let t = renderizar(&limpo(Perfil::Padrao), f);
         assert!(
             t.contains(
-                "segundo a régua `standard` e os validadores listados; não é garantia de segurança"
+                "according to the `standard` scale and the validators listed; not a guarantee of security"
             ),
             "{t}"
         );
-        assert!(!t.contains("não é para produção"));
+        assert!(!t.contains("not for production"));
         let p = renderizar(&limpo(Perfil::Poc), f);
-        assert!(p.contains("não é para produção"), "{p}");
+        assert!(p.contains("poc profile: not for production"), "{p}");
     }
     let v: serde_json::Value =
         serde_json::from_str(&renderizar(&limpo(Perfil::Poc), Formato::Json)).unwrap();
@@ -283,7 +283,7 @@ fn seguro_traz_ressalva_de_regua() {
         v["summary"]["caveat"]
             .as_str()
             .unwrap()
-            .contains("não é garantia de segurança")
+            .contains("not a guarantee of security")
     );
 }
 
@@ -319,13 +319,13 @@ fn ordem_das_secoes_no_texto() {
     for f in [Formato::Texto, Formato::Markdown] {
         let t = renderizar(&r, f);
         let ancoras = [
-            "Segurança:",
-            "Caminhos ignorados",
-            "Avaliação parcial",
-            "Críticas — Segurança",
-            "Não verificado",
-            "Cobertura",
-            "Conferir à mão",
+            "Security:",
+            "Paths ignored",
+            "Partial evaluation",
+            "Findings — Security",
+            "Not verified",
+            "Coverage",
+            "Check by hand",
             "GitHub not validated",
         ];
         let mut ult = 0;
@@ -359,7 +359,7 @@ fn markdown_e_tabela_valida() {
     for l in &linhas {
         assert!(l.starts_with('|'), "{l}");
     }
-    assert!(t.contains("| Nível | Tipo | Regra | Local | Evidência | Como corrigir |"));
+    assert!(t.contains("| Level | Type | Rule | Location | Evidence | How to fix |"));
     assert!(t.contains("|---|---|---|---|---|---|"));
 }
 
@@ -385,7 +385,7 @@ fn ignorados_aparecem_nas_tres_saidas() {
     for f in [Formato::Texto, Formato::Markdown] {
         let t = renderizar(&r, f);
         assert!(t.contains("fixtures/**"), "{f:?}: {t}");
-        assert!(t.contains("3 caminho"), "{f:?}: {t}");
+        assert!(t.contains("3 paths ignored"), "{f:?}: {t}");
         assert!(t.contains("fixtures/.env"), "{f:?}: {t}");
     }
     let v: serde_json::Value = serde_json::from_str(&renderizar(&r, Formato::Json)).unwrap();
@@ -487,7 +487,7 @@ fn nao_verificado_inteiro_aparece_nas_tres_saidas() {
         ] {
             assert!(t.contains(p), "{f:?} sem {p}:\n{t}");
         }
-        assert!(!t.contains("aceito por waiver"));
+        assert!(!t.contains("accepted by waiver"));
     }
     let v = json_de(&r);
     let n = &v["not_verified"][0];
@@ -529,9 +529,12 @@ fn nao_verificado_parcial_e_aceito_aparecem() {
             assert!(t.contains(p), "{f:?} sem {p}:\n{t}");
         }
         let linha_aceita = t.lines().find(|l| l.contains("notes ilegiveis")).unwrap();
-        assert!(linha_aceita.contains("aceito por waiver"), "{linha_aceita}");
+        assert!(
+            linha_aceita.contains("accepted by waiver"),
+            "{linha_aceita}"
+        );
         let linha_ativa = t.lines().find(|l| l.contains("historico raso")).unwrap();
-        assert!(!linha_ativa.contains("aceito"), "{linha_ativa}");
+        assert!(!linha_ativa.contains("accepted"), "{linha_ativa}");
     }
     let v = json_de(&r);
     let lista = v["not_verified"].as_array().unwrap();
@@ -727,8 +730,8 @@ fn desligados_aparecem_no_topo() {
     };
     for f in [Formato::Texto, Formato::Markdown] {
         let t = renderizar(&r, f);
-        let topo = &t[..t.find("valiação parcial").unwrap()];
-        assert!(topo.contains("desligados"), "{f:?}: {topo}");
+        let topo = &t[..t.find("artial evaluation").unwrap()];
+        assert!(topo.contains("turned off"), "{f:?}: {topo}");
         assert!(topo.contains("sast"), "{f:?}: {topo}");
     }
     assert_eq!(json_de(&r)["disabled"], serde_json::json!(["sast"]));
@@ -1319,4 +1322,124 @@ fn caminho_absoluto_em_argumento_some() {
             assert!(s.contains("repo-alvo/.git/objects"), "{f:?}\n{s}");
         }
     }
+}
+
+// ---- Rótulos, títulos e textos de regra no idioma do relatório (Plano 3b, Tarefa 6) ----
+
+/// Relatório com crítica ativa, crítica aceita por waiver, item não verificado, item fora da
+/// varredura, caminho ignorado, observação e ferramenta ausente. Só caminhos e textos sem acento.
+fn exemplo_completo(idioma: Idioma) -> Relatorio {
+    let mut r = com_itens_dinamicos();
+    let ativa = critica(
+        "personal-data.tax-id",
+        Evidencia::mascarada("cpf"),
+        "docs/b.md",
+        5,
+    );
+    let aceita = critica(
+        "personal-data.tax-id",
+        Evidencia::mascarada("cpf"),
+        "docs/a.md",
+        3,
+    );
+    r.resultados.retain(|x| x.id != "personal-data");
+    r.resultados.push(res(
+        "personal-data",
+        EstadoValidador::ComCriticas,
+        vec![ativa, aceita],
+    ));
+    r.config.waivers.push(Waiver {
+        id: "personal-data.tax-id".to_string(),
+        alcance: AlcanceWaiver::Arquivo {
+            arquivo: "docs/a.md".to_string(),
+            linha: Some(3),
+            hash_linha: None,
+        },
+        motivo: Some("fixture".to_string()),
+        autor: Some("fulano".to_string()),
+        expira_em: Some(NaiveDate::from_ymd_opt(2027, 1, 10).unwrap()),
+    });
+    r.config.waivers.push(waiver_validador("secrets"));
+    r.config.agentes_permitidos.push(AgentePermitido {
+        caminho: "AGENTS.md".to_string(),
+        motivo: "guia".to_string(),
+    });
+    r.ignorados = vec![ignorado()];
+    r.observacoes
+        .push(msg::scan_profile_downgraded("standard", "poc"));
+    r.ferramentas_ausentes = vec![repoguard::ferramentas::checagem::FerramentaAusente {
+        ferramenta: "gitleaks".to_string(),
+        versao: "8.0.0".to_string(),
+        conectores: vec!["secrets".to_string()],
+    }];
+    let mut sg = res("secrets", EstadoValidador::Ok, vec![]);
+    sg.nao_verificados
+        .push(nv_texto("secrets", "notes ilegiveis"));
+    r.resultados.retain(|x| x.id != "secrets");
+    r.resultados.push(sg);
+    r.avaliacao = avaliar(
+        &r.resultados,
+        r.perfil,
+        r.visibilidade,
+        &r.config,
+        None,
+        hoje(),
+    );
+    r.idioma = idioma;
+    r
+}
+
+#[test]
+fn relatorio_en_sem_portugues() {
+    let r = exemplo_completo(Idioma::En);
+    for f in [Formato::Texto, Formato::Markdown] {
+        let s = renderizar(&r, f);
+        assert!(s.contains("Security:"), "{f:?}: {s}");
+        for c in "ãõçáéíóúâêôà".chars() {
+            assert!(!s.contains(c), "{f:?}: tem {c:?}:\n{s}");
+        }
+        assert!(!s.contains(" não "), "{f:?}:\n{s}");
+    }
+}
+
+#[test]
+fn relatorio_pt_br_em_portugues() {
+    let r = exemplo_completo(Idioma::PtBr);
+    let titulo_pt = repoguard::catalogo::textos(Idioma::PtBr, "personal-data.tax-id").titulo;
+    let titulo_en = repoguard::catalogo::textos(Idioma::En, "personal-data.tax-id").titulo;
+    assert_ne!(titulo_pt, titulo_en);
+    let texto = renderizar(&r, Formato::Texto);
+    assert!(texto.contains("Segurança:"), "{texto}");
+    assert!(texto.contains(&titulo_pt), "{texto}");
+    assert!(texto.contains("== Críticas — Publicação (2) =="), "{texto}");
+    assert!(texto.contains("3 caminhos ignorados"), "{texto}");
+    assert!(texto.contains("Ferramentas ausentes:"), "{texto}");
+    let md = renderizar(&r, Formato::Markdown);
+    assert!(md.contains("- **Segurança:**"), "{md}");
+    assert!(md.contains("| Nível | Tipo | Regra | Local | Evidência | Como corrigir |"));
+    assert!(md.contains("- Raiz: `repo`"), "{md}");
+    // O contrato não muda com o idioma.
+    assert!(md.contains("can_publish = no"), "{md}");
+    let v = json_de(&r);
+    assert_eq!(
+        v["verdict"],
+        json_de(&exemplo_completo(Idioma::En))["verdict"]
+    );
+    assert_eq!(v["findings"][0]["title"], titulo_pt);
+    assert_eq!(
+        v["findings"][0]["level"],
+        json_de(&exemplo_completo(Idioma::En))["findings"][0]["level"]
+    );
+}
+
+#[test]
+fn plural_de_contagens_no_texto() {
+    let mut r = exemplo_completo(Idioma::En);
+    r.ignorados[0].caminhos = vec!["fixtures/a".to_string()];
+    let s = renderizar(&r, Formato::Texto);
+    assert!(s.contains("1 path ignored"), "{s}");
+    r.idioma = Idioma::PtBr;
+    let s = renderizar(&r, Formato::Texto);
+    assert!(s.contains("1 caminho ignorado"), "{s}");
+    assert!(!s.contains("1 caminhos"), "{s}");
 }

@@ -421,14 +421,46 @@ pub fn nome<T: Serialize>(v: &T) -> String {
         .to_string()
 }
 
-/// Visibilidade para leitura humana, com acento.
-pub(crate) fn nome_visibilidade(v: Visibilidade) -> &'static str {
+/// Visibilidade para leitura humana, no idioma do relatório.
+pub(crate) fn nome_visibilidade(v: Visibilidade) -> Msg {
     match v {
-        Visibilidade::Publica => "pública",
-        Visibilidade::Privada => "privada",
+        Visibilidade::Publica => msg::report_visibility_public(),
+        Visibilidade::Privada => msg::report_visibility_private(),
     }
 }
 
+/// A palavra do veredito para o texto e o Markdown (o JSON traz o valor de contrato).
+pub(crate) fn nome_veredito(v: &Veredito) -> Msg {
+    match v {
+        Veredito::Seguro => msg::report_verdict_safe(),
+        Veredito::ComRessalvas => msg::report_verdict_safe_with_remarks(),
+        Veredito::NaoVerificado => msg::report_verdict_not_verified(),
+        Veredito::Inseguro => msg::report_verdict_unsafe(),
+    }
+}
+
+/// O nome de uma categoria no idioma do relatório. `explain` também o usa.
+pub fn titulo_categoria(c: Categoria) -> Msg {
+    match c {
+        Categoria::Seguranca => msg::report_category_security(),
+        Categoria::Publicacao => msg::report_category_publication(),
+        Categoria::Administrativa => msg::report_category_administrative(),
+    }
+}
+
+/// Primeira letra em maiúscula: o Markdown usa o mesmo rótulo do texto, que vem em minúscula.
+pub(crate) fn maiuscula(s: &str) -> String {
+    let mut cs = s.chars();
+    match cs.next() {
+        Some(c) => c.to_uppercase().chain(cs).collect(),
+        None => String::new(),
+    }
+}
+
+/// O rótulo sem os dois-pontos do fim (ASCII ou de largura total), para virar título em negrito.
+pub(crate) fn sem_dois_pontos(s: &str) -> &str {
+    s.trim_end_matches([':', '\u{FF1A}'])
+}
 /// Bloco de resumo do relatório em texto (3 linhas de resumo e as observações).
 pub fn resumo(r: &Relatorio) -> String {
     let n = neutralizado(r, false);
@@ -451,22 +483,21 @@ pub(crate) fn linha_ferramentas_ausentes(r: &Relatorio) -> Option<String> {
     if r.ferramentas_ausentes.is_empty() {
         return None;
     }
-    Some(format!(
-        "{} (rode: repoguard doctor --install)",
-        crate::ferramentas::checagem::lista_curta(&r.ferramentas_ausentes)
+    Some(t(
+        r.idioma,
+        &msg::report_missing_tools_hint(crate::ferramentas::checagem::lista_curta(
+            &r.ferramentas_ausentes,
+        )),
     ))
 }
 
 pub(crate) fn ressalva(r: &Relatorio) -> String {
     let mut partes = Vec::new();
     if r.avaliacao.veredito == Veredito::Seguro {
-        partes.push(format!(
-            "segundo a régua `{}` e os validadores listados; não é garantia de segurança",
-            nome(&r.perfil)
-        ));
+        partes.push(t(r.idioma, &msg::report_caveat_scale(nome(&r.perfil))));
     }
     if r.perfil == Perfil::Poc {
-        partes.push("perfil poc: não é para produção".to_string());
+        partes.push(t(r.idioma, &msg::report_caveat_poc()));
     }
     partes.join("; ")
 }
@@ -479,10 +510,10 @@ fn ordem_categoria(c: Categoria) -> u8 {
     }
 }
 
-pub(crate) const CATEGORIAS: [(Categoria, &str); 3] = [
-    (Categoria::Seguranca, "Segurança"),
-    (Categoria::Publicacao, "Publicação"),
-    (Categoria::Administrativa, "Administrativa"),
+pub(crate) const CATEGORIAS: [Categoria; 3] = [
+    Categoria::Seguranca,
+    Categoria::Publicacao,
+    Categoria::Administrativa,
 ];
 
 /// Críticas ordenadas: categoria, nível (maior primeiro), regra, arquivo, linha.
@@ -576,6 +607,16 @@ pub(crate) fn estado_validador(e: &EstadoValidador) -> (&'static str, Option<&Ms
         EstadoValidador::ComCriticas => ("has_findings", None),
         EstadoValidador::NaoVerificado(nv) => ("not_verified", Some(&nv.motivo)),
         EstadoValidador::Pulado(m) => ("skipped", Some(m)),
+    }
+}
+
+/// A palavra do estado de um validador para o texto e o Markdown (o JSON traz `estado_validador`).
+pub(crate) fn nome_estado_validador(e: &EstadoValidador) -> Msg {
+    match e {
+        EstadoValidador::Ok => msg::report_validator_status_ok(),
+        EstadoValidador::ComCriticas => msg::report_validator_status_has_findings(),
+        EstadoValidador::NaoVerificado(_) => msg::report_validator_status_not_verified(),
+        EstadoValidador::Pulado(_) => msg::report_validator_status_skipped(),
     }
 }
 
