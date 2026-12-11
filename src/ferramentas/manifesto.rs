@@ -62,33 +62,33 @@ pub fn ler(arquivo: &str, texto: &str) -> Result<Manifesto, String> {
 pub fn validar(m: &Manifesto) -> Result<(), String> {
     let mut nomes = BTreeSet::new();
     for (i, f) in m.ferramentas.iter().enumerate() {
-        let campo = |c: &str| format!("campo `tools[{i}].{c}`");
+        let campo = |c: &str| format!("field `tools[{i}].{c}`");
         if !nome_valido(&f.nome) {
             return Err(format!(
-                "{}: `{}` não é um nome válido (minúsculas, dígitos e `-`, começando por letra)",
+                "{}: `{}` is not a valid name (lowercase letters, digits and `-`, starting with a letter)",
                 campo("name"),
                 f.nome
             ));
         }
         if !nomes.insert(f.nome.as_str()) {
-            return Err(format!("{}: `{}` repetido", campo("name"), f.nome));
+            return Err(format!("{}: `{}` is repeated", campo("name"), f.nome));
         }
         if !versao_valida(&f.versao) {
             return Err(format!(
-                "{}: `{}` não é uma versão válida (letras, dígitos, `.`, `-` e `+`, sem `..`)",
+                "{}: `{}` is not a valid version (letters, digits, `.`, `-` and `+`, no `..`)",
                 campo("version"),
                 f.versao
             ));
         }
         if f.pacotes.is_empty() {
-            return Err(format!("{}: lista vazia", campo("packages")));
+            return Err(format!("{}: empty list", campo("packages")));
         }
         let mut plataformas = BTreeSet::new();
         for (j, p) in f.pacotes.iter().enumerate() {
-            validar_pacote(p).map_err(|e| format!("campo `tools[{i}].packages[{j}].{e}"))?;
+            validar_pacote(p).map_err(|e| format!("field `tools[{i}].packages[{j}].{e}"))?;
             if !plataformas.insert(p.plataforma.as_str()) {
                 return Err(format!(
-                    "campo `tools[{i}].packages[{j}].platform`: `{}` repetida",
+                    "field `tools[{i}].packages[{j}].platform`: `{}` is repeated",
                     p.plataforma
                 ));
             }
@@ -102,7 +102,7 @@ fn validar_pacote(p: &PacoteDecl) -> Result<(), String> {
     if !PLATAFORMAS.iter().any(|(n, _)| *n == p.plataforma) {
         let aceitas: Vec<&str> = PLATAFORMAS.iter().map(|(n, _)| *n).collect();
         return Err(format!(
-            "platform`: `{}` desconhecida; aceitas: {}",
+            "platform`: `{}` is unknown; accepted: {}",
             p.plataforma,
             aceitas.join(", ")
         ));
@@ -110,7 +110,7 @@ fn validar_pacote(p: &PacoteDecl) -> Result<(), String> {
     let Some((_, _, sufixo)) = FORMATOS.iter().find(|(n, _, _)| *n == p.formato) else {
         let aceitos: Vec<&str> = FORMATOS.iter().map(|(n, _, _)| *n).collect();
         return Err(format!(
-            "format`: `{}` desconhecido; aceitos: {}",
+            "format`: `{}` is unknown; accepted: {}",
             p.formato,
             aceitos.join(", ")
         ));
@@ -120,13 +120,13 @@ fn validar_pacote(p: &PacoteDecl) -> Result<(), String> {
         || p.url.chars().any(|c| c.is_whitespace() || c.is_control())
     {
         return Err(format!(
-            "url`: `{}` precisa ser `https://` e sem espaços",
+            "url`: `{}` must be `https://` and have no spaces",
             p.url
         ));
     }
     if !p.url.ends_with(sufixo) {
         return Err(format!(
-            "format`: `{}` não combina com a URL `{}` (esperado o sufixo `{sufixo}`)",
+            "format`: `{}` does not match the URL `{}` (expected the suffix `{sufixo}`)",
             p.formato, p.url
         ));
     }
@@ -137,13 +137,13 @@ fn validar_pacote(p: &PacoteDecl) -> Result<(), String> {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     {
         return Err(
-            "sha256`: precisa ter 64 dígitos hexadecimais minúsculos (SHA-256 do pacote)"
+            "sha256`: must have 64 lowercase hexadecimal digits (SHA-256 of the package)"
                 .to_string(),
         );
     }
     if !membro_valido(&p.membro) {
         return Err(format!(
-            "member`: `{}` precisa ser um nome de arquivo na raiz do pacote (sem `/`, `\\`, `:` nem `..`)",
+            "member`: `{}` must be a file name at the package root (no `/`, `\\`, `:` or `..`)",
             p.membro
         ));
     }
@@ -151,7 +151,7 @@ fn validar_pacote(p: &PacoteDecl) -> Result<(), String> {
     // pelo `cmd.exe`, que o repo-guard nunca usa.
     if p.plataforma.starts_with("windows-") && !p.membro.to_ascii_lowercase().ends_with(".exe") {
         return Err(format!(
-            "member`: `{}` precisa terminar em `.exe` na plataforma `{}`",
+            "member`: `{}` must end in `.exe` on platform `{}`",
             p.membro, p.plataforma
         ));
     }

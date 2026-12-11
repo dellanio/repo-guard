@@ -36,11 +36,11 @@ fn main() {
 
     let arquivo_manifesto = "src/ferramentas/manifesto.yml";
     let texto_manifesto = std::fs::read_to_string(dir_pacote.join(arquivo_manifesto))
-        .unwrap_or_else(|e| panic!("{arquivo_manifesto}: não foi possível ler ({e})"));
+        .unwrap_or_else(|e| panic!("{arquivo_manifesto}: could not read ({e})"));
     let ferramentas = match manifesto::ler(arquivo_manifesto, &texto_manifesto) {
         Ok(m) => m,
         Err(e) => {
-            eprintln!("\nmanifesto de ferramentas inválido:\n{e}\n");
+            eprintln!("\ninvalid tools manifest:\n{e}\n");
             std::process::exit(1);
         }
     };
@@ -51,7 +51,7 @@ fn main() {
     }
     erros.extend(ferramentas_fora_do_manifesto(&decls, &ferramentas));
     if !erros.is_empty() {
-        eprintln!("\nconector.yml inválido:\n{}\n", erros.join("\n"));
+        eprintln!("\ninvalid conector.yml:\n{}\n", erros.join("\n"));
         std::process::exit(1);
     }
 
@@ -76,12 +76,12 @@ fn main() {
         saida.join("catalogo_gerado.rs"),
         gerar(&decls, &textos_de_regra),
     )
-    .expect("falha ao gravar catalogo_gerado.rs");
+    .expect("failed to write catalogo_gerado.rs");
     std::fs::write(
         saida.join("ferramentas_gerado.rs"),
         gerar_ferramentas(&ferramentas),
     )
-    .expect("falha ao gravar ferramentas_gerado.rs");
+    .expect("failed to write ferramentas_gerado.rs");
 }
 
 /// Toda ferramenta citada num `conector.yml` precisa estar no manifesto (nome exato).
@@ -94,7 +94,7 @@ fn ferramentas_fora_do_manifesto(
         for (i, f) in d.ferramentas.iter().flatten().enumerate() {
             if !m.ferramentas.iter().any(|x| x.nome == *f) {
                 erros.push(format!(
-                    "{arquivo}: campo `tools[{i}]`: `{f}` não está em src/ferramentas/manifesto.yml"
+                    "{arquivo}: field `tools[{i}]`: `{f}` is not in src/ferramentas/manifesto.yml"
                 ));
             }
         }
@@ -146,14 +146,14 @@ fn ler_todas(raiz: &Path) -> (Vec<(String, Declaracao)>, Vec<String>) {
     let mut erros = Vec::new();
     let entradas = std::fs::read_dir(raiz).unwrap_or_else(|e| panic!("src/conectores: {e}"));
     for entrada in entradas {
-        let entrada = entrada.expect("src/conectores: entrada ilegível");
+        let entrada = entrada.expect("src/conectores: unreadable entry");
         let caminho = entrada.path();
         if !caminho.is_dir() {
             continue;
         }
         let Some(pasta) = entrada.file_name().to_str().map(str::to_string) else {
             erros.push(format!(
-                "src/conectores/{:?}: nome de pasta não é UTF-8",
+                "src/conectores/{:?}: folder name is not UTF-8",
                 entrada.file_name()
             ));
             continue;
@@ -172,7 +172,7 @@ fn ler_todas(raiz: &Path) -> (Vec<(String, Declaracao)>, Vec<String>) {
         let texto = match std::fs::read_to_string(caminho.join("conector.yml")) {
             Ok(t) => t,
             Err(e) => {
-                erros.push(format!("{arquivo}: não foi possível ler ({e})"));
+                erros.push(format!("{arquivo}: could not read ({e})"));
                 continue;
             }
         };
@@ -180,7 +180,7 @@ fn ler_todas(raiz: &Path) -> (Vec<(String, Declaracao)>, Vec<String>) {
             Ok(d) => {
                 if d.rust_ativo() && !caminho.join("mod.rs").is_file() {
                     erros.push(format!(
-                        "{arquivo}: campo `status`: conector `rust` ativo sem `src/conectores/{pasta}/mod.rs`"
+                        "{arquivo}: field `status`: active `rust` connector without `src/conectores/{pasta}/mod.rs`"
                     ));
                 }
                 decls.push((arquivo, d));
@@ -456,7 +456,7 @@ fn ler_mensagens(
             .unwrap_or_else(|e| panic!("src/conectores/{}: {e}", d.id))
             .filter_map(|e| e.ok())
             .filter_map(|e| e.file_name().to_str().map(str::to_string))
-            .filter(|nome| nome.starts_with("texts"))
+            .filter(|nome| nome.starts_with("texts.") && nome.ends_with(".yml"))
             .collect();
         nomes.sort();
         let regras: Vec<&str> = d.regras.iter().map(|r| r.id.as_str()).collect();

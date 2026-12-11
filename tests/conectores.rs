@@ -176,7 +176,7 @@ fn esquema_rejeita_id_repetido_no_mesmo_conector() {
     let regra = VALIDO.split_once("rules:\n").unwrap().1;
     let e = erro(&format!("{VALIDO}{regra}"));
     assert!(e.contains("example.alguma-coisa"), "{e}");
-    assert!(e.contains("repetid"), "{e}");
+    assert!(e.contains("repeated"), "{e}");
 }
 
 #[test]

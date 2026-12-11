@@ -209,13 +209,13 @@ pub fn ler(arquivo: &str, pasta: &str, texto: &str) -> Result<Declaracao, String
 fn validar(d: &Declaracao, pasta: &str) -> Result<(), String> {
     if !id_de_conector_valido(&d.id) {
         return Err(format!(
-            "campo `id`: `{}` não é um id válido (minúsculas, dígitos e `-`)",
+            "field `id`: `{}` is not a valid id (lowercase letters, digits and `-`)",
             d.id
         ));
     }
     if d.id != pasta {
         return Err(format!(
-            "campo `id`: `{}` difere do nome da pasta `{pasta}`",
+            "field `id`: `{}` differs from the folder name `{pasta}`",
             d.id
         ));
     }
@@ -228,7 +228,7 @@ fn validar(d: &Declaracao, pasta: &str) -> Result<(), String> {
         validar_regra(d, i, r)?;
         if let Some(j) = vistos.insert(r.id.as_str(), i) {
             return Err(format!(
-                "campo `rules[{i}].id`: `{}` repetido (já em `rules[{j}]`)",
+                "field `rules[{i}].id`: `{}` is repeated (already in `rules[{j}]`)",
                 r.id
             ));
         }
@@ -237,22 +237,22 @@ fn validar(d: &Declaracao, pasta: &str) -> Result<(), String> {
 }
 
 fn validar_validador(d: &Declaracao) -> Result<(), String> {
-    let ausente = |campo: &str| format!("campo `{campo}`: obrigatório e ausente");
+    let ausente = |campo: &str| format!("field `{campo}`: required and missing");
     let stacks = d.stacks.as_ref().ok_or_else(|| ausente("stacks"))?;
     d.so_publico.ok_or_else(|| ausente("public_only"))?;
     d.estado.ok_or_else(|| ausente("status"))?;
     let sabor = d.sabor.ok_or_else(|| ausente("flavor"))?;
     if sabor == Sabor::Declarativo {
         return Err(
-            "campo `flavor`: `declarative` ainda não é aceito; o executor genérico entra no \
-                    Plano 2b. Use `flavor: rust`"
+            "field `flavor`: `declarative` is not accepted yet; the generic executor comes in \
+                    Plan 2b. Use `flavor: rust`"
                 .to_string(),
         );
     }
     if stacks.len() != 1 {
         return Err(format!(
-            "campo `stacks`: declare exatamente uma stack (veio {}); use `[universal]` para todo \
-             projeto",
+            "field `stacks`: declare exactly one stack (got {}); use `[universal]` for every \
+             project",
             stacks.len()
         ));
     }
@@ -260,14 +260,14 @@ fn validar_validador(d: &Declaracao) -> Result<(), String> {
         if !STACKS.iter().any(|(n, _)| n == s) {
             let aceitas: Vec<&str> = STACKS.iter().map(|(n, _)| *n).collect();
             return Err(format!(
-                "campo `stacks`: `{s}` desconhecida; aceitas: {}",
+                "field `stacks`: `{s}` is unknown; accepted: {}",
                 aceitas.join(", ")
             ));
         }
     }
     for (i, f) in d.ferramentas.iter().flatten().enumerate() {
         if f.trim().is_empty() {
-            return Err(format!("campo `tools[{i}]`: nome vazio"));
+            return Err(format!("field `tools[{i}]`: empty name"));
         }
     }
     Ok(())
@@ -276,7 +276,7 @@ fn validar_validador(d: &Declaracao) -> Result<(), String> {
 fn validar_nucleo(d: &Declaracao) -> Result<(), String> {
     if !DONOS_DO_NUCLEO.contains(&d.id.as_str()) {
         return Err(format!(
-            "campo `kind`: `core` só vale para {}; um conector novo é `kind: validator`",
+            "field `kind`: `core` only applies to {}; a new connector is `kind: validator`",
             DONOS_DO_NUCLEO.join(", ")
         ));
     }
@@ -289,17 +289,17 @@ fn validar_nucleo(d: &Declaracao) -> Result<(), String> {
     ];
     if let Some((campo, _)) = proibidos.iter().find(|(_, presente)| *presente) {
         return Err(format!(
-            "campo `{campo}`: não se aplica a `kind: core` (não é validador do scan)"
+            "field `{campo}`: does not apply to `kind: core` (it is not a scan validator)"
         ));
     }
     Ok(())
 }
 
 fn validar_regra(d: &Declaracao, i: usize, r: &Regra) -> Result<(), String> {
-    let campo = |nome: &str| format!("campo `rules[{i}].{nome}`");
+    let campo = |nome: &str| format!("field `rules[{i}].{nome}`");
     if !id_de_regra_valido(&r.id) {
         return Err(format!(
-            "{}: `{}` não é um id de regra válido (`conector.nome`, minúsculas, dígitos e `-`)",
+            "{}: `{}` is not a valid rule id (`connector.name`, lowercase letters, digits and `-`)",
             campo("id"),
             r.id
         ));
@@ -313,7 +313,7 @@ fn validar_regra(d: &Declaracao, i: usize, r: &Regra) -> Result<(), String> {
     if r.id.starts_with(&prefixo) {
         if r.fora_do_prefixo.is_some() {
             return Err(format!(
-                "{}: a regra `{}` já começa por `{prefixo}`; retire o campo",
+                "{}: rule `{}` already starts with `{prefixo}`; remove the field",
                 campo("outside_prefix"),
                 r.id
             ));
@@ -321,22 +321,22 @@ fn validar_regra(d: &Declaracao, i: usize, r: &Regra) -> Result<(), String> {
     } else if !listada {
         let dica = if r.fora_do_prefixo.is_some() {
             format!(
-                " (`outside_prefix` só vale para a lista do núcleo em `src/conectores/esquema.rs`, \
-                 e `{}` não está nela)",
+                " (`outside_prefix` only applies to the core list in `src/conectores/esquema.rs`, \
+                 and `{}` is not in it)",
                 r.id
             )
         } else {
             String::new()
         };
         return Err(format!(
-            "{}: a regra `{}` não começa por `{prefixo}`: toda regra pertence ao conector em cuja \
-             pasta está declarada{dica}",
+            "{}: rule `{}` does not start with `{prefixo}`: every rule belongs to the connector in \
+             whose folder it is declared{dica}",
             campo("id"),
             r.id
         ));
     } else if !justificada {
         return Err(format!(
-            "{}: a regra `{}` está fora do prefixo `{prefixo}` e precisa da justificativa em \
+            "{}: rule `{}` is outside the prefix `{prefixo}` and needs the justification in \
              `outside_prefix`",
             campo("outside_prefix"),
             r.id
@@ -349,13 +349,13 @@ fn validar_regra(d: &Declaracao, i: usize, r: &Regra) -> Result<(), String> {
         ("how_to_verify", &r.como_verificar),
     ] {
         if valor.trim().is_empty() {
-            return Err(format!("{}: texto vazio", campo(nome)));
+            return Err(format!("{}: empty text", campo(nome)));
         }
     }
     for (k, f) in r.fontes.iter().enumerate() {
         if !f.starts_with("https://") || f.len() <= "https://".len() {
             return Err(format!(
-                "campo `rules[{i}].sources[{k}]`: `{f}` precisa começar por `https://`"
+                "field `rules[{i}].sources[{k}]`: `{f}` must start with `https://`"
             ));
         }
     }
@@ -371,14 +371,14 @@ pub fn validar_conjunto(decls: &[(String, Declaracao)]) -> Result<(), String> {
     for (arquivo, d) in decls {
         if let Some(outro) = conectores.insert(d.id.as_str(), arquivo.as_str()) {
             erros.push(format!(
-                "{arquivo}: campo `id`: conector `{}` já declarado em {outro}",
+                "{arquivo}: field `id`: connector `{}` already declared in {outro}",
                 d.id
             ));
         }
         for (i, r) in d.regras.iter().enumerate() {
             if let Some(outro) = regras.insert(r.id.as_str(), arquivo.as_str()) {
                 erros.push(format!(
-                    "{arquivo}: campo `rules[{i}].id`: regra `{}` repetida, já declarada em {outro}",
+                    "{arquivo}: field `rules[{i}].id`: rule `{}` is repeated, already declared in {outro}",
                     r.id
                 ));
             }
