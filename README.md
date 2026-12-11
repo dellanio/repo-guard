@@ -412,11 +412,48 @@ repoguard doctor
 
 ### Report formats
 
-`text` is for people, `markdown` fits a pull request or a CI step summary, and `json` is for tooling. The JSON carries `"schema_version": 3`: `manual_review` (items to check by hand) is a list of objects with `validator`, `what`, `reason`, `file` and `line`, and `missing_tools` lists missing tools with `tool`, `version` and `connectors`.
+`text` is for people, `markdown` fits a pull request or a CI step summary, and `json` is for tooling. The JSON carries `"schema_version": 3`: `manual_review` (items to check by hand) is a list of objects with `validator`, `what`, `reason`, `file` and `line`, and `missing_tools` lists missing tools with `tool`, `version` and `connectors`. It also carries `"language"` and stable `code` fields (see [Report language](#report-language)).
 
 ### Report language
 
-The report, the rule texts and the CLI messages are in **Brazilian Portuguese** today; the `--help` text is in English. English as the default language, with Portuguese, Spanish, French and Simplified Chinese as options, is on the roadmap.
+The report, the rule texts and the CLI messages come out in **English** by default. You can ask for Brazilian Portuguese (`pt-BR`), Spanish (`es`), French (`fr`) or Simplified Chinese (`zh-CN`). The first one that exists wins:
+
+1. `--lang <code>`, a global option that works on any command;
+2. the `REPOGUARD_LANG` environment variable (empty counts as not set);
+3. `language:` in the `.repoguard.yml` of the folder being scanned;
+4. `en`.
+
+```bash
+repoguard scan . --lang es                 # 1. flag, on any command
+REPOGUARD_LANG=fr repoguard scan .         # 2. environment variable
+repoguard scan .                           # 3. "language: pt-BR" in ./.repoguard.yml
+```
+
+```yaml
+# .repoguard.yml
+profile: standard
+visibility: public
+language: pt-BR   # en (default), pt-BR, es, fr or zh-CN
+```
+
+Codes ignore case and accept `_` for `-` (`pt_br` works). An unknown value, in the flag, the variable or the file, is a usage error: exit code 3, with the accepted codes listed. repo-guard does not look at the operating system language. `doctor` and `explain` read `language:` from the current folder.
+
+The language changes only the text written for people. JSON keys, rule ids, enum values, the verdict, finding ids and exit codes are the same in every language. The JSON adds `"language"` right after `"schema_version"`, and each item that has a dynamic text carries a stable `code` (`not_verified[].code`, `manual_review[].code`, `coverage.excluded[].code`, `validators[].reason_code`, `findings[].evidence_code`, and `remarks`, a list of `{code, text}`), so tooling never has to match on translated words:
+
+```json
+{
+  "schema_version": 3,
+  "language": "pt-BR",
+  "remarks": [
+    { "code": "report.visibility_assumed_private", "text": "visibilidade não informada: assumida privada" }
+  ],
+  "validators": [
+    { "id": "secrets", "status": "not_verified", "reason": "…", "reason_code": "secrets.gitleaks_missing" }
+  ]
+}
+```
+
+`--help` stays in English, and so does `how_to_verify` (it is a command to run). The translations were made with AI help and accept corrections by pull request: edit `src/i18n/<code>.yml` or `src/conectores/<id>/texts.<code>.yml` (see [Translating](docs/connectors.md#translating)). A text that is missing in a language comes out in English.
 
 ---
 
@@ -451,7 +488,7 @@ The tests that run the real Gitleaks only run with `REPOGUARD_TEST_TOOLS=1`, aft
 - `secrets` scans a flattened temporary copy of the scope, so Gitleaks' default folder exclusions (such as `node_modules/` and `vendor/`) do not apply. This can add findings, never hide them. Files over 5,000,000 bytes are skipped and listed in the coverage with the reason.
 - Detected stacks without their own connector come out as a partial evaluation.
 - Content that exists only in history (large binaries, cloud client config) is not evaluated yet and shows up in `manual_review`.
-- Reports and messages are in Brazilian Portuguese only for now (see [Report language](#report-language)).
+- Translations other than English were made with AI help and may have mistakes; a missing text comes out in English (see [Report language](#report-language)).
 
 ---
 

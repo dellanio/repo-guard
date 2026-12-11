@@ -412,11 +412,48 @@ O `1` vale mais que o `2`.
 
 ### Formatos de relatório
 
-`text` é para pessoas, `markdown` serve para um pull request ou para o resumo de um passo do CI, e `json` é para ferramentas. O JSON traz `"schema_version": 3`: `manual_review` (itens para conferir manualmente) é uma lista de objetos com `validator`, `what`, `reason`, `file` e `line`, e `missing_tools` lista as ferramentas que faltam com `tool`, `version` e `connectors`.
+`text` é para pessoas, `markdown` serve para um pull request ou para o resumo de um passo do CI, e `json` é para ferramentas. O JSON traz `"schema_version": 3`: `manual_review` (itens para conferir manualmente) é uma lista de objetos com `validator`, `what`, `reason`, `file` e `line`, e `missing_tools` lista as ferramentas que faltam com `tool`, `version` e `connectors`. Traz também `"language"` e campos `code` estáveis (veja [Idioma do relatório](#idioma-do-relatório)).
 
 ### Idioma do relatório
 
-Hoje, o relatório, os textos das regras e as mensagens da CLI estão em **português do Brasil**; o texto do `--help` está em inglês. No roteiro está ter o inglês como idioma padrão, com português, espanhol, francês e chinês simplificado como opções.
+O relatório, os textos das regras e as mensagens da CLI saem em **inglês** por padrão. Você pode pedir português do Brasil (`pt-BR`), espanhol (`es`), francês (`fr`) ou chinês simplificado (`zh-CN`). Vale a primeira opção que existir:
+
+1. `--lang <código>`, opção global que funciona em qualquer comando;
+2. a variável de ambiente `REPOGUARD_LANG` (vazia conta como não definida);
+3. `language:` no `.repoguard.yml` da pasta que está sendo analisada;
+4. `en`.
+
+```bash
+repoguard scan . --lang es                 # 1. flag, on any command
+REPOGUARD_LANG=fr repoguard scan .         # 2. environment variable
+repoguard scan .                           # 3. "language: pt-BR" in ./.repoguard.yml
+```
+
+```yaml
+# .repoguard.yml
+profile: standard
+visibility: public
+language: pt-BR   # en (default), pt-BR, es, fr or zh-CN
+```
+
+Os códigos ignoram maiúsculas e aceitam `_` no lugar de `-` (`pt_br` funciona). Um valor desconhecido, na opção, na variável ou no arquivo, é erro de uso: código de saída 3, com a lista dos códigos aceitos. O repo-guard não olha o idioma do sistema operacional. `doctor` e `explain` leem `language:` da pasta atual.
+
+O idioma muda só o texto escrito para pessoas. Chaves do JSON, IDs de regra, valores de enum, veredito, `id` das críticas e códigos de saída são iguais em qualquer idioma. O JSON traz `"language"` logo depois de `"schema_version"`, e cada item com texto dinâmico traz um `code` estável (`not_verified[].code`, `manual_review[].code`, `coverage.excluded[].code`, `validators[].reason_code`, `findings[].evidence_code` e `remarks`, uma lista de `{code, text}`), então as ferramentas nunca precisam comparar palavras traduzidas:
+
+```json
+{
+  "schema_version": 3,
+  "language": "pt-BR",
+  "remarks": [
+    { "code": "report.visibility_assumed_private", "text": "visibilidade não informada: assumida privada" }
+  ],
+  "validators": [
+    { "id": "secrets", "status": "not_verified", "reason": "…", "reason_code": "secrets.gitleaks_missing" }
+  ]
+}
+```
+
+O `--help` continua em inglês, assim como o `how_to_verify` (é um comando para rodar). As traduções foram feitas com ajuda de IA e aceitam correções por pull request: edite `src/i18n/<código>.yml` ou `src/conectores/<id>/texts.<código>.yml` (veja [Translating](docs/connectors.md#translating), em inglês). Um texto que falta em um idioma sai em inglês.
 
 ---
 
@@ -451,7 +488,7 @@ Os testes que rodam o Gitleaks de verdade só rodam com `REPOGUARD_TEST_TOOLS=1`
 - O `secrets` analisa uma cópia temporária achatada do escopo, então as exclusões de pasta padrão do Gitleaks (como `node_modules/` e `vendor/`) não valem. Isso pode acrescentar achados, nunca escondê-los. Arquivos com mais de 5.000.000 de bytes são pulados e listados na cobertura com o motivo.
 - Stacks detectadas sem conector próprio resultam em uma avaliação parcial.
 - Conteúdo que existe só no histórico (binários grandes, configuração de cliente na nuvem) ainda não é avaliado e aparece em `manual_review`.
-- Por enquanto, relatórios e mensagens existem só em português do Brasil (veja [Idioma do relatório](#idioma-do-relatório)).
+- As traduções além do inglês foram feitas com ajuda de IA e podem ter erros; um texto que falta sai em inglês (veja [Idioma do relatório](#idioma-do-relatório)).
 
 ---
 

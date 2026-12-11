@@ -32,13 +32,25 @@ what is still missing in each language and translate it:
 cargo test --locked -- --ignored translations_complete
 ```
 
+## Translations
+
+- A PR that adds or changes a check only needs the English texts. A missing translation is not a reason to
+  reject it.
+- To fix or add a translation, edit the catalog of that language: `src/i18n/<code>.yml` for the core and
+  `src/conectores/<id>/texts.<code>.yml` for a connector, with `<code>` one of `pt-BR`, `es`, `fr`,
+  `zh-CN`. English lives in `src/i18n/en.yml` and in each `conector.yml`. The formats are in the
+  [connector guide](docs/connectors.md#translating).
+- The translations were made with AI help, so corrections by PR are welcome. Keep the same placeholders
+  (`{name}`) as the English text; the build fails if they differ.
+- `--help` and `how_to_verify` stay in English; they are not translated.
+
 ## Project rules
 
 - `scan` is offline and never runs anything from the evaluated repository. Only `doctor --install` uses the
   network.
 - Names, IDs, keys, flags and documentation are in English. The texts that repo-guard shows to users (rule
-  titles, explanations, report messages) are still in Brazilian Portuguese for now; keep them direct and
-  simple.
+  titles, explanations, report messages) come out in English by default, and also in `pt-BR`, `es`, `fr` and
+  `zh-CN`; keep them direct and simple.
 - Tests do not use `std::env::set_var`. Pass variables to the child process with `Command::env`.
 - No personal data, local paths or real secrets in code, fixtures or documentation. A test value that looks
   like a secret is built at run time.

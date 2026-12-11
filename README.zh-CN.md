@@ -412,11 +412,48 @@ repoguard doctor
 
 ### 报告格式
 
-`text` 面向人，`markdown` 适合放进拉取请求或 CI 步骤摘要，`json` 面向工具。JSON 带有 `"schema_version": 3`：`manual_review`（需要人工检查的项目）是对象列表，包含 `validator`、`what`、`reason`、`file` 和 `line`；`missing_tools` 列出缺失的工具，包含 `tool`、`version` 和 `connectors`。
+`text` 面向人，`markdown` 适合放进拉取请求或 CI 步骤摘要，`json` 面向工具。JSON 带有 `"schema_version": 3`：`manual_review`（需要人工检查的项目）是对象列表，包含 `validator`、`what`、`reason`、`file` 和 `line`；`missing_tools` 列出缺失的工具，包含 `tool`、`version` 和 `connectors`。 它还包含 `"language"` 和稳定的 `code` 字段（参见[报告语言](#报告语言)）。
 
 ### 报告语言
 
-目前，报告、规则文本和命令行消息均为**巴西葡萄牙语**，`--help` 文本为英语。路线图中计划以英语作为默认语言，并提供葡萄牙语、西班牙语、法语和简体中文作为可选项。
+报告、规则文本和命令行消息默认使用**英语**。你可以选择巴西葡萄牙语（`pt-BR`）、西班牙语（`es`）、法语（`fr`）或简体中文（`zh-CN`）。以下顺序中，先存在的优先：
+
+1. `--lang <代码>`，全局选项，对任何命令都有效；
+2. 环境变量 `REPOGUARD_LANG`（为空视为未设置）；
+3. 被扫描文件夹中 `.repoguard.yml` 的 `language:`；
+4. `en`。
+
+```bash
+repoguard scan . --lang es                 # 1. flag, on any command
+REPOGUARD_LANG=fr repoguard scan .         # 2. environment variable
+repoguard scan .                           # 3. "language: pt-BR" in ./.repoguard.yml
+```
+
+```yaml
+# .repoguard.yml
+profile: standard
+visibility: public
+language: pt-BR   # en (default), pt-BR, es, fr or zh-CN
+```
+
+代码不区分大小写，并接受用 `_` 代替 `-`（`pt_br` 可用）。未知的值，无论来自选项、环境变量还是文件，都属于使用错误：退出码为 3，并列出可接受的代码。repo-guard 不会读取操作系统语言。`doctor` 和 `explain` 从当前文件夹读取 `language:`。
+
+语言只改变写给人看的文本。JSON 的键、规则 id、枚举值、结论、发现项的 `id` 和退出码在任何语言下都相同。JSON 在 `"schema_version"` 之后紧跟 `"language"`，每个带动态文本的条目都有稳定的 `code`（`not_verified[].code`、`manual_review[].code`、`coverage.excluded[].code`、`validators[].reason_code`、`findings[].evidence_code`，以及 `remarks`，它是 `{code, text}` 的列表），因此工具无需匹配翻译后的文字：
+
+```json
+{
+  "schema_version": 3,
+  "language": "pt-BR",
+  "remarks": [
+    { "code": "report.visibility_assumed_private", "text": "visibilidade não informada: assumida privada" }
+  ],
+  "validators": [
+    { "id": "secrets", "status": "not_verified", "reason": "…", "reason_code": "secrets.gitleaks_missing" }
+  ]
+}
+```
+
+`--help` 保持英语，`how_to_verify` 也是（它是要运行的命令）。翻译在 AI 协助下完成，欢迎通过 pull request 提出修正：编辑 `src/i18n/<代码>.yml` 或 `src/conectores/<id>/texts.<代码>.yml`（参见 [Translating](docs/connectors.md#translating)，英文）。某种语言缺少的文本会以英语输出。
 
 ---
 
@@ -451,7 +488,7 @@ cargo test --locked
 - `secrets` 扫描的是范围的扁平化临时副本，因此 Gitleaks 默认的文件夹排除规则（如 `node_modules/` 和 `vendor/`）不会生效。这可能增加发现，但绝不会隐藏发现。超过 5,000,000 字节的文件会被跳过，并连同原因列在覆盖范围中。
 - 检测到但没有专属连接器的技术栈，评估结果为部分评估。
 - 仅存在于历史中的内容（大型二进制文件、云客户端配置）暂不评估，会显示在 `manual_review` 中。
-- 报告和消息目前只有巴西葡萄牙语（参见[报告语言](#报告语言)）。
+- 英语以外的翻译在 AI 协助下完成，可能有错误；缺少的文本会以英语输出（参见[报告语言](#报告语言)）。
 
 ---
 

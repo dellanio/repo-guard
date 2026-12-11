@@ -412,11 +412,48 @@ repoguard doctor
 
 ### Formats de rapport
 
-`text` est pour les humains, `markdown` convient à une pull request ou au résumé d'une étape de CI, et `json` est destiné aux outils. Le JSON porte `"schema_version": 3` : `manual_review` (éléments à vérifier à la main) est une liste d'objets avec `validator`, `what`, `reason`, `file` et `line`, et `missing_tools` liste les outils manquants avec `tool`, `version` et `connectors`.
+`text` est pour les humains, `markdown` convient à une pull request ou au résumé d'une étape de CI, et `json` est destiné aux outils. Le JSON porte `"schema_version": 3` : `manual_review` (éléments à vérifier à la main) est une liste d'objets avec `validator`, `what`, `reason`, `file` et `line`, et `missing_tools` liste les outils manquants avec `tool`, `version` et `connectors`. Il porte aussi `"language"` et des champs `code` stables (voir [Langue du rapport](#langue-du-rapport)).
 
 ### Langue du rapport
 
-Le rapport, les textes des règles et les messages de la CLI sont aujourd'hui en **portugais brésilien** ; le texte de `--help` est en anglais. L'anglais comme langue par défaut, avec le portugais, l'espagnol, le français et le chinois simplifié en option, figure sur la feuille de route.
+Le rapport, les textes des règles et les messages de la CLI sortent en **anglais** par défaut. Vous pouvez demander le portugais brésilien (`pt-BR`), l'espagnol (`es`), le français (`fr`) ou le chinois simplifié (`zh-CN`). La première option qui existe l'emporte :
+
+1. `--lang <code>`, option globale qui fonctionne sur n'importe quelle commande ;
+2. la variable d'environnement `REPOGUARD_LANG` (vide, elle compte comme non définie) ;
+3. `language:` dans le `.repoguard.yml` du dossier analysé ;
+4. `en`.
+
+```bash
+repoguard scan . --lang es                 # 1. flag, on any command
+REPOGUARD_LANG=fr repoguard scan .         # 2. environment variable
+repoguard scan .                           # 3. "language: pt-BR" in ./.repoguard.yml
+```
+
+```yaml
+# .repoguard.yml
+profile: standard
+visibility: public
+language: pt-BR   # en (default), pt-BR, es, fr or zh-CN
+```
+
+Les codes ignorent la casse et acceptent `_` à la place de `-` (`pt_br` fonctionne). Une valeur inconnue, dans l'option, la variable ou le fichier, est une erreur d'utilisation : code de sortie 3, avec la liste des codes acceptés. repo-guard ne regarde pas la langue du système d'exploitation. `doctor` et `explain` lisent `language:` dans le dossier courant.
+
+La langue ne change que le texte écrit pour les humains. Les clés du JSON, les ids de règle, les valeurs d'énumération, le verdict, l'`id` des constats et les codes de sortie sont identiques dans toutes les langues. Le JSON ajoute `"language"` juste après `"schema_version"`, et chaque élément à texte dynamique porte un `code` stable (`not_verified[].code`, `manual_review[].code`, `coverage.excluded[].code`, `validators[].reason_code`, `findings[].evidence_code`, et `remarks`, une liste de `{code, text}`), si bien que les outils n'ont jamais à comparer des mots traduits :
+
+```json
+{
+  "schema_version": 3,
+  "language": "pt-BR",
+  "remarks": [
+    { "code": "report.visibility_assumed_private", "text": "visibilidade não informada: assumida privada" }
+  ],
+  "validators": [
+    { "id": "secrets", "status": "not_verified", "reason": "…", "reason_code": "secrets.gitleaks_missing" }
+  ]
+}
+```
+
+`--help` reste en anglais, tout comme `how_to_verify` (c'est une commande à exécuter). Les traductions ont été faites avec l'aide d'une IA et acceptent des corrections par pull request : modifiez `src/i18n/<code>.yml` ou `src/conectores/<id>/texts.<code>.yml` (voir [Translating](docs/connectors.md#translating), en anglais). Un texte absent dans une langue sort en anglais.
 
 ---
 
@@ -451,7 +488,7 @@ Les tests qui exécutent le vrai Gitleaks ne s'exécutent qu'avec `REPOGUARD_TES
 - `secrets` analyse une copie temporaire aplatie du périmètre, donc les exclusions de dossiers par défaut de Gitleaks (comme `node_modules/` et `vendor/`) ne s'appliquent pas. Cela peut ajouter des constats, jamais en masquer. Les fichiers de plus de 5 000 000 d'octets sont ignorés et listés dans la couverture avec le motif.
 - Les stacks détectées sans connecteur propre donnent une évaluation partielle.
 - Le contenu qui n'existe que dans l'historique (gros binaires, configuration de client cloud) n'est pas encore évalué et apparaît dans `manual_review`.
-- Les rapports et les messages sont pour l'instant uniquement en portugais brésilien (voir [Langue du rapport](#langue-du-rapport)).
+- Les traductions autres que l'anglais ont été faites avec l'aide d'une IA et peuvent contenir des erreurs ; un texte absent sort en anglais (voir [Langue du rapport](#langue-du-rapport)).
 
 ---
 
