@@ -1,0 +1,12 @@
+# Traduction française du texte des règles. L'anglais vit dans conector.yml ; ici seulement `title`, `why` et `how_to_fix`
+# (voir docs/connectors.md, "Translating").
+
+android-pipeline.release-with-debug:
+  title: "Release publiée avec une tâche de débogage"
+  why: "Une Release construite par `assemble*Debug` livre un APK débogable signé avec la clé de débogage."
+  how_to_fix: "Utilisez la tâche release dans le workflow qui publie les Releases."
+
+android-pipeline.debug-fallback:
+  title: "Le pipeline bascule en débogage sans le secret"
+  why: "Quand le secret de signature manque, le workflow publie un build de débogage au lieu d'échouer."
+  how_to_fix: "Faites échouer le workflow si le secret de signature n'existe pas."

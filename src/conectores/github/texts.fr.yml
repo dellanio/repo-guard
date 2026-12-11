@@ -1,0 +1,92 @@
+# Traduction française du texte des règles. L'anglais vit dans conector.yml ; ici seulement `title`, `why` et `how_to_fix`
+# (voir docs/connectors.md, "Translating").
+
+github.self-hosted-runner:
+  title: "Runner auto-hébergé dans un dépôt public (GitHub)"
+  why: "Les paramètres de GitHub montrent des runners propres sur un dépôt public, où une PR externe exécute du code sur la machine du runner."
+  how_to_fix: "Retirez le runner du dépôt public ou utilisez des runners hébergés par GitHub."
+
+github.unprotected-branch:
+  title: "Branche par défaut sans protection"
+  why: "Sans protection, n'importe quel collaborateur peut modifier la branche principale sans relecture."
+  how_to_fix: "Créez une règle de protection ou un ruleset pour la branche par défaut, avec PR et checks obligatoires."
+
+github.force-push-allowed:
+  title: "Force push autorisé"
+  why: "Un force push réécrit l'historique de la branche et peut effacer du travail ou masquer des modifications."
+  how_to_fix: "Désactivez le force push dans la règle de protection de la branche."
+
+github.secret-scanning-disabled:
+  title: "Secret scanning désactivé"
+  why: "Sans cette fonctionnalité, les secrets poussés vers GitHub passent inaperçus."
+  how_to_fix: "Activez le secret scanning dans les paramètres de sécurité du dépôt."
+
+github.push-protection-disabled:
+  title: "Push protection désactivée"
+  why: "Sans elle, un push contenant un secret connu n'est pas bloqué."
+  how_to_fix: "Activez la push protection dans les paramètres de sécurité du dépôt."
+
+github.branch-deletion-allowed:
+  title: "Suppression de branche autorisée"
+  why: "Autoriser la suppression de la branche protégée ouvre la voie à une perte accidentelle ou malveillante."
+  how_to_fix: "Désactivez la suppression de branche dans la règle de protection."
+
+github.missing-status-checks:
+  title: "Aucun status check obligatoire"
+  why: "Sans checks obligatoires, du code qui ne compile pas ou ne passe pas les tests peut être fusionné."
+  how_to_fix: "Exigez les checks de CI dans la règle de protection de la branche."
+
+github.dependabot-disabled:
+  title: "Dependabot désactivé"
+  why: "Sans alertes et mises à jour de sécurité, les dépendances vulnérables passent inaperçues."
+  how_to_fix: "Activez les alertes et les mises à jour de sécurité de Dependabot."
+
+github.actions-token-write:
+  title: "Token Actions avec écriture par défaut"
+  why: "Un `GITHUB_TOKEN` avec accès en écriture dans chaque workflow aggrave les dégâts d'un workflow compromis."
+  how_to_fix: "Définissez le token par défaut en lecture seule dans les paramètres d'Actions."
+
+github.fork-pr-without-approval:
+  title: "Les PR de forks s'exécutent sans approbation"
+  why: "Les workflows des PR externes s'exécutent sans relecture et peuvent exécuter du code malveillant."
+  how_to_fix: "Exigez l'approbation pour tous les contributeurs externes, le niveau le plus strict, dans les paramètres d'Actions."
+
+github.pvr-disabled:
+  title: "Private Vulnerability Reporting désactivé"
+  why: "Sans le canal privé, celui qui trouve une faille n'a aucun moyen de la signaler sans l'exposer."
+  how_to_fix: "Activez le Private Vulnerability Reporting dans les paramètres de sécurité."
+
+github.unprotected-release-tags:
+  title: "Tags de release sans protection"
+  why: "Des tags modifiables permettent de remplacer le code d'une version déjà publiée."
+  how_to_fix: "Créez une règle de protection de tags pour le motif de version, comme `v*`."
+
+github.secret-scanning-without-extras:
+  title: "Secret scanning sans motifs supplémentaires"
+  why: "Sans motifs personnalisés ni vérification de validité, les fuites dans un format propre passent inaperçues."
+  how_to_fix: "Activez les vérifications de validité et ajoutez les motifs personnalisés du projet."
+
+github.mutable-releases:
+  title: "Releases modifiables"
+  why: "Des releases modifiables après publication permettent de remplacer des binaires sans laisser de trace."
+  how_to_fix: "Activez l'immutabilité des Releases quand elle est disponible, ou publiez de nouvelles versions au lieu de modifier."
+
+github.plan-without-protection:
+  title: "Le plan n'autorise pas la protection de branche"
+  why: "Sur un dépôt privé d'un compte gratuit, la protection et les rulesets ne sont pas appliqués."
+  how_to_fix: "Passez à un plan qui offre la protection ou consignez un contrôle compensatoire dans un waiver."
+
+github.human-review:
+  title: "Relecture humaine non exigée"
+  why: "Sans relecture obligatoire, toute personne avec accès en écriture fusionne sans seconde lecture."
+  how_to_fix: "Exigez au moins une approbation de PR dans la règle de protection de la branche."
+
+github.history-outside-git:
+  title: "L'historique hors de Git serait exposé"
+  why: "Rendre le dépôt public expose les issues, PR, commentaires et logs d'Actions que Git ne stocke pas."
+  how_to_fix: "Publiez l'arbre et l'historique déjà assainis dans un nouveau dépôt."
+
+github.inventory.*:
+  title: "Inventaire de pré-publication"
+  why: "Les exécutions d'Actions, issues, PR, wiki et Pages vivent hors de Git et deviennent publics avec le dépôt."
+  how_to_fix: "Passez l'inventaire en revue et supprimez ou archivez ce qui ne doit pas être public avant de publier."

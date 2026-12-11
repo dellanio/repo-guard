@@ -1,0 +1,37 @@
+# Traduction française du texte des règles. L'anglais vit dans conector.yml ; ici seulement `title`, `why` et `how_to_fix`
+# (voir docs/connectors.md, "Translating").
+
+personal-data.tax-id:
+  title: "CPF ou CNPJ dans le dépôt"
+  why: "Les vrais documents sont des données personnelles et ne doivent pas être publics."
+  how_to_fix: "Retirez le document, remplacez-le par des valeurs fictives et nettoyez l'historique si nécessaire."
+
+personal-data.real-data-in-fixture:
+  title: "Données réelles dans une fixture de test"
+  why: "Des fixtures avec des données réelles publient des informations personnelles sous l'apparence d'un test."
+  how_to_fix: "Remplacez-les par des données synthétiques et nettoyez l'historique."
+
+personal-data.pix-key:
+  title: "Clé Pix dans le dépôt"
+  why: "Une clé Pix identifie une personne et permet de recevoir des paiements."
+  how_to_fix: "Retirez la clé, remplacez-la par une valeur fictive et nettoyez l'historique."
+
+personal-data.email:
+  title: "E-mail dans le dépôt"
+  why: "Les e-mails personnels sont exposés au spam et à l'ingénierie sociale."
+  how_to_fix: "Remplacez-le par une adresse de contact publique ou un exemple comme `exemplo@example.com`."
+
+personal-data.phone:
+  title: "Numéro de téléphone dans le dépôt"
+  why: "Un numéro de téléphone identifie une personne et l'expose aux arnaques et au spam."
+  how_to_fix: "Retirez le numéro ou remplacez-le par une valeur fictive."
+
+personal-data.private-ip:
+  title: "IP privée ou Tailscale"
+  why: "Les adresses internes révèlent la topologie de votre réseau."
+  how_to_fix: "Remplacez-la par une variable de configuration ou une adresse de documentation."
+
+personal-data.user-path:
+  title: "Chemin de la machine de l'utilisateur"
+  why: "Des chemins comme `C:\\Users\\nome` révèlent l'utilisateur et la structure de la machine."
+  how_to_fix: "Utilisez des chemins relatifs ou des variables d'environnement, et générez les fichiers `.map` et `.pdb` sans chemins absolus."

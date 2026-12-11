@@ -106,7 +106,7 @@ impl Msg {
 
 /// Um modelo do catálogo gerado.
 #[derive(Clone, Copy, Debug)]
-enum Modelo {
+pub enum Modelo {
     Simples(&'static str),
     Plural {
         one: Option<&'static str>,
@@ -118,7 +118,11 @@ enum Modelo {
 include!(concat!(env!("OUT_DIR"), "/mensagens_gerado.rs"));
 
 fn buscar(idioma: Idioma, chave: &str) -> Option<Modelo> {
-    let tabela = TABELAS[idioma as usize];
+    buscar_em(&TABELAS, idioma, chave)
+}
+
+fn buscar_em(tabelas: &[&[(&'static str, Modelo)]], idioma: Idioma, chave: &str) -> Option<Modelo> {
+    let tabela = tabelas.get(idioma as usize)?;
     tabela
         .binary_search_by(|(k, _)| (*k).cmp(chave))
         .ok()
@@ -126,8 +130,8 @@ fn buscar(idioma: Idioma, chave: &str) -> Option<Modelo> {
 }
 
 /// O modelo de `m` no idioma, se a chave e a forma de plural necessária existirem nele.
-fn modelo(idioma: Idioma, m: &Msg) -> Option<&'static str> {
-    match buscar(idioma, m.chave)? {
+fn modelo(tabelas: &[&[(&'static str, Modelo)]], idioma: Idioma, m: &Msg) -> Option<&'static str> {
+    match buscar_em(tabelas, idioma, m.chave)? {
         Modelo::Simples(s) => Some(s),
         Modelo::Plural { one, other } => match m.contagem.map(|n| forma_plural(idioma, n)) {
             Some(Forma::One) => one,
@@ -138,10 +142,17 @@ fn modelo(idioma: Idioma, m: &Msg) -> Option<&'static str> {
 
 /// O texto de `m` no idioma, ou o inglês se a chave (ou a forma de plural necessária) faltar.
 pub fn t(idioma: Idioma, m: &Msg) -> String {
-    let modelo = modelo(idioma, m)
-        .or_else(|| modelo(Idioma::En, m))
+    t_em(&TABELAS, idioma, m)
+}
+
+/// A resolução de `t` sobre tabelas dadas (uma por idioma, na ordem de `Idioma`, cada uma ordenada por
+/// chave): serve `t` com as tabelas geradas e os testes com tabelas sintéticas, sem depender de que um
+/// idioma real esteja incompleto.
+pub fn t_em(tabelas: &[&[(&'static str, Modelo)]], idioma: Idioma, m: &Msg) -> String {
+    let texto = modelo(tabelas, idioma, m)
+        .or_else(|| modelo(tabelas, Idioma::En, m))
         .unwrap_or(m.chave);
-    formatar(modelo, &m.args)
+    formatar(texto, &m.args)
 }
 
 /// Troca cada marcador `{nome}` de `modelo` pelo argumento de mesmo nome, numa passada só: o valor de

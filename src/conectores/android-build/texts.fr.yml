@@ -1,0 +1,22 @@
+# Traduction française du texte des règles. L'anglais vit dans conector.yml ; ici seulement `title`, `why` et `how_to_fix`
+# (voir docs/connectors.md, "Translating").
+
+android-build.signing-password-in-git:
+  title: "Mot de passe de signature dans Git"
+  why: "Un mot de passe et le chemin du keystore dans `build.gradle` exposent la clé de signature."
+  how_to_fix: "Lisez les identifiants depuis des variables d'environnement ou depuis un `local.properties` ignoré, et changez le mot de passe exposé."
+
+android-build.no-minify:
+  title: "Release sans minification"
+  why: "Sans `isMinifyEnabled`, le code reste lisible et l'application plus lourde."
+  how_to_fix: "Activez `isMinifyEnabled = true` dans le build type release et conservez les règles ProGuard."
+
+android-build.old-target-sdk:
+  title: "`targetSdk` ancien"
+  why: "Les anciennes versions manquent de protections de la plateforme et peuvent être refusées par le Play Store."
+  how_to_fix: "Montez `targetSdk` à la version exigée et testez l'application."
+
+android-build.lint-abort-disabled:
+  title: "Le lint n'interrompt pas le build"
+  why: "Avec `abortOnError=false` ou `checkReleaseBuilds=false`, des problèmes graves passent sans bloquer la release."
+  how_to_fix: "Remettez `abortOnError` à `true` et activez `checkReleaseBuilds`."

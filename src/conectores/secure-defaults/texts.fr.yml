@@ -1,0 +1,38 @@
+# Traduction française du texte des règles. L'anglais vit dans conector.yml ; ici seulement `title`, `why` et `how_to_fix`
+# (voir docs/connectors.md, "Translating").
+
+secure-defaults.tls-verification-disabled:
+  title: "Vérification du certificat TLS désactivée"
+  why: "Sans vérifier le certificat du serveur, n'importe quel intermédiaire sur le réseau peut usurper la destination et lire ou modifier le trafic."
+  how_to_fix: "Activez la vérification (par exemple `proxy_ssl_verify on`, `SSLProxyVerify require`, `verify required`) et fournissez l'AC de confiance de l'amont, au lieu de désactiver le contrôle pour contourner une erreur de certificat."
+
+secure-defaults.legacy-tls-protocol:
+  title: "Ancien protocole TLS activé ou TLS 1.3 exclu"
+  why: "SSLv3, TLS 1.0 et TLS 1.1 sont interdits par les RFC 8996 et 9325, et sans TLS 1.3 la connexion ne négocie pas l'échange de clés hybride post-quantique."
+  how_to_fix: "Retirez la configuration explicite et utilisez la valeur par défaut du serveur, ou ne listez que `TLSv1.2` et `TLSv1.3` (TLS 1.2 minimum, avec TLS 1.3 autorisé)."
+
+secure-defaults.fixed-key-exchange-groups:
+  title: "Liste fixe de groupes d'échange de clés sans hybride post-quantique"
+  why: "Une liste fixe avec uniquement des courbes classiques désactive `X25519MLKEM768` et les autres groupes hybrides, et laisse le trafic exposé à « récolter maintenant, déchiffrer plus tard »."
+  how_to_fix: "Supprimez la liste et utilisez la valeur par défaut du serveur, ou incluez `X25519MLKEM768` (ou `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`) dans la liste."
+
+secure-defaults.weakening-godebug:
+  title: "`godebug` qui affaiblit TLS ou X.509"
+  why: "Une clé `godebug` dans `go.mod`, dans `go.work` ou dans `//go:debug` peut désactiver l'hybride post-quantique ou réactiver un algorithme faible que Go a déjà abandonné."
+  how_to_fix: "Retirez la ligne et utilisez la valeur par défaut de Go ; les clés déjà supprimées de la toolchain récente (comme `tlsrsakex` et `x509sha1`) doivent aussi partir, car elles cassent le build ou réactivent l'algorithme faible dans une toolchain plus ancienne."
+
+secure-defaults.rustls-without-post-quantum:
+  title: "`rustls` sans fournisseur d'échange de clés post-quantique"
+  why: "Le fournisseur `ring` de rustls n'offre pas `X25519MLKEM768` ; avec `default-features = false` et seulement `ring`, le client et le serveur ne négocient que des groupes classiques."
+  how_to_fix: "Activez la feature `aws_lc_rs` (ou `aws-lc-rs`) de `rustls`, ou gardez les features par défaut."
+
+messages:
+  secure-defaults.not_applicable: "pas de configuration TLS, de go.mod ni de Cargo.toml"
+  secure-defaults.unreadable: "illisible : lien symbolique, au-dessus de la limite de taille ou supprimé"
+  secure-defaults.invalid_toml: "TOML invalide : le fichier n'a pas été lu"
+  secure-defaults.include_outside: "include hors du dépôt : non analysé"
+  secure-defaults.external_value: "valeur de `{directive}` provenant de l'extérieur du dépôt"
+  secure-defaults.value_resolved_at_runtime: "la valeur dépend d'une variable d'environnement ou d'un template, résolu seulement à l'exécution"
+  secure-defaults.no_tls13: "{value} (sans TLSv1.3)"
+  secure-defaults.rustls_ring_only: "rustls default-features=false avec ring, sans aws_lc_rs"
+  secure-defaults.removed_key: "{value} (clé supprimée ; retirez la ligne)"

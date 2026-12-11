@@ -1,0 +1,107 @@
+# Traduction française du texte des règles. L'anglais vit dans conector.yml ; ici seulement `title`, `why` et `how_to_fix`
+# (voir docs/connectors.md, "Translating").
+
+hygiene.agent-folder-not-ignored:
+  title: "Dossier d'agent absent de `.gitignore`"
+  why: "Un dossier d'agent local qui n'est pas ignoré part dans le commit au prochain `git add .`."
+  how_to_fix: "Ajoutez le dossier à `.gitignore`."
+
+hygiene.missing-readme:
+  title: "Pas de README"
+  why: "Sans README, personne ne sait ce que fait le projet ni comment l'utiliser."
+  how_to_fix: "Créez un `README.md` avec une description, l'installation et l'utilisation."
+
+hygiene.gitignore-without-secrets:
+  title: "`.gitignore` sans bloc de secrets"
+  why: "Sans ignorer `.env` et les clés, un `git add .` peut commiter des identifiants."
+  how_to_fix: "Ajoutez les motifs pour `.env`, les clés et les keystores à `.gitignore`."
+
+hygiene.incomplete-readme:
+  title: "README sans installation, build et tests, ni limites"
+  why: "Celui qui arrive sur un projet public doit pouvoir l'installer, le construire, le tester et connaître ses limites."
+  how_to_fix: "Complétez le README avec l'installation, le build et les tests, et une section sur les limites."
+
+hygiene.env-example-mismatch:
+  title: "`.env.example` incohérent avec le code"
+  why: "Les variables lues dans le code et absentes de l'exemple gênent celui qui configure le projet."
+  how_to_fix: "Mettez `.env.example` à jour avec toutes les variables utilisées, sans valeurs réelles."
+
+hygiene.security-md-without-pvr:
+  title: "`SECURITY.md` sans Private Vulnerability Reporting"
+  why: "Le `SECURITY.md` devrait pointer vers le canal privé de GitHub et ne pas exposer d'e-mail personnel."
+  how_to_fix: "Pointez vers `/security/advisories/new` et retirez les e-mails personnels."
+
+hygiene.hardcoded-path-in-build:
+  title: "Chemin de machine en dur dans le build"
+  why: "Les chemins absolus dans les scripts de build empêchent les autres de construire le projet."
+  how_to_fix: "Remplacez-les par des chemins relatifs ou des variables d'environnement."
+
+hygiene.incomplete-gitignore:
+  title: "`.gitignore` incomplet pour la stack"
+  why: "Il manque des blocs comme build, IDE, système ou captures d'écran, et des fichiers locaux finissent commités."
+  how_to_fix: "Complétez le `.gitignore` avec les blocs que la stack demande."
+
+hygiene.missing-security-md:
+  title: "Pas de `SECURITY.md`"
+  why: "Sans politique, celui qui trouve une faille ne sait pas comment la signaler."
+  how_to_fix: "Créez le `SECURITY.md` avec le canal de signalement et à quoi s'attendre."
+
+hygiene.missing-dependabot:
+  title: "Ni Dependabot ni Renovate"
+  why: "Sans mises à jour automatiques, les dépendances et les actions deviennent obsolètes."
+  how_to_fix: "Ajoutez `.github/dependabot.yml`, y compris l'écosystème `github-actions`."
+
+hygiene.missing-pr-ci:
+  title: "Pas de CI sur les pull requests"
+  why: "Sans build ni tests sur les PR, des modifications cassées arrivent sur la branche principale."
+  how_to_fix: "Créez un workflow sur `pull_request` qui construit et exécute les tests."
+
+hygiene.missing-contributing:
+  title: "Pas de `CONTRIBUTING.md`"
+  why: "Les projets publics doivent dire comment contribuer."
+  how_to_fix: "Créez le `CONTRIBUTING.md` avec le flux de PR, le style et les tests."
+
+hygiene.missing-gitattributes:
+  title: "Pas de `.gitattributes`"
+  why: "Sans normalisation des fins de ligne, LF et CRLF causent des diffs et des erreurs d'un système à l'autre."
+  how_to_fix: "Créez `.gitattributes` avec `* text=auto` et des règles pour les binaires."
+
+messages:
+  hygiene.no_readme: "pas de README à la racine"
+  hygiene.missing_sections: "sections manquantes : {sections}"
+  hygiene.no_security_md: "pas de SECURITY.md à la racine ni dans .github/"
+  hygiene.no_pvr_link: "ne pointe pas vers security/advisories/new"
+  hygiene.gitignore_without_env: ".gitignore ne couvre pas .env"
+  hygiene.no_gitignore: "pas de .gitignore à la racine"
+  hygiene.missing_gitignore_blocks: "blocs manquants : {blocks}"
+  hygiene.agent_folder_files:
+    one: "{count} fichier"
+    other: "{count} fichiers"
+  hygiene.no_workflow: "aucun workflow dans .github/workflows"
+  hygiene.no_pr_workflow: "aucun workflow ne s'exécute sur pull_request"
+  hygiene.no_dependabot: "ni dependabot.yml ni renovate.json"
+  hygiene.dependabot_without_actions: "dependabot sans l'écosystème github-actions"
+  hygiene.no_contributing: "pas de CONTRIBUTING.md à la racine ni dans .github/"
+  hygiene.no_gitattributes: "pas de .gitattributes à la racine"
+  hygiene.no_line_ending_normalization: "pas de normalisation des fins de ligne"
+  hygiene.env_example_missing_vars: "absentes de .env.example : {names}"
+  hygiene.no_env_example: "pas de .env.example ; variables lues : {names}"
+  hygiene.invalid_workflow_yaml: "workflow avec un YAML invalide"
+  hygiene.fix_workflow_yaml: "Corrigez le YAML du workflow et relancez."
+  hygiene.make_file_readable: "Rendez le fichier lisible (texte, jusqu'à 5 MiB, sans lien symbolique)."
+  hygiene.not_read.binary: "non lu : binaire"
+  hygiene.not_read.symlink: "non lu : lien symbolique"
+  hygiene.not_read.too_large: "non lu : au-dessus de la limite de taille"
+  hygiene.not_read.unreadable: "non lu : illisible"
+  hygiene.not_read.invalid_path: "non lu : chemin invalide sur cette plateforme"
+  hygiene.not_read.unreadable_metadata: "non lu : métadonnées illisibles"
+  hygiene.not_read.through_symlink: "non lu : passe par un lien symbolique"
+  hygiene.not_read.missing: "non lu : absent de l'arbre de travail"
+  hygiene.file_not_read.binary: "fichier non lu : binaire"
+  hygiene.file_not_read.symlink: "fichier non lu : lien symbolique"
+  hygiene.file_not_read.too_large: "fichier non lu : au-dessus de la limite de taille"
+  hygiene.file_not_read.unreadable: "fichier non lu : illisible"
+  hygiene.file_not_read.invalid_path: "fichier non lu : chemin invalide sur cette plateforme"
+  hygiene.file_not_read.unreadable_metadata: "fichier non lu : métadonnées illisibles"
+  hygiene.file_not_read.through_symlink: "fichier non lu : passe par un lien symbolique"
+  hygiene.file_not_read.missing: "fichier non lu : absent de l'arbre de travail"

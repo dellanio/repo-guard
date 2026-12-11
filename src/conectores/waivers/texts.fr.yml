@@ -1,0 +1,12 @@
+# Traduction française du texte des règles. L'anglais vit dans conector.yml ; ici seulement `title`, `why` et `how_to_fix`
+# (voir docs/connectors.md, "Translating").
+
+waivers.expired:
+  title: "Waiver expiré"
+  why: "L'échéance de l'exception est passée et le contrôle s'applique de nouveau."
+  how_to_fix: "Corrigez la cause ou renouvelez le waiver avec une nouvelle justification."
+
+waivers.invalid:
+  title: "Waiver invalide"
+  why: "Le waiver est incomplet ou ne correspond à aucun constat."
+  how_to_fix: "Corrigez le `.repoguard.yml` avec une règle, un motif et une échéance valides."

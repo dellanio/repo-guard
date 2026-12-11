@@ -1,0 +1,27 @@
+# Traduction française du texte des règles. L'anglais vit dans conector.yml ; ici seulement `title`, `why` et `how_to_fix`
+# (voir docs/connectors.md, "Translating").
+
+android-webview.allow-file-access:
+  title: "WebView avec `allowFileAccess`"
+  why: "L'accès aux fichiers locaux via la WebView peut exposer les données de l'application à du contenu malveillant."
+  how_to_fix: "Définissez `setAllowFileAccess(false)` et servez le contenu local avec `WebViewAssetLoader`."
+
+android-webview.debugging-outside-debug:
+  title: "Débogage de la WebView hors débogage"
+  why: "`setWebContentsDebuggingEnabled(true)` dans une release permet à n'importe qui d'inspecter le contenu de la WebView."
+  how_to_fix: "Activez le débogage uniquement dans les builds de débogage, protégé par `BuildConfig.DEBUG`."
+
+android-webview.javascript-bridge:
+  title: "Pont JavaScript dans la WebView"
+  why: "Les méthodes avec `@JavascriptInterface` sont accessibles depuis le JavaScript de la page chargée."
+  how_to_fix: "Exposez le strict minimum, validez les entrées et ne chargez que du contenu de confiance."
+
+android-webview.file-scheme:
+  title: "La WebView charge `file://`"
+  why: "Le schéma `file://` donne à la page accès au système de fichiers de l'application."
+  how_to_fix: "Passez à `WebViewAssetLoader` avec l'origine `https://appassets.androidplatform.net`."
+
+android-webview.weak-csp:
+  title: "CSP faible dans le HTML embarqué"
+  why: "Sans Content-Security-Policy restrictive, les scripts injectés s'exécutent librement."
+  how_to_fix: "Ajoutez une CSP restrictive au HTML embarqué, sans `unsafe-inline` ni `unsafe-eval`."

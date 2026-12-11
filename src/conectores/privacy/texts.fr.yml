@@ -1,0 +1,7 @@
+# Traduction française du texte des règles. L'anglais vit dans conector.yml ; ici seulement `title`, `why` et `how_to_fix`
+# (voir docs/connectors.md, "Translating").
+
+privacy.missing-policy:
+  title: "Pas de politique de confidentialité"
+  why: "Les applications sensibles, celles qui utilisent Firebase, ou tout projet public doivent dire ce qu'elles stockent et à quoi elles se connectent."
+  how_to_fix: "Créez `PRIVACY.md` ou une section explicite du README sur les données stockées et les connexions externes."

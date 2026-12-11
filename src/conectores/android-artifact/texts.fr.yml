@@ -1,0 +1,32 @@
+# Traduction française du texte des règles. L'anglais vit dans conector.yml ; ici seulement `title`, `why` et `how_to_fix`
+# (voir docs/connectors.md, "Translating").
+
+android-artifact.debug-certificate:
+  title: "Artefact signé avec un certificat de débogage"
+  why: "N'importe qui peut construire un APK avec la même clé de débogage et usurper l'application."
+  how_to_fix: "Signez la release avec la clé de production et republiez l'artefact."
+
+android-artifact.debuggable:
+  title: "Artefact `debuggable`"
+  why: "L'artefact publié permet le débogage et l'extraction de données sur les appareils des utilisateurs."
+  how_to_fix: "Construisez la release sans `debuggable` et remplacez l'artefact publié."
+
+android-artifact.missing-v2-v3-signature:
+  title: "APK sans signature v2 ou v3"
+  why: "Une signature v1 seule est fragile et indique un APK ancien ou de débogage."
+  how_to_fix: "Signez l'APK avec le schéma v2 ou v3 (`apksigner` ou un Gradle récent)."
+
+android-artifact.allow-backup:
+  title: "Artefact avec `allowBackup`"
+  why: "L'APK ou l'AAB publié autorise la sauvegarde des données de l'application."
+  how_to_fix: "Désactivez `allowBackup` dans le manifeste et reconstruisez l'artefact."
+
+android-artifact.outdated:
+  title: "Artefact en retard sur le code"
+  why: "La Release diffère du code actuel : les utilisateurs installent quelque chose que personne n'a relu."
+  how_to_fix: "Construisez et publiez une nouvelle Release depuis HEAD."
+
+android-artifact.insecure-old-release:
+  title: "Ancienne release non sécurisée toujours publiée"
+  why: "D'anciennes Releases publiques avec une signature de débogage ou faible sont toujours disponibles à l'installation."
+  how_to_fix: "Supprimez ou republiez les Releases listées avec des artefacts corrigés."

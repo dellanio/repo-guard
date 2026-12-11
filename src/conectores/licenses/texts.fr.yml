@@ -1,0 +1,32 @@
+# Traduction française du texte des règles. L'anglais vit dans conector.yml ; ici seulement `title`, `why` et `how_to_fix`
+# (voir docs/connectors.md, "Translating").
+
+licenses.missing-license:
+  title: "Dépôt sans licence"
+  why: "Sans licence, personne n'a l'autorisation légale d'utiliser, de copier ou de contribuer au code."
+  how_to_fix: "Ajoutez un fichier `LICENSE` avec une licence SPDX de votre choix."
+
+licenses.incompatible-dependency:
+  title: "Dépendance avec une licence incompatible"
+  why: "Un copyleft fort (GPL, AGPL) dans un projet permissif crée un conflit juridique."
+  how_to_fix: "Remplacez la dépendance, ou adoptez une licence compatible pour le projet."
+
+licenses.cc-by-sa-without-attribution:
+  title: "Extrait CC-BY-SA sans attribution"
+  why: "La licence exige l'attribution et que les œuvres dérivées gardent la même licence."
+  how_to_fix: "Ajoutez l'attribution appropriée ou retirez l'extrait."
+
+licenses.assets-without-notice:
+  title: "Assets sans `NOTICE`"
+  why: "Les polices, icônes, audios et modèles tiers exigent des mentions de licence et une attribution."
+  how_to_fix: "Créez `THIRD_PARTY_NOTICES` ou `NOTICE` listant l'origine et la licence de chaque asset."
+
+licenses.non-spdx:
+  title: "Licence non reconnue comme SPDX"
+  why: "Une licence hors du standard SPDX rend la lecture plus difficile pour les personnes et les outils."
+  how_to_fix: "Utilisez le texte officiel d'une licence SPDX dans le fichier `LICENSE`."
+
+licenses.asset-without-origin:
+  title: "Asset sans origine déclarée"
+  why: "Sans savoir d'où vient une police, une icône ou une image, la licence ne peut pas être confirmée."
+  how_to_fix: "Documentez l'origine et la licence de l'asset ou remplacez-le."

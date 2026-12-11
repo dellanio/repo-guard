@@ -1,0 +1,32 @@
+# Traduction française du texte des règles. L'anglais vit dans conector.yml ; ici seulement `title`, `why` et `how_to_fix`
+# (voir docs/connectors.md, "Translating").
+
+android-manifest.debuggable:
+  title: "Manifeste avec `debuggable`"
+  why: "Une application débogable permet d'attacher un débogueur et d'extraire des données en production."
+  how_to_fix: "Retirez `android:debuggable` du manifeste et laissez le build release contrôler la valeur."
+
+android-manifest.cleartext:
+  title: "Trafic en clair autorisé"
+  why: "`usesCleartextTraffic` autorise le HTTP non chiffré, qui peut être intercepté."
+  how_to_fix: "Définissez `usesCleartextTraffic=\"false\"` et utilisez HTTPS, avec `networkSecurityConfig` pour les exceptions."
+
+android-manifest.exported-without-permission:
+  title: "Composant exporté sans permission"
+  why: "N'importe quelle application installée peut déclencher un composant exporté qui n'a pas de permission."
+  how_to_fix: "Définissez `android:exported=\"false\"` ou exigez un `android:permission` sur le composant."
+
+android-manifest.allow-backup:
+  title: "`allowBackup` activé"
+  why: "La sauvegarde automatique peut copier les données de l'application hors de l'appareil."
+  how_to_fix: "Définissez `android:allowBackup=\"false\"` ou configurez des règles de sauvegarde qui excluent les données sensibles."
+
+android-manifest.missing-network-security-config:
+  title: "Pas de `networkSecurityConfig`"
+  why: "Sans cette configuration, la politique réseau reste celle par défaut de la plateforme, sans restrictions explicites."
+  how_to_fix: "Créez un `network_security_config.xml` et référencez-le dans le manifeste."
+
+android-manifest.dangerous-permission:
+  title: "Permission dangereuse déclarée"
+  why: "Les SMS, les notifications et la localisation exigent une justification et une politique de confidentialité."
+  how_to_fix: "Confirmez que la permission est nécessaire et documentez son usage dans la politique de confidentialité."

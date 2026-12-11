@@ -1,0 +1,12 @@
+# Traduction française du texte des règles. L'anglais vit dans conector.yml ; ici seulement `title`, `why` et `how_to_fix`
+# (voir docs/connectors.md, "Translating").
+
+metadata.gps:
+  title: "Coordonnées GPS dans les métadonnées"
+  why: "Des photos et fichiers avec GPS révèlent où vous habitez ou travaillez."
+  how_to_fix: "Retirez les métadonnées (par exemple avec `exiftool -all=`) et nettoyez l'historique."
+
+metadata.author-serial-or-path:
+  title: "Métadonnées avec un auteur, un numéro de série ou un chemin"
+  why: "Les documents et images peuvent contenir le nom de l'auteur, un numéro de série ou des chemins locaux."
+  how_to_fix: "Nettoyez les métadonnées avant de commiter le fichier."

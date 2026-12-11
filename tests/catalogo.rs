@@ -1071,9 +1071,8 @@ fn texto_de_regra_passa_pela_tabela_gerada_de_ponta_a_ponta() {
     assert!(pt.por_que.starts_with("Uma credencial versionada"));
     let en = textos(Idioma::En, "secrets.secret-in-code");
     assert_eq!(en.titulo, "Secret in the current code");
-    // Idioma sem arquivo de tradução (ainda): cai no inglês, campo a campo.
-    let fr = textos(Idioma::Fr, "secrets.secret-in-code");
-    assert_eq!(fr, en);
+    // A queda no inglês, campo a campo, é testada com textos sintéticos em
+    // `aplicar_traducao_cai_no_ingles_campo_a_campo`, sem depender de um idioma real incompleto.
     // O `why` desta regra usa escapes do YAML nos marcadores; o texto carregado traz a letra `n` inteira.
     let solta = textos(Idioma::PtBr, "loose-suppressions.suppression-comment");
     assert!(solta.por_que.starts_with("`n"), "{}", solta.por_que);

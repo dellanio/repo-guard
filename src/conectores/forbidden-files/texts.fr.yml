@@ -1,0 +1,56 @@
+# Traduction française du texte des règles. L'anglais vit dans conector.yml ; ici seulement `title`, `why` et `how_to_fix`
+# (voir docs/connectors.md, "Translating").
+
+forbidden-files.signing-key:
+  title: "Clé de signature commitée"
+  why: "Quiconque possède le keystore peut signer de fausses versions de l'application en votre nom."
+  how_to_fix: "Retirez `*.keystore`, `*.jks` et `*.p12` de Git et de l'historique, générez une nouvelle clé et gardez-la hors du dépôt."
+
+forbidden-files.committed-env:
+  title: "Fichier `.env` commité"
+  why: "Le `.env` contient généralement des identifiants et des adresses d'infrastructure."
+  how_to_fix: "Retirez le fichier de Git, ajoutez `.env` à `.gitignore` et ne gardez qu'un `.env.example` avec des valeurs fictives."
+
+forbidden-files.google-services-server-key:
+  title: "`google-services.json` avec une clé serveur"
+  why: "Une clé serveur Firebase dans un fichier client permet d'abuser du projet."
+  how_to_fix: "Remplacez la clé, retirez le fichier de Git et n'injectez la vraie configuration que dans le build officiel."
+
+forbidden-files.local-properties:
+  title: "`local.properties` commité"
+  why: "Le fichier contient des chemins de la machine du développeur et, parfois, des clés d'API."
+  how_to_fix: "Retirez-le de Git et ajoutez `local.properties` à `.gitignore`."
+
+forbidden-files.build-artifact:
+  title: "Artefact de build commité"
+  why: "Des fichiers APK, AAB et JAR dans Git peuvent cacher du code obsolète ou de débogage et alourdir le dépôt."
+  how_to_fix: "Retirez les artefacts de Git et ne les publiez que dans des Releases construites par le pipeline."
+
+personal-data.private-term:
+  title: "Terme de la denylist trouvé"
+  why: "Un terme que le propriétaire a marqué comme privé est apparu dans le dépôt."
+  how_to_fix: "Retirez ou remplacez le terme et réécrivez l'historique s'il a déjà été commité."
+
+forbidden-files.cloud-client-config:
+  title: "Configuration de client cloud commitée"
+  why: "Des fichiers comme `google-services.json` et `GoogleService-Info.plist` exposent des identifiants de projets cloud."
+  how_to_fix: "Ne commitez qu'un fichier `.example` et injectez le vrai dans les Secrets de la release officielle."
+
+forbidden-files.agent-trace:
+  title: "Trace d'agent d'IA dans le dépôt"
+  why: "Les dossiers et fichiers d'agents (`.claude/`, `AGENTS.md`, `docs/superpowers/` etc.) exposent des conversations et les coulisses du travail."
+  how_to_fix: "Retirez-les de Git, ajoutez-les à `.gitignore` et nettoyez l'historique avec `git filter-repo`."
+
+forbidden-files.large-binary:
+  title: "Gros binaire commité"
+  why: "Les gros binaires alourdissent le dépôt pour toujours, même supprimés ensuite."
+  how_to_fix: "Retirez le fichier, utilisez Git LFS ou publiez-le comme asset de Release."
+
+messages:
+  forbidden-files.larger_than_limit: "plus grand que 5 MiB"
+  forbidden-files.agent_folder_files:
+    one: "{count} fichier"
+    other: "{count} fichiers"
+  forbidden-files.server_key_in_history: "clé serveur dans {path} (historique uniquement)"
+  forbidden-files.history_only_content: "le contenu qui n'existe que dans l'historique n'est pas évalué dans cette version"
+  forbidden-files.check_server_key_in_history: "vérifiez le fichier dans l'historique et, s'il contient une clé serveur, révoquez la clé et réécrivez l'historique"

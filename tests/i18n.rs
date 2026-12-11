@@ -4,7 +4,7 @@ use repoguard::i18n::esquema::{
     Catalogo, MensagensDoConector, conferir_chaves, ler_catalogo, ler_catalogo_de_valor,
     ler_textos_do_conector, ler_traducao, validar_traducao,
 };
-use repoguard::i18n::{Forma, Idioma, faltantes, forma_plural, formatar, msg, t};
+use repoguard::i18n::{Forma, Idioma, Modelo, faltantes, forma_plural, formatar, msg, t, t_em};
 
 #[test]
 fn idioma_aceita_variacoes() {
@@ -121,36 +121,104 @@ fn chaves_soltas_sao_literais() {
 
 #[test]
 fn traducao_faltante_cai_no_ingles() {
+    // Tabelas sintéticas, uma por idioma na ordem de `Idioma`: o teste não depende de nenhum idioma
+    // real estar incompleto.
+    type Tabela = &'static [(&'static str, Modelo)];
+    const EN: Tabela = &[
+        (
+            "cli.unknown_language",
+            Modelo::Simples("unknown language: {value} (accepted: {accepted})"),
+        ),
+        (
+            "scan.missing_tools",
+            Modelo::Plural {
+                one: Some("Missing {count} tool: {tools}"),
+                other: "Missing {count} tools: {tools}",
+            },
+        ),
+    ];
+    // Traduz só o plural `other` de `scan.missing_tools`; a chave simples falta.
+    const SO_OTHER: Tabela = &[(
+        "scan.missing_tools",
+        Modelo::Plural {
+            one: None,
+            other: "Faltam {count} ferramentas: {tools}",
+        },
+    )];
+    // Traduz tudo.
+    const COMPLETA: Tabela = &[
+        (
+            "cli.unknown_language",
+            Modelo::Simples("idioma desconhecido: {value} (aceitos: {accepted})"),
+        ),
+        (
+            "scan.missing_tools",
+            Modelo::Plural {
+                one: Some("Falta {count} ferramenta: {tools}"),
+                other: "Faltam {count} ferramentas: {tools}",
+            },
+        ),
+    ];
+    let vazia: Tabela = &[];
+    // Ordem de `Idioma`: En, PtBr, Es, Fr, ZhCn.
+    let tabelas: [Tabela; 5] = [EN, COMPLETA, SO_OTHER, vazia, vazia];
+
+    // Chave que falta no idioma: inglês.
     let m = msg::cli_unknown_language("en", "xx");
-    assert_eq!(t(Idioma::Fr, &m), t(Idioma::En, &m));
+    assert_eq!(
+        t_em(&tabelas, Idioma::Es, &m),
+        "unknown language: xx (accepted: en)"
+    );
+    // Idioma sem tabela nenhuma: inglês.
     let m = msg::scan_missing_tools(1, "gitleaks");
-    assert_eq!(t(Idioma::Fr, &m), "Missing 1 tool: gitleaks");
-    assert_eq!(t(Idioma::ZhCn, &m), "Missing 1 tool: gitleaks");
+    assert_eq!(t_em(&tabelas, Idioma::ZhCn, &m), "Missing 1 tool: gitleaks");
+    // Forma de plural que falta (`one`) cai no inglês; a que existe (`other`) fica traduzida.
+    assert_eq!(t_em(&tabelas, Idioma::Es, &m), "Missing 1 tool: gitleaks");
+    let m2 = msg::scan_missing_tools(2, "a, b");
+    assert_eq!(
+        t_em(&tabelas, Idioma::Es, &m2),
+        "Faltam 2 ferramentas: a, b"
+    );
+    // Idioma completo: nada cai no inglês.
+    assert_eq!(
+        t_em(&tabelas, Idioma::PtBr, &m),
+        "Falta 1 ferramenta: gitleaks"
+    );
+    // Tabelas a menos que idiomas: o idioma sem tabela cai no inglês em vez de falhar.
+    assert_eq!(
+        t_em(&tabelas[..2], Idioma::ZhCn, &m),
+        "Missing 1 tool: gitleaks"
+    );
 }
 
 #[test]
 fn faltantes_por_idioma() {
     assert!(faltantes(Idioma::En).is_empty());
-    // As mensagens do núcleo em pt-BR estão completas; os textos das regras entram na Tarefa 3.
+    // Sem depender de qual idioma está incompleto no momento: a lista de cada um não repete chave.
+    for idioma in Idioma::TODOS {
+        let mut f = faltantes(idioma);
+        let total = f.len();
+        f.sort_unstable();
+        f.dedup();
+        assert_eq!(f.len(), total, "{idioma:?}: chaves repetidas");
+        assert!(f.iter().all(|k| !k.is_empty()), "{idioma:?}: {f:?}");
+    }
+    // As mensagens do núcleo em pt-BR estão completas.
     let pt = faltantes(Idioma::PtBr);
     assert!(!pt.contains(&"scan.missing_tools"), "{pt:?}");
-    let fr = faltantes(Idioma::Fr);
-    assert!(fr.contains(&"cli.unknown_language"), "{fr:?}");
-    assert!(fr.contains(&"scan.missing_tools"), "{fr:?}");
 }
 
 #[test]
 fn faltantes_inclui_textos_de_regra_sem_traducao() {
-    let fr = faltantes(Idioma::Fr);
-    for chave in [
-        "secrets.secret-in-code.title",
-        "secrets.secret-in-code.why",
-        "secrets.secret-in-code.how_to_fix",
-    ] {
-        assert!(fr.contains(&chave), "{chave} não está em {fr:?}");
+    // `how_to_verify` não se traduz, então nunca falta, em idioma nenhum.
+    for idioma in Idioma::TODOS {
+        assert!(
+            faltantes(idioma)
+                .iter()
+                .all(|k| !k.ends_with(".how_to_verify")),
+            "{idioma:?}"
+        );
     }
-    // `how_to_verify` não se traduz, então nunca falta.
-    assert!(fr.iter().all(|k| !k.ends_with(".how_to_verify")));
     assert!(faltantes(Idioma::En).is_empty());
 }
 
@@ -468,6 +536,13 @@ fn es_completo() {
     // Espanhol traduzido por inteiro: nenhuma chave do inglês falta.
     let es = faltantes(Idioma::Es);
     assert!(es.is_empty(), "faltam em es: {es:?}");
+}
+
+#[test]
+fn fr_completo() {
+    // Francês traduzido por inteiro: nenhuma chave do inglês falta.
+    let fr = faltantes(Idioma::Fr);
+    assert!(fr.is_empty(), "faltam em fr: {fr:?}");
 }
 
 #[test]
