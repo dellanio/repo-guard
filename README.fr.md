@@ -342,8 +342,8 @@ repoguard doctor --install
 Si un outil manque, `scan` avertit sur stderr et continue. Les connecteurs concernés ressortent comme `not_verified`, jamais `ok` :
 
 ```
-Falta 1 ferramenta: gitleaks (secrets)
-→ rode: repoguard doctor --install
+Missing 1 tool: gitleaks (secrets)
+→ run: repoguard doctor --install
 ```
 
 ---

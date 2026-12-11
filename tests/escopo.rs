@@ -396,7 +396,10 @@ fn repo_bare_e_erro_claro() {
     git_em(d.path(), &iso.hooks, &iso.global, &["init", "-q", "--bare"]);
     let r = montar_escopo(d.path(), &[]);
     match r {
-        Err(m) => assert!(m.contains("bare"), "mensagem: {m}"),
+        Err(m) => {
+            let m = repoguard::i18n::t(repoguard::i18n::Idioma::En, &m);
+            assert!(m.contains("bare"), "mensagem: {m}");
+        }
         Ok(_) => panic!("repositório bare deveria ser erro"),
     }
 }

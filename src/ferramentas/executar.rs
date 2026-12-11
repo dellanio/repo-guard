@@ -2,6 +2,7 @@
 //! (só `VARIAVEIS_PERMITIDAS`), timeout próprio com o processo morto ao estourar, e stdout e stderr lidos
 //! ao mesmo tempo, cada um limitado a `64 MiB`.
 
+use crate::i18n::{Idioma, Msg, msg, t};
 use std::ffi::OsString;
 use std::fmt;
 use std::io::Read;
@@ -49,34 +50,44 @@ pub enum ErroProcesso {
     CaminhoNaoAbsoluto,
     /// `.bat`/`.cmd` passariam pelo `cmd.exe`; o repo-guard nunca usa shell.
     Interpretador,
+    /// O texto do erro do sistema operacional.
     NaoIniciou(String),
     /// Passou do timeout; o processo foi morto.
     TempoEsgotado,
     /// stdout ou stderr passou do limite; o processo foi morto.
-    SaidaAcimaDoLimite {
-        limite: usize,
-    },
+    SaidaAcimaDoLimite { limite: usize },
+    /// Os leitores de saída terminaram sem entregar os dados.
+    LeitorSemDados,
+    /// O texto do erro do sistema operacional ao esperar o processo.
     Io(String),
 }
 
+impl ErroProcesso {
+    /// O erro como a pessoa o lê, no idioma pedido.
+    pub fn texto(&self, idioma: Idioma) -> String {
+        t(idioma, &self.mensagem())
+    }
+
+    fn mensagem(&self) -> Msg {
+        match self {
+            ErroProcesso::CaminhoNaoAbsoluto => msg::tools_path_not_absolute(),
+            ErroProcesso::Interpretador => msg::tools_shell_refused(),
+            ErroProcesso::NaoIniciou(m) => msg::tools_not_started(m),
+            ErroProcesso::TempoEsgotado => msg::tools_timed_out(),
+            ErroProcesso::SaidaAcimaDoLimite { limite } => {
+                msg::tools_output_over_limit(limite / (1 << 20))
+            }
+            ErroProcesso::LeitorSemDados => msg::tools_reader_no_data(),
+            ErroProcesso::Io(m) => msg::tools_follow_failed(m),
+        }
+    }
+}
+
+/// O texto em inglês, para depuração e para o trait `Error`. O argumento `{error}` do relatório do
+/// Gitleaks também o usa: é diagnóstico de processo, como o texto do sistema operacional.
 impl fmt::Display for ErroProcesso {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ErroProcesso::CaminhoNaoAbsoluto => {
-                f.write_str("o binário da ferramenta precisa ser um caminho absoluto")
-            }
-            ErroProcesso::Interpretador => {
-                f.write_str("script .bat/.cmd recusado: o repo-guard nunca executa por shell")
-            }
-            ErroProcesso::NaoIniciou(m) => write!(f, "a ferramenta não iniciou: {m}"),
-            ErroProcesso::TempoEsgotado => f.write_str("tempo esgotado"),
-            ErroProcesso::SaidaAcimaDoLimite { limite } => write!(
-                f,
-                "a saída da ferramenta passou de {} MiB",
-                limite / (1 << 20)
-            ),
-            ErroProcesso::Io(m) => write!(f, "falha ao acompanhar a ferramenta: {m}"),
-        }
+        f.write_str(&self.texto(Idioma::En))
     }
 }
 
@@ -185,9 +196,7 @@ pub fn rodar_com_limite(
             Ok((false, b)) => stderr = Some(b),
             Err(mpsc::RecvTimeoutError::Timeout) => return Err(ErroProcesso::TempoEsgotado),
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return Err(ErroProcesso::Io(
-                    "leitor de saída terminou sem dados".into(),
-                ));
+                return Err(ErroProcesso::LeitorSemDados);
             }
         }
     }

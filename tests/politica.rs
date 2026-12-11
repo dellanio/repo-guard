@@ -30,7 +30,7 @@ fn nv(id: &str) -> NaoVerificado {
     NaoVerificado {
         validador: id.to_string(),
         o_que: Texto::Msg(msg::validator_whole()),
-        motivo: msg::validator_failed("teste"),
+        motivo: msg::history_read_error("teste"),
         como_resolver: msg::validator_fix_cause(),
     }
 }

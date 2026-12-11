@@ -4,7 +4,7 @@
 use super::erro;
 use repoguard::config::idioma_do_repo;
 use repoguard::escopo::descobrir_raiz;
-use repoguard::i18n::{Idioma, Msg, msg, t};
+use repoguard::i18n::{Idioma, Msg, msg};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -51,5 +51,15 @@ fn idioma_do_erro(flag: Option<&str>, env: Option<&str>) -> Idioma {
 pub fn resolver_ou_sair(flag: Option<&str>, pasta: &Path) -> Result<Idioma, ExitCode> {
     let env = std::env::var("REPOGUARD_LANG").ok();
     resolver(flag, env.as_deref(), pasta)
-        .map_err(|m| erro(t(idioma_do_erro(flag, env.as_deref()), &m)))
+        .map_err(|m| erro(idioma_do_erro(flag, env.as_deref()), &m))
+}
+
+/// O idioma que `--lang` ou `REPOGUARD_LANG` pedem, se for um código válido; sem ler arquivo. Serve à
+/// linha de pânico, que não pode falhar: valor ausente ou desconhecido dá `None`.
+pub fn de_flag_ou_variavel(flag: Option<&str>) -> Option<Idioma> {
+    let env = std::env::var("REPOGUARD_LANG").ok();
+    match flag {
+        Some(f) => Idioma::de_codigo(f),
+        None => variavel_efetiva(env.as_deref()).and_then(Idioma::de_codigo),
+    }
 }

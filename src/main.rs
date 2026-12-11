@@ -3,14 +3,16 @@ mod cli;
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 use cli::SAIDA_ERRO;
-use cli::idioma::resolver_ou_sair;
+use cli::idioma::{de_flag_ou_variavel, resolver_ou_sair};
 use cli::init::ArgsInit;
 use cli::scan::ArgsScan;
 use cli::waiver::{AcaoWaiver, cmd_waiver_add, cmd_waiver_list};
+use repoguard::i18n::{Idioma, msg, t};
 use repoguard::validador;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::OnceLock;
 
 /// Runs local security scanners and reports on a repository.
 #[derive(Parser)]
@@ -55,6 +57,10 @@ enum Comando {
     },
 }
 
+/// O idioma da linha de pânico: o de `--lang` ou `REPOGUARD_LANG`, guardado assim que a linha de comando
+/// é lida (sem ler arquivo, porque o gancho não pode falhar). Antes disso, e sem valor válido, é `en`.
+static IDIOMA_DO_PANICO: OnceLock<Idioma> = OnceLock::new();
+
 /// Troca a mensagem padrão de pânico (que traz o texto do pânico, às vezes com dado do repositório) por
 /// uma linha genérica. O detalhe só sai com `REPOGUARD_DEBUG`.
 fn instalar_gancho_de_panico() {
@@ -65,12 +71,11 @@ fn instalar_gancho_de_panico() {
         }
         let mut err = std::io::stderr();
         let _ = if validador::depuracao() {
-            writeln!(err, "erro interno do repoguard: {info}")
+            // Saída de depuração: sempre em inglês, fora do catálogo.
+            writeln!(err, "internal repoguard error: {info}")
         } else {
-            writeln!(
-                err,
-                "erro interno do repoguard (pânico); rode com REPOGUARD_DEBUG=1 para ver o detalhe"
-            )
+            let idioma = IDIOMA_DO_PANICO.get().copied().unwrap_or_default();
+            writeln!(err, "{}", t(idioma, &msg::cli_panic()))
         };
     }));
 }
@@ -97,6 +102,7 @@ fn executar() -> ExitCode {
             };
         }
     };
+    let _ = IDIOMA_DO_PANICO.set(de_flag_ou_variavel(cli.lang.as_deref()).unwrap_or_default());
     // A pasta de onde o `language:` é lido: o caminho do comando, ou a pasta atual quando não há.
     let pasta = match &cli.comando {
         Comando::Scan(a) => a.caminho.clone(),

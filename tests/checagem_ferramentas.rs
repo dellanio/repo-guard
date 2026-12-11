@@ -5,6 +5,7 @@ mod comum;
 use assert_cmd::Command;
 use comum::RepoTeste;
 use repoguard::ferramentas::{self, checagem};
+use repoguard::i18n::Idioma;
 use repoguard::modelo::Categoria;
 use repoguard::validador::{Esperado, Estado, VALIDADORES_ESPERADOS};
 use serde_json::Value;
@@ -78,13 +79,13 @@ fn aviso_tem_o_formato_do_desenho() {
         },
     ];
     assert_eq!(
-        checagem::aviso(&ausentes).unwrap(),
-        "Faltam 2 ferramentas: gitleaks (secrets), opengrep (sast, secure-defaults)\n→ rode: repoguard doctor --install"
+        checagem::aviso(Idioma::En, &ausentes).unwrap(),
+        "Missing 2 tools: gitleaks (secrets), opengrep (sast, secure-defaults)\n→ run: repoguard doctor --install"
     );
-    assert!(checagem::aviso(&[]).is_none());
-    let uma = checagem::aviso(&ausentes[..1]).unwrap();
+    assert!(checagem::aviso(Idioma::En, &[]).is_none());
+    let uma = checagem::aviso(Idioma::En, &ausentes[..1]).unwrap();
     assert!(
-        uma.starts_with("Falta 1 ferramenta: gitleaks (secrets)\n"),
+        uma.starts_with("Missing 1 tool: gitleaks (secrets)\n"),
         "{uma}"
     );
 }
@@ -99,9 +100,9 @@ fn checar_com_duas_ferramentas_usa_o_plural() {
     let mut segunda = r[0].clone();
     segunda.ferramenta = "opengrep".into();
     r.push(segunda);
-    let a = checagem::aviso(&r).unwrap();
+    let a = checagem::aviso(Idioma::En, &r).unwrap();
     assert!(
-        a.starts_with("Faltam 2 ferramentas: gitleaks (outro, secrets), opengrep"),
+        a.starts_with("Missing 2 tools: gitleaks (outro, secrets), opengrep"),
         "{a}"
     );
 }
@@ -150,12 +151,9 @@ fn scan_avisa_no_stderr_e_json_fica_limpo() {
             && a["version"].is_string()
     }));
     let err = String::from_utf8_lossy(&o.stderr);
-    assert!(
-        err.contains("Falta 1 ferramenta: gitleaks (secrets)"),
-        "{err}"
-    );
+    assert!(err.contains("Missing 1 tool: gitleaks (secrets)"), "{err}");
     assert!(err.contains("repoguard doctor --install"), "{err}");
-    assert!(!String::from_utf8_lossy(&o.stdout).contains("Faltam 1 ferramentas"));
+    assert!(!String::from_utf8_lossy(&o.stdout).contains("Missing 1 tools"));
 }
 
 #[test]
@@ -189,7 +187,7 @@ fn scan_sem_ausentes_nao_imprime_aviso() {
     let v: Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(v["missing_tools"].as_array().unwrap().len(), 0);
     let err = String::from_utf8_lossy(&o.stderr);
-    assert!(!err.contains("Faltam"), "{err}");
+    assert!(!err.contains("Missing"), "{err}");
 }
 
 #[test]
@@ -205,6 +203,6 @@ fn doctor_mostra_conectores_por_ferramenta() {
         .lines()
         .find(|l| l.contains("gitleaks:"))
         .unwrap_or_else(|| panic!("{out}"));
-    assert!(linha.contains("ausente"), "{linha}");
-    assert!(linha.contains("usada por: secrets"), "{linha}");
+    assert!(linha.contains("missing"), "{linha}");
+    assert!(linha.contains("used by: secrets"), "{linha}");
 }

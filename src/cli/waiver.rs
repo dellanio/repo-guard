@@ -1,4 +1,4 @@
-use super::erro;
+use super::{erro, erro_texto};
 use chrono::{Days, NaiveDate};
 use clap::{ArgGroup, Args, Subcommand};
 use repoguard::catalogo;
@@ -7,7 +7,7 @@ use repoguard::config::{
     salvar_config,
 };
 use repoguard::escopo::descobrir_raiz;
-use repoguard::i18n::Idioma;
+use repoguard::i18n::{Idioma, Msg, msg, t};
 use repoguard::politica::{PRAZO_MAXIMO_WAIVER_DIAS, SituacaoWaiver, situacao_waiver};
 use repoguard::relatorio::uma_linha;
 use repoguard::scan::hoje_utc;
@@ -65,7 +65,8 @@ pub struct ArgsWaiverAdd {
 
 pub fn parse_data(s: &str) -> Result<NaiveDate, String> {
     s.parse::<NaiveDate>()
-        .map_err(|_| format!("data inválida: '{s}' (use AAAA-MM-DD)"))
+        // O analisador do clap roda antes de o idioma existir: a mensagem sai em inglês, como o resto do clap.
+        .map_err(|_| t(Idioma::En, &msg::waiver_invalid_date(s)))
 }
 
 fn hash_da_linha(linha: &str) -> String {
@@ -80,43 +81,39 @@ fn caminho_relativo_seguro(c: &str) -> bool {
         && !c.split('/').any(|s| s == "..")
 }
 
-pub fn cmd_waiver_add(a: ArgsWaiverAdd, _idioma: Idioma) -> ExitCode {
+pub fn cmd_waiver_add(a: ArgsWaiverAdd, idioma: Idioma) -> ExitCode {
     if catalogo::buscar(&a.regra).is_none() && !conector_conhecido(&a.regra) {
-        return erro(format!(
-            "regra desconhecida: {} (use um id do catálogo ou de validador)",
-            a.regra
-        ));
+        return erro(idioma, &msg::waiver_unknown_rule(&a.regra));
     }
     if a.motivo.trim().is_empty() || a.autor.trim().is_empty() {
-        return erro("--reason e --author não podem ficar em branco");
+        return erro(idioma, &msg::waiver_blank_reason_or_author());
     }
     for caminho in [a.arquivo.as_deref(), a.pasta.as_deref()]
         .into_iter()
         .flatten()
     {
         if !caminho_relativo_seguro(caminho) {
-            return erro(format!(
-                "caminho inválido '{caminho}': use um caminho relativo à raiz, com '/', sem '..'"
-            ));
+            return erro(idioma, &msg::waiver_invalid_path(caminho));
         }
     }
     if a.linha.is_some() && a.arquivo.is_none() {
-        return erro("--line exige --file");
+        return erro(idioma, &msg::waiver_line_needs_file());
     }
     let hoje = hoje_utc();
     let limite = hoje.checked_add_days(Days::new(PRAZO_MAXIMO_WAIVER_DIAS));
     if a.expira_em < hoje || limite.is_none_or(|l| a.expira_em > l) {
-        return erro(format!(
-            "--expires-on deve ser de hoje ({hoje}) até {PRAZO_MAXIMO_WAIVER_DIAS} dias depois"
-        ));
+        return erro(
+            idioma,
+            &msg::waiver_expiry_out_of_range(PRAZO_MAXIMO_WAIVER_DIAS, hoje),
+        );
     }
     let raiz = match descobrir_raiz(&a.caminho) {
         Ok(r) => r,
-        Err(e) => return erro(e),
+        Err(e) => return erro(idioma, &e),
     };
     let mut cfg = match carregar_config(&raiz) {
         Ok(c) => c,
-        Err(e) => return erro(e),
+        Err(e) => return erro_texto(idioma, &e.texto(idioma)),
     };
     let alcance = if let Some(arquivo) = a.arquivo {
         let hash_linha = match a.linha {
@@ -124,15 +121,15 @@ pub fn cmd_waiver_add(a: ArgsWaiverAdd, _idioma: Idioma) -> ExitCode {
             Some(n) => {
                 let texto = match ler_arquivo_do_repo(&raiz, &arquivo) {
                     Ok(Some(b)) => String::from_utf8_lossy(&b).into_owned(),
-                    Ok(None) => return erro(format!("não foi possível ler {arquivo}: não existe")),
-                    Err(ErroConfig::Invalida(m)) => return erro(m),
-                    Err(e) => return erro(e),
+                    Ok(None) => return erro(idioma, &msg::waiver_file_missing(&arquivo)),
+                    Err(ErroConfig::Invalida(m)) => return erro(idioma, &m),
+                    Err(e) => return erro_texto(idioma, &e.texto(idioma)),
                 };
                 let Some(linha) = (n as usize)
                     .checked_sub(1)
                     .and_then(|i| texto.lines().nth(i))
                 else {
-                    return erro(format!("{arquivo} não tem a linha {n}"));
+                    return erro(idioma, &msg::waiver_no_such_line(&arquivo, n));
                 };
                 Some(hash_da_linha(linha))
             }
@@ -157,71 +154,83 @@ pub fn cmd_waiver_add(a: ArgsWaiverAdd, _idioma: Idioma) -> ExitCode {
         expira_em: Some(a.expira_em),
     });
     if let Err(e) = salvar_config(&raiz, &cfg) {
-        return erro(format!("não foi possível gravar .repoguard.yml: {e}"));
+        return erro(idioma, &msg::waiver_write_failed(e));
     }
-    eprintln!("aviso: comentários do .repoguard.yml não são preservados");
+    eprintln!("{}", t(idioma, &msg::waiver_comments_not_preserved()));
     println!(
-        "Waiver adicionado em {}",
-        raiz.join(".repoguard.yml").display()
+        "{}",
+        t(
+            idioma,
+            &msg::waiver_added(raiz.join(".repoguard.yml").display())
+        )
     );
     ExitCode::SUCCESS
 }
 
-fn descricao_alcance(a: &AlcanceWaiver) -> String {
+fn descricao_alcance(a: &AlcanceWaiver) -> Msg {
     match a {
         AlcanceWaiver::Arquivo { arquivo, linha, .. } => match linha {
-            Some(l) => format!("arquivo {arquivo}:{l}"),
-            None => format!("arquivo {arquivo}"),
+            Some(l) => msg::waiver_scope_file_line(arquivo, l),
+            None => msg::waiver_scope_file(arquivo),
         },
-        AlcanceWaiver::Github => "alvo github".to_string(),
-        AlcanceWaiver::Pasta(p) => format!("pasta {p}"),
-        AlcanceWaiver::Repositorio => "repositório inteiro".to_string(),
+        AlcanceWaiver::Github => msg::waiver_scope_github(),
+        AlcanceWaiver::Pasta(p) => msg::waiver_scope_folder(p),
+        AlcanceWaiver::Repositorio => msg::waiver_scope_repository(),
     }
 }
 
-fn status_waiver(w: &Waiver, hoje: NaiveDate) -> &'static str {
+fn status_waiver(w: &Waiver, hoje: NaiveDate) -> Msg {
     match situacao_waiver(w, hoje) {
-        SituacaoWaiver::Valido => "válido",
-        SituacaoWaiver::Vencido => "vencido",
-        SituacaoWaiver::Invalido => "inválido",
+        SituacaoWaiver::Valido => msg::waiver_status_valid(),
+        SituacaoWaiver::Vencido => msg::waiver_status_expired(),
+        SituacaoWaiver::Invalido => msg::waiver_status_invalid(),
     }
 }
 
-pub fn cmd_waiver_list(caminho: &Path, _idioma: Idioma) -> ExitCode {
+pub fn cmd_waiver_list(caminho: &Path, idioma: Idioma) -> ExitCode {
     let raiz = match descobrir_raiz(caminho) {
         Ok(r) => r,
-        Err(e) => return erro(e),
+        Err(e) => return erro(idioma, &e),
     };
     let cfg = match carregar_config(&raiz) {
         Ok(c) => c,
-        Err(e) => return erro(e),
+        Err(e) => return erro_texto(idioma, &e.texto(idioma)),
     };
     let hoje = hoje_utc();
-    println!("Waivers:");
+    println!("{}", t(idioma, &msg::waiver_list_header()));
     if cfg.waivers.is_empty() {
-        println!("  nenhum");
+        println!("{}", t(idioma, &msg::waiver_none()));
     }
     // Texto do .repoguard.yml passa pela mesma neutralização do relatório (sem ESC, CR, LF…).
     for w in &cfg.waivers {
+        let escopo = t(idioma, &descricao_alcance(&w.alcance));
+        let status = t(idioma, &status_waiver(w, hoje));
         println!(
-            "  {} | {} | motivo: {} | autor: {} | expira em: {} | {}",
-            uma_linha(&w.id),
-            uma_linha(&descricao_alcance(&w.alcance)),
-            uma_linha(w.motivo.as_deref().unwrap_or("-")),
-            uma_linha(w.autor.as_deref().unwrap_or("-")),
-            w.expira_em.map_or("-".to_string(), |d| d.to_string()),
-            status_waiver(w, hoje)
+            "{}",
+            t(
+                idioma,
+                &msg::waiver_list_line(
+                    uma_linha(w.autor.as_deref().unwrap_or("-")),
+                    w.expira_em.map_or("-".to_string(), |d| d.to_string()),
+                    uma_linha(&w.id),
+                    uma_linha(w.motivo.as_deref().unwrap_or("-")),
+                    uma_linha(&escopo),
+                    status,
+                )
+            )
         );
     }
-    println!("Agentes permitidos:");
+    println!("{}", t(idioma, &msg::waiver_allowed_agents_header()));
     if cfg.agentes_permitidos.is_empty() {
-        println!("  nenhum");
+        println!("{}", t(idioma, &msg::waiver_none()));
     }
     for g in &cfg.agentes_permitidos {
         println!(
-            "  {} | motivo: {}",
-            uma_linha(&g.caminho),
-            uma_linha(&g.motivo)
+            "{}",
+            t(
+                idioma,
+                &msg::waiver_allowed_agent_line(uma_linha(&g.caminho), uma_linha(&g.motivo))
+            )
         );
     }
     ExitCode::SUCCESS

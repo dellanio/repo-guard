@@ -29,5 +29,5 @@ fn explain_id_antigo_e_regra_desconhecida() {
         .output()
         .unwrap();
     assert_eq!(s.status.code(), Some(3));
-    assert!(String::from_utf8_lossy(&s.stderr).contains("regra desconhecida"));
+    assert!(String::from_utf8_lossy(&s.stderr).contains("unknown rule"));
 }

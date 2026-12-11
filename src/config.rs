@@ -1,7 +1,7 @@
 //! Configuração do projeto (`.repoguard.yml`) e denylist privada do dono.
 
 use crate::escopo::{ErroLeitura, LIMITE_BLOB_BYTES, ler_sem_seguir};
-use crate::i18n::Idioma;
+use crate::i18n::{Idioma, Msg, msg, t};
 use crate::modelo::{Perfil, Visibilidade};
 use chrono::NaiveDate;
 use globset::Glob;
@@ -94,21 +94,30 @@ pub enum ErroConfig {
     Yaml {
         arquivo: PathBuf,
         linha: usize,
-        mensagem: String,
+        /// Só o tipo do problema, nunca um valor do arquivo.
+        mensagem: Msg,
     },
-    Invalida(String),
+    Invalida(Msg),
 }
 
-impl fmt::Display for ErroConfig {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl ErroConfig {
+    /// O erro como a pessoa o lê, no idioma pedido. O prefixo `arquivo:linha:` é dado, não texto.
+    pub fn texto(&self, idioma: Idioma) -> String {
         match self {
             ErroConfig::Yaml {
                 arquivo,
                 linha,
                 mensagem,
-            } => write!(f, "{}:{}: {}", arquivo.display(), linha, mensagem),
-            ErroConfig::Invalida(m) => write!(f, "configuração inválida: {m}"),
+            } => format!("{}:{}: {}", arquivo.display(), linha, t(idioma, mensagem)),
+            ErroConfig::Invalida(m) => t(idioma, &msg::config_invalid(t(idioma, m))),
         }
+    }
+}
+
+/// Só para depuração e para o trait `Error`: o texto em inglês. A CLI imprime `texto(idioma)`.
+impl fmt::Display for ErroConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.texto(Idioma::En))
     }
 }
 
@@ -215,22 +224,27 @@ const CHAVES_WAIVER_RENOMEADAS: &[(&str, &str)] = &[
 /// Chaves da denylist que mudaram de nome.
 const CHAVES_DENYLIST_RENOMEADAS: &[(&str, &str)] = &[("literais", "literals")];
 
-/// Procura no mapa uma chave antiga; devolve só a mensagem com os dois nomes, nunca um valor do arquivo.
-fn chave_antiga_em(mapa: &serde_yaml_ng::Mapping, renomeadas: &[(&str, &str)]) -> Option<String> {
+/// Procura no mapa uma chave antiga; devolve só a mensagem com o arquivo e os dois nomes, nunca um valor
+/// do arquivo.
+fn chave_antiga_em(
+    mapa: &serde_yaml_ng::Mapping,
+    renomeadas: &[(&str, &str)],
+    arquivo: &str,
+) -> Option<Msg> {
     mapa.keys().filter_map(|k| k.as_str()).find_map(|k| {
         renomeadas
             .iter()
             .find(|(antiga, _)| *antiga == k)
-            .map(|(antiga, nova)| format!("chave '{antiga}' agora se chama '{nova}'"))
+            .map(|(antiga, nova)| msg::config_renamed_key(arquivo, nova, antiga))
     })
 }
 
 /// Confere, antes do parse tipado, se o texto usa um nome de chave antigo (em português) e devolve a
 /// explicação. Olha só os nomes das chaves; nenhum valor é lido para a mensagem.
-fn explicar_chave_antiga(texto: &str) -> Option<String> {
+fn explicar_chave_antiga(texto: &str) -> Option<Msg> {
     let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(texto).ok()?;
     let topo = doc.as_mapping()?;
-    if let Some(m) = chave_antiga_em(topo, CHAVES_TOPO_RENOMEADAS) {
+    if let Some(m) = chave_antiga_em(topo, CHAVES_TOPO_RENOMEADAS, NOME_CONFIG) {
         return Some(m);
     }
     for (lista, renomeadas) in [
@@ -244,7 +258,7 @@ fn explicar_chave_antiga(texto: &str) -> Option<String> {
         for item in itens {
             if let Some(m) = item
                 .as_mapping()
-                .and_then(|m| chave_antiga_em(m, renomeadas))
+                .and_then(|m| chave_antiga_em(m, renomeadas, NOME_CONFIG))
             {
                 return Some(m);
             }
@@ -255,32 +269,36 @@ fn explicar_chave_antiga(texto: &str) -> Option<String> {
 
 /// Mensagem do erro de YAML sem nenhum valor lido do arquivo: só o tipo do problema e, quando o serde a
 /// dá, a lista do que o esquema aceita (nomes de campos e valores fixos, nunca o conteúdo do arquivo).
-fn mensagem_sem_valores(e: &serde_yaml_ng::Error) -> String {
+fn mensagem_sem_valores(e: &serde_yaml_ng::Error) -> Msg {
     let m = e.to_string();
     let m = m.split(" at line ").next().unwrap_or("");
-    let tipo = if m.contains("unknown field") {
-        "chave desconhecida"
-    } else if m.contains("unknown variant") {
-        "valor não aceito"
-    } else if m.contains("invalid type") {
-        "tipo de valor inválido"
-    } else if m.contains("invalid value") || m.contains("invalid length") {
-        "valor inválido"
-    } else if m.contains("missing field") {
-        "campo obrigatório ausente"
-    } else if m.contains("duplicate") {
-        "chave repetida"
-    } else {
-        return "YAML inválido".to_string();
+    // A lista do que o esquema aceita, quando o serde a dá: nomes de campos e valores fixos.
+    let aceitos = || {
+        m.rsplit_once(", expected ")
+            .map(|(_, aceitos)| aceitos.strip_prefix("one of ").unwrap_or(aceitos))
+            .filter(|aceitos| !aceitos.is_empty())
+            .map(|aceitos| aceitos.replace(" or ", ", "))
     };
-    let lista = matches!(tipo, "chave desconhecida" | "valor não aceito")
-        .then(|| m.rsplit_once(", expected ").map(|(_, aceitos)| aceitos))
-        .flatten()
-        .map(|aceitos| aceitos.strip_prefix("one of ").unwrap_or(aceitos))
-        .filter(|aceitos| !aceitos.is_empty());
-    match lista {
-        Some(aceitos) => format!("{tipo} (aceitos: {})", aceitos.replace(" or ", " ou ")),
-        None => tipo.to_string(),
+    if m.contains("unknown field") {
+        match aceitos() {
+            Some(a) => msg::config_yaml_unknown_field_accepted(a),
+            None => msg::config_yaml_unknown_field(),
+        }
+    } else if m.contains("unknown variant") {
+        match aceitos() {
+            Some(a) => msg::config_yaml_unknown_value_accepted(a),
+            None => msg::config_yaml_unknown_value(),
+        }
+    } else if m.contains("invalid type") {
+        msg::config_yaml_invalid_type()
+    } else if m.contains("invalid value") || m.contains("invalid length") {
+        msg::config_yaml_invalid_value()
+    } else if m.contains("missing field") {
+        msg::config_yaml_missing_field()
+    } else if m.contains("duplicate") {
+        msg::config_yaml_duplicate_key()
+    } else {
+        msg::config_invalid_yaml()
     }
 }
 
@@ -311,22 +329,28 @@ fn parse_yaml_sem_valores<T: serde::de::DeserializeOwned + Default>(
         .ok()
         .as_ref()
         .and_then(|v| v.as_mapping())
-        .and_then(|m| chave_antiga_em(m, CHAVES_DENYLIST_RENOMEADAS))
+        .and_then(|m| {
+            chave_antiga_em(
+                m,
+                CHAVES_DENYLIST_RENOMEADAS,
+                &arquivo.display().to_string(),
+            )
+        })
     {
-        return Err(ErroConfig::Invalida(format!("{}: {m}", arquivo.display())));
+        return Err(ErroConfig::Invalida(m));
     }
     parse_yaml(arquivo, texto).map_err(|e| match e {
         ErroConfig::Yaml { arquivo, linha, .. } => ErroConfig::Yaml {
             arquivo,
             linha,
-            mensagem: "estrutura inválida da denylist".to_string(),
+            mensagem: msg::config_denylist_structure(),
         },
         outro => outro,
     })
 }
 
-fn recusa_link(rel: &str) -> String {
-    format!("{rel} é link simbólico ou não é arquivo comum; não é seguido")
+fn recusa_link(rel: &str) -> Msg {
+    msg::config_link_not_followed(rel)
 }
 
 /// Lê um arquivo do repositório sem seguir links simbólicos: confere cada componente do caminho com
@@ -335,14 +359,10 @@ fn recusa_link(rel: &str) -> String {
 pub fn ler_arquivo_do_repo(raiz: &Path, rel: &str) -> Result<Option<Vec<u8>>, ErroConfig> {
     ler_sem_seguir(raiz, rel, LIMITE_BLOB_BYTES).map_err(|e| {
         ErroConfig::Invalida(match e {
-            ErroLeitura::CaminhoInvalido => format!(
-                "caminho inválido: {rel} (use um caminho relativo à raiz, com '/', sem '..')"
-            ),
+            ErroLeitura::CaminhoInvalido => msg::config_path_invalid(rel),
             ErroLeitura::Link => recusa_link(rel),
-            ErroLeitura::AcimaDoLimite => {
-                format!("{rel} passa do limite de tamanho ({LIMITE_BLOB_BYTES} bytes); não é lido")
-            }
-            ErroLeitura::Io(e) => format!("não foi possível ler {rel}: {e}"),
+            ErroLeitura::AcimaDoLimite => msg::config_over_limit(LIMITE_BLOB_BYTES, rel),
+            ErroLeitura::Io(e) => msg::config_read_failed(e, rel),
         })
     })
 }
@@ -351,46 +371,44 @@ fn ler(arquivo: &Path) -> Result<Option<String>, ErroConfig> {
     match std::fs::read_to_string(arquivo) {
         Ok(t) => Ok(Some(t)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(ErroConfig::Invalida(format!(
-            "não foi possível ler {}: {e}",
-            arquivo.display()
+        Err(e) => Err(ErroConfig::Invalida(msg::config_read_failed(
+            e,
+            arquivo.display(),
         ))),
     }
 }
 
 // ---- validação ----
 
-fn agente_valido(a: &AgenteBruto) -> Result<(), String> {
+fn agente_valido(a: &AgenteBruto) -> Result<(), Msg> {
     let c = &a.caminho;
     if c.contains(['*', '?', '[']) {
-        return Err(format!("allowed_agents: '{c}' não pode ter curinga"));
+        return Err(msg::config_agent_wildcard(c));
     }
     if c.starts_with('/') || c.contains('\\') || c.split('/').any(|seg| seg == "..") {
-        return Err(format!(
-            "allowed_agents: '{c}' deve ser um caminho relativo com '/', sem '..'"
-        ));
+        return Err(msg::config_agent_not_relative(c));
     }
     if c.ends_with('/') {
-        return Err(format!("allowed_agents: '{c}' é uma pasta"));
+        return Err(msg::config_agent_is_folder(c));
     }
     let nome = c.rsplit('/').next().unwrap_or("");
     if !NOMES_AGENTE_PERMITIVEIS.contains(&nome) {
-        return Err(format!(
-            "allowed_agents: '{c}' não é um arquivo de agente permitido ({})",
-            NOMES_AGENTE_PERMITIVEIS.join(", ")
+        return Err(msg::config_agent_not_allowed(
+            NOMES_AGENTE_PERMITIVEIS.join(", "),
+            c,
         ));
     }
     if a.motivo.trim().is_empty() {
-        return Err(format!("allowed_agents: '{c}' exige um motivo"));
+        return Err(msg::config_agent_needs_reason(c));
     }
     Ok(())
 }
 
-fn waiver_de(w: WaiverBruto) -> Result<Waiver, String> {
+fn waiver_de(w: WaiverBruto) -> Result<Waiver, Msg> {
     let id = w.id.clone();
     let tem_arquivo = w.arquivo.is_some();
     if !tem_arquivo && (w.linha.is_some() || w.hash_linha.is_some()) {
-        return Err(format!("waiver '{id}': 'line' e 'line_hash' exigem 'file'"));
+        return Err(msg::config_waiver_line_needs_file(&id));
     }
     let n = [
         tem_arquivo,
@@ -402,9 +420,7 @@ fn waiver_de(w: WaiverBruto) -> Result<Waiver, String> {
     .filter(|b| **b)
     .count();
     if n != 1 {
-        return Err(format!(
-            "waiver '{id}': informe exatamente um alcance entre file, target, folder e scope (achei {n})"
-        ));
+        return Err(msg::config_waiver_scope_count(n, &id));
     }
     let alcance = if let Some(arquivo) = w.arquivo {
         AlcanceWaiver::Arquivo {
@@ -414,7 +430,7 @@ fn waiver_de(w: WaiverBruto) -> Result<Waiver, String> {
         }
     } else if let Some(alvo) = w.alvo {
         if alvo != "github" {
-            return Err(format!("waiver '{id}': 'target' só aceita 'github'"));
+            return Err(msg::config_waiver_target_github(&id));
         }
         AlcanceWaiver::Github
     } else if let Some(pasta) = w.pasta {
@@ -422,7 +438,7 @@ fn waiver_de(w: WaiverBruto) -> Result<Waiver, String> {
     } else {
         let escopo = w.escopo.unwrap_or_default();
         if escopo != "repository" {
-            return Err(format!("waiver '{id}': 'scope' só aceita 'repository'"));
+            return Err(msg::config_waiver_scope_repository(&id));
         }
         AlcanceWaiver::Repositorio
     };
@@ -442,10 +458,10 @@ pub fn conector_conhecido(id: &str) -> bool {
         || crate::catalogo::todas().iter().any(|r| r.dono == id)
 }
 
-fn converter(b: ConfigBruta) -> Result<ConfigProjeto, String> {
+fn converter(b: ConfigBruta) -> Result<ConfigProjeto, Msg> {
     let visibilidade = match (b.visibilidade, b.publico) {
         (Some(_), Some(_)) => {
-            return Err("use 'visibility' ou 'public', não os dois".into());
+            return Err(msg::config_visibility_and_public());
         }
         (Some(v), None) => Some(v),
         (None, Some(true)) => Some(Visibilidade::Publica),
@@ -454,24 +470,20 @@ fn converter(b: ConfigBruta) -> Result<ConfigProjeto, String> {
     };
     let idioma = match b.idioma.as_deref() {
         None => None,
-        Some(c) => Some(Idioma::de_codigo(c).ok_or_else(|| {
-            format!(
-                "language: idioma desconhecido '{c}' (aceitos: {})",
-                Idioma::aceitos()
-            )
-        })?),
+        Some(c) => Some(
+            Idioma::de_codigo(c)
+                .ok_or_else(|| msg::config_unknown_language(Idioma::aceitos(), c))?,
+        ),
     };
     for g in &b.ignorados {
-        let glob = Glob::new(g).map_err(|e| format!("ignored: glob '{g}' inválido: {e}"))?;
+        let glob = Glob::new(g).map_err(|e| msg::config_glob_invalid(e, g))?;
         if glob.compile_matcher().is_match(NOME_CONFIG) {
-            return Err(format!(
-                "ignored: '{g}' casaria com {NOME_CONFIG}, que não pode ser ignorado"
-            ));
+            return Err(msg::config_ignored_matches_config(NOME_CONFIG, g));
         }
     }
     for d in &b.desligados {
         if !conector_conhecido(d) {
-            return Err(format!("disabled: conector desconhecido '{d}'"));
+            return Err(msg::config_unknown_connector(d));
         }
     }
     for a in &b.agentes_permitidos {
@@ -521,9 +533,9 @@ pub fn carregar_config(raiz: &Path) -> Result<ConfigProjeto, ErroConfig> {
         return Ok(ConfigProjeto::default());
     };
     let texto = String::from_utf8(bytes)
-        .map_err(|_| ErroConfig::Invalida(format!("{NOME_CONFIG} não é UTF-8 válido")))?;
+        .map_err(|_| ErroConfig::Invalida(msg::config_not_utf8(NOME_CONFIG)))?;
     if let Some(m) = explicar_chave_antiga(&texto) {
-        return Err(ErroConfig::Invalida(format!("{NOME_CONFIG}: {m}")));
+        return Err(ErroConfig::Invalida(m));
     }
     let bruta: ConfigBruta = parse_yaml(&arquivo, &texto)?;
     converter(bruta).map_err(ErroConfig::Invalida)
@@ -536,7 +548,9 @@ pub fn carregar_config(raiz: &Path) -> Result<ConfigProjeto, ErroConfig> {
 pub fn salvar_config(raiz: &Path, cfg: &ConfigProjeto) -> io::Result<()> {
     let destino = raiz.join(NOME_CONFIG);
     match fs::symlink_metadata(&destino) {
-        Ok(m) if !m.is_file() => return Err(io::Error::other(recusa_link(NOME_CONFIG))),
+        Ok(m) if !m.is_file() => {
+            return Err(io::Error::other(t(Idioma::En, &recusa_link(NOME_CONFIG))));
+        }
         Ok(_) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),

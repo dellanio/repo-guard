@@ -455,3 +455,45 @@ fn translations_complete() {
         faltando.join("\n")
     );
 }
+
+#[test]
+fn pt_br_completo_no_nucleo() {
+    // Todo texto português que a CLI já tinha foi para os catálogos: nada falta em pt-BR.
+    let pt = faltantes(Idioma::PtBr);
+    assert!(pt.is_empty(), "faltam em pt-BR: {pt:?}");
+}
+
+#[test]
+fn pt_br_singular_sem_marca_de_plural() {
+    // Singular de verdade nas mensagens que antes traziam "(s)" ou repetiam o plural.
+    let um = |m| t(Idioma::PtBr, &m);
+    assert_eq!(
+        um(msg::coverage_unreadable_folders(1)),
+        "1 pasta não pôde ser lida"
+    );
+    assert_eq!(
+        um(msg::coverage_unreadable_folders(2)),
+        "2 pastas não puderam ser lidas"
+    );
+    assert_eq!(
+        um(msg::coverage_unreadable_entries(1)),
+        "1 entrada não pôde ser lida"
+    );
+    assert_eq!(
+        um(msg::coverage_unreadable_entries(3)),
+        "3 entradas não puderam ser lidas"
+    );
+    assert_eq!(um(msg::doctor_denylist_exists(1)), "  existe, 1 entrada");
+    assert_eq!(um(msg::doctor_denylist_exists(3)), "  existe, 3 entradas");
+    // E o inglês no singular lê bem.
+    let en = |m| t(Idioma::En, &m);
+    assert_eq!(
+        en(msg::coverage_unreadable_folders(1)),
+        "1 folder could not be read"
+    );
+    assert_eq!(
+        en(msg::coverage_unreadable_entries(1)),
+        "1 entry could not be read"
+    );
+    assert_eq!(en(msg::doctor_denylist_exists(1)), "  exists, 1 entry");
+}

@@ -5,6 +5,7 @@
 //! falso a `instalar_em`.
 
 use super::{Ferramenta, FormatoPacote, Plataforma, caminho_instalado, pasta_ferramentas};
+use crate::i18n::{Idioma, Msg, msg, t};
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
 use std::fmt;
@@ -22,6 +23,14 @@ pub const LIMITE_ENTRADAS: usize = 10_000;
 /// limite. Barra a bomba de compressão em entradas que não são o membro.
 const FATOR_DESCOMPRIMIDO: u64 = 2;
 
+/// O que passou do limite de tamanho.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObjetoLimite {
+    Pacote,
+    BinarioExtraido,
+    PacoteDescomprimido,
+}
+
 #[derive(Debug)]
 pub enum ErroInstalacao {
     /// O manifesto não tem pacote da ferramenta para a plataforma.
@@ -30,51 +39,71 @@ pub enum ErroInstalacao {
         plataforma: Plataforma,
     },
     /// A pasta de ferramentas não é absoluta (resolveria contra a pasta atual).
-    PastaInvalida(String),
+    PastaInvalida(PathBuf),
     UrlNaoHttps(String),
+    /// O texto do erro de rede (ou o motivo em inglês de `baixar_https`).
     Download(String),
     AcimaDoLimite {
-        o_que: &'static str,
+        o_que: ObjetoLimite,
         limite: u64,
     },
     HashDivergente {
         esperado: String,
         obtido: String,
     },
-    /// O pacote não abre como o formato declarado.
+    /// O pacote não abre como o formato declarado (texto do erro da biblioteca de extração).
     PacoteInvalido(String),
     /// Entrada com `..`, caminho absoluto, link, tipo especial ou o membro repetido.
-    PacoteInseguro(String),
+    PacoteInseguro(Msg),
     MembroAusente(String),
+    /// O texto do erro do sistema operacional.
     Gravacao(String),
 }
 
-impl fmt::Display for ErroInstalacao {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl ErroInstalacao {
+    /// O erro como a pessoa o lê, no idioma pedido.
+    pub fn texto(&self, idioma: Idioma) -> String {
+        match self {
+            ErroInstalacao::PacoteInseguro(motivo) => {
+                t(idioma, &msg::tools_package_refused(t(idioma, motivo)))
+            }
+            outro => t(idioma, &outro.mensagem()),
+        }
+    }
+
+    /// A mensagem de cada variante, menos `PacoteInseguro`, que embrulha outra mensagem.
+    fn mensagem(&self) -> Msg {
         match self {
             ErroInstalacao::SemPacote {
                 ferramenta,
                 plataforma,
-            } => write!(
-                f,
-                "o manifesto não tem pacote de {ferramenta} para a plataforma {plataforma}"
-            ),
-            ErroInstalacao::PastaInvalida(m) => write!(f, "pasta de ferramentas inválida: {m}"),
-            ErroInstalacao::UrlNaoHttps(u) => write!(f, "só `https://` é aceito: {u}"),
-            ErroInstalacao::Download(m) => write!(f, "falha no download: {m}"),
+            } => msg::tools_no_package(plataforma, ferramenta),
+            ErroInstalacao::PastaInvalida(p) => msg::tools_folder_invalid(p.display()),
+            ErroInstalacao::UrlNaoHttps(u) => msg::tools_url_not_https(u),
+            ErroInstalacao::Download(m) => msg::tools_download_failed(m),
             ErroInstalacao::AcimaDoLimite { o_que, limite } => {
-                write!(f, "{o_que} acima do limite de {} MiB", limite / (1 << 20))
+                let mib = limite / (1 << 20);
+                match o_que {
+                    ObjetoLimite::Pacote => msg::tools_package_over_limit(mib),
+                    ObjetoLimite::BinarioExtraido => msg::tools_binary_over_limit(mib),
+                    ObjetoLimite::PacoteDescomprimido => msg::tools_unpacked_over_limit(mib),
+                }
             }
-            ErroInstalacao::HashDivergente { esperado, obtido } => write!(
-                f,
-                "SHA-256 do pacote não confere com o manifesto (esperado {esperado}, obtido {obtido}); \
-                 nada foi instalado"
-            ),
-            ErroInstalacao::PacoteInvalido(m) => write!(f, "pacote ilegível: {m}"),
-            ErroInstalacao::PacoteInseguro(m) => write!(f, "pacote recusado: {m}"),
-            ErroInstalacao::MembroAusente(m) => write!(f, "o pacote não contém `{m}`"),
-            ErroInstalacao::Gravacao(m) => write!(f, "falha ao gravar o binário: {m}"),
+            ErroInstalacao::HashDivergente { esperado, obtido } => {
+                msg::tools_hash_mismatch(esperado, obtido)
+            }
+            ErroInstalacao::PacoteInvalido(m) => msg::tools_package_unreadable(m),
+            ErroInstalacao::PacoteInseguro(_) => unreachable!("tratado em `texto`"),
+            ErroInstalacao::MembroAusente(m) => msg::tools_member_missing(m),
+            ErroInstalacao::Gravacao(m) => msg::tools_write_failed(m),
         }
+    }
+}
+
+/// O texto em inglês, para depuração e para o trait `Error`. A CLI imprime `texto(idioma)`.
+impl fmt::Display for ErroInstalacao {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.texto(Idioma::En))
     }
 }
 
@@ -104,10 +133,7 @@ pub fn instalar_em(
         plataforma: p,
     })?;
     if !pasta.is_absolute() {
-        return Err(ErroInstalacao::PastaInvalida(format!(
-            "`{}` não é um caminho absoluto",
-            pasta.display()
-        )));
+        return Err(ErroInstalacao::PastaInvalida(pasta.to_path_buf()));
     }
     if !pacote.url.starts_with("https://") {
         return Err(ErroInstalacao::UrlNaoHttps(pacote.url.to_string()));
@@ -116,7 +142,7 @@ pub fn instalar_em(
     let bytes = baixar(pacote.url).map_err(ErroInstalacao::Download)?;
     if bytes.len() as u64 > limite_bytes {
         return Err(ErroInstalacao::AcimaDoLimite {
-            o_que: "pacote",
+            o_que: ObjetoLimite::Pacote,
             limite: limite_bytes,
         });
     }
@@ -141,7 +167,7 @@ pub fn instalar_em(
 /// máximo `LIMITE_PACOTE_BYTES`.
 pub fn baixar_https(url: &str) -> Result<Vec<u8>, String> {
     if !url.starts_with("https://") {
-        return Err(format!("só `https://` é aceito: {url}"));
+        return Err(t(Idioma::En, &msg::tools_url_not_https(url)));
     }
     let agente: ureq::Agent = ureq::Agent::config_builder()
         .https_only(true)
@@ -168,27 +194,25 @@ fn invalido(e: impl fmt::Display) -> ErroInstalacao {
     ErroInstalacao::PacoteInvalido(e.to_string())
 }
 
-fn inseguro(m: impl Into<String>) -> ErroInstalacao {
-    ErroInstalacao::PacoteInseguro(m.into())
+fn inseguro(m: Msg) -> ErroInstalacao {
+    ErroInstalacao::PacoteInseguro(m)
 }
 
 /// Componentes de um caminho de entrada de pacote, recusando o que poderia escapar da pasta: caminho
 /// absoluto, `..`, `\`, `:` (unidade do Windows, fluxo alternativo do NTFS), NUL e nome que não é UTF-8.
 /// `.` e barras repetidas são ignorados.
 fn componentes_seguros(bruto: &[u8]) -> Result<Vec<&str>, ErroInstalacao> {
-    let nome = std::str::from_utf8(bruto).map_err(|_| inseguro("nome de entrada não é UTF-8"))?;
+    let nome = std::str::from_utf8(bruto).map_err(|_| inseguro(msg::tools_unsafe_not_utf8()))?;
     if nome.starts_with('/') {
-        return Err(inseguro(format!("entrada com caminho absoluto: `{nome}`")));
+        return Err(inseguro(msg::tools_unsafe_absolute(nome)));
     }
     let mut comps = Vec::new();
     for c in nome.split('/') {
         match c {
             "" | "." => {}
-            ".." => return Err(inseguro(format!("entrada com `..`: `{nome}`"))),
+            ".." => return Err(inseguro(msg::tools_unsafe_dotdot(nome))),
             _ if c.contains(['\\', ':', '\0']) => {
-                return Err(inseguro(format!(
-                    "entrada com `\\`, `:` ou NUL no nome: `{nome}`"
-                )));
+                return Err(inseguro(msg::tools_unsafe_bad_chars(nome)));
             }
             _ => comps.push(c),
         }
@@ -204,7 +228,7 @@ fn ler_limitado(r: impl Read, limite: u64) -> Result<Vec<u8>, ErroInstalacao> {
         .map_err(invalido)?;
     if buf.len() as u64 > limite {
         return Err(ErroInstalacao::AcimaDoLimite {
-            o_que: "binário extraído",
+            o_que: ObjetoLimite::BinarioExtraido,
             limite,
         });
     }
@@ -240,7 +264,7 @@ fn extrair_tar_gz(bytes: &[u8], membro: &str, limite: u64) -> Result<Vec<u8>, Er
     let erro_de_leitura = |e: io::Error| {
         if estourou.get() {
             ErroInstalacao::AcimaDoLimite {
-                o_que: "pacote descomprimido",
+                o_que: ObjetoLimite::PacoteDescomprimido,
                 limite: limite.saturating_mul(FATOR_DESCOMPRIMIDO),
             }
         } else {
@@ -251,7 +275,9 @@ fn extrair_tar_gz(bytes: &[u8], membro: &str, limite: u64) -> Result<Vec<u8>, Er
     let mut achado: Option<Vec<u8>> = None;
     for (n, entrada) in arquivo.entries().map_err(erro_de_leitura)?.enumerate() {
         if n >= LIMITE_ENTRADAS {
-            return Err(inseguro(format!("mais de {LIMITE_ENTRADAS} entradas")));
+            return Err(inseguro(msg::tools_unsafe_too_many_entries(
+                LIMITE_ENTRADAS,
+            )));
         }
         let entrada = entrada.map_err(erro_de_leitura)?;
         let bruto = entrada.path_bytes().into_owned();
@@ -261,32 +287,30 @@ fn extrair_tar_gz(bytes: &[u8], membro: &str, limite: u64) -> Result<Vec<u8>, Er
             continue;
         }
         if tipo.is_symlink() || tipo.is_hard_link() {
-            return Err(inseguro(format!(
-                "entrada é link: `{}`",
-                String::from_utf8_lossy(&bruto)
-            )));
+            return Err(inseguro(msg::tools_unsafe_link(String::from_utf8_lossy(
+                &bruto,
+            ))));
         }
         if !(tipo.is_file() || tipo.is_contiguous()) {
-            return Err(inseguro(format!(
-                "tipo de entrada não suportado em `{}`",
-                String::from_utf8_lossy(&bruto)
+            return Err(inseguro(msg::tools_unsafe_entry_type(
+                String::from_utf8_lossy(&bruto),
             )));
         }
         if comps != [membro] {
             continue;
         }
         if achado.is_some() {
-            return Err(inseguro(format!("`{membro}` aparece mais de uma vez")));
+            return Err(inseguro(msg::tools_unsafe_duplicate_member(membro)));
         }
         if entrada.size() > limite {
             return Err(ErroInstalacao::AcimaDoLimite {
-                o_que: "binário extraído",
+                o_que: ObjetoLimite::BinarioExtraido,
                 limite,
             });
         }
         achado = Some(ler_limitado(entrada, limite).map_err(|e| match e {
             ErroInstalacao::PacoteInvalido(_) if estourou.get() => ErroInstalacao::AcimaDoLimite {
-                o_que: "pacote descomprimido",
+                o_que: ObjetoLimite::PacoteDescomprimido,
                 limite: limite.saturating_mul(FATOR_DESCOMPRIMIDO),
             },
             outro => outro,
@@ -298,7 +322,9 @@ fn extrair_tar_gz(bytes: &[u8], membro: &str, limite: u64) -> Result<Vec<u8>, Er
 fn extrair_zip(bytes: &[u8], membro: &str, limite: u64) -> Result<Vec<u8>, ErroInstalacao> {
     let mut z = zip::ZipArchive::new(io::Cursor::new(bytes)).map_err(invalido)?;
     if z.len() > LIMITE_ENTRADAS {
-        return Err(inseguro(format!("mais de {LIMITE_ENTRADAS} entradas")));
+        return Err(inseguro(msg::tools_unsafe_too_many_entries(
+            LIMITE_ENTRADAS,
+        )));
     }
     let mut achado: Option<Vec<u8>> = None;
     let mut total: u64 = 0;
@@ -307,15 +333,15 @@ fn extrair_zip(bytes: &[u8], membro: &str, limite: u64) -> Result<Vec<u8>, ErroI
         let nome = entrada.name().map_err(invalido)?.into_owned();
         let comps = componentes_seguros(nome.as_bytes())?;
         if entrada.enclosed_name().is_none() {
-            return Err(inseguro(format!("entrada fora da pasta: `{nome}`")));
+            return Err(inseguro(msg::tools_unsafe_outside_folder(&nome)));
         }
         if entrada.is_symlink() {
-            return Err(inseguro(format!("entrada é link: `{nome}`")));
+            return Err(inseguro(msg::tools_unsafe_link(&nome)));
         }
         total = total.saturating_add(entrada.size());
         if total > limite.saturating_mul(FATOR_DESCOMPRIMIDO) {
             return Err(ErroInstalacao::AcimaDoLimite {
-                o_que: "pacote descomprimido",
+                o_que: ObjetoLimite::PacoteDescomprimido,
                 limite: limite.saturating_mul(FATOR_DESCOMPRIMIDO),
             });
         }
@@ -323,11 +349,11 @@ fn extrair_zip(bytes: &[u8], membro: &str, limite: u64) -> Result<Vec<u8>, ErroI
             continue;
         }
         if achado.is_some() {
-            return Err(inseguro(format!("`{membro}` aparece mais de uma vez")));
+            return Err(inseguro(msg::tools_unsafe_duplicate_member(membro)));
         }
         if entrada.size() > limite {
             return Err(ErroInstalacao::AcimaDoLimite {
-                o_que: "binário extraído",
+                o_que: ObjetoLimite::BinarioExtraido,
                 limite,
             });
         }

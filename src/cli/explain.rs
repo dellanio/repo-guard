@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 pub fn cmd_explain(id: &str, idioma: Idioma) -> ExitCode {
     let Some(r) = catalogo::buscar(id) else {
-        return erro(format!("regra desconhecida: {id}"));
+        return erro(idioma, &msg::explain_unknown_rule(id));
     };
     let tr = |m: Msg| t(idioma, &m);
     let categoria = tr(relatorio::titulo_categoria(r.categoria));

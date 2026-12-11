@@ -15,13 +15,15 @@ fn versao_responde() {
 /// Saída padrão fechada antes de o processo escrever: o `print!` do relatório entra em pânico. O pânico
 /// fora dos validadores tem de virar código 3, com uma linha genérica no stderr e sem o texto do pânico.
 /// O `scan` só escreve no fim, depois de varrer, o que dá folga para a saída já estar fechada.
-#[test]
-fn panico_fora_de_validador_sai_3_sem_detalhe() {
+/// Roda `scan` com a saída padrão fechada (o que faz o `print!` do relatório entrar em pânico) e devolve
+/// o código e o stderr. `extra` são argumentos a mais, como `--lang`.
+fn scan_com_panico(extra: &[&str]) -> (Option<i32>, String) {
     let pasta = tempfile::tempdir().unwrap();
     std::fs::write(pasta.path().join("a.txt"), "a\n").unwrap();
     let mut filho = std::process::Command::new(assert_cmd::cargo::cargo_bin("repoguard"))
         .arg("scan")
         .arg(pasta.path())
+        .args(extra)
         .env("REPOGUARD_DENYLIST", pasta.path().join("nao-existe.yml"))
         .env_remove("REPOGUARD_DEBUG")
         .env_remove("REPOGUARD_LANG")
@@ -31,11 +33,32 @@ fn panico_fora_de_validador_sai_3_sem_detalhe() {
         .unwrap();
     drop(filho.stdout.take());
     let saida = filho.wait_with_output().unwrap();
-    let stderr = String::from_utf8_lossy(&saida.stderr).to_string();
-    assert_eq!(saida.status.code(), Some(3), "{stderr}");
+    (
+        saida.status.code(),
+        String::from_utf8_lossy(&saida.stderr).to_string(),
+    )
+}
+
+#[test]
+fn panico_fora_de_validador_sai_3_sem_detalhe() {
+    let (codigo, stderr) = scan_com_panico(&[]);
+    assert_eq!(codigo, Some(3), "{stderr}");
     assert!(!stderr.contains("failed printing"), "{stderr}");
     assert!(!stderr.contains("panicked"), "{stderr}");
-    assert!(stderr.contains("erro interno"), "{stderr}");
+    assert!(
+        stderr.contains("internal repoguard error (panic)"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn linha_de_panico_sai_no_idioma_da_flag() {
+    let (codigo, stderr) = scan_com_panico(&["--lang", "pt-BR"]);
+    assert_eq!(codigo, Some(3), "{stderr}");
+    assert!(
+        stderr.contains("erro interno do repoguard (pânico)"),
+        "{stderr}"
+    );
 }
 
 #[test]

@@ -342,8 +342,8 @@ repoguard doctor --install
 如果缺少工具，`scan` 会在 stderr 上给出警告并继续运行。受影响的连接器结果为 `not_verified`，绝不会是 `ok`：
 
 ```
-Falta 1 ferramenta: gitleaks (secrets)
-→ rode: repoguard doctor --install
+Missing 1 tool: gitleaks (secrets)
+→ run: repoguard doctor --install
 ```
 
 ---

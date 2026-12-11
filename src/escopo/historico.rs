@@ -111,10 +111,10 @@ impl Historico {
         let mut refs = 0u64;
         let plataforma = local
             .references()
-            .map_err(texto_erro("não foi possível ler as refs"))?;
+            .map_err(texto_erro("could not read the refs"))?;
         for r in plataforma
             .all()
-            .map_err(texto_erro("não foi possível ler as refs"))?
+            .map_err(texto_erro("could not read the refs"))?
         {
             refs += 1;
             // Ref ilegível ou pendurada (ex.: `refs/remotes/origin/HEAD` simbólica para ref apagada):
@@ -191,10 +191,10 @@ impl Historico {
         for id in self.ordem.iter().rev() {
             let c = repo
                 .find_commit(*id)
-                .map_err(texto_erro("não foi possível ler um commit"))?;
-            let autor = c.author().map_err(texto_erro("autor ilegível"))?;
+                .map_err(texto_erro("could not read a commit"))?;
+            let autor = c.author().map_err(texto_erro("unreadable author"))?;
             let autor_email = texto(autor.email).trim().to_string();
-            let committer = c.committer().map_err(texto_erro("committer ilegível"))?;
+            let committer = c.committer().map_err(texto_erro("unreadable committer"))?;
             let committer_email = texto(committer.email).trim().to_string();
             let mensagem = texto(c.message_raw_sloppy());
             v.push(CommitInfo {
@@ -214,10 +214,10 @@ impl Historico {
         let mut v = Vec::new();
         let plataforma = repo
             .references()
-            .map_err(texto_erro("não foi possível ler as refs"))?;
+            .map_err(texto_erro("could not read the refs"))?;
         for r in plataforma
             .all()
-            .map_err(texto_erro("não foi possível ler as refs"))?
+            .map_err(texto_erro("could not read the refs"))?
         {
             // Refs quebradas já viraram `ItemFora` em `novo`.
             let Ok(mut r) = r else { continue };
@@ -237,8 +237,8 @@ impl Historico {
                 }
                 let tag = repo
                     .find_tag(id)
-                    .map_err(texto_erro("não foi possível ler uma tag"))?;
-                let dec = tag.decode().map_err(texto_erro("tag ilegível"))?;
+                    .map_err(texto_erro("could not read a tag"))?;
+                let dec = tag.decode().map_err(texto_erro("unreadable tag"))?;
                 let tagger_email = match dec.tagger() {
                     Ok(Some(s)) => Some(texto(s.email).trim().to_string()),
                     _ => None,
@@ -395,10 +395,10 @@ impl Historico {
         let mut fora = Vec::new();
         let plataforma = repo
             .references()
-            .map_err(texto_erro("não foi possível ler as refs"))?;
+            .map_err(texto_erro("could not read the refs"))?;
         let prefixadas = plataforma
             .prefixed(PREFIXO_NOTAS)
-            .map_err(texto_erro("não foi possível ler as refs de notas"))?;
+            .map_err(texto_erro("could not read the notes refs"))?;
         for r in prefixadas {
             let mut r = match r {
                 Ok(r) => r,
@@ -428,11 +428,11 @@ impl Historico {
                 }
                 let commit = repo
                     .find_commit(c)
-                    .map_err(texto_erro("não foi possível ler um commit de notas"))?;
+                    .map_err(texto_erro("could not read a notes commit"))?;
                 fila.extend(commit.parent_ids().map(|p| p.detach()));
                 let arvore = commit
                     .tree_id()
-                    .map_err(texto_erro("commit de notas sem árvore"))?
+                    .map_err(texto_erro("notes commit without a tree"))?
                     .detach();
                 let mut pilha = vec![(arvore, String::new())];
                 while let Some((arvore, prefixo)) = pilha.pop() {
@@ -448,7 +448,7 @@ impl Historico {
                         }
                         let Some(cab) = repo
                             .try_find_header(e.id)
-                            .map_err(texto_erro("não foi possível ler uma nota"))?
+                            .map_err(texto_erro("could not read a note"))?
                         else {
                             fora.push(ItemFora {
                                 o_que: Texto::Literal(format!("{referencia}:{alvo}")),
@@ -465,7 +465,7 @@ impl Historico {
                         }
                         let dados = repo
                             .find_blob(e.id)
-                            .map_err(texto_erro("não foi possível ler uma nota"))?
+                            .map_err(texto_erro("could not read a note"))?
                             .detach()
                             .data;
                         v.push(Nota {
@@ -535,7 +535,7 @@ fn entregar(
 ) -> Result<ControlFlow<()>, String> {
     let cabecalho = repo
         .try_find_header(id)
-        .map_err(texto_erro("não foi possível ler um blob"))?;
+        .map_err(texto_erro("could not read a blob"))?;
     let motivo = match cabecalho {
         None => Some(msg::history_object_missing()),
         Some(c) if c.size() > LIMITE_BLOB_BYTES => Some(msg::coverage_too_large()),
@@ -552,7 +552,7 @@ fn entregar(
     }
     let conteudo = repo
         .find_blob(id)
-        .map_err(texto_erro("não foi possível ler um blob"))?
+        .map_err(texto_erro("could not read a blob"))?
         .detach()
         .data;
     Ok(f(BlobIntroduzido {
@@ -565,17 +565,17 @@ fn entregar(
 fn arvore_do_commit(repo: &gix::Repository, id: ObjectId) -> Result<ObjectId, String> {
     Ok(repo
         .find_commit(id)
-        .map_err(texto_erro("não foi possível ler um commit"))?
+        .map_err(texto_erro("could not read a commit"))?
         .tree_id()
-        .map_err(texto_erro("commit sem árvore"))?
+        .map_err(texto_erro("commit without a tree"))?
         .detach())
 }
 
 fn ler_arvore(repo: &gix::Repository, id: ObjectId) -> Result<Vec<EntradaArvore>, String> {
     let arvore = repo
         .find_tree(id)
-        .map_err(texto_erro("não foi possível ler uma árvore"))?;
-    let dec = arvore.decode().map_err(texto_erro("árvore ilegível"))?;
+        .map_err(texto_erro("could not read a tree"))?;
+    let dec = arvore.decode().map_err(texto_erro("unreadable tree"))?;
     Ok(dec
         .entries
         .iter()
@@ -593,7 +593,7 @@ fn ordenar_commits(repo: &gix::Repository, pontas: Vec<ObjectId>) -> Result<Vec<
     let pais_de = |id: ObjectId| -> Result<Vec<ObjectId>, String> {
         let c = repo
             .find_commit(id)
-            .map_err(texto_erro("não foi possível ler um commit"))?;
+            .map_err(texto_erro("could not read a commit"))?;
         Ok(c.parent_ids().map(|p| p.detach()).collect())
     };
     let mut vistos: HashSet<ObjectId> = HashSet::new();

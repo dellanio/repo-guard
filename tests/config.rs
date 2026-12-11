@@ -2,10 +2,15 @@ mod comum;
 
 use chrono::NaiveDate;
 use repoguard::config::*;
-use repoguard::i18n::Idioma;
+use repoguard::i18n::{Idioma, Msg, t};
 use repoguard::modelo::{Perfil, Visibilidade};
 use std::fs;
 use tempfile::tempdir;
+
+/// O texto inglês de uma mensagem: os testes não dependem do idioma da máquina.
+fn en(m: &Msg) -> String {
+    t(Idioma::En, m)
+}
 
 fn com_yaml(yaml: &str) -> (tempfile::TempDir, Result<ConfigProjeto, ErroConfig>) {
     let d = tempdir().unwrap();
@@ -154,7 +159,7 @@ fn waiver_com_alcance_ambiguo_ou_ausente_e_invalido() {
     ] {
         let (_d, r) = com_yaml(&format!("waivers:\n{w}"));
         match r {
-            Err(ErroConfig::Invalida(m)) => assert!(m.contains('z'), "{m}"),
+            Err(ErroConfig::Invalida(m)) => assert!(en(&m).contains('z'), "{m:?}"),
             outro => panic!("esperava Invalida para {w:?}, veio {outro:?}"),
         }
     }
@@ -286,7 +291,7 @@ fn erro_de_yaml_mantem_arquivo_linha_e_tipo() {
     let e = r.unwrap_err();
     let m = e.to_string();
     assert!(m.contains(".repoguard.yml:2:"), "{m}");
-    assert!(m.contains("valor não aceito"), "{m}");
+    assert!(m.contains("value not accepted"), "{m}");
     assert!(m.contains("public"), "a lista do esquema ajuda: {m}");
 }
 
@@ -295,7 +300,7 @@ fn config_que_nao_e_arquivo_comum_e_recusada() {
     let d = tempdir().unwrap();
     fs::create_dir(d.path().join(".repoguard.yml")).unwrap();
     match carregar_config(d.path()) {
-        Err(ErroConfig::Invalida(m)) => assert!(m.contains("não é seguido"), "{m}"),
+        Err(ErroConfig::Invalida(m)) => assert!(en(&m).contains("it is not followed"), "{m:?}"),
         outro => panic!("esperava Invalida, veio {outro:?}"),
     }
     assert!(salvar_config(d.path(), &ConfigProjeto::default()).is_err());
@@ -325,7 +330,8 @@ fn config_por_link_simbolico_nao_e_lida_nem_gravada() {
     }
     match carregar_config(d.path()) {
         Err(ErroConfig::Invalida(m)) => {
-            assert!(m.contains("link simbólico"), "{m}");
+            let m = en(&m);
+            assert!(m.contains("symbolic link"), "{m}");
             assert!(!m.contains(VALOR), "{m}");
         }
         outro => panic!("esperava Invalida, veio {outro:?}"),
@@ -365,10 +371,7 @@ fn denylist_com_chave_antiga_explica_a_nova_sem_valor() {
     let p = d.path().join("d.yml");
     fs::write(&p, "literais: [valor-secreto-9]\n").unwrap();
     let m = carregar_denylist_de(&p).unwrap_err().to_string();
-    assert!(
-        m.contains("chave 'literais' agora se chama 'literals'"),
-        "{m}"
-    );
+    assert!(m.contains("key 'literais' is now called 'literals'"), "{m}");
     assert!(!m.contains("valor-secreto-9"), "{m}");
     assert!(m.contains("d.yml"), "{m}");
 }
@@ -378,7 +381,10 @@ fn escopo_antigo_repositorio_e_invalido() {
     let (_d, r) = com_yaml("waivers:\n  - id: w\n    scope: repositorio\n");
     match r {
         Err(ErroConfig::Invalida(m)) => {
-            assert!(m.contains("'scope' só aceita 'repository'"), "{m}")
+            assert!(
+                en(&m).contains("'scope' only accepts 'repository'"),
+                "{m:?}"
+            )
         }
         outro => panic!("esperava Invalida, veio {outro:?}"),
     }
@@ -400,6 +406,7 @@ fn language_desconhecido_e_erro_que_cita_o_valor_e_os_aceitos() {
     let Err(ErroConfig::Invalida(m)) = r else {
         panic!("esperava configuração inválida");
     };
+    let m = en(&m);
     assert!(m.contains("'pt'"), "{m}");
     assert!(m.contains("en, pt-BR, es, fr, zh-CN"), "{m}");
 }

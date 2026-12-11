@@ -2,7 +2,7 @@ use super::{PerfilArg, erro, visibilidade_da_flag};
 use clap::{ArgGroup, Args};
 use repoguard::config::{ConfigProjeto, salvar_config};
 use repoguard::escopo::descobrir_raiz;
-use repoguard::i18n::Idioma;
+use repoguard::i18n::{Idioma, msg, t};
 use repoguard::modelo::{Perfil, Visibilidade};
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
@@ -40,17 +40,14 @@ fn perguntar(texto: &str) -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-pub fn cmd_init(a: ArgsInit, _idioma: Idioma) -> ExitCode {
+pub fn cmd_init(a: ArgsInit, idioma: Idioma) -> ExitCode {
     let raiz = match descobrir_raiz(&a.caminho) {
         Ok(r) => r,
-        Err(e) => return erro(e),
+        Err(e) => return erro(idioma, &e),
     };
     let destino = raiz.join(".repoguard.yml");
     if std::fs::symlink_metadata(&destino).is_ok() && !a.forcar {
-        return erro(format!(
-            "{} já existe; use --force para sobrescrever",
-            destino.display()
-        ));
+        return erro(idioma, &msg::init_already_exists(destino.display()));
     }
     let mut perfil: Option<Perfil> = a.perfil.map(Into::into);
     let mut vis = visibilidade_da_flag(a.publico, a.privado);
@@ -58,27 +55,23 @@ pub fn cmd_init(a: ArgsInit, _idioma: Idioma) -> ExitCode {
     let falta_flag = perfil.is_none() || vis.is_none() || github.is_none();
     if falta_flag && std::io::stdin().is_terminal() {
         if perfil.is_none() {
-            perfil = match perguntar("Perfil (poc/standard/production) [vazio = standard]: ")
-                .as_deref()
-            {
+            perfil = match perguntar(&t(idioma, &msg::init_prompt_profile())).as_deref() {
                 Some("poc") => Some(Perfil::Poc),
                 Some("production") => Some(Perfil::Producao),
                 Some("standard") | None => None,
-                Some(outro) => return erro(format!("perfil desconhecido: {outro}")),
+                Some(outro) => return erro(idioma, &msg::init_unknown_profile(outro)),
             };
         }
         if vis.is_none() {
-            vis = match perguntar("Visibilidade (public/private) [vazio = não informar]: ")
-                .as_deref()
-            {
+            vis = match perguntar(&t(idioma, &msg::init_prompt_visibility())).as_deref() {
                 Some("public") => Some(Visibilidade::Publica),
                 Some("private") => Some(Visibilidade::Privada),
                 None => None,
-                Some(outro) => return erro(format!("visibilidade desconhecida: {outro}")),
+                Some(outro) => return erro(idioma, &msg::init_unknown_visibility(outro)),
             };
         }
         if github.is_none() {
-            github = perguntar("Repositório GitHub (DONO/REPO) [vazio = não informar]: ");
+            github = perguntar(&t(idioma, &msg::init_prompt_github()));
         }
     }
     let cfg = ConfigProjeto {
@@ -88,11 +81,8 @@ pub fn cmd_init(a: ArgsInit, _idioma: Idioma) -> ExitCode {
         ..ConfigProjeto::default()
     };
     if let Err(e) = salvar_config(&raiz, &cfg) {
-        return erro(format!(
-            "não foi possível gravar {}: {e}",
-            destino.display()
-        ));
+        return erro(idioma, &msg::init_write_failed(e, destino.display()));
     }
-    println!("Criado {}", destino.display());
+    println!("{}", t(idioma, &msg::init_created(destino.display())));
     ExitCode::SUCCESS
 }

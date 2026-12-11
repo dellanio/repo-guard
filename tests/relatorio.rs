@@ -300,7 +300,7 @@ fn ordem_das_secoes_no_texto() {
         EstadoValidador::NaoVerificado(NaoVerificado {
             validador: "ai-traces".to_string(),
             o_que: Texto::Msg(msg::validator_whole()),
-            motivo: msg::validator_failed("teste"),
+            motivo: msg::history_read_error("teste"),
             como_resolver: msg::validator_fix_cause(),
         }),
         vec![],
@@ -441,12 +441,12 @@ fn cobertura_de_escopo_de_repositorio_git() {
     assert_eq!(c.commits, 0);
 }
 
-/// Item com textos conhecidos: `validator.failed` e `history.read_error` só repetem o argumento.
+/// Item com textos conhecidos: `history.read_error` só repete o argumento.
 fn nv_texto(validador: &str, o_que: &str) -> NaoVerificado {
     NaoVerificado {
         validador: validador.to_string(),
         o_que: Texto::literal(o_que),
-        motivo: msg::validator_failed(format!("motivo de {o_que}")),
+        motivo: msg::history_read_error(format!("motivo de {o_que}")),
         como_resolver: msg::history_read_error(format!("resolva {o_que}")),
     }
 }

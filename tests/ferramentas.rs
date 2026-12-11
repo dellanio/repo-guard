@@ -919,7 +919,7 @@ fn doctor_lista_ausente() {
         .unwrap();
     let out = String::from_utf8_lossy(&o.stdout);
     assert_eq!(o.status.code(), Some(0), "{out}");
-    assert!(out.contains("gitleaks: ausente"), "{out}");
+    assert!(out.contains("gitleaks: missing"), "{out}");
     assert!(out.contains("repoguard doctor --install"), "{out}");
     assert!(
         out.contains("Denylist:"),
@@ -936,7 +936,7 @@ fn doctor_lista_instalada_e_outra_versao() {
     std::fs::write(dir.join(nome_binario_gitleaks()), BINARIO_FALSO).unwrap();
     let o = doctor(&pasta, tmp.path()).output().unwrap();
     let out = String::from_utf8_lossy(&o.stdout);
-    assert!(out.contains("gitleaks: instalada (8.30.1)"), "{out}");
+    assert!(out.contains("gitleaks: installed (8.30.1)"), "{out}");
 
     let pasta = tmp.path().join("tools-antiga");
     let dir = pasta.join("gitleaks").join("8.0.0");
@@ -945,7 +945,7 @@ fn doctor_lista_instalada_e_outra_versao() {
     let o = doctor(&pasta, tmp.path()).output().unwrap();
     let out = String::from_utf8_lossy(&o.stdout);
     assert!(
-        out.contains("gitleaks: outra versão instalada, use --install"),
+        out.contains("gitleaks: another version installed, use --install"),
         "{out}"
     );
 }
@@ -960,7 +960,7 @@ fn doctor_install_com_pasta_relativa_sai_3_sem_baixar() {
     assert_eq!(o.status.code(), Some(3));
     assert!(!tmp.path().join("tools-relativa").exists());
     let err = String::from_utf8_lossy(&o.stderr);
-    assert!(err.contains("absoluto"), "{err}");
+    assert!(err.contains("absolute path"), "{err}");
 }
 
 #[test]
@@ -977,7 +977,7 @@ fn doctor_install_nao_baixa_o_que_ja_esta_instalado() {
         .unwrap();
     let out = String::from_utf8_lossy(&o.stdout);
     assert_eq!(o.status.code(), Some(0), "{out}");
-    assert!(out.contains("gitleaks: instalada (8.30.1)"), "{out}");
+    assert!(out.contains("gitleaks: installed (8.30.1)"), "{out}");
     assert_eq!(
         std::fs::read(dir.join(nome_binario_gitleaks())).unwrap(),
         BINARIO_FALSO

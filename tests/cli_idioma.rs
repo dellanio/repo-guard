@@ -3,6 +3,7 @@
 mod comum;
 
 use assert_cmd::Command;
+use repoguard::i18n::{Idioma, msg, t};
 use serde_json::Value;
 use std::path::Path;
 use tempfile::TempDir;
@@ -135,17 +136,99 @@ fn idioma_desconhecido_da_flag_sai_no_idioma_da_variavel() {
     assert!(err.contains("idioma desconhecido: de"), "{err}");
 }
 
+/// O stderr de um comando, sem exigir sucesso.
+fn stderr_de(c: &mut Command) -> (Option<i32>, String) {
+    let o = c.output().unwrap();
+    (
+        o.status.code(),
+        String::from_utf8_lossy(&o.stderr).to_string(),
+    )
+}
+
 #[test]
-fn yaml_quebrado_com_flag() {
+fn yaml_quebrado_com_flag_sai_no_idioma() {
     let d = pasta(Some("profile: [\n"));
-    for extra in [&["--lang", "es"][..], &[][..]] {
-        let o = rg(d.path()).arg("scan").args(extra).output().unwrap();
-        assert_eq!(
-            o.status.code(),
-            Some(3),
-            "{}",
+    let arquivo = d.path().join(".repoguard.yml");
+    // O texto do erro vem do catálogo no idioma pedido; `arquivo:linha:` é dado. O espanhol ainda não
+    // tem arquivo e cai no inglês: o teste compara com `t`, sem frase fixa.
+    for (extra, idioma) in [(&["--lang", "es"][..], Idioma::Es), (&[][..], Idioma::En)] {
+        let (codigo, err) = stderr_de(rg(d.path()).arg("scan").args(extra));
+        assert_eq!(codigo, Some(3), "{err}");
+        let razao = t(idioma, &msg::config_yaml_invalid_type());
+        let esperado = t(
+            idioma,
+            &msg::cli_error(format!("{}:{}: {razao}", arquivo.display(), 1)),
+        );
+        assert_eq!(err.trim_end(), esperado);
+    }
+}
+
+#[test]
+fn erro_de_config_em_pt_br() {
+    let d = pasta(Some("perfil: padrao\n"));
+    let (codigo, err) = stderr_de(rg(d.path()).args(["scan", "--lang", "pt-BR"]));
+    assert_eq!(codigo, Some(3), "{err}");
+    assert_eq!(
+        err.trim_end(),
+        "erro: configuração inválida: .repoguard.yml: chave 'perfil' agora se chama 'profile'"
+    );
+    // Sem a flag, o mesmo erro sai em inglês.
+    let (codigo, err) = stderr_de(rg(d.path()).arg("scan"));
+    assert_eq!(codigo, Some(3), "{err}");
+    assert_eq!(
+        err.trim_end(),
+        "error: invalid configuration: .repoguard.yml: key 'perfil' is now called 'profile'"
+    );
+}
+
+/// Letras e palavras do português: nenhuma delas pode aparecer na saída em inglês.
+fn tem_portugues(texto: &str) -> bool {
+    texto.chars().any(|c| "ãõçáéíóúâêôà".contains(c)) || texto.contains(" não ")
+}
+
+#[test]
+fn saidas_en_sem_portugues() {
+    let d = pasta(None);
+    let vencido = pasta(Some(
+        "waivers:\n  - id: dependencies\n    scope: repository\n    reason: m\n    author: a\n    expires_on: 2020-01-01\n",
+    ));
+    let antigo = pasta(Some("perfil: padrao\n"));
+    let casos: Vec<(&str, Vec<&str>, &TempDir)> = vec![
+        ("doctor", vec!["doctor"], &d),
+        ("detect", vec!["detect", "."], &d),
+        ("waiver list vazio", vec!["waiver", "list"], &d),
+        ("waiver list vencido", vec!["waiver", "list"], &vencido),
+        ("init", vec!["init", "--profile", "poc", "--private"], &d),
+        ("init de novo", vec!["init", "--profile", "poc"], &d),
+        ("config antiga", vec!["scan"], &antigo),
+        ("regra desconhecida", vec!["explain", "nao.existe"], &d),
+        (
+            "waiver sem regra",
+            vec![
+                "waiver",
+                "add",
+                "--rule",
+                "nao.existe",
+                "--repository-scope",
+                "--reason",
+                "m",
+                "--author",
+                "a",
+                "--expires-on",
+                "2099-01-01",
+            ],
+            &d,
+        ),
+    ];
+    for (nome, args, pasta) in casos {
+        let o = rg(pasta.path()).args(&args).output().unwrap();
+        let tudo = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&o.stdout),
             String::from_utf8_lossy(&o.stderr)
         );
+        assert!(!tem_portugues(&tudo), "{nome}: {tudo}");
+        assert!(!tudo.trim().is_empty(), "{nome}: saída vazia");
     }
 }
 
@@ -307,4 +390,29 @@ fn explain_em_pt_br() {
     assert!(en.contains("Level: critical"), "{en}");
     assert!(en.contains("Category: Security"), "{en}");
     assert!(en.contains("Public only:"), "{en}");
+}
+
+#[test]
+fn detect_waiver_e_explain_em_pt_br() {
+    let d = pasta(None);
+    let saida = |args: &[&str]| {
+        let o = rg(d.path())
+            .args(args)
+            .args(["--lang", "pt-BR"])
+            .output()
+            .unwrap();
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        )
+    };
+    let detect = saida(&["detect", "."]);
+    assert!(detect.contains("Stacks detectadas:"), "{detect}");
+    assert!(detect.contains("Validadores:"), "{detect}");
+    assert!(saida(&["waiver", "list"]).contains("Agentes permitidos:"));
+    assert_eq!(
+        saida(&["explain", "nao.existe"]).trim_end(),
+        "erro: regra desconhecida: nao.existe"
+    );
 }

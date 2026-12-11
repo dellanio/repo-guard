@@ -2,6 +2,7 @@
 //! que vão rodar precisam e ainda não estão instaladas. O scan continua; só avisa.
 
 use super::{Ferramenta, buscar, localizar};
+use crate::i18n::{Idioma, msg, t};
 use crate::validador::{Esperado, Estado};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -88,17 +89,14 @@ pub fn lista_curta(ausentes: &[FerramentaAusente]) -> String {
 }
 
 /// O aviso do stderr (duas linhas, sem quebra no fim), ou `None` se nada falta.
-pub fn aviso(ausentes: &[FerramentaAusente]) -> Option<String> {
+pub fn aviso(idioma: Idioma, ausentes: &[FerramentaAusente]) -> Option<String> {
     if ausentes.is_empty() {
         return None;
     }
-    let inicio = if ausentes.len() == 1 {
-        "Falta 1 ferramenta".to_string()
-    } else {
-        format!("Faltam {} ferramentas", ausentes.len())
-    };
+    let inicio = msg::scan_missing_tools(ausentes.len() as u64, lista_curta(ausentes));
     Some(format!(
-        "{inicio}: {}\n→ rode: repoguard doctor --install",
-        lista_curta(ausentes)
+        "{}\n{}",
+        t(idioma, &inicio),
+        t(idioma, &msg::scan_install_hint())
     ))
 }

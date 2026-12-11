@@ -1,7 +1,7 @@
-use super::{PerfilArg, erro, visibilidade_da_flag};
+use super::{PerfilArg, erro, erro_texto, visibilidade_da_flag};
 use clap::{ArgGroup, Args, ValueEnum};
 use repoguard::ferramentas::checagem::aviso;
-use repoguard::i18n::Idioma;
+use repoguard::i18n::{Idioma, msg, t};
 use repoguard::modelo::Nivel;
 use repoguard::politica::LimiteFalha;
 use repoguard::relatorio::{Formato, renderizar, resumo};
@@ -78,12 +78,12 @@ pub fn cmd_scan(a: ArgsScan, idioma: Idioma) -> ExitCode {
     };
     let relatorio = match executar_scan_com_aviso(&opcoes, hoje_utc(), &|ausentes| {
         // No stderr, em qualquer formato: o stdout fica só com o relatório.
-        if let Some(a) = aviso(ausentes) {
+        if let Some(a) = aviso(idioma, ausentes) {
             eprintln!("{a}");
         }
     }) {
         Ok(r) => r,
-        Err(e) => return erro(e),
+        Err(e) => return erro_texto(idioma, &e.texto(idioma)),
     };
     let formato = match a.format {
         FormatoArg::Text => Formato::Texto,
@@ -94,13 +94,13 @@ pub fn cmd_scan(a: ArgsScan, idioma: Idioma) -> ExitCode {
         Some(arquivo) => {
             let completo = renderizar(&relatorio, formato);
             if let Err(e) = std::fs::write(&arquivo, completo) {
-                return erro(format!(
-                    "não foi possível gravar {}: {e}",
-                    arquivo.display()
-                ));
+                return erro(idioma, &msg::scan_write_failed(e, arquivo.display()));
             }
             print!("{}", resumo(&relatorio));
-            println!("Relatório gravado em {}", arquivo.display());
+            println!(
+                "{}",
+                t(idioma, &msg::scan_report_written(arquivo.display()))
+            );
         }
         None => {
             print!("{}", renderizar(&relatorio, formato));

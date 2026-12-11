@@ -4,7 +4,7 @@ use crate::conectores;
 use crate::config::{ErroConfig, carregar_config, carregar_denylist};
 use crate::escopo::{Escopo, EstadoHistorico, descobrir_raiz, montar_escopo};
 use crate::ferramentas::checagem::{FerramentaAusente, checar};
-use crate::i18n::{Idioma, Msg, msg};
+use crate::i18n::{Idioma, Msg, msg, t};
 use crate::modelo::{ConferirAMao, Perfil, Texto, VALIDADOR_ESCOPO, Visibilidade};
 use crate::politica::{LimiteFalha, avaliar};
 use crate::relatorio::{CoberturaEscopo, Relatorio};
@@ -34,15 +34,23 @@ pub struct OpcoesScan {
 #[derive(Debug)]
 pub enum ErroScan {
     Config(ErroConfig),
-    Escopo(String),
+    Escopo(Msg),
 }
 
+impl ErroScan {
+    /// O erro como a pessoa o lê, no idioma pedido.
+    pub fn texto(&self, idioma: Idioma) -> String {
+        match self {
+            ErroScan::Config(e) => e.texto(idioma),
+            ErroScan::Escopo(m) => t(idioma, m),
+        }
+    }
+}
+
+/// Só para depuração e para o trait `Error`: o texto em inglês. A CLI imprime `texto(idioma)`.
 impl fmt::Display for ErroScan {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            ErroScan::Config(e) => write!(f, "{e}"),
-            ErroScan::Escopo(m) => write!(f, "{m}"),
-        }
+        f.write_str(&self.texto(Idioma::En))
     }
 }
 

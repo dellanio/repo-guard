@@ -23,8 +23,6 @@ use std::sync::atomic::AtomicBool;
 /// entra em `fora`.
 pub const LIMITE_BLOB_BYTES: u64 = 5 * 1024 * 1024;
 
-const MSG_BARE: &str = "repositório sem árvore de trabalho (bare) não é suportado";
-
 /// Estado do histórico Git do escopo.
 #[derive(Debug)]
 pub enum EstadoHistorico {
@@ -243,15 +241,13 @@ impl fmt::Debug for FiltroIgnorados {
 }
 
 impl FiltroIgnorados {
-    fn novo(globs: &[String]) -> Result<Self, String> {
+    fn novo(globs: &[String]) -> Result<Self, Msg> {
         let mut b = GlobSetBuilder::new();
         for g in globs {
-            let glob = Glob::new(g).map_err(|e| format!("ignorados: glob '{g}' inválido: {e}"))?;
+            let glob = Glob::new(g).map_err(|e| msg::config_glob_invalid(e, g))?;
             b.add(glob);
         }
-        let conjunto = b
-            .build()
-            .map_err(|e| format!("ignored: não foi possível compilar os globs: {e}"))?;
+        let conjunto = b.build().map_err(msg::scope_globs_compile_failed)?;
         Ok(Self {
             globs: globs.to_vec(),
             conjunto,
@@ -276,50 +272,48 @@ impl FiltroIgnorados {
     }
 }
 
+/// Contexto em inglês para um erro do `gix` que vira o argumento `{error}` de uma mensagem do histórico:
+/// é texto de diagnóstico, do mesmo tipo do que o próprio `gix` escreve, e não passa pelo catálogo.
 fn texto_erro<E: fmt::Display>(contexto: &'static str) -> impl Fn(E) -> String {
     move |e| format!("{contexto}: {e}")
 }
 
 /// Raiz que `montar_escopo` usaria para `pedido`: a do repositório Git que contém a pasta
 /// (descoberta só com `gix`, sem o binário `git`) ou a própria pasta, se não houver repositório.
-pub fn descobrir_raiz(pedido: &Path) -> Result<PathBuf, String> {
-    let pedido = std::path::absolute(pedido).map_err(texto_erro("caminho pedido inválido"))?;
-    let meta = fs::metadata(&pedido)
-        .map_err(|e| format!("não foi possível acessar {}: {e}", pedido.display()))?;
+pub fn descobrir_raiz(pedido: &Path) -> Result<PathBuf, Msg> {
+    let pedido = std::path::absolute(pedido).map_err(msg::scope_path_invalid)?;
+    let meta = fs::metadata(&pedido).map_err(|e| msg::scope_cannot_access(e, pedido.display()))?;
     if !meta.is_dir() {
-        return Err(format!("{} não é uma pasta", pedido.display()));
+        return Err(msg::scope_not_a_folder(pedido.display()));
     }
     match gix::discover::upwards(&pedido) {
         Ok(_) => {
             let seguro = abrir_repositorio(&pedido)?;
             let repo = seguro.to_thread_local();
             match repo.workdir() {
-                Some(w) => {
-                    std::path::absolute(w).map_err(texto_erro("raiz do repositório inválida"))
-                }
-                None => Err(MSG_BARE.to_string()),
+                Some(w) => std::path::absolute(w).map_err(msg::scope_root_invalid),
+                None => Err(msg::scope_bare_unsupported()),
             }
         }
         Err(e) if sem_repositorio(&e) => Ok(pedido),
-        Err(e) => Err(format!("não foi possível abrir o repositório Git: {e}")),
+        Err(e) => Err(msg::scope_git_open_failed(e)),
     }
 }
 
 /// Monta o escopo a partir da pasta pedida. Se ela estiver dentro de um repositório Git, a raiz é a do
 /// repositório (o `pedido` fica registrado). Sem repositório, lista todos os arquivos da pasta.
-pub fn montar_escopo(pedido: &Path, ignorados: &[String]) -> Result<Escopo, String> {
-    let pedido = std::path::absolute(pedido).map_err(texto_erro("caminho pedido inválido"))?;
-    let meta = fs::metadata(&pedido)
-        .map_err(|e| format!("não foi possível acessar {}: {e}", pedido.display()))?;
+pub fn montar_escopo(pedido: &Path, ignorados: &[String]) -> Result<Escopo, Msg> {
+    let pedido = std::path::absolute(pedido).map_err(msg::scope_path_invalid)?;
+    let meta = fs::metadata(&pedido).map_err(|e| msg::scope_cannot_access(e, pedido.display()))?;
     if !meta.is_dir() {
-        return Err(format!("{} não é uma pasta", pedido.display()));
+        return Err(msg::scope_not_a_folder(pedido.display()));
     }
     let filtro = FiltroIgnorados::novo(ignorados)?;
 
     match gix::discover::upwards(&pedido) {
         Ok(_) => montar_com_git(pedido, filtro),
         Err(e) if sem_repositorio(&e) => montar_sem_git(pedido, filtro),
-        Err(e) => Err(format!("não foi possível abrir o repositório Git: {e}")),
+        Err(e) => Err(msg::scope_git_open_failed(e)),
     }
 }
 
@@ -336,11 +330,11 @@ fn sem_repositorio(e: &gix::Error) -> bool {
     )
 }
 
-fn abrir_repositorio(pedido: &Path) -> Result<gix::ThreadSafeRepository, String> {
+fn abrir_repositorio(pedido: &Path) -> Result<gix::ThreadSafeRepository, Msg> {
     gix::ThreadSafeRepository::discover_opts(pedido, Default::default(), |opcoes, _confianca| {
         opcoes_de_abertura(opcoes)
     })
-    .map_err(texto_erro("não foi possível abrir o repositório Git"))
+    .map_err(msg::scope_git_open_failed)
 }
 
 /// Ajusta as opções de abertura do `gix` para que nada seja executado e nada fique mascarado.
@@ -362,12 +356,12 @@ fn opcoes_de_abertura(mut opcoes: gix::open::Options) -> gix::open::Options {
     opcoes.config_overrides(["core.useReplaceRefs=false"])
 }
 
-fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, String> {
+fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, Msg> {
     let seguro = abrir_repositorio(&pedido)?;
     let repo = seguro.to_thread_local();
     let raiz = match repo.workdir() {
-        Some(w) => std::path::absolute(w).map_err(texto_erro("raiz do repositório inválida"))?,
-        None => return Err(MSG_BARE.to_string()),
+        Some(w) => std::path::absolute(w).map_err(msg::scope_root_invalid)?,
+        None => return Err(msg::scope_bare_unsupported()),
     };
     let mut fora = Vec::new();
     let mut links = HashSet::new();
@@ -375,7 +369,7 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, St
     // Rastreados: entradas do índice.
     let indice = repo
         .index_or_empty()
-        .map_err(texto_erro("não foi possível ler o índice"))?;
+        .map_err(msg::scope_index_read_failed)?;
     let mut estado: gix::index::State = (**indice).clone().into_parts().0;
     drop(indice);
     let mut rastreados = BTreeSet::new();
@@ -406,7 +400,7 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, St
     // Não rastreados: dirwalk do gix, respeitando .gitignore, .git/info/exclude e o excludes global.
     let opcoes = repo
         .dirwalk_options()
-        .map_err(texto_erro("opções do dirwalk"))?
+        .map_err(msg::scope_dirwalk_options_failed)?
         .emit_untracked(gix::dir::walk::EmissionMode::Matching)
         .emit_ignored(None)
         .emit_tracked(false)
@@ -423,9 +417,7 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, St
             opcoes,
             &mut coleta,
         )
-        .map_err(texto_erro(
-            "não foi possível percorrer a árvore de trabalho",
-        ))?;
+        .map_err(msg::scope_worktree_walk_failed)?;
     let erros_leitura = resultado.dirwalk.read_dir_errors;
     drop(resultado);
     let mut nao_rastreados = BTreeSet::new();
@@ -459,13 +451,12 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, St
         });
     }
 
-    let historico = if repo
-        .is_shallow()
-        .map_err(texto_erro("não foi possível verificar se o clone é raso"))?
-    {
+    let historico = if repo.is_shallow().map_err(msg::scope_shallow_check_failed)? {
         EstadoHistorico::Raso
     } else {
-        EstadoHistorico::Completo(Historico::novo(seguro, filtro.clone())?)
+        EstadoHistorico::Completo(
+            Historico::novo(seguro, filtro.clone()).map_err(msg::history_read_error)?,
+        )
     };
 
     let mut casados = vec![BTreeSet::new(); filtro.globs.len()];
@@ -474,7 +465,7 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, St
     if !filtro.vazio()
         && let EstadoHistorico::Completo(h) = &historico
     {
-        for caminho in h.caminhos_brutos()? {
+        for caminho in h.caminhos_brutos().map_err(msg::history_read_error)? {
             for i in filtro.casados(caminho) {
                 casados[i].insert(caminho.clone());
             }
@@ -564,7 +555,7 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, St
     })
 }
 
-fn montar_sem_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, String> {
+fn montar_sem_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, Msg> {
     let raiz = pedido.clone();
     let mut fora = Vec::new();
     let mut encontrados = BTreeSet::new();

@@ -181,7 +181,7 @@ fn chave_antiga_explica_a_nova() {
     assert_eq!(s.status.code(), Some(3));
     let err = String::from_utf8_lossy(&s.stderr);
     assert!(
-        err.contains("chave 'perfil' agora se chama 'profile'"),
+        err.contains("key 'perfil' is now called 'profile'"),
         "{err}"
     );
     assert!(!err.contains("segredo-que-nao-deve-aparecer"), "{err}");
@@ -214,7 +214,7 @@ fn chave_antiga_de_waiver_e_de_agente_explica_a_nova() {
         assert_eq!(s.status.code(), Some(3), "{yaml}");
         let err = String::from_utf8_lossy(&s.stderr);
         assert!(
-            err.contains(&format!("chave '{antiga}' agora se chama '{nova}'")),
+            err.contains(&format!("key '{antiga}' is now called '{nova}'")),
             "{err}"
         );
         assert!(!err.contains("valor-secreto-1"), "{err}");
@@ -251,7 +251,7 @@ fn conector_desconhecido_em_disabled_e_erro() {
         assert_eq!(s.status.code(), Some(3), "{id}");
         let err = String::from_utf8_lossy(&s.stderr);
         assert!(
-            err.contains(&format!("disabled: conector desconhecido '{id}'")),
+            err.contains(&format!("disabled: unknown connector '{id}'")),
             "{err}"
         );
     }
@@ -430,7 +430,7 @@ fn waiver_add_valido_aparece_no_topo() {
         30,
     )
     .code(0)
-    .stderr(predicate::str::contains("comentários"));
+    .stderr(predicate::str::contains("comments in .repoguard.yml"));
     let (codigo, v) = json(&r, &[]);
     assert_eq!(codigo, 2, "{v}");
     let ids: Vec<&str> = v["active_waivers"]
@@ -506,7 +506,7 @@ fn doctor_le_denylist_da_variavel() {
     let _ = std::fs::remove_file(&arq);
     assert_eq!(o.status.code(), Some(0));
     let out = String::from_utf8_lossy(&o.stdout);
-    assert!(out.contains("3 entradas"), "{out}");
+    assert!(out.contains("3 entries"), "{out}");
     assert!(
         !out.contains("SEGREDO-UM") && !out.contains("ZZ[0-9]+"),
         "{out}"
@@ -552,7 +552,7 @@ fn detect_lista_stacks_e_validadores() {
     rg(r.caminho()).arg("detect").assert().code(0).stdout(
         predicate::str::contains("github_actions")
             .and(predicate::str::contains("hygiene"))
-            .and(predicate::str::contains("ainda não disponível")),
+            .and(predicate::str::contains("not available yet")),
     );
 }
 
@@ -626,7 +626,7 @@ fn waiver_list_marca_vencido() {
         .args(["waiver", "list"])
         .assert()
         .code(0)
-        .stdout(predicate::str::contains("vencido"));
+        .stdout(predicate::str::contains("expired"));
 }
 
 #[test]
@@ -796,7 +796,7 @@ fn waiver_add_linha_nao_le_por_pasta_ligada() {
         String::from_utf8_lossy(&o.stdout),
         String::from_utf8_lossy(&o.stderr)
     );
-    assert!(tudo.contains("link simbólico"), "{tudo}");
+    assert!(tudo.contains("symbolic link"), "{tudo}");
     assert!(!r.caminho().join(".repoguard.yml").exists());
 }
 
@@ -840,7 +840,7 @@ fn waiver_list_neutraliza_caracteres_de_controle() {
     assert!(!out.contains('\x1b'), "{out:?}");
     assert!(!out.contains('\r'), "{out:?}");
     assert!(!out.contains('\x07'), "{out:?}");
-    assert!(out.contains("vencido"), "{out}");
+    assert!(out.contains("expired"), "{out}");
 }
 
 #[test]
@@ -848,6 +848,7 @@ fn scan_limpo_nao_imprime_linha_generica_de_panico() {
     let r = repo(true);
     let saida = rg(r.caminho()).args(["scan"]).output().unwrap();
     let err = String::from_utf8_lossy(&saida.stderr);
+    assert!(!err.contains("internal repoguard error"), "{err}");
     assert!(!err.contains("erro interno do repoguard"), "{err}");
 }
 
@@ -856,7 +857,7 @@ fn situacoes_do_detect(r: &RepoTeste) -> std::collections::BTreeMap<String, Stri
     let saida = rg(r.caminho()).arg("detect").output().unwrap();
     assert_eq!(saida.status.code(), Some(0));
     let texto = String::from_utf8_lossy(&saida.stdout).to_string();
-    let depois = texto.split("Validadores:").nth(1).unwrap();
+    let depois = texto.split("Validators:").nth(1).unwrap();
     depois
         .lines()
         .filter_map(|l| l.trim().split_once(": "))
@@ -890,17 +891,17 @@ fn detect_e_scan_concordam_na_aplicabilidade() {
         if val["status"] == "skipped" {
             let motivo = val["reason_code"].as_str().unwrap_or("");
             // Pulado por `aplica` (sem candidatos): o `detect` só olha stack e configuração e
-            // diz "rodaria"; o validador decide ao ver os arquivos.
+            // diz "would run"; o validador decide ao ver os arquivos.
             let sem_candidatos = id == "secure-defaults"
-                && sit == "rodaria"
+                && sit == "would run"
                 && motivo == "secure-defaults.not_applicable";
             assert!(
-                sem_candidatos || (sit.starts_with("desligado") && motivo == "validator.disabled"),
+                sem_candidatos || (sit.starts_with("turned off") && motivo == "validator.disabled"),
                 "{id}: detect '{sit}' x scan '{motivo}'"
             );
         } else {
             assert!(
-                sit == "rodaria" || sit == "ainda não disponível",
+                sit == "would run" || sit == "not available yet",
                 "{id}: detect '{sit}' x scan {}",
                 val["status"]
             );
@@ -915,11 +916,11 @@ fn detect_e_scan_concordam_na_aplicabilidade() {
         .collect();
     for (id, sit) in &detect {
         if !listados.contains(&id.as_str()) {
-            assert!(sit.starts_with("não se aplica"), "{id}: {sit}");
+            assert!(sit.starts_with("not applicable"), "{id}: {sit}");
         }
     }
-    assert!(detect["authors"].starts_with("não se aplica"));
-    assert!(detect["hygiene"].starts_with("desligado"));
+    assert!(detect["authors"].starts_with("not applicable"));
+    assert!(detect["hygiene"].starts_with("turned off"));
 }
 
 /// Commits antigos (anteriores à tarefa que montou os valores das fixtures em tempo de execução) cujo
