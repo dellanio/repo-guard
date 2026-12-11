@@ -1,6 +1,8 @@
 # Connector template. Copy the folder to src/conectores/<id>/ and replace `example` with the connector id
 # here and in mod.rs. build.rs ignores folders that start with `_`; a test checks that this file stays
 # valid. An unknown field, an invalid value or a rule outside the prefix breaks the build.
+# Everything here is English: the rule texts and `messages:` are the reference. Translations go in
+# `texts.<language>.yml` next to this file (see texts.pt-BR.yml); a missing translation falls back to English.
 
 id: example                 # same as the folder name: lowercase letters, digits and `-`
 category: security          # security | publication | administrative (weighs on the connector's not_verified)
@@ -15,9 +17,19 @@ rules:
     level: high                 # critical | high | medium | low | info | from_source
     # category: publication     # optional: only when it differs from the connector category
     public_only: false
-    title: "Algo inseguro versionado"
-    why: "Uma frase sobre o risco, sem estatística que não dê para conferir na fonte."
-    how_to_fix: "O que fazer para corrigir."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `example.something-insecure`)"
+    title: "Something insecure is committed"
+    why: "One sentence about the risk, with no statistic that cannot be checked at the source."
+    how_to_fix: "What to do to fix it."
+    how_to_verify: "repoguard scan --format json (filter the rule `example.something-insecure`)"   # a command: English only
     sources:                    # security rule: at least one checked https:// primary source
       - "https://exemplo.invalid/documentacao-oficial"
+
+# Messages this connector builds (what could not be verified, what to check by hand, what was left out).
+# Keys start with the connector id. `{name}` is a placeholder (lowercase letters and `_`); a message with
+# `one` and `other` is plural and also receives `{count}`. Each translation uses exactly the same
+# placeholders as the English text (the `one` form may leave out `{count}`).
+messages:
+  example.file_too_large: "{path} is larger than {limit} and was not scanned"
+  example.items_found:
+    one: "Found {count} item in {path}"
+    other: "Found {count} items in {path}"

@@ -115,7 +115,18 @@ impl Texto {
 /// Lê um catálogo de referência (inglês). Plural precisa de `one` e `other` (verificação 4 do §6.3), e
 /// todo marcador precisa servir de nome de parâmetro.
 pub fn ler_catalogo(arquivo: &str, texto: &str) -> Result<Catalogo, String> {
-    let c = ler(arquivo, texto, true)?;
+    let valor: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str(texto).map_err(|e| format!("{arquivo}: {e}"))?;
+    ler_catalogo_de_valor(arquivo, &valor)
+}
+
+/// Como `ler_catalogo`, sobre um valor YAML já lido: serve à seção `messages:` de um `conector.yml`.
+/// `Null` (seção vazia) é um catálogo vazio.
+pub fn ler_catalogo_de_valor(
+    arquivo: &str,
+    valor: &serde_yaml_ng::Value,
+) -> Result<Catalogo, String> {
+    let c = de_valor(arquivo, valor, true)?;
     let mut erros = Vec::new();
     for (chave, t) in &c.mensagens {
         for nome in t.parametros() {
@@ -147,7 +158,17 @@ pub fn ler_catalogo(arquivo: &str, texto: &str) -> Result<Catalogo, String> {
 
 /// Lê uma tradução. Plural pode vir sem `one` aqui; `validar_traducao` decide pelo idioma.
 pub fn ler_traducao(arquivo: &str, texto: &str) -> Result<Catalogo, String> {
-    ler(arquivo, texto, false)
+    let valor: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str(texto).map_err(|e| format!("{arquivo}: {e}"))?;
+    ler_traducao_de_valor(arquivo, &valor)
+}
+
+/// Como `ler_traducao`, sobre um valor YAML já lido (a seção `messages:` de um `texts.<idioma>.yml`).
+pub fn ler_traducao_de_valor(
+    arquivo: &str,
+    valor: &serde_yaml_ng::Value,
+) -> Result<Catalogo, String> {
+    de_valor(arquivo, valor, false)
 }
 
 /// Confere uma tradução contra o inglês (verificações 2 e 3 do §6.3): idioma conhecido, só chaves que
@@ -159,22 +180,13 @@ pub fn validar_traducao(
     traducao: &Catalogo,
     idioma: &str,
 ) -> Vec<String> {
-    if idioma == INGLES {
-        return vec![format!(
-            "{arquivo}: English is the reference catalog, not a translation; put English texts there"
-        )];
+    if let Some(e) = conferir_idioma(arquivo, idioma) {
+        return vec![e];
     }
-    let Some(&(_, tem_one)) = IDIOMAS.iter().find(|(c, _)| *c == idioma) else {
-        let aceitos: Vec<&str> = IDIOMAS
-            .iter()
-            .map(|(c, _)| *c)
-            .filter(|c| *c != INGLES)
-            .collect();
-        return vec![format!(
-            "{arquivo}: unknown language `{idioma}`; accepted: {}",
-            aceitos.join(", ")
-        )];
-    };
+    let tem_one = IDIOMAS
+        .iter()
+        .find(|(c, _)| *c == idioma)
+        .is_some_and(|(_, one)| *one);
     let mut erros = Vec::new();
     for (chave, tr) in &traducao.mensagens {
         let Some(en) = ingles.mensagens.get(chave) else {
@@ -226,6 +238,28 @@ pub fn validar_traducao(
     erros
 }
 
+/// `None` se `idioma` é o código de uma tradução (`pt-BR`, `es`, `fr`, `zh-CN`); senão, o erro: o
+/// inglês é a referência e outro código é desconhecido.
+fn conferir_idioma(arquivo: &str, idioma: &str) -> Option<String> {
+    if idioma == INGLES {
+        return Some(format!(
+            "{arquivo}: English is the reference catalog, not a translation; put English texts there"
+        ));
+    }
+    if IDIOMAS.iter().any(|(c, _)| *c == idioma) {
+        return None;
+    }
+    let aceitos: Vec<&str> = IDIOMAS
+        .iter()
+        .map(|(c, _)| *c)
+        .filter(|c| *c != INGLES)
+        .collect();
+    Some(format!(
+        "{arquivo}: unknown language `{idioma}`; accepted: {}",
+        aceitos.join(", ")
+    ))
+}
+
 /// `None` se `texto` usa exatamente os marcadores `esperado`; senão, a explicação.
 fn comparar(esperado: &BTreeSet<String>, texto: &str) -> Option<String> {
     let achado = marcadores(texto);
@@ -270,9 +304,11 @@ fn chave_valida(chave: &str) -> bool {
         })
 }
 
-fn ler(arquivo: &str, texto: &str, referencia: bool) -> Result<Catalogo, String> {
-    let valor: serde_yaml_ng::Value =
-        serde_yaml_ng::from_str(texto).map_err(|e| format!("{arquivo}: {e}"))?;
+fn de_valor(
+    arquivo: &str,
+    valor: &serde_yaml_ng::Value,
+    referencia: bool,
+) -> Result<Catalogo, String> {
     let mapa = match valor {
         serde_yaml_ng::Value::Null => return Ok(Catalogo::default()),
         serde_yaml_ng::Value::Mapping(m) => m,
@@ -282,7 +318,7 @@ fn ler(arquivo: &str, texto: &str, referencia: bool) -> Result<Catalogo, String>
     let mut erros = Vec::new();
     for (k, v) in mapa {
         let Some(chave) = k.as_str().map(str::to_string) else {
-            erros.push(format!("{arquivo}: key {} is not a text", nome_yaml(&k)));
+            erros.push(format!("{arquivo}: key {} is not a text", nome_yaml(k)));
             continue;
         };
         if !chave_valida(&chave) {
@@ -291,7 +327,7 @@ fn ler(arquivo: &str, texto: &str, referencia: bool) -> Result<Catalogo, String>
             ));
             continue;
         }
-        match ler_texto(&v, referencia) {
+        match ler_texto(v, referencia) {
             Ok(t) => {
                 mensagens.insert(chave, t);
             }
@@ -346,4 +382,206 @@ fn nome_yaml(v: &serde_yaml_ng::Value) -> String {
         Some(s) => format!("`{s}`"),
         None => format!("{v:?}"),
     }
+}
+
+/// Nome da função gerada para uma chave: `.` e `-` viram `_` (`forbidden-files.x` →
+/// `forbidden_files_x`).
+pub fn nome_de_funcao(chave: &str) -> String {
+    chave.replace(['.', '-'], "_")
+}
+
+/// As mensagens em inglês de um conector (a seção `messages:` do `conector.yml`).
+pub struct MensagensDoConector<'a> {
+    pub id: &'a str,
+    pub arquivo: &'a str,
+    pub catalogo: &'a Catalogo,
+}
+
+/// Confere as chaves do inglês de todos os catálogos juntos (`conectores` traz todo conector, mesmo o
+/// sem mensagens): a primeira parte de uma chave do núcleo nunca é id de conector; uma chave de conector
+/// começa pelo id do próprio conector, nunca pelo de outro; e duas chaves nunca viram a mesma função
+/// gerada. Devolve os erros, cada um com arquivo e chave.
+pub fn conferir_chaves(
+    arquivo_nucleo: &str,
+    nucleo: &Catalogo,
+    conectores: &[MensagensDoConector],
+) -> Vec<String> {
+    let mut erros = Vec::new();
+    let area = |chave: &str| chave.split('.').next().unwrap_or_default().to_string();
+    let e_conector = |id: &str| conectores.iter().any(|c| c.id == id);
+    for chave in nucleo.mensagens.keys() {
+        let a = area(chave);
+        if e_conector(&a) {
+            erros.push(format!(
+                "{arquivo_nucleo}: key `{chave}`: starts with connector id `{a}`; \
+                 connector messages live in the connector folder"
+            ));
+        }
+    }
+    for c in conectores {
+        for chave in c.catalogo.mensagens.keys() {
+            let a = area(chave);
+            if a == c.id {
+                continue;
+            }
+            if e_conector(&a) {
+                erros.push(format!(
+                    "{}: key `{chave}`: belongs to connector `{a}`; a message key must start with \
+                     `{}.`",
+                    c.arquivo, c.id
+                ));
+            } else {
+                erros.push(format!(
+                    "{}: key `{chave}`: a message key must start with the connector id `{}.`",
+                    c.arquivo, c.id
+                ));
+            }
+        }
+    }
+    let mut funcoes: BTreeMap<String, (&str, &str)> = BTreeMap::new();
+    let todas = nucleo
+        .mensagens
+        .keys()
+        .map(|k| (arquivo_nucleo, k.as_str()))
+        .chain(conectores.iter().flat_map(|c| {
+            c.catalogo
+                .mensagens
+                .keys()
+                .map(move |k| (c.arquivo, k.as_str()))
+        }));
+    for (arquivo, chave) in todas {
+        let nome = nome_de_funcao(chave);
+        if let Some((outro_arquivo, outra)) = funcoes.insert(nome.clone(), (arquivo, chave)) {
+            erros.push(format!(
+                "{arquivo}: key `{chave}` and key `{outra}` ({outro_arquivo}) both become function \
+                 `msg::{nome}`"
+            ));
+        }
+    }
+    erros
+}
+
+/// Os campos de uma regra que uma tradução pode trazer; cada um é opcional e cai no inglês quando falta.
+/// `how_to_verify` (um comando) e `sources` não se traduzem.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextoDeRegra {
+    pub titulo: Option<String>,
+    pub por_que: Option<String>,
+    pub como_corrigir: Option<String>,
+}
+
+/// O conteúdo de um `texts.<idioma>.yml`: textos de regra (por id) e a seção `messages:`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TextosDoConector {
+    pub regras: BTreeMap<String, TextoDeRegra>,
+    pub mensagens: Catalogo,
+}
+
+/// O código de idioma no nome de um arquivo `texts.<código>.yml` (o código pode ainda ser inválido).
+pub fn codigo_do_arquivo_de_textos(nome: &str) -> Option<&str> {
+    nome.strip_prefix("texts.")?.strip_suffix(".yml")
+}
+
+/// Lê e confere um `texts.<código>.yml` de um conector. `regras` são os ids das regras do conector
+/// (inclusive as de `outside_prefix`); `ingles` é a seção `messages:` do `conector.yml`. Chaves de topo:
+/// um id de regra (mapa com `title`, `why`, `how_to_fix`, todos opcionais e não vazios) ou `messages`.
+/// Devolve todos os erros de uma vez, cada um com arquivo e chave.
+pub fn ler_textos_do_conector(
+    arquivo: &str,
+    codigo: &str,
+    texto: &str,
+    regras: &[&str],
+    ingles: &Catalogo,
+) -> Result<TextosDoConector, Vec<String>> {
+    if let Some(e) = conferir_idioma(arquivo, codigo) {
+        return Err(vec![e]);
+    }
+    let valor: serde_yaml_ng::Value =
+        serde_yaml_ng::from_str(texto).map_err(|e| vec![format!("{arquivo}: {e}")])?;
+    let mapa = match valor {
+        serde_yaml_ng::Value::Null => return Ok(TextosDoConector::default()),
+        serde_yaml_ng::Value::Mapping(m) => m,
+        _ => {
+            return Err(vec![format!(
+                "{arquivo}: expected a mapping of rule id → texts, plus `messages`"
+            )]);
+        }
+    };
+    let mut erros = Vec::new();
+    let mut saida = TextosDoConector::default();
+    for (k, v) in &mapa {
+        let Some(chave) = k.as_str() else {
+            erros.push(format!("{arquivo}: key {} is not a text", nome_yaml(k)));
+            continue;
+        };
+        if chave == "messages" {
+            match ler_traducao_de_valor(arquivo, v) {
+                Ok(c) => {
+                    erros.extend(validar_traducao(arquivo, ingles, &c, codigo));
+                    saida.mensagens = c;
+                }
+                Err(e) => erros.push(e),
+            }
+        } else if !regras.contains(&chave) {
+            erros.push(format!(
+                "{arquivo}: key `{chave}` is not a rule of this connector (renamed or removed?)"
+            ));
+        } else {
+            match ler_texto_de_regra(arquivo, chave, v) {
+                Ok(t) => {
+                    saida.regras.insert(chave.to_string(), t);
+                }
+                Err(e) => erros.extend(e),
+            }
+        }
+    }
+    if erros.is_empty() {
+        Ok(saida)
+    } else {
+        Err(erros)
+    }
+}
+
+fn ler_texto_de_regra(
+    arquivo: &str,
+    regra: &str,
+    v: &serde_yaml_ng::Value,
+) -> Result<TextoDeRegra, Vec<String>> {
+    let local = |campo: &str, e: &str| format!("{arquivo}: key `{regra}`: field `{campo}`: {e}");
+    let serde_yaml_ng::Value::Mapping(m) = v else {
+        return Err(vec![format!(
+            "{arquivo}: key `{regra}`: expected a mapping with `title`, `why` and `how_to_fix`"
+        )]);
+    };
+    let mut t = TextoDeRegra::default();
+    let mut erros = Vec::new();
+    for (k, v) in m {
+        let campo = k.as_str().unwrap_or_default();
+        let destino = match campo {
+            "title" => &mut t.titulo,
+            "why" => &mut t.por_que,
+            "how_to_fix" => &mut t.como_corrigir,
+            "how_to_verify" | "sources" => {
+                erros.push(local(
+                    campo,
+                    "is not translated; it stays in conector.yml (English only)",
+                ));
+                continue;
+            }
+            _ => {
+                erros.push(format!(
+                    "{arquivo}: key `{regra}`: unknown field {}; only `title`, `why` and \
+                     `how_to_fix` can be translated",
+                    nome_yaml(k)
+                ));
+                continue;
+            }
+        };
+        match v.as_str() {
+            Some(s) if !s.trim().is_empty() => *destino = Some(s.to_string()),
+            Some(_) => erros.push(local(campo, "empty text")),
+            None => erros.push(local(campo, "expected a text")),
+        }
+    }
+    if erros.is_empty() { Ok(t) } else { Err(erros) }
 }

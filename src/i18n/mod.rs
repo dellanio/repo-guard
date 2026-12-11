@@ -165,13 +165,19 @@ pub fn formatar(modelo: &str, args: &[(&str, String)]) -> String {
     s
 }
 
-/// As chaves de mensagem do inglês sem tradução no idioma (vazio para `en`).
+/// As chaves sem tradução no idioma (vazio para `en`): mensagens do inglês (núcleo e conectores) e
+/// textos de regra (`<id da regra>.title|why|how_to_fix`).
 pub fn faltantes(idioma: Idioma) -> Vec<&'static str> {
-    TABELAS[Idioma::En as usize]
+    if idioma == Idioma::En {
+        return Vec::new();
+    }
+    let mut chaves: Vec<&'static str> = TABELAS[Idioma::En as usize]
         .iter()
         .map(|(k, _)| *k)
         .filter(|k| buscar(idioma, k).is_none())
-        .collect()
+        .collect();
+    chaves.extend(crate::catalogo::textos_faltantes(idioma));
+    chaves
 }
 
 #[cfg(test)]

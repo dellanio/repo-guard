@@ -11,6 +11,7 @@ use crate::catalogo;
 use crate::config::{AgentePermitido, AlcanceWaiver, ConfigProjeto, Waiver};
 use crate::escopo::{Escopo, EstadoHistorico, Ignorado};
 use crate::ferramentas::checagem::FerramentaAusente;
+use crate::i18n::Idioma;
 use crate::modelo::{
     Categoria, ConferirAMao, Evidencia, ItemFora, NaoVerificado, Perfil, Visibilidade,
 };
@@ -555,30 +556,6 @@ pub(crate) fn local_str(c: &CriticaAvaliada) -> String {
         s.push_str(&format!(" @{curto}"));
     }
     s
-}
-
-pub(crate) struct Textos {
-    pub titulo: String,
-    pub por_que: String,
-    pub como_corrigir: String,
-    pub como_verificar: String,
-}
-
-pub(crate) fn textos(regra: &str) -> Textos {
-    match catalogo::buscar(regra) {
-        Some(i) => Textos {
-            titulo: i.titulo.to_string(),
-            por_que: i.por_que.to_string(),
-            como_corrigir: i.como_corrigir.to_string(),
-            como_verificar: i.como_verificar.to_string(),
-        },
-        None => Textos {
-            titulo: regra.to_string(),
-            por_que: String::new(),
-            como_corrigir: String::new(),
-            como_verificar: String::new(),
-        },
-    }
 }
 
 /// `(estado, motivo)` de um validador.

@@ -771,3 +771,247 @@ fn regra_de_seguranca_implementada_tem_fonte_https() {
     }
     assert!(conferidas >= 5, "poucas regras conferidas: {conferidas}");
 }
+
+// ---- Mensagens e traduções por conector (texto YAML, sem tocar nos conectores reais) ----
+
+mod por_conector {
+    use repoguard::catalogo::{self, TextoRegra};
+    use repoguard::conectores::esquema::{self, Declaracao};
+    use repoguard::i18n::Idioma;
+    use repoguard::i18n::esquema::{
+        Catalogo, MensagensDoConector, conferir_chaves, ler_catalogo_de_valor,
+        ler_textos_do_conector,
+    };
+
+    /// Um `conector.yml` mínimo e válido, com `resto` (por exemplo uma seção `messages:`) no fim.
+    fn declaracao(id: &str, resto: &str) -> Result<Declaracao, String> {
+        let texto = format!(
+            "id: {id}\ncategory: security\nstacks: [universal]\npublic_only: false\nstatus: active\n\
+             flavor: rust\nrules:\n  - id: {id}.regra\n    level: high\n    public_only: false\n    \
+             title: \"T\"\n    why: \"W\"\n    how_to_fix: \"F\"\n    how_to_verify: \"V\"\n{resto}"
+        );
+        esquema::ler(&format!("src/conectores/{id}/conector.yml"), id, &texto)
+    }
+
+    fn mensagens_de(d: &Declaracao) -> Catalogo {
+        let nulo = serde_yaml_ng::Value::Null;
+        ler_catalogo_de_valor("conector.yml", d.mensagens.as_ref().unwrap_or(&nulo)).unwrap()
+    }
+
+    #[test]
+    fn mensagens_do_proprio_conector_sao_aceitas() {
+        let d = declaracao("alpha", "messages:\n  alpha.skipped: \"Skipped {path}\"\n").unwrap();
+        let c = mensagens_de(&d);
+        let erros = conferir_chaves(
+            "src/i18n/en.yml",
+            &Catalogo::default(),
+            &[MensagensDoConector {
+                id: "alpha",
+                arquivo: "src/conectores/alpha/conector.yml",
+                catalogo: &c,
+            }],
+        );
+        assert!(erros.is_empty(), "{erros:?}");
+    }
+
+    #[test]
+    fn mensagens_com_chave_de_outro_conector_e_erro_com_arquivo_e_chave() {
+        let d = declaracao("alpha", "messages:\n  beta.skipped: \"Skipped {path}\"\n").unwrap();
+        let alpha = mensagens_de(&d);
+        let beta = Catalogo::default();
+        let erros = conferir_chaves(
+            "src/i18n/en.yml",
+            &Catalogo::default(),
+            &[
+                MensagensDoConector {
+                    id: "alpha",
+                    arquivo: "src/conectores/alpha/conector.yml",
+                    catalogo: &alpha,
+                },
+                MensagensDoConector {
+                    id: "beta",
+                    arquivo: "src/conectores/beta/conector.yml",
+                    catalogo: &beta,
+                },
+            ],
+        );
+        assert_eq!(erros.len(), 1, "{erros:?}");
+        assert!(
+            erros[0].contains("src/conectores/alpha/conector.yml"),
+            "{erros:?}"
+        );
+        assert!(erros[0].contains("beta.skipped"), "{erros:?}");
+        assert!(erros[0].contains("beta"), "{erros:?}");
+
+        // Prefixo que não é de conector nenhum também é erro.
+        let d = declaracao("alpha", "messages:\n  scan.skipped: \"x\"\n").unwrap();
+        let alpha = mensagens_de(&d);
+        let erros = conferir_chaves(
+            "src/i18n/en.yml",
+            &Catalogo::default(),
+            &[MensagensDoConector {
+                id: "alpha",
+                arquivo: "src/conectores/alpha/conector.yml",
+                catalogo: &alpha,
+            }],
+        );
+        assert_eq!(erros.len(), 1, "{erros:?}");
+        assert!(erros[0].contains("scan.skipped"), "{erros:?}");
+    }
+
+    #[test]
+    fn mensagens_que_nao_sao_um_mapa_sao_erro() {
+        let d = declaracao("alpha", "messages: 3\n").unwrap();
+        let nulo = serde_yaml_ng::Value::Null;
+        let e = ler_catalogo_de_valor("conector.yml", d.mensagens.as_ref().unwrap_or(&nulo))
+            .unwrap_err();
+        assert!(e.contains("conector.yml"), "{e}");
+    }
+
+    #[test]
+    fn regra_com_why_vazio_em_ingles_e_erro() {
+        let texto = "id: alpha\ncategory: security\nstacks: [universal]\npublic_only: false\n\
+                     status: active\nflavor: rust\nrules:\n  - id: alpha.regra\n    level: high\n    \
+                     public_only: false\n    title: \"T\"\n    why: \"  \"\n    how_to_fix: \"F\"\n    \
+                     how_to_verify: \"V\"\n";
+        let e = esquema::ler("src/conectores/alpha/conector.yml", "alpha", texto).unwrap_err();
+        assert!(e.contains("src/conectores/alpha/conector.yml"), "{e}");
+        assert!(e.contains("why"), "{e}");
+    }
+
+    const REGRAS: &[&str] = &["alpha.regra", "alpha.outra", "patterns.*"];
+
+    fn ler_texts(codigo: &str, texto: &str) -> Result<(), Vec<String>> {
+        let arquivo = format!("src/conectores/alpha/texts.{codigo}.yml");
+        let ingles = {
+            let d =
+                declaracao("alpha", "messages:\n  alpha.skipped: \"Skipped {path}\"\n").unwrap();
+            mensagens_de(&d)
+        };
+        ler_textos_do_conector(&arquivo, codigo, texto, REGRAS, &ingles).map(|_| ())
+    }
+
+    #[test]
+    fn texts_valido_com_campos_opcionais_e_messages() {
+        let r = ler_texts(
+            "pt-BR",
+            "alpha.regra:\n  title: \"Título\"\nalpha.outra:\n  why: \"Porque\"\n  how_to_fix: \"Corrija\"\n\
+             \"patterns.*\":\n  title: \"Padrões\"\nmessages:\n  alpha.skipped: \"Ignorado {path}\"\n",
+        );
+        assert_eq!(r, Ok(()));
+        assert_eq!(ler_texts("zh-CN", ""), Ok(()));
+    }
+
+    #[test]
+    fn texts_com_regra_que_nao_existe_no_conector_e_erro() {
+        let erros = ler_texts("pt-BR", "alpha.fantasma:\n  title: \"X\"\n").unwrap_err();
+        assert_eq!(erros.len(), 1, "{erros:?}");
+        assert!(
+            erros[0].contains("src/conectores/alpha/texts.pt-BR.yml"),
+            "{erros:?}"
+        );
+        assert!(erros[0].contains("alpha.fantasma"), "{erros:?}");
+        // A regra de outro conector também não vale.
+        assert!(ler_texts("pt-BR", "beta.regra:\n  title: \"X\"\n").is_err());
+    }
+
+    #[test]
+    fn texts_em_ingles_e_erro() {
+        let erros = ler_texts("en", "alpha.regra:\n  title: \"X\"\n").unwrap_err();
+        assert_eq!(erros.len(), 1, "{erros:?}");
+        assert!(erros[0].contains("texts.en.yml"), "{erros:?}");
+        assert!(erros[0].contains("conector.yml") || erros[0].contains("English"));
+    }
+
+    #[test]
+    fn texts_de_idioma_desconhecido_e_erro() {
+        for codigo in ["de", "pt", "zh", ""] {
+            let erros = ler_texts(codigo, "alpha.regra:\n  title: \"X\"\n").unwrap_err();
+            assert_eq!(erros.len(), 1, "{codigo}: {erros:?}");
+            assert!(erros[0].contains("unknown language"), "{erros:?}");
+            assert!(erros[0].contains(&format!("`{codigo}`")), "{erros:?}");
+        }
+    }
+
+    #[test]
+    fn traducao_com_how_to_verify_ou_sources_e_erro() {
+        for campo in ["how_to_verify", "sources"] {
+            let texto = format!("alpha.regra:\n  title: \"X\"\n  {campo}: \"y\"\n");
+            let erros = ler_texts("es", &texto).unwrap_err();
+            assert_eq!(erros.len(), 1, "{campo}: {erros:?}");
+            assert!(erros[0].contains("texts.es.yml"), "{erros:?}");
+            assert!(erros[0].contains("alpha.regra"), "{erros:?}");
+            assert!(erros[0].contains(campo), "{erros:?}");
+        }
+    }
+
+    #[test]
+    fn texts_com_campo_desconhecido_vazio_ou_nao_texto_e_erro() {
+        for texto in [
+            "alpha.regra:\n  titel: \"X\"\n",
+            "alpha.regra:\n  title: \"  \"\n",
+            "alpha.regra:\n  why: 3\n",
+            "alpha.regra: \"X\"\n",
+            "- a\n",
+        ] {
+            assert!(ler_texts("fr", texto).is_err(), "{texto}");
+        }
+    }
+
+    #[test]
+    fn texts_messages_confere_chaves_e_marcadores_do_ingles() {
+        // Chave que não existe nas mensagens em inglês do conector (inclui a de outro conector).
+        for texto in [
+            "messages:\n  alpha.fantasma: \"x\"\n",
+            "messages:\n  beta.skipped: \"x {path}\"\n",
+            // Marcador diferente do inglês.
+            "messages:\n  alpha.skipped: \"Ignorado {caminho}\"\n",
+        ] {
+            let erros = ler_texts("pt-BR", texto).unwrap_err();
+            assert_eq!(erros.len(), 1, "{texto}: {erros:?}");
+            assert!(erros[0].contains("texts.pt-BR.yml"), "{erros:?}");
+        }
+    }
+
+    #[test]
+    fn textos_do_catalogo_em_ingles_batem_com_a_regra() {
+        let info = catalogo::buscar("secrets.secret-in-code").unwrap();
+        let t = catalogo::textos(Idioma::En, "secrets.secret-in-code");
+        assert_eq!(t.titulo, info.titulo);
+        assert_eq!(t.por_que, info.por_que);
+        assert_eq!(t.como_corrigir, info.como_corrigir);
+        assert_eq!(t.como_verificar, info.como_verificar);
+    }
+
+    #[test]
+    fn textos_resolvem_familia_e_regra_desconhecida() {
+        let familia = catalogo::textos(Idioma::En, "patterns.qualquer");
+        assert_eq!(
+            familia.titulo,
+            catalogo::buscar("patterns.qualquer").unwrap().titulo
+        );
+        let t = catalogo::textos(Idioma::En, "nao.existe");
+        assert_eq!(t.titulo, "nao.existe");
+        assert!(t.por_que.is_empty() && t.como_corrigir.is_empty() && t.como_verificar.is_empty());
+    }
+
+    #[test]
+    fn aplicar_traducao_cai_no_ingles_campo_a_campo() {
+        let info = catalogo::buscar("secrets.secret-in-code").unwrap();
+        let t = catalogo::aplicar_traducao(
+            info,
+            Some(&TextoRegra {
+                titulo: Some("Título"),
+                por_que: None,
+                como_corrigir: Some("Corrija"),
+            }),
+        );
+        assert_eq!(t.titulo, "Título");
+        assert_eq!(t.por_que, info.por_que);
+        assert_eq!(t.como_corrigir, "Corrija");
+        assert_eq!(t.como_verificar, info.como_verificar);
+        // Sem tradução nenhuma, tudo em inglês.
+        let t = catalogo::aplicar_traducao(info, None);
+        assert_eq!(t.titulo, info.titulo);
+    }
+}

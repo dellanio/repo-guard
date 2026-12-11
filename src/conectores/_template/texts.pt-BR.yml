@@ -1,0 +1,18 @@
+# Translation of this connector into Brazilian Portuguese: `texts.<language>.yml`, language one of
+# pt-BR, es, fr, zh-CN (English lives in conector.yml, never here).
+#
+# Top-level keys are rule ids of THIS connector, each with any of `title`, `why` and `how_to_fix`
+# (a field left out falls back to English, field by field), plus `messages:` with the translated
+# messages. `how_to_verify` and `sources` are not translated: putting them here breaks the build.
+# A key that is not in conector.yml (a renamed rule, a stale message) also breaks the build.
+# Rule texts are plain text: no placeholders. Here `how_to_fix` is left out on purpose, to show the fallback.
+
+example.something-insecure:
+  title: "Algo inseguro versionado"
+  why: "Uma frase sobre o risco, sem estatística que não dê para conferir na fonte."
+
+messages:
+  example.file_too_large: "{path} é maior que {limit} e não foi analisado"
+  example.items_found:
+    one: "Encontrado {count} item em {path}"
+    other: "Encontrados {count} itens em {path}"

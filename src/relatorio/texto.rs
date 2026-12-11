@@ -172,7 +172,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
                 Some(t) => format!("{tipo} (seria {t})"),
                 None => tipo.to_string(),
             };
-            let t = textos(&c.critica.regra);
+            let t = catalogo::textos(Idioma::En, &c.critica.regra);
             let _ = writeln!(
                 o,
                 "[{}] {} — {} — {}",

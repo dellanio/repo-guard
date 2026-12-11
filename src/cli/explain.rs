@@ -1,5 +1,6 @@
 use super::erro;
 use repoguard::catalogo::{self, NivelRegra};
+use repoguard::i18n::Idioma;
 use repoguard::modelo::Categoria;
 use std::process::ExitCode;
 
@@ -16,13 +17,14 @@ pub fn cmd_explain(id: &str) -> ExitCode {
         NivelRegra::Fixo(n) => repoguard::relatorio::nome(&n),
         NivelRegra::DaOrigem => "do scanner".to_string(),
     };
-    println!("{} ({})", r.titulo, r.id);
+    let t = catalogo::textos(Idioma::En, r.id);
+    println!("{} ({})", t.titulo, r.id);
     println!("Categoria: {categoria}");
     println!("Nível: {nivel}");
     println!("Só público: {}", if r.so_publico { "sim" } else { "não" });
-    println!("Por quê: {}", r.por_que);
-    println!("Como corrigir: {}", r.como_corrigir);
-    println!("Como verificar: {}", r.como_verificar);
+    println!("Por quê: {}", t.por_que);
+    println!("Como corrigir: {}", t.como_corrigir);
+    println!("Como verificar: {}", t.como_verificar);
     if !r.fontes.is_empty() {
         println!("Fontes:");
         for f in r.fontes {

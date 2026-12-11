@@ -1,6 +1,9 @@
 //! Núcleo de i18n: idiomas, plural, montagem das mensagens e validação dos catálogos.
 
-use repoguard::i18n::esquema::{ler_catalogo, ler_traducao, validar_traducao};
+use repoguard::i18n::esquema::{
+    Catalogo, MensagensDoConector, conferir_chaves, ler_catalogo, ler_catalogo_de_valor,
+    ler_textos_do_conector, ler_traducao, validar_traducao,
+};
 use repoguard::i18n::{Forma, Idioma, faltantes, forma_plural, formatar, msg, t};
 
 #[test]
@@ -128,14 +131,154 @@ fn traducao_faltante_cai_no_ingles() {
 #[test]
 fn faltantes_por_idioma() {
     assert!(faltantes(Idioma::En).is_empty());
-    assert!(
-        faltantes(Idioma::PtBr).is_empty(),
-        "{:?}",
-        faltantes(Idioma::PtBr)
-    );
+    // As mensagens do núcleo em pt-BR estão completas; os textos das regras entram na Tarefa 3.
+    let pt = faltantes(Idioma::PtBr);
+    assert!(!pt.contains(&"scan.missing_tools"), "{pt:?}");
     let es = faltantes(Idioma::Es);
     assert!(es.contains(&"cli.unknown_language"), "{es:?}");
     assert!(es.contains(&"scan.missing_tools"), "{es:?}");
+}
+
+#[test]
+fn faltantes_inclui_textos_de_regra_sem_traducao() {
+    let es = faltantes(Idioma::Es);
+    for chave in [
+        "secrets.secret-in-code.title",
+        "secrets.secret-in-code.why",
+        "secrets.secret-in-code.how_to_fix",
+    ] {
+        assert!(es.contains(&chave), "{chave} não está em {es:?}");
+    }
+    // `how_to_verify` não se traduz, então nunca falta.
+    assert!(es.iter().all(|k| !k.ends_with(".how_to_verify")));
+    assert!(faltantes(Idioma::En).is_empty());
+}
+
+fn conector<'a>(id: &'a str, c: &'a Catalogo) -> MensagensDoConector<'a> {
+    MensagensDoConector {
+        id,
+        arquivo: "src/conectores/alpha/conector.yml",
+        catalogo: c,
+    }
+}
+
+#[test]
+fn chave_do_nucleo_com_id_de_conector_e_erro() {
+    let nucleo = ler_catalogo("src/i18n/en.yml", "alpha.skipped: \"x\"\nscan.ok: \"y\"\n").unwrap();
+    let vazio = Catalogo::default();
+    let erros = conferir_chaves("src/i18n/en.yml", &nucleo, &[conector("alpha", &vazio)]);
+    assert_eq!(erros.len(), 1, "{erros:?}");
+    assert!(erros[0].contains("src/i18n/en.yml"), "{erros:?}");
+    assert!(erros[0].contains("alpha.skipped"), "{erros:?}");
+    // Sem conector com esse id, a mesma chave é uma área do núcleo e vale.
+    assert!(conferir_chaves("src/i18n/en.yml", &nucleo, &[]).is_empty());
+}
+
+#[test]
+fn colisao_de_nome_de_funcao_e_erro() {
+    // `a-b` e `a_b` viram a mesma função `msg::cli_a_b`.
+    let nucleo = ler_catalogo("src/i18n/en.yml", "cli.a-b: \"x\"\ncli.a_b: \"y\"\n").unwrap();
+    let erros = conferir_chaves("src/i18n/en.yml", &nucleo, &[]);
+    assert_eq!(erros.len(), 1, "{erros:?}");
+    assert!(
+        erros[0].contains("cli.a-b") && erros[0].contains("cli.a_b"),
+        "{erros:?}"
+    );
+    assert!(erros[0].contains("msg::cli_a_b"), "{erros:?}");
+
+    // Dentro de um conector, e entre núcleo e conector.
+    let c = ler_catalogo("c.yml", "alpha.x-y: \"x\"\nalpha.x_y: \"y\"\n").unwrap();
+    let erros = conferir_chaves(
+        "src/i18n/en.yml",
+        &Catalogo::default(),
+        &[conector("alpha", &c)],
+    );
+    assert_eq!(erros.len(), 1, "{erros:?}");
+    assert!(
+        erros[0].contains("alpha.x-y") && erros[0].contains("alpha.x_y"),
+        "{erros:?}"
+    );
+}
+
+/// Copia o `_template` para um diretório temporário (ele não entra no build) e confere os arquivos
+/// copiados com as mesmas funções do esquema que o `build.rs` usa.
+#[test]
+fn textos_caem_no_ingles_campo_a_campo() {
+    use repoguard::catalogo::{self, NivelRegra, RegraInfo, TextoRegra};
+    use repoguard::conectores::esquema;
+    use repoguard::modelo::{Categoria, Nivel};
+
+    fn vazar(s: &str) -> &'static str {
+        Box::leak(s.to_string().into_boxed_str())
+    }
+
+    let origem = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/conectores/_template");
+    let tmp = tempfile::tempdir().unwrap();
+    for nome in ["conector.yml", "texts.pt-BR.yml"] {
+        std::fs::copy(origem.join(nome), tmp.path().join(nome)).unwrap();
+    }
+    let ler = |nome: &str| std::fs::read_to_string(tmp.path().join(nome)).unwrap();
+
+    let d = esquema::ler("_template/conector.yml", "example", &ler("conector.yml")).unwrap();
+    let nulo = serde_yaml_ng::Value::Null;
+    let ingles = ler_catalogo_de_valor(
+        "_template/conector.yml",
+        d.mensagens.as_ref().unwrap_or(&nulo),
+    )
+    .unwrap();
+    assert!(ingles.mensagens.contains_key("example.file_too_large"));
+    assert!(ingles.mensagens.contains_key("example.items_found"));
+    assert!(
+        conferir_chaves(
+            "src/i18n/en.yml",
+            &Catalogo::default(),
+            &[conector("example", &ingles)]
+        )
+        .is_empty()
+    );
+
+    let regras: Vec<&str> = d.regras.iter().map(|r| r.id.as_str()).collect();
+    let tr = ler_textos_do_conector(
+        "_template/texts.pt-BR.yml",
+        "pt-BR",
+        &ler("texts.pt-BR.yml"),
+        &regras,
+        &ingles,
+    )
+    .unwrap();
+    assert!(!tr.mensagens.mensagens.is_empty());
+    let r = &d.regras[0];
+    let t = &tr.regras[&r.id];
+    assert!(t.titulo.is_some() && t.por_que.is_some());
+    assert!(
+        t.como_corrigir.is_none(),
+        "o modelo deixa `how_to_fix` de fora de propósito"
+    );
+
+    let info = RegraInfo {
+        id: vazar(&r.id),
+        dono: "example",
+        categoria: Categoria::Seguranca,
+        nivel: NivelRegra::Fixo(Nivel::Alto),
+        so_publico: false,
+        titulo: vazar(&r.titulo),
+        por_que: vazar(&r.por_que),
+        como_corrigir: vazar(&r.como_corrigir),
+        como_verificar: vazar(&r.como_verificar),
+        fontes: &[],
+    };
+    let traducao = TextoRegra {
+        titulo: t.titulo.as_deref().map(vazar),
+        por_que: t.por_que.as_deref().map(vazar),
+        como_corrigir: t.como_corrigir.as_deref().map(vazar),
+    };
+    let textos = catalogo::aplicar_traducao(&info, Some(&traducao));
+    assert_eq!(textos.titulo, t.titulo.clone().unwrap());
+    assert_eq!(textos.por_que, t.por_que.clone().unwrap());
+    // Campo sem tradução: o inglês; o comando de verificação nunca é traduzido.
+    assert_eq!(textos.como_corrigir, r.como_corrigir);
+    assert_eq!(textos.como_verificar, r.como_verificar);
+    assert_ne!(textos.titulo, r.titulo);
 }
 
 #[test]

@@ -55,6 +55,7 @@ An unknown field is an error: the schema rejects any key that is not on this lis
 | `tools` | Names of tools from the manifest (`src/ferramentas/manifesto.yml`) that the connector uses, such as `[gitleaks]`. Empty when the connector only uses its own code. `scan` uses this list to warn up front which tools are missing. |
 | `order` | A number that fixes the connector position in the report and in `detect`. Without it, the connector goes last, by id. |
 | `rules` | The connector rule list (below). |
+| `messages` | Optional. The messages the connector builds, in English: `key: "text"`, or `key: {one: "...", other: "..."}` for a plural. Keys start with the connector id. See "Translating". |
 
 ### On each rule
 
@@ -71,8 +72,8 @@ An unknown field is an error: the schema rejects any key that is not on this lis
 | `sources` | A list of `https://` URLs. On a `security` rule, at least one checked primary source (below). |
 | `outside_prefix` | A prefix exception, with the justification in writing. Only valid for the rules listed in `EXCECOES_DE_PREFIXO`, in `src/conectores/esquema.rs`: today, `personal-data.private-term`, which lives in `forbidden-files`. On a rule that already starts with the connector id, the field is an error. Growing that list is a core decision, reviewed separately. |
 
-The texts (`title`, `why`, `how_to_fix`, `how_to_verify`) live only in the owner `conector.yml`. No rule text
-in Rust code.
+The English texts (`title`, `why`, `how_to_fix`, `how_to_verify`) live only in the owner `conector.yml`.
+No rule text in Rust code. Translations live next to it (see "Translating" below).
 
 ## Flavors
 
@@ -179,6 +180,40 @@ cargo test --locked -- --ignored instala_gitleaks_real
 In CI the variable is on for every system. With the variable on and the tool missing, the test fails
 instead of passing without running.
 
+## Translating
+
+English is the only language a connector PR needs. Everything a person reads comes out in English unless a
+translation exists, and a missing translation never breaks the build or CI.
+
+- **Where the files are.** In the connector folder: the English texts live in `conector.yml` (the rule
+  `title`, `why` and `how_to_fix`, plus a `messages:` section), and each translation is a file
+  `texts.<language>.yml` next to it, with `<language>` one of `pt-BR`, `es`, `fr`, `zh-CN`. English is never
+  a `texts` file.
+- **What a `texts` file holds.** Top-level keys are rule ids of this connector (including a rule declared
+  with `outside_prefix`), each with any of `title`, `why` and `how_to_fix`; and a `messages:` section with
+  the translated messages, under the same keys as the English ones. `how_to_verify` is a command and
+  `sources` are links, so neither is translated (writing them in a `texts` file is an error).
+- **Messages.** The messages a connector builds (what could not be verified, what to check by hand, what
+  was left out) are keys that start with the connector id (`secrets.file_too_large`), written in
+  `messages:` as `key: "text with {placeholders}"`. A plural has `one` and `other`. A placeholder is
+  `{name}` with `name` in lowercase letters and `_`; any other brace is literal text. Rule texts are plain
+  text, never placeholder templates.
+- **What the build checks** (it fails, naming the file and the key):
+  1. every rule has `title`, `why` and `how_to_fix` in English, not empty;
+  2. every `texts.<language>.yml` uses a known language, and only keys that exist in English (a stale key
+     is usually a renamed rule id);
+  3. every translated message uses exactly the same placeholders as the English one (the `one` form may
+     leave out `{count}`);
+  4. a plural message has `one` and `other` in English (the `zh-CN` file may have only `other`);
+  5. every key used in code exists in English: each English key becomes a `msg::<key>(...)` function with
+     typed arguments, so a missing key or argument is a compile error.
+
+  It also refuses a message key that starts with another connector's id, and two keys that become the same
+  function name.
+- **Fallback.** A translation that is missing, whole file or single field, falls back to English, field by
+  field. Before a release, `cargo test --locked -- --ignored translations_complete` lists what is still
+  missing per language.
+
 ## Acceptance checklist
 
 A connector is only accepted when it meets all of this:
@@ -191,7 +226,7 @@ A connector is only accepted when it meets all of this:
 - no execution of anything from the evaluated repository: no scripts, no hooks, no build;
 - external tool only through the manifest, with SHA-256, receiving paths and never commands built from target
   content;
-- rule prefix equal to the connector id;
+- rule prefix equal to the connector id, and message keys that start with it;
 - it only emits its own rules; what belongs to another connector stays with it;
 - a value that comes from outside the repository goes to `manual_review`; an `include` outside the
   repository goes to `coverage.excluded`.

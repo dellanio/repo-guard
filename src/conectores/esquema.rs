@@ -121,6 +121,10 @@ pub struct Declaracao {
     pub ordem: Option<u32>,
     #[serde(rename = "rules")]
     pub regras: Vec<Regra>,
+    /// Mensagens do conector em inglês (chave → texto ou plural). O formato e as chaves são conferidos
+    /// por `src/i18n/esquema.rs`, que enxerga o conjunto de conectores.
+    #[serde(rename = "messages")]
+    pub mensagens: Option<serde_yaml_ng::Value>,
 }
 
 /// Uma regra declarada num `conector.yml`.

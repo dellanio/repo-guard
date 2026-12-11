@@ -1,8 +1,9 @@
 //! Lê `src/conectores/*/conector.yml` (pula pastas que começam com `_`), valida com o mesmo esquema da
 //! biblioteca e gera `$OUT_DIR/catalogo_gerado.rs` com o catálogo de regras e os validadores esperados.
 //! Lê também `src/ferramentas/manifesto.yml` e gera `$OUT_DIR/ferramentas_gerado.rs` (`FERRAMENTAS`).
-//! Lê os catálogos de mensagens `src/i18n/<idioma>.yml`, valida contra o inglês e gera
-//! `$OUT_DIR/mensagens_gerado.rs` (uma função por mensagem e as tabelas por idioma).
+//! Lê os catálogos de mensagens `src/i18n/<idioma>.yml` e, em cada pasta de conector, a seção `messages:`
+//! do `conector.yml` e os `texts.<idioma>.yml`; valida contra o inglês e gera `$OUT_DIR/mensagens_gerado.rs`
+//! (uma função por mensagem e as tabelas por idioma) e, em `catalogo_gerado.rs`, as traduções das regras.
 //! Uma declaração inválida, ou um conector que cita ferramenta fora do manifesto, quebra o build, nunca
 //! o scan. O mesmo vale para um catálogo de mensagens inválido.
 
@@ -54,10 +55,13 @@ fn main() {
         std::process::exit(1);
     }
 
-    let mensagens = match ler_mensagens(&dir_pacote.join("src/i18n"), &decls) {
+    let (mensagens, textos_de_regra) = match ler_mensagens(&dir_pacote, &decls) {
         Ok(m) => m,
         Err(erros) => {
-            eprintln!("\ninvalid message catalog:\n{}\n", erros.join("\n"));
+            eprintln!(
+                "\ninvalid message catalogs or translations:\n{}\n",
+                erros.join("\n")
+            );
             std::process::exit(1);
         }
     };
@@ -68,8 +72,11 @@ fn main() {
         gerar_mensagens(&mensagens),
     )
     .expect("failed to write mensagens_gerado.rs");
-    std::fs::write(saida.join("catalogo_gerado.rs"), gerar(&decls))
-        .expect("falha ao gravar catalogo_gerado.rs");
+    std::fs::write(
+        saida.join("catalogo_gerado.rs"),
+        gerar(&decls, &textos_de_regra),
+    )
+    .expect("falha ao gravar catalogo_gerado.rs");
     std::fs::write(
         saida.join("ferramentas_gerado.rs"),
         gerar_ferramentas(&ferramentas),
@@ -213,7 +220,11 @@ fn lista(itens: &[String]) -> String {
     format!("&[{}]", partes.join(", "))
 }
 
-fn gerar(decls: &[(String, Declaracao)]) -> String {
+/// `textos_de_regra`: um mapa (id da regra → tradução) por idioma, na ordem de `IDIOMAS`.
+fn gerar(
+    decls: &[(String, Declaracao)],
+    textos_de_regra: &[BTreeMap<String, esquema_i18n::TextoDeRegra>],
+) -> String {
     let mut s = String::new();
     s.push_str("// Gerado pelo build.rs a partir de src/conectores/*/conector.yml. Não edite.\n\n");
 
@@ -237,6 +248,54 @@ fn gerar(decls: &[(String, Declaracao)]) -> String {
                 lista(&r.fontes),
             );
         }
+    }
+    s.push_str("];\n\n");
+
+    s.push_str(
+        "/// Chave de texto de regra, id da regra e campo, para `faltantes`.\n\
+         pub static CHAVES_DE_TEXTO: &[(&str, &str, crate::catalogo::CampoTexto)] = &[\n",
+    );
+    for (_, d) in decls {
+        for r in &d.regras {
+            for (sufixo, campo) in [
+                ("title", "Titulo"),
+                ("why", "PorQue"),
+                ("how_to_fix", "ComoCorrigir"),
+            ] {
+                let _ = writeln!(
+                    s,
+                    "    ({}, {}, crate::catalogo::CampoTexto::{campo}),",
+                    lit(&format!("{}.{sufixo}", r.id)),
+                    lit(&r.id),
+                );
+            }
+        }
+    }
+    s.push_str("];\n\n");
+
+    let _ = writeln!(
+        s,
+        "/// Traduções dos textos das regras por idioma, na ordem de `Idioma::TODOS`, ordenadas por id.\n\
+         pub static TEXTOS_TRADUZIDOS: [&[(&str, crate::catalogo::TextoRegra)]; {}] = [",
+        textos_de_regra.len()
+    );
+    for tabela in textos_de_regra {
+        s.push_str("    &[\n");
+        for (id, t) in tabela {
+            let campo = |o: &Option<String>| match o {
+                Some(v) => format!("Some({})", lit(v)),
+                None => "None".to_string(),
+            };
+            let _ = writeln!(
+                s,
+                "        ({}, crate::catalogo::TextoRegra {{ titulo: {}, por_que: {}, como_corrigir: {} }}),",
+                lit(id),
+                campo(&t.titulo),
+                campo(&t.por_que),
+                campo(&t.como_corrigir),
+            );
+        }
+        s.push_str("    ],\n");
     }
     s.push_str("];\n\n");
 
@@ -274,24 +333,38 @@ fn gerar(decls: &[(String, Declaracao)]) -> String {
 }
 
 /// Catálogos de mensagens lidos e validados, um por idioma, na ordem de `esquema_i18n::IDIOMAS`
-/// (vazio quando o idioma não tem arquivo). O primeiro é o inglês.
+/// (vazio quando o idioma não tem arquivo). O primeiro é o inglês. Núcleo e conectores juntos.
 struct Mensagens {
     catalogos: Vec<esquema_i18n::Catalogo>,
     /// Nome da função gerada → chave.
     funcoes: BTreeMap<String, String>,
 }
 
-/// Nome da função gerada para uma chave: `.` e `-` viram `_`.
-fn nome_de_funcao(chave: &str) -> String {
-    chave.replace(['.', '-'], "_")
+/// Lê um arquivo de texto ou registra o erro.
+fn ler_arquivo(caminho: &Path, arquivo: &str, erros: &mut Vec<String>) -> Option<String> {
+    match std::fs::read_to_string(caminho) {
+        Ok(t) => Some(t),
+        Err(e) => {
+            erros.push(format!("{arquivo}: could not read ({e})"));
+            None
+        }
+    }
 }
 
-/// Lê `src/i18n/*.yml`: recusa arquivo de idioma desconhecido, lê o inglês como referência, valida as
-/// traduções contra ele e confere as chaves (prefixo de conector, colisão de nome de função).
-fn ler_mensagens(pasta: &Path, decls: &[(String, Declaracao)]) -> Result<Mensagens, Vec<String>> {
+/// Lê `src/i18n/*.yml` (núcleo) e, em cada pasta de conector, `messages:` e `texts.*.yml`. Recusa
+/// arquivo de idioma desconhecido, lê o inglês como referência, valida as traduções contra ele e
+/// confere as chaves (prefixo de conector, colisão de nome de função). Devolve também as traduções dos
+/// textos das regras, um mapa por idioma.
+#[allow(clippy::type_complexity)]
+fn ler_mensagens(
+    dir_pacote: &Path,
+    decls: &[(String, Declaracao)],
+) -> Result<(Mensagens, Vec<BTreeMap<String, esquema_i18n::TextoDeRegra>>), Vec<String>> {
+    let pasta = dir_pacote.join("src/i18n");
+    let n = esquema_i18n::IDIOMAS.len();
     let mut erros = Vec::new();
     let mut arquivos: Vec<(String, PathBuf)> = Vec::new();
-    for entrada in std::fs::read_dir(pasta).unwrap_or_else(|e| panic!("src/i18n: {e}")) {
+    for entrada in std::fs::read_dir(&pasta).unwrap_or_else(|e| panic!("src/i18n: {e}")) {
         let caminho = entrada.expect("src/i18n: unreadable entry").path();
         if caminho.extension().and_then(|e| e.to_str()) != Some("yml") {
             continue;
@@ -307,7 +380,7 @@ fn ler_mensagens(pasta: &Path, decls: &[(String, Declaracao)]) -> Result<Mensage
     }
     arquivos.sort();
 
-    let mut textos: Vec<Option<(String, String)>> = vec![None; esquema_i18n::IDIOMAS.len()];
+    let mut textos: Vec<Option<(String, String)>> = vec![None; n];
     for (nome, caminho) in arquivos {
         let arquivo = format!("src/i18n/{nome}");
         println!("cargo:rerun-if-changed={arquivo}");
@@ -320,9 +393,8 @@ fn ler_mensagens(pasta: &Path, decls: &[(String, Declaracao)]) -> Result<Mensage
             ));
             continue;
         };
-        match std::fs::read_to_string(&caminho) {
-            Ok(t) => textos[i] = Some((arquivo, t)),
-            Err(e) => erros.push(format!("{arquivo}: could not read ({e})")),
+        if let Some(t) = ler_arquivo(&caminho, &arquivo, &mut erros) {
+            textos[i] = Some((arquivo, t));
         }
     }
 
@@ -330,7 +402,7 @@ fn ler_mensagens(pasta: &Path, decls: &[(String, Declaracao)]) -> Result<Mensage
         erros.push("src/i18n/en.yml: missing (English is the reference catalog)".to_string());
         return Err(erros);
     };
-    let ingles = match esquema_i18n::ler_catalogo(&arquivo_en, &texto_en) {
+    let ingles_nucleo = match esquema_i18n::ler_catalogo(&arquivo_en, &texto_en) {
         Ok(c) => c,
         Err(e) => {
             erros.push(e);
@@ -338,24 +410,8 @@ fn ler_mensagens(pasta: &Path, decls: &[(String, Declaracao)]) -> Result<Mensage
         }
     };
 
-    let mut funcoes: BTreeMap<String, String> = BTreeMap::new();
-    for chave in ingles.mensagens.keys() {
-        let area = chave.split('.').next().unwrap_or_default();
-        if decls.iter().any(|(_, d)| d.id == area) {
-            erros.push(format!(
-                "{arquivo_en}: key `{chave}`: starts with connector id `{area}`; \
-                 connector messages live in the connector folder"
-            ));
-        }
-        let nome = nome_de_funcao(chave);
-        if let Some(outra) = funcoes.insert(nome.clone(), chave.clone()) {
-            erros.push(format!(
-                "{arquivo_en}: keys `{outra}` and `{chave}` both become function `msg::{nome}`"
-            ));
-        }
-    }
-
-    let mut catalogos = vec![ingles];
+    // Catálogos por idioma só do núcleo; o inglês fica no índice 0.
+    let mut catalogos = vec![ingles_nucleo.clone()];
     for ((codigo, _), texto) in esquema_i18n::IDIOMAS.iter().zip(textos).skip(1) {
         let Some((arquivo, texto)) = texto else {
             catalogos.push(esquema_i18n::Catalogo::default());
@@ -365,7 +421,7 @@ fn ler_mensagens(pasta: &Path, decls: &[(String, Declaracao)]) -> Result<Mensage
             Ok(c) => {
                 erros.extend(esquema_i18n::validar_traducao(
                     &arquivo,
-                    &catalogos[0],
+                    &ingles_nucleo,
                     &c,
                     codigo,
                 ));
@@ -378,8 +434,88 @@ fn ler_mensagens(pasta: &Path, decls: &[(String, Declaracao)]) -> Result<Mensage
         }
     }
 
+    // Conectores: `messages:` em inglês e os `texts.<idioma>.yml` de cada pasta.
+    let vazio = serde_yaml_ng::Value::Null;
+    let mut ingles_dos_conectores: Vec<(&str, &str, esquema_i18n::Catalogo)> = Vec::new();
+    let mut textos_de_regra: Vec<BTreeMap<String, esquema_i18n::TextoDeRegra>> =
+        vec![BTreeMap::new(); n];
+    for (arquivo, d) in decls {
+        let ingles = match esquema_i18n::ler_catalogo_de_valor(
+            &format!("{arquivo}: `messages`"),
+            d.mensagens.as_ref().unwrap_or(&vazio),
+        ) {
+            Ok(c) => c,
+            Err(e) => {
+                erros.push(e);
+                esquema_i18n::Catalogo::default()
+            }
+        };
+        let pasta_conector = dir_pacote.join("src/conectores").join(&d.id);
+        println!("cargo:rerun-if-changed=src/conectores/{}", d.id);
+        let mut nomes: Vec<String> = std::fs::read_dir(&pasta_conector)
+            .unwrap_or_else(|e| panic!("src/conectores/{}: {e}", d.id))
+            .filter_map(|e| e.ok())
+            .filter_map(|e| e.file_name().to_str().map(str::to_string))
+            .filter(|nome| nome.starts_with("texts"))
+            .collect();
+        nomes.sort();
+        let regras: Vec<&str> = d.regras.iter().map(|r| r.id.as_str()).collect();
+        for nome in nomes {
+            let arquivo_t = format!("src/conectores/{}/{nome}", d.id);
+            println!("cargo:rerun-if-changed={arquivo_t}");
+            let Some(codigo) = esquema_i18n::codigo_do_arquivo_de_textos(&nome) else {
+                erros.push(format!(
+                    "{arquivo_t}: translation files are named `texts.<language>.yml`"
+                ));
+                continue;
+            };
+            let Some(texto) = ler_arquivo(&pasta_conector.join(&nome), &arquivo_t, &mut erros)
+            else {
+                continue;
+            };
+            match esquema_i18n::ler_textos_do_conector(&arquivo_t, codigo, &texto, &regras, &ingles)
+            {
+                Ok(t) => {
+                    // Idioma já conferido (conhecido e diferente do inglês).
+                    let i = esquema_i18n::IDIOMAS
+                        .iter()
+                        .position(|(c, _)| *c == codigo)
+                        .expect("language checked");
+                    textos_de_regra[i].extend(t.regras);
+                    catalogos[i].mensagens.extend(t.mensagens.mensagens);
+                }
+                Err(e) => erros.extend(e),
+            }
+        }
+        ingles_dos_conectores.push((arquivo.as_str(), d.id.as_str(), ingles));
+    }
+
+    let conectores: Vec<esquema_i18n::MensagensDoConector> = ingles_dos_conectores
+        .iter()
+        .map(
+            |(arquivo, id, catalogo)| esquema_i18n::MensagensDoConector {
+                id,
+                arquivo,
+                catalogo,
+            },
+        )
+        .collect();
+    erros.extend(esquema_i18n::conferir_chaves(
+        &arquivo_en,
+        &ingles_nucleo,
+        &conectores,
+    ));
+    for (_, _, c) in &ingles_dos_conectores {
+        catalogos[0].mensagens.extend(c.mensagens.clone());
+    }
+    let funcoes: BTreeMap<String, String> = catalogos[0]
+        .mensagens
+        .keys()
+        .map(|k| (esquema_i18n::nome_de_funcao(k), k.clone()))
+        .collect();
+
     if erros.is_empty() {
-        Ok(Mensagens { catalogos, funcoes })
+        Ok((Mensagens { catalogos, funcoes }, textos_de_regra))
     } else {
         Err(erros)
     }
