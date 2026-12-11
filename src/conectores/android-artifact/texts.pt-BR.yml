@@ -1,0 +1,32 @@
+# Tradução para o português do Brasil: o texto das regras como era antes de o inglês virar a referência.
+# Inglês em conector.yml; aqui só `title`, `why` e `how_to_fix` (ver docs/connectors.md, "Translating").
+
+android-artifact.debug-certificate:
+  title: "Artefato assinado com certificado de debug"
+  why: "Qualquer pessoa pode gerar um APK com a mesma chave de debug e se passar pelo app."
+  how_to_fix: "Assine o release com a chave de produção e republique o artefato."
+
+android-artifact.debuggable:
+  title: "Artefato `debuggable`"
+  why: "O artefato publicado permite depuração e extração de dados em aparelhos de usuários."
+  how_to_fix: "Gere o release sem `debuggable` e substitua o artefato publicado."
+
+android-artifact.missing-v2-v3-signature:
+  title: "APK sem assinatura v2 ou v3"
+  why: "Só a assinatura v1 é frágil e indica APK antigo ou de debug."
+  how_to_fix: "Assine o APK com esquema v2 ou v3 (`apksigner` ou Gradle recente)."
+
+android-artifact.allow-backup:
+  title: "Artefato com `allowBackup`"
+  why: "O APK ou AAB publicado permite backup dos dados do app."
+  how_to_fix: "Desligue `allowBackup` no manifesto e gere o artefato de novo."
+
+android-artifact.outdated:
+  title: "Artefato defasado em relação ao código"
+  why: "O Release difere do código atual, então o usuário instala algo que ninguém revisou."
+  how_to_fix: "Gere e publique um novo Release a partir do HEAD."
+
+android-artifact.insecure-old-release:
+  title: "Release antigo inseguro publicado"
+  why: "Releases públicos antigos com debug ou assinatura fraca continuam disponíveis para instalação."
+  how_to_fix: "Apague ou republique os Releases listados com artefatos corrigidos."

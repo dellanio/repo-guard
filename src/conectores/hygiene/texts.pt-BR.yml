@@ -1,0 +1,67 @@
+# Tradução para o português do Brasil: o texto das regras como era antes de o inglês virar a referência.
+# Inglês em conector.yml; aqui só `title`, `why` e `how_to_fix` (ver docs/connectors.md, "Translating").
+
+hygiene.agent-folder-not-ignored:
+  title: "Pasta de agente sem `.gitignore`"
+  why: "Uma pasta de agente local que não está ignorada vai para o commit no próximo `git add .`."
+  how_to_fix: "Adicione a pasta ao `.gitignore`."
+
+hygiene.missing-readme:
+  title: "Sem README"
+  why: "Sem README, ninguém sabe o que o projeto faz nem como usá-lo."
+  how_to_fix: "Crie um `README.md` com descrição, instalação e uso."
+
+hygiene.gitignore-without-secrets:
+  title: "`.gitignore` sem bloco de segredos"
+  why: "Sem ignorar `.env` e chaves, um `git add .` pode versionar credenciais."
+  how_to_fix: "Adicione ao `.gitignore` os padrões de `.env`, chaves e keystores."
+
+hygiene.incomplete-readme:
+  title: "README sem instalação, build e teste ou limitações"
+  why: "Quem chega a um projeto público precisa instalar, compilar, testar e conhecer os limites."
+  how_to_fix: "Complete o README com instalação, build e teste, e uma seção de limitações."
+
+hygiene.env-example-mismatch:
+  title: "`.env.example` incoerente com o código"
+  why: "Variáveis lidas no código e ausentes do exemplo atrapalham quem configura o projeto."
+  how_to_fix: "Atualize o `.env.example` com todas as variáveis usadas, sem valores reais."
+
+hygiene.security-md-without-pvr:
+  title: "`SECURITY.md` sem Private Vulnerability Reporting"
+  why: "O `SECURITY.md` deve apontar o canal privado do GitHub e não expor e-mail pessoal."
+  how_to_fix: "Aponte para `/security/advisories/new` e remova e-mails pessoais."
+
+hygiene.hardcoded-path-in-build:
+  title: "Caminho fixo da máquina no build"
+  why: "Caminhos absolutos em scripts de build impedem que outras pessoas compilem o projeto."
+  how_to_fix: "Troque por caminhos relativos ou variáveis de ambiente."
+
+hygiene.incomplete-gitignore:
+  title: "`.gitignore` incompleto para a stack"
+  why: "Faltam blocos como build, IDE, SO ou capturas, e arquivos locais acabam versionados."
+  how_to_fix: "Complete o `.gitignore` com os blocos que a stack pede."
+
+hygiene.missing-security-md:
+  title: "Sem `SECURITY.md`"
+  why: "Sem política, quem encontra uma falha não sabe como reportá-la."
+  how_to_fix: "Crie o `SECURITY.md` com o canal de reporte e o que esperar."
+
+hygiene.missing-dependabot:
+  title: "Sem Dependabot ou Renovate"
+  why: "Sem atualização automática, dependências e actions ficam desatualizadas."
+  how_to_fix: "Adicione `.github/dependabot.yml`, incluindo o ecossistema `github-actions`."
+
+hygiene.missing-pr-ci:
+  title: "Sem CI em pull request"
+  why: "Sem build e testes em PR, mudanças quebradas chegam à branch principal."
+  how_to_fix: "Crie um workflow em `pull_request` que compile e rode os testes."
+
+hygiene.missing-contributing:
+  title: "Sem `CONTRIBUTING.md`"
+  why: "Projetos públicos precisam dizer como contribuir."
+  how_to_fix: "Crie o `CONTRIBUTING.md` com fluxo de PR, estilo e testes."
+
+hygiene.missing-gitattributes:
+  title: "Sem `.gitattributes`"
+  why: "Sem normalização de fim de linha, LF e CRLF geram diffs e erros entre sistemas."
+  how_to_fix: "Crie `.gitattributes` com `* text=auto` e regras para binários."

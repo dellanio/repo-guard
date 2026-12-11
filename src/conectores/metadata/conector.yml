@@ -10,16 +10,16 @@ rules:
   - id: metadata.gps
     level: high
     public_only: false
-    title: "Coordenadas GPS em metadados"
-    why: "Fotos e arquivos com GPS revelam onde você mora ou trabalha."
-    how_to_fix: "Remova os metadados (por exemplo com `exiftool -all=`) e limpe o histórico."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `metadata.gps`)"
+    title: "GPS coordinates in metadata"
+    why: "Photos and files with GPS reveal where you live or work."
+    how_to_fix: "Remove the metadata (for example with `exiftool -all=`) and clean the history."
+    how_to_verify: "repoguard scan --format json (filter rule `metadata.gps`)"
     sources: []
   - id: metadata.author-serial-or-path
     level: medium
     public_only: false
-    title: "Metadados com autor, serial ou caminho"
-    why: "Documentos e imagens podem carregar nome do autor, número de série ou caminhos locais."
-    how_to_fix: "Limpe os metadados antes de versionar o arquivo."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `metadata.author-serial-or-path`)"
+    title: "Metadata with an author, serial or path"
+    why: "Documents and images can carry the author's name, a serial number or local paths."
+    how_to_fix: "Clean the metadata before committing the file."
+    how_to_verify: "repoguard scan --format json (filter rule `metadata.author-serial-or-path`)"
     sources: []

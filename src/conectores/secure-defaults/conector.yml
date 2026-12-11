@@ -10,10 +10,10 @@ rules:
   - id: secure-defaults.tls-verification-disabled
     level: high
     public_only: false
-    title: "Verificação de certificado TLS desligada"
-    why: "Sem verificar o certificado do servidor, qualquer intermediário na rede pode se passar pelo destino e ler ou alterar o tráfego."
-    how_to_fix: "Ligue a verificação (por exemplo `proxy_ssl_verify on`, `SSLProxyVerify require`, `verify required`) e informe a CA confiável do upstream, em vez de desligar a checagem para contornar erro de certificado."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `secure-defaults.tls-verification-disabled`); conferir a diretiva indicada no arquivo e na linha do relatório"
+    title: "TLS certificate verification turned off"
+    why: "Without verifying the server's certificate, any intermediary on the network can impersonate the destination and read or alter the traffic."
+    how_to_fix: "Turn verification on (for example `proxy_ssl_verify on`, `SSLProxyVerify require`, `verify required`) and provide the upstream's trusted CA, instead of turning the check off to work around a certificate error."
+    how_to_verify: "repoguard scan --format json (filter rule `secure-defaults.tls-verification-disabled`); check the directive named in the report's file and line"
     sources:
       - "https://cwe.mitre.org/data/definitions/295.html"
       - "https://pkg.go.dev/crypto/tls#Config"
@@ -25,10 +25,10 @@ rules:
   - id: secure-defaults.legacy-tls-protocol
     level: medium
     public_only: false
-    title: "Protocolo TLS antigo habilitado ou TLS 1.3 excluído"
-    why: "SSLv3, TLS 1.0 e TLS 1.1 estão proibidos pelos RFCs 8996 e 9325, e sem TLS 1.3 a conexão não negocia a troca de chaves híbrida pós-quântica."
-    how_to_fix: "Remova a configuração explícita e use o padrão do servidor, ou liste só `TLSv1.2` e `TLSv1.3` (mínimo TLS 1.2, com TLS 1.3 permitido)."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `secure-defaults.legacy-tls-protocol`); conferir com `openssl s_client -connect host:443 -tls1_1`"
+    title: "Old TLS protocol enabled or TLS 1.3 excluded"
+    why: "SSLv3, TLS 1.0 and TLS 1.1 are prohibited by RFCs 8996 and 9325, and without TLS 1.3 the connection does not negotiate the hybrid post-quantum key exchange."
+    how_to_fix: "Remove the explicit configuration and use the server default, or list only `TLSv1.2` and `TLSv1.3` (minimum TLS 1.2, with TLS 1.3 allowed)."
+    how_to_verify: "repoguard scan --format json (filter rule `secure-defaults.legacy-tls-protocol`); check with `openssl s_client -connect host:443 -tls1_1`"
     sources:
       - "https://www.rfc-editor.org/rfc/rfc8996.html"
       - "https://www.rfc-editor.org/rfc/rfc9325.html"
@@ -40,10 +40,10 @@ rules:
   - id: secure-defaults.fixed-key-exchange-groups
     level: medium
     public_only: false
-    title: "Lista fixa de grupos de troca de chaves sem híbrido pós-quântico"
-    why: "Uma lista fixa só com curvas clássicas desliga `X25519MLKEM768` e os outros grupos híbridos, e deixa o tráfego exposto a captura agora e decifração depois."
-    how_to_fix: "Apague a lista e use o padrão do servidor, ou inclua `X25519MLKEM768` (ou `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`) na lista."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `secure-defaults.fixed-key-exchange-groups`); conferir com `openssl s_client -connect host:443 -groups X25519MLKEM768`"
+    title: "Fixed key exchange group list without hybrid post-quantum"
+    why: "A fixed list with only classical curves turns off `X25519MLKEM768` and the other hybrid groups, and leaves traffic exposed to harvest now, decrypt later."
+    how_to_fix: "Delete the list and use the server default, or include `X25519MLKEM768` (or `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`) in the list."
+    how_to_verify: "repoguard scan --format json (filter rule `secure-defaults.fixed-key-exchange-groups`); check with `openssl s_client -connect host:443 -groups X25519MLKEM768`"
     sources:
       - "https://www.rfc-editor.org/rfc/rfc10024.html"
       - "https://csrc.nist.gov/pubs/fips/203/final"
@@ -54,10 +54,10 @@ rules:
   - id: secure-defaults.weakening-godebug
     level: medium
     public_only: false
-    title: "`godebug` que enfraquece TLS ou X.509"
-    why: "Uma chave `godebug` no `go.mod`, no `go.work` ou em `//go:debug` pode desligar o híbrido pós-quântico ou religar um algoritmo fraco que o Go já abandonou."
-    how_to_fix: "Remova a linha e use o padrão do Go; chaves já removidas da toolchain nova (como `tlsrsakex` e `x509sha1`) também devem sair, pois quebram o build ou religam o algoritmo fraco em toolchain antiga."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `secure-defaults.weakening-godebug`); conferir com `go list -m` e a página go.dev/doc/godebug"
+    title: "`godebug` that weakens TLS or X.509"
+    why: "A `godebug` key in `go.mod`, in `go.work` or in `//go:debug` can turn off the post-quantum hybrid or turn back on a weak algorithm that Go already dropped."
+    how_to_fix: "Remove the line and use the Go default; keys already removed from the newer toolchain (such as `tlsrsakex` and `x509sha1`) should also go, because they break the build or turn the weak algorithm back on in an older toolchain."
+    how_to_verify: "repoguard scan --format json (filter rule `secure-defaults.weakening-godebug`); check with `go list -m` and the go.dev/doc/godebug page"
     sources:
       - "https://go.dev/doc/godebug"
       - "https://go.dev/ref/mod#go-mod-file-godebug"
@@ -65,10 +65,10 @@ rules:
   - id: secure-defaults.rustls-without-post-quantum
     level: low
     public_only: false
-    title: "`rustls` sem o provider com troca de chaves pós-quântica"
-    why: "O provider `ring` do rustls não oferece `X25519MLKEM768`; com `default-features = false` e só `ring`, o cliente e o servidor negociam apenas grupos clássicos."
-    how_to_fix: "Ligue a feature `aws_lc_rs` (ou `aws-lc-rs`) do `rustls`, ou deixe os recursos padrão."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `secure-defaults.rustls-without-post-quantum`); conferir com `cargo tree -e features -i rustls`"
+    title: "`rustls` without the post-quantum key exchange provider"
+    why: "The `ring` provider of rustls does not offer `X25519MLKEM768`; with `default-features = false` and only `ring`, the client and the server negotiate classical groups only."
+    how_to_fix: "Turn on the `aws_lc_rs` (or `aws-lc-rs`) feature of `rustls`, or keep the default features."
+    how_to_verify: "repoguard scan --format json (filter rule `secure-defaults.rustls-without-post-quantum`); check with `cargo tree -e features -i rustls`"
     sources:
       - "https://docs.rs/rustls/0.23.48/rustls/"
       - "https://docs.rs/rustls/0.23.48/rustls/crypto/ring/fn.default_provider.html"

@@ -1,0 +1,32 @@
+# Tradução para o português do Brasil: o texto das regras como era antes de o inglês virar a referência.
+# Inglês em conector.yml; aqui só `title`, `why` e `how_to_fix` (ver docs/connectors.md, "Translating").
+
+licenses.missing-license:
+  title: "Repositório sem licença"
+  why: "Sem licença, ninguém tem permissão legal para usar, copiar ou contribuir com o código."
+  how_to_fix: "Adicione um arquivo `LICENSE` com uma licença SPDX escolhida por você."
+
+licenses.incompatible-dependency:
+  title: "Dependência de licença incompatível"
+  why: "Copyleft forte (GPL, AGPL) num projeto permissivo cria conflito legal."
+  how_to_fix: "Troque a dependência, ou adote uma licença compatível para o projeto."
+
+licenses.cc-by-sa-without-attribution:
+  title: "Trecho CC-BY-SA sem atribuição"
+  why: "A licença exige atribuição e que derivados mantenham a mesma licença."
+  how_to_fix: "Adicione a atribuição devida ou remova o trecho."
+
+licenses.assets-without-notice:
+  title: "Assets sem `NOTICE`"
+  why: "Fontes, ícones, áudio e modelos de terceiros exigem avisos de licença e atribuição."
+  how_to_fix: "Crie `THIRD_PARTY_NOTICES` ou `NOTICE` listando origem e licença de cada asset."
+
+licenses.non-spdx:
+  title: "Licença não reconhecida como SPDX"
+  why: "Uma licença fora do padrão SPDX dificulta a leitura por pessoas e ferramentas."
+  how_to_fix: "Use o texto oficial de uma licença SPDX no arquivo `LICENSE`."
+
+licenses.asset-without-origin:
+  title: "Asset sem origem declarada"
+  why: "Sem saber de onde veio uma fonte, ícone ou imagem, não dá para confirmar a licença."
+  how_to_fix: "Documente a origem e a licença do asset ou substitua-o."

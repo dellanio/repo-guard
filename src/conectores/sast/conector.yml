@@ -10,8 +10,8 @@ rules:
   - id: sast.*
     level: from_source
     public_only: false
-    title: "Achado do Opengrep"
-    why: "A análise estática encontrou um padrão de vulnerabilidade no código."
-    how_to_fix: "Corrija o trecho indicado pela regra do Opengrep ou registre um waiver justificado."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `sast.*`)"
+    title: "Opengrep finding"
+    why: "Static analysis found a vulnerability pattern in the code."
+    how_to_fix: "Fix the excerpt flagged by the Opengrep rule or record a justified waiver."
+    how_to_verify: "repoguard scan --format json (filter rule `sast.*`)"
     sources: []

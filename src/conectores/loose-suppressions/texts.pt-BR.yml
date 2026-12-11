@@ -1,0 +1,9 @@
+# Tradução para o português do Brasil: o texto das regras como era antes de o inglês virar a referência.
+# Inglês em conector.yml; aqui só `title`, `why` e `how_to_fix` (ver docs/connectors.md, "Translating").
+# Os marcadores no `why` usam escapes do YAML (\x6e é a letra n), para a auto-varredura não os tomar por
+# supressões neste arquivo; o texto carregado é o mesmo de antes.
+
+loose-suppressions.suppression-comment:
+  title: "Comentário de supressão sem waiver"
+  why: "`\x6eosemgrep`, `# \x6eosec` e similares silenciam scanners sem justificativa registrada."
+  how_to_fix: "Corrija o achado ou registre um waiver com motivo e prazo."

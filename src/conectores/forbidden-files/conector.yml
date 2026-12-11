@@ -10,20 +10,20 @@ rules:
   - id: forbidden-files.signing-key
     level: critical
     public_only: false
-    title: "Chave de assinatura versionada"
-    why: "Quem tem o keystore pode assinar versões falsas do app em seu nome."
-    how_to_fix: "Remova `*.keystore`, `*.jks` e `*.p12` do Git e do histórico, gere uma nova chave e guarde-a fora do repositório."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `forbidden-files.signing-key`); conferir com `git ls-files`"
+    title: "Signing key committed"
+    why: "Whoever has the keystore can sign fake versions of the app in your name."
+    how_to_fix: "Remove `*.keystore`, `*.jks` and `*.p12` from Git and from the history, generate a new key and keep it outside the repository."
+    how_to_verify: "repoguard scan --format json (filter rule `forbidden-files.signing-key`); check with `git ls-files`"
     sources:
       - "https://developer.android.com/studio/publish/app-signing"
       - "https://developer.android.com/build/build-variants"
   - id: forbidden-files.committed-env
     level: high
     public_only: false
-    title: "Arquivo `.env` versionado"
-    why: "O `.env` costuma conter credenciais e endereços de infraestrutura."
-    how_to_fix: "Remova o arquivo do Git, ponha `.env` no `.gitignore` e mantenha só um `.env.example` com placeholders."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `forbidden-files.committed-env`); conferir com `git ls-files`"
+    title: "`.env` file committed"
+    why: "The `.env` usually holds credentials and infrastructure addresses."
+    how_to_fix: "Remove the file from Git, add `.env` to `.gitignore` and keep only a `.env.example` with placeholders."
+    how_to_verify: "repoguard scan --format json (filter rule `forbidden-files.committed-env`); check with `git ls-files`"
     sources:
       - "https://12factor.net/config"
       - "https://docs.github.com/en/get-started/git-basics/ignoring-files"
@@ -31,10 +31,10 @@ rules:
   - id: forbidden-files.google-services-server-key
     level: high
     public_only: false
-    title: "`google-services.json` com chave de servidor"
-    why: "Uma chave de servidor do Firebase em arquivo de cliente permite abusar do projeto."
-    how_to_fix: "Troque a chave, remova o arquivo do Git e injete a configuração real apenas no build oficial."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `forbidden-files.google-services-server-key`)"
+    title: "`google-services.json` with a server key"
+    why: "A Firebase server key in a client file allows abuse of the project."
+    how_to_fix: "Replace the key, remove the file from Git and inject the real configuration only in the official build."
+    how_to_verify: "repoguard scan --format json (filter rule `forbidden-files.google-services-server-key`)"
     sources:
       - "https://firebase.google.com/docs/projects/api-keys"
       - "https://firebase.google.com/docs/admin/setup"
@@ -42,10 +42,10 @@ rules:
   - id: forbidden-files.local-properties
     level: medium
     public_only: false
-    title: "`local.properties` versionado"
-    why: "O arquivo traz caminhos da máquina do desenvolvedor e, às vezes, chaves de API."
-    how_to_fix: "Remova-o do Git e adicione `local.properties` ao `.gitignore`."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `forbidden-files.local-properties`); conferir com `git ls-files`"
+    title: "`local.properties` committed"
+    why: "The file holds paths from the developer's machine and, sometimes, API keys."
+    how_to_fix: "Remove it from Git and add `local.properties` to `.gitignore`."
+    how_to_verify: "repoguard scan --format json (filter rule `forbidden-files.local-properties`); check with `git ls-files`"
     sources:
       - "https://developer.android.com/build"
       - "https://developer.android.com/build/build-variants"
@@ -53,10 +53,10 @@ rules:
   - id: forbidden-files.build-artifact
     level: medium
     public_only: false
-    title: "Artefato de build versionado"
-    why: "APK, AAB e JAR no Git podem esconder código desatualizado ou de debug e incham o repositório."
-    how_to_fix: "Remova os artefatos do Git e publique-os somente em Releases geradas pelo pipeline."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `forbidden-files.build-artifact`); conferir com `git ls-files`"
+    title: "Build artifact committed"
+    why: "APK, AAB and JAR files in Git can hide outdated or debug code and bloat the repository."
+    how_to_fix: "Remove the artifacts from Git and publish them only in Releases built by the pipeline."
+    how_to_verify: "repoguard scan --format json (filter rule `forbidden-files.build-artifact`); check with `git ls-files`"
     sources:
       - "https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases"
       - "https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github"
@@ -65,35 +65,35 @@ rules:
     level: high
     category: publication
     public_only: false
-    title: "Termo da denylist encontrado"
-    why: "Um termo que o dono marcou como privado apareceu no repositório."
-    how_to_fix: "Remova ou troque o termo e reescreva o histórico se ele já foi commitado."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `personal-data.private-term`)"
+    title: "Denylist term found"
+    why: "A term the owner marked as private appeared in the repository."
+    how_to_fix: "Remove or replace the term and rewrite the history if it was already committed."
+    how_to_verify: "repoguard scan --format json (filter rule `personal-data.private-term`)"
     sources: []
   - id: forbidden-files.cloud-client-config
     level: medium
     category: publication
     public_only: true
-    title: "Configuração de cliente de nuvem versionada"
-    why: "Arquivos como `google-services.json` e `GoogleService-Info.plist` expõem identificadores do projeto na nuvem."
-    how_to_fix: "Versione só um arquivo `.example` e injete o real nos Secrets do release oficial."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `forbidden-files.cloud-client-config`)"
+    title: "Cloud client configuration committed"
+    why: "Files such as `google-services.json` and `GoogleService-Info.plist` expose cloud project identifiers."
+    how_to_fix: "Commit only an `.example` file and inject the real one in the official release's Secrets."
+    how_to_verify: "repoguard scan --format json (filter rule `forbidden-files.cloud-client-config`)"
     sources: []
   - id: forbidden-files.agent-trace
     level: high
     category: administrative
     public_only: false
-    title: "Rastro de agente de IA no repositório"
-    why: "Pastas e arquivos de agentes (`.claude/`, `AGENTS.md`, `docs/superpowers/` etc.) expõem conversas e bastidores."
-    how_to_fix: "Remova-os do Git, adicione ao `.gitignore` e limpe o histórico com `git filter-repo`."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `forbidden-files.agent-trace`); conferir com `git ls-files`"
+    title: "AI agent trace in the repository"
+    why: "Agent folders and files (`.claude/`, `AGENTS.md`, `docs/superpowers/` etc.) expose conversations and behind-the-scenes work."
+    how_to_fix: "Remove them from Git, add them to `.gitignore` and clean the history with `git filter-repo`."
+    how_to_verify: "repoguard scan --format json (filter rule `forbidden-files.agent-trace`); check with `git ls-files`"
     sources: []
   - id: forbidden-files.large-binary
     level: low
     category: administrative
     public_only: false
-    title: "Binário grande versionado"
-    why: "Binários grandes incham o repositório para sempre, mesmo se apagados depois."
-    how_to_fix: "Remova o arquivo, use Git LFS ou publique-o como asset de Release."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `forbidden-files.large-binary`); conferir com `git ls-files`"
+    title: "Large binary committed"
+    why: "Large binaries bloat the repository forever, even if deleted later."
+    how_to_fix: "Remove the file, use Git LFS or publish it as a Release asset."
+    how_to_verify: "repoguard scan --format json (filter rule `forbidden-files.large-binary`); check with `git ls-files`"
     sources: []

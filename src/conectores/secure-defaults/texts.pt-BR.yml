@@ -1,0 +1,27 @@
+# Tradução para o português do Brasil: o texto das regras como era antes de o inglês virar a referência.
+# Inglês em conector.yml; aqui só `title`, `why` e `how_to_fix` (ver docs/connectors.md, "Translating").
+
+secure-defaults.tls-verification-disabled:
+  title: "Verificação de certificado TLS desligada"
+  why: "Sem verificar o certificado do servidor, qualquer intermediário na rede pode se passar pelo destino e ler ou alterar o tráfego."
+  how_to_fix: "Ligue a verificação (por exemplo `proxy_ssl_verify on`, `SSLProxyVerify require`, `verify required`) e informe a CA confiável do upstream, em vez de desligar a checagem para contornar erro de certificado."
+
+secure-defaults.legacy-tls-protocol:
+  title: "Protocolo TLS antigo habilitado ou TLS 1.3 excluído"
+  why: "SSLv3, TLS 1.0 e TLS 1.1 estão proibidos pelos RFCs 8996 e 9325, e sem TLS 1.3 a conexão não negocia a troca de chaves híbrida pós-quântica."
+  how_to_fix: "Remova a configuração explícita e use o padrão do servidor, ou liste só `TLSv1.2` e `TLSv1.3` (mínimo TLS 1.2, com TLS 1.3 permitido)."
+
+secure-defaults.fixed-key-exchange-groups:
+  title: "Lista fixa de grupos de troca de chaves sem híbrido pós-quântico"
+  why: "Uma lista fixa só com curvas clássicas desliga `X25519MLKEM768` e os outros grupos híbridos, e deixa o tráfego exposto a captura agora e decifração depois."
+  how_to_fix: "Apague a lista e use o padrão do servidor, ou inclua `X25519MLKEM768` (ou `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`) na lista."
+
+secure-defaults.weakening-godebug:
+  title: "`godebug` que enfraquece TLS ou X.509"
+  why: "Uma chave `godebug` no `go.mod`, no `go.work` ou em `//go:debug` pode desligar o híbrido pós-quântico ou religar um algoritmo fraco que o Go já abandonou."
+  how_to_fix: "Remova a linha e use o padrão do Go; chaves já removidas da toolchain nova (como `tlsrsakex` e `x509sha1`) também devem sair, pois quebram o build ou religam o algoritmo fraco em toolchain antiga."
+
+secure-defaults.rustls-without-post-quantum:
+  title: "`rustls` sem o provider com troca de chaves pós-quântica"
+  why: "O provider `ring` do rustls não oferece `X25519MLKEM768`; com `default-features = false` e só `ring`, o cliente e o servidor negociam apenas grupos clássicos."
+  how_to_fix: "Ligue a feature `aws_lc_rs` (ou `aws-lc-rs`) do `rustls`, ou deixe os recursos padrão."

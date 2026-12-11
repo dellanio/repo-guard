@@ -1,0 +1,37 @@
+# Tradução para o português do Brasil: o texto das regras como era antes de o inglês virar a referência.
+# Inglês em conector.yml; aqui só `title`, `why` e `how_to_fix` (ver docs/connectors.md, "Translating").
+
+personal-data.tax-id:
+  title: "CPF ou CNPJ no repositório"
+  why: "Documentos reais são dado pessoal e não devem ser públicos."
+  how_to_fix: "Remova o documento, troque por valores fictícios e limpe o histórico se necessário."
+
+personal-data.real-data-in-fixture:
+  title: "Dado real em fixture de teste"
+  why: "Fixtures com dados reais publicam informação pessoal sob a aparência de teste."
+  how_to_fix: "Substitua por dados sintéticos e limpe o histórico."
+
+personal-data.pix-key:
+  title: "Chave Pix no repositório"
+  why: "A chave Pix identifica uma pessoa e permite receber valores."
+  how_to_fix: "Remova a chave, troque por um valor fictício e limpe o histórico."
+
+personal-data.email:
+  title: "E-mail no repositório"
+  why: "E-mails pessoais ficam expostos a spam e engenharia social."
+  how_to_fix: "Troque por um endereço de contato público ou por um exemplo como `exemplo@example.com`."
+
+personal-data.phone:
+  title: "Telefone no repositório"
+  why: "Número de telefone identifica uma pessoa e fica exposto a golpes e spam."
+  how_to_fix: "Remova o número ou troque por um valor fictício."
+
+personal-data.private-ip:
+  title: "IP privado ou de Tailscale"
+  why: "Endereços internos revelam a topologia da sua rede."
+  how_to_fix: "Troque por variável de configuração ou por um endereço de documentação."
+
+personal-data.user-path:
+  title: "Caminho de máquina do usuário"
+  why: "Caminhos como `C:\\Users\\nome` revelam o usuário e a estrutura da máquina."
+  how_to_fix: "Use caminhos relativos ou variáveis de ambiente, e gere `.map` e `.pdb` sem caminhos absolutos."

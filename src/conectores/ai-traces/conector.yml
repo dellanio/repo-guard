@@ -10,72 +10,72 @@ rules:
   - id: ai-traces.transcript
     level: high
     public_only: false
-    title: "Transcrição de sessão de IA"
-    why: "Dumps de conversa trazem prompts, contexto e dados que não pertencem ao repositório."
-    how_to_fix: "Apague o arquivo, ponha-o no `.gitignore` e remova-o do histórico com `git filter-repo`."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `ai-traces.transcript`)"
+    title: "AI session transcript"
+    why: "Conversation dumps carry prompts, context and data that do not belong in the repository."
+    how_to_fix: "Delete the file, add it to `.gitignore` and remove it from the history with `git filter-repo`."
+    how_to_verify: "repoguard scan --format json (filter rule `ai-traces.transcript`)"
     sources: []
   - id: ai-traces.prompt-envelope
     level: high
     public_only: false
-    title: "Envelope de prompt ou de sistema"
-    why: "Marcadores como `<system-reminder>` mostram texto colado de uma sessão de agente."
-    how_to_fix: "Remova o trecho e limpe o histórico se ele já foi commitado."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `ai-traces.prompt-envelope`)"
+    title: "Prompt or system envelope"
+    why: "Markers such as `<system-reminder>` show text pasted from an agent session."
+    how_to_fix: "Remove the excerpt and clean the history if it was already committed."
+    how_to_verify: "repoguard scan --format json (filter rule `ai-traces.prompt-envelope`)"
     sources: []
   - id: ai-traces.dialogue
     level: high
     public_only: false
-    title: "Diálogo de chat com IA"
-    why: "Trocas entre `User:` e `Assistant:` indicam conversa colada no repositório."
-    how_to_fix: "Remova o diálogo e limpe o histórico se necessário."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `ai-traces.dialogue`)"
+    title: "AI chat dialogue"
+    why: "`User:` and `Assistant:` exchanges indicate a conversation pasted into the repository."
+    how_to_fix: "Remove the dialogue and clean the history if necessary."
+    how_to_verify: "repoguard scan --format json (filter rule `ai-traces.dialogue`)"
     sources: []
   - id: ai-traces.conversation-link
     level: high
     public_only: false
-    title: "Link público de conversa com IA"
-    why: "Links de compartilhamento dão acesso a uma conversa inteira."
-    how_to_fix: "Apague o link, remova-o do histórico e revogue o compartilhamento no serviço."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `ai-traces.conversation-link`)"
+    title: "Public link to an AI conversation"
+    why: "Share links give access to an entire conversation."
+    how_to_fix: "Delete the link, remove it from the history and revoke the sharing in the service."
+    how_to_verify: "repoguard scan --format json (filter rule `ai-traces.conversation-link`)"
     sources: []
   - id: ai-traces.git-notes
     level: high
     public_only: false
-    title: "Conversa em Git Notes"
-    why: "Notes em `refs/notes/*` guardam transcrições que o `git log` comum não mostra."
-    how_to_fix: "Apague a ref com `git update-ref -d refs/notes/NOME` e não a envie ao remoto."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `ai-traces.git-notes`); conferir com `git for-each-ref refs/notes`"
+    title: "Conversation in Git Notes"
+    why: "Notes in `refs/notes/*` hold transcripts that a plain `git log` does not show."
+    how_to_fix: "Delete the ref with `git update-ref -d refs/notes/NAME` and do not push it to the remote."
+    how_to_verify: "repoguard scan --format json (filter rule `ai-traces.git-notes`); check with `git for-each-ref refs/notes`"
     sources: []
   - id: ai-traces.chat-phrase
     level: medium
     public_only: false
-    title: "Frase típica de resposta de chat"
-    why: "Texto como \"Claro! Aqui está...\" sugere conteúdo colado de um chat, com confiança menor."
-    how_to_fix: "Revise o trecho e reescreva-o com suas palavras se for o caso."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `ai-traces.chat-phrase`)"
+    title: "Typical chat-answer phrase"
+    why: "Text like \"Of course! Here is...\" suggests content pasted from a chat, with lower confidence."
+    how_to_fix: "Review the excerpt and rewrite it in your own words if needed."
+    how_to_verify: "repoguard scan --format json (filter rule `ai-traces.chat-phrase`)"
     sources: []
   - id: ai-traces.commit-message
     level: medium
     public_only: false
-    title: "Mensagem de commit com rastro de IA"
-    why: "Mensagens de commit com trechos de conversa ficam públicas junto com o histórico."
-    how_to_fix: "Reescreva as mensagens com `git filter-repo --message-callback`."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `ai-traces.commit-message`); conferir com `git log --all --format=%B`"
+    title: "Commit message with an AI trace"
+    why: "Commit messages with conversation excerpts become public together with the history."
+    how_to_fix: "Rewrite the messages with `git filter-repo --message-callback`."
+    how_to_verify: "repoguard scan --format json (filter rule `ai-traces.commit-message`); check with `git log --all --format=%B`"
     sources: []
   - id: ai-traces.agent-trailer
     level: medium
     public_only: true
-    title: "Trailer de agente no commit"
-    why: "`Co-Authored-By` de IA e `Generated with ...` identificam o uso de agente em commits públicos."
-    how_to_fix: "Remova os trailers com `git filter-repo --message-callback` e evite-os nos próximos commits."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `ai-traces.agent-trailer`); conferir com `git log --all --format=%B`"
+    title: "Agent trailer in a commit"
+    why: "AI `Co-Authored-By` and `Generated with ...` identify the use of an agent in public commits."
+    how_to_fix: "Remove the trailers with `git filter-repo --message-callback` and avoid them in future commits."
+    how_to_verify: "repoguard scan --format json (filter rule `ai-traces.agent-trailer`); check with `git log --all --format=%B`"
     sources: []
   - id: ai-traces.conversation-note
     level: medium
     public_only: true
-    title: "Nota interna de conversa"
-    why: "Frases como \"decidiu na conversa\" ou \"colado na sessão\" vazam o processo de trabalho."
-    how_to_fix: "Reescreva o texto sem a referência à conversa."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `ai-traces.conversation-note`)"
+    title: "Internal conversation note"
+    why: "Phrases like \"decided in the conversation\" or \"pasted in the session\" leak the work process."
+    how_to_fix: "Rewrite the text without the reference to the conversation."
+    how_to_verify: "repoguard scan --format json (filter rule `ai-traces.conversation-note`)"
     sources: []

@@ -1,0 +1,7 @@
+# Tradução para o português do Brasil: o texto das regras como era antes de o inglês virar a referência.
+# Inglês em conector.yml; aqui só `title`, `why` e `how_to_fix` (ver docs/connectors.md, "Translating").
+
+sast.*:
+  title: "Achado do Opengrep"
+  why: "A análise estática encontrou um padrão de vulnerabilidade no código."
+  how_to_fix: "Corrija o trecho indicado pela regra do Opengrep ou registre um waiver justificado."

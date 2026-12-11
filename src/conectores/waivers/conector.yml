@@ -6,16 +6,16 @@ rules:
   - id: waivers.expired
     level: medium
     public_only: false
-    title: "Waiver vencido"
-    why: "O prazo da exceção acabou e o controle voltou a valer."
-    how_to_fix: "Corrija a causa ou renove o waiver com nova justificativa."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `waivers.expired`)"
+    title: "Expired waiver"
+    why: "The exception's deadline has passed and the control applies again."
+    how_to_fix: "Fix the cause or renew the waiver with a new justification."
+    how_to_verify: "repoguard scan --format json (filter rule `waivers.expired`)"
     sources: []
   - id: waivers.invalid
     level: medium
     public_only: false
-    title: "Waiver inválido"
-    why: "O waiver está incompleto ou não casa com nenhuma crítica."
-    how_to_fix: "Corrija o `.repoguard.yml` com regra, motivo e prazo válidos."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `waivers.invalid`)"
+    title: "Invalid waiver"
+    why: "The waiver is incomplete or does not match any finding."
+    how_to_fix: "Fix the `.repoguard.yml` with a valid rule, reason and deadline."
+    how_to_verify: "repoguard scan --format json (filter rule `waivers.invalid`)"
     sources: []

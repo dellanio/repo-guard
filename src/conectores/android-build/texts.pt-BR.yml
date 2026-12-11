@@ -1,0 +1,22 @@
+# Tradução para o português do Brasil: o texto das regras como era antes de o inglês virar a referência.
+# Inglês em conector.yml; aqui só `title`, `why` e `how_to_fix` (ver docs/connectors.md, "Translating").
+
+android-build.signing-password-in-git:
+  title: "Senha de assinatura no Git"
+  why: "Senha e caminho do keystore em `build.gradle` expõem a chave de assinatura."
+  how_to_fix: "Leia as credenciais de variáveis de ambiente ou de `local.properties` ignorado e gire a senha exposta."
+
+android-build.no-minify:
+  title: "Release sem minificação"
+  why: "Sem `isMinifyEnabled`, o código fica legível e o app maior."
+  how_to_fix: "Ligue `isMinifyEnabled = true` no tipo de build release e mantenha as regras de ProGuard."
+
+android-build.old-target-sdk:
+  title: "`targetSdk` antigo"
+  why: "Versões antigas perdem proteções da plataforma e podem ser recusadas na Play Store."
+  how_to_fix: "Suba o `targetSdk` para a versão exigida e teste o app."
+
+android-build.lint-abort-disabled:
+  title: "Lint não aborta o build"
+  why: "Com `abortOnError=false` ou `checkReleaseBuilds=false`, problemas graves passam sem barrar o release."
+  how_to_fix: "Volte `abortOnError` para `true` e ligue `checkReleaseBuilds`."

@@ -1,0 +1,12 @@
+# Tradução para o português do Brasil: o texto das regras como era antes de o inglês virar a referência.
+# Inglês em conector.yml; aqui só `title`, `why` e `how_to_fix` (ver docs/connectors.md, "Translating").
+
+android-pipeline.release-with-debug:
+  title: "Release publicado com tarefa de debug"
+  why: "Um Release gerado por `assemble*Debug` entrega um APK debuggable e assinado com a chave de debug."
+  how_to_fix: "Use a tarefa de release no workflow que publica Releases."
+
+android-pipeline.debug-fallback:
+  title: "Pipeline cai em debug sem o segredo"
+  why: "Quando falta o segredo de assinatura, o workflow publica um build de debug em vez de falhar."
+  how_to_fix: "Faça o workflow falhar se o segredo de assinatura não existir."

@@ -10,64 +10,64 @@ rules:
   - id: actions.self-hosted-runner
     level: critical
     public_only: true
-    title: "Runner self-hosted em repositório público"
-    why: "Em repositório público, um PR externo pode executar código na máquina do runner."
-    how_to_fix: "Use runners hospedados pelo GitHub, ou mova o workflow para um repositório privado."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `actions.self-hosted-runner`)"
+    title: "Self-hosted runner in a public repository"
+    why: "In a public repository, an outside PR can run code on the runner machine."
+    how_to_fix: "Use GitHub-hosted runners, or move the workflow to a private repository."
+    how_to_verify: "repoguard scan --format json (filter rule `actions.self-hosted-runner`)"
     sources: []
   - id: actions.script-injection
     level: high
     public_only: false
-    title: "Injeção de script em workflow"
-    why: "Expressões `${{ }}` com dados controlados por terceiros dentro de `run:` permitem executar comandos arbitrários."
-    how_to_fix: "Passe o valor por variável de ambiente (`env:`) e use-o entre aspas no script."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `actions.script-injection`)"
+    title: "Script injection in a workflow"
+    why: "`${{ }}` expressions with third-party-controlled data inside `run:` allow arbitrary commands to run."
+    how_to_fix: "Pass the value through an environment variable (`env:`) and use it quoted in the script."
+    how_to_verify: "repoguard scan --format json (filter rule `actions.script-injection`)"
     sources: []
   - id: actions.unsafe-pull-request-target
     level: high
     public_only: false
-    title: "`pull_request_target` inseguro"
-    why: "O gatilho roda com segredos e permissão de escrita, e fazer checkout do código do PR externo abre a porta para execução de código."
-    how_to_fix: "Prefira `pull_request`. Se precisar do alvo, não faça checkout nem execute código vindo do fork."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `actions.unsafe-pull-request-target`)"
+    title: "Unsafe `pull_request_target`"
+    why: "The trigger runs with secrets and write permission, and checking out the outside PR's code opens the door to code execution."
+    how_to_fix: "Prefer `pull_request`. If you need the target, do not check out or run code from the fork."
+    how_to_verify: "repoguard scan --format json (filter rule `actions.unsafe-pull-request-target`)"
     sources: []
   - id: actions.unsafe-workflow-run
     level: high
     public_only: false
-    title: "`workflow_run` inseguro"
-    why: "O workflow disparado roda com privilégios e pode confiar em artefatos ou código de um PR não confiável."
-    how_to_fix: "Valide a origem do evento, não execute artefatos do fork e limite as permissões."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `actions.unsafe-workflow-run`)"
+    title: "Unsafe `workflow_run`"
+    why: "The triggered workflow runs with privileges and may trust artifacts or code from an untrusted PR."
+    how_to_fix: "Validate the event's origin, do not run artifacts from the fork, and limit the permissions."
+    how_to_verify: "repoguard scan --format json (filter rule `actions.unsafe-workflow-run`)"
     sources: []
   - id: actions.broad-permissions
     level: medium
     public_only: false
-    title: "Permissões amplas no workflow"
-    why: "Um token com permissões demais amplia o estrago se o workflow for comprometido."
-    how_to_fix: "Reduza `permissions:` ao mínimo necessário por job, sem `write-all`."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `actions.broad-permissions`)"
+    title: "Broad permissions in the workflow"
+    why: "A token with too many permissions increases the damage if the workflow is compromised."
+    how_to_fix: "Reduce `permissions:` to the minimum needed per job, without `write-all`."
+    how_to_verify: "repoguard scan --format json (filter rule `actions.broad-permissions`)"
     sources: []
   - id: actions.unpinned-action
     level: medium
     public_only: false
-    title: "Action não fixada por hash"
-    why: "Uma tag ou branch pode ser reescrita e trocar o código executado sem aviso."
-    how_to_fix: "Fixe cada action pelo hash SHA de 40 caracteres do commit, deixando a versão em comentário."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `actions.unpinned-action`)"
+    title: "Action not pinned by hash"
+    why: "A tag or branch can be rewritten and change the code that runs without notice."
+    how_to_fix: "Pin each action to the 40-character commit SHA hash and keep the version in a comment."
+    how_to_verify: "repoguard scan --format json (filter rule `actions.unpinned-action`)"
     sources: []
   - id: actions.checkout-persists-credentials
     level: medium
     public_only: false
-    title: "Checkout persiste credenciais"
-    why: "Sem `persist-credentials: false`, o token fica gravado no `.git` e pode vazar para passos seguintes."
-    how_to_fix: "Adicione `persist-credentials: false` ao `actions/checkout`."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `actions.checkout-persists-credentials`)"
+    title: "Checkout persists credentials"
+    why: "Without `persist-credentials: false`, the token is stored in `.git` and can leak to later steps."
+    how_to_fix: "Add `persist-credentials: false` to `actions/checkout`."
+    how_to_verify: "repoguard scan --format json (filter rule `actions.checkout-persists-credentials`)"
     sources: []
   - id: actions.missing-top-level-permissions
     level: low
     public_only: false
-    title: "Workflow sem `permissions:` no topo"
-    why: "Sem o bloco, o token usa as permissões padrão do repositório, em geral maiores que o necessário."
-    how_to_fix: "Declare `permissions: contents: read` no topo e eleve só nos jobs que precisam."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `actions.missing-top-level-permissions`)"
+    title: "Workflow without top-level `permissions:`"
+    why: "Without the block, the token uses the repository's default permissions, usually broader than needed."
+    how_to_fix: "Declare `permissions: contents: read` at the top and raise it only in the jobs that need it."
+    how_to_verify: "repoguard scan --format json (filter rule `actions.missing-top-level-permissions`)"
     sources: []

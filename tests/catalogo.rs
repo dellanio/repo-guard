@@ -1015,3 +1015,72 @@ mod por_conector {
         assert_eq!(t.titulo, info.titulo);
     }
 }
+
+#[test]
+fn textos_ingleses_sem_portugues() {
+    // Acentos e palavras inteiras que só existem em português ("a", "o" e "de" são palavras válidas em inglês).
+    const ACENTOS: &[char] = &['ã', 'õ', 'ç', 'á', 'é', 'í', 'ó', 'ú', 'â', 'ê', 'ô', 'à'];
+    const PALAVRAS: &[&str] = &["não", "para", "com", "uma", "é"];
+    for r in todas() {
+        let t = repoguard::catalogo::textos(repoguard::i18n::Idioma::En, r.id);
+        for (campo, texto) in [
+            ("title", &t.titulo),
+            ("why", &t.por_que),
+            ("how_to_fix", &t.como_corrigir),
+            ("how_to_verify", &t.como_verificar),
+        ] {
+            let minusculo = texto.to_lowercase();
+            if let Some(c) = ACENTOS.iter().find(|c| minusculo.contains(**c)) {
+                panic!("{} ({campo}) tem `{c}`: {texto}", r.id);
+            }
+            let palavras: Vec<&str> = minusculo
+                .split_whitespace()
+                .map(|p| p.trim_matches(|c: char| !c.is_alphanumeric()))
+                .collect();
+            if let Some(p) = PALAVRAS.iter().find(|p| palavras.contains(p)) {
+                panic!("{} ({campo}) tem a palavra `{p}`: {texto}", r.id);
+            }
+        }
+    }
+}
+
+#[test]
+fn pt_br_completo() {
+    use repoguard::i18n::{Idioma, faltantes};
+    let sufixos = [".title", ".why", ".how_to_fix"];
+    let faltando: Vec<&str> = faltantes(Idioma::PtBr)
+        .into_iter()
+        .filter(|k| {
+            sufixos
+                .iter()
+                .any(|s| k.strip_suffix(s).is_some_and(|id| buscar(id).is_some()))
+        })
+        .collect();
+    assert!(faltando.is_empty(), "sem tradução pt-BR: {faltando:?}");
+}
+
+#[test]
+fn texto_de_regra_passa_pela_tabela_gerada_de_ponta_a_ponta() {
+    use repoguard::catalogo::textos;
+    use repoguard::i18n::Idioma;
+    let pt = textos(Idioma::PtBr, "secrets.secret-in-code");
+    assert_eq!(pt.titulo, "Segredo no código atual");
+    assert!(pt.por_que.starts_with("Uma credencial versionada"));
+    let en = textos(Idioma::En, "secrets.secret-in-code");
+    assert_eq!(en.titulo, "Secret in the current code");
+    // Idioma sem arquivo de tradução: cai no inglês, campo a campo.
+    let es = textos(Idioma::Es, "secrets.secret-in-code");
+    assert_eq!(es, en);
+    // O `why` desta regra usa escapes do YAML nos marcadores; o texto carregado traz a letra `n` inteira.
+    let solta = textos(Idioma::PtBr, "loose-suppressions.suppression-comment");
+    assert!(solta.por_que.starts_with("`n"), "{}", solta.por_que);
+    assert!(solta.por_que.contains(" e similares silenciam"));
+    // `how_to_verify` nunca se traduz.
+    assert_eq!(pt.como_verificar, en.como_verificar);
+    assert!(en.como_verificar.contains("filter rule"));
+    // Regra dona de outro prefixo (`outside_prefix`) tem a tradução no arquivo do dono.
+    assert_eq!(
+        textos(Idioma::PtBr, "personal-data.private-term").titulo,
+        "Termo da denylist encontrado"
+    );
+}

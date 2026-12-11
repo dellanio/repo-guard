@@ -1,0 +1,12 @@
+# Tradução para o português do Brasil: o texto das regras como era antes de o inglês virar a referência.
+# Inglês em conector.yml; aqui só `title`, `why` e `how_to_fix` (ver docs/connectors.md, "Translating").
+
+dependencies.outdated-database:
+  title: "Base de vulnerabilidades desatualizada"
+  why: "Com a base offline velha, vulnerabilidades novas deixam de ser detectadas."
+  how_to_fix: "Rode `repoguard doctor --update-db` para atualizar a base."
+
+dependencies.cve:
+  title: "Dependência com vulnerabilidade conhecida"
+  why: "Uma dependência tem CVE publicado na base do OSV."
+  how_to_fix: "Atualize para a versão corrigida ou troque a dependência."

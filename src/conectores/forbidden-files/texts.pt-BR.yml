@@ -1,0 +1,47 @@
+# Tradução para o português do Brasil: o texto das regras como era antes de o inglês virar a referência.
+# Inglês em conector.yml; aqui só `title`, `why` e `how_to_fix` (ver docs/connectors.md, "Translating").
+
+forbidden-files.signing-key:
+  title: "Chave de assinatura versionada"
+  why: "Quem tem o keystore pode assinar versões falsas do app em seu nome."
+  how_to_fix: "Remova `*.keystore`, `*.jks` e `*.p12` do Git e do histórico, gere uma nova chave e guarde-a fora do repositório."
+
+forbidden-files.committed-env:
+  title: "Arquivo `.env` versionado"
+  why: "O `.env` costuma conter credenciais e endereços de infraestrutura."
+  how_to_fix: "Remova o arquivo do Git, ponha `.env` no `.gitignore` e mantenha só um `.env.example` com placeholders."
+
+forbidden-files.google-services-server-key:
+  title: "`google-services.json` com chave de servidor"
+  why: "Uma chave de servidor do Firebase em arquivo de cliente permite abusar do projeto."
+  how_to_fix: "Troque a chave, remova o arquivo do Git e injete a configuração real apenas no build oficial."
+
+forbidden-files.local-properties:
+  title: "`local.properties` versionado"
+  why: "O arquivo traz caminhos da máquina do desenvolvedor e, às vezes, chaves de API."
+  how_to_fix: "Remova-o do Git e adicione `local.properties` ao `.gitignore`."
+
+forbidden-files.build-artifact:
+  title: "Artefato de build versionado"
+  why: "APK, AAB e JAR no Git podem esconder código desatualizado ou de debug e incham o repositório."
+  how_to_fix: "Remova os artefatos do Git e publique-os somente em Releases geradas pelo pipeline."
+
+personal-data.private-term:
+  title: "Termo da denylist encontrado"
+  why: "Um termo que o dono marcou como privado apareceu no repositório."
+  how_to_fix: "Remova ou troque o termo e reescreva o histórico se ele já foi commitado."
+
+forbidden-files.cloud-client-config:
+  title: "Configuração de cliente de nuvem versionada"
+  why: "Arquivos como `google-services.json` e `GoogleService-Info.plist` expõem identificadores do projeto na nuvem."
+  how_to_fix: "Versione só um arquivo `.example` e injete o real nos Secrets do release oficial."
+
+forbidden-files.agent-trace:
+  title: "Rastro de agente de IA no repositório"
+  why: "Pastas e arquivos de agentes (`.claude/`, `AGENTS.md`, `docs/superpowers/` etc.) expõem conversas e bastidores."
+  how_to_fix: "Remova-os do Git, adicione ao `.gitignore` e limpe o histórico com `git filter-repo`."
+
+forbidden-files.large-binary:
+  title: "Binário grande versionado"
+  why: "Binários grandes incham o repositório para sempre, mesmo se apagados depois."
+  how_to_fix: "Remova o arquivo, use Git LFS ou publique-o como asset de Release."

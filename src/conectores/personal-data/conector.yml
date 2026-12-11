@@ -10,56 +10,56 @@ rules:
   - id: personal-data.tax-id
     level: high
     public_only: false
-    title: "CPF ou CNPJ no repositório"
-    why: "Documentos reais são dado pessoal e não devem ser públicos."
-    how_to_fix: "Remova o documento, troque por valores fictícios e limpe o histórico se necessário."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `personal-data.tax-id`)"
+    title: "CPF or CNPJ in the repository"
+    why: "Real documents are personal data and must not be public."
+    how_to_fix: "Remove the document, replace it with fictitious values and clean the history if necessary."
+    how_to_verify: "repoguard scan --format json (filter rule `personal-data.tax-id`)"
     sources: []
   - id: personal-data.real-data-in-fixture
     level: high
     public_only: false
-    title: "Dado real em fixture de teste"
-    why: "Fixtures com dados reais publicam informação pessoal sob a aparência de teste."
-    how_to_fix: "Substitua por dados sintéticos e limpe o histórico."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `personal-data.real-data-in-fixture`)"
+    title: "Real data in a test fixture"
+    why: "Fixtures with real data publish personal information under the appearance of a test."
+    how_to_fix: "Replace it with synthetic data and clean the history."
+    how_to_verify: "repoguard scan --format json (filter rule `personal-data.real-data-in-fixture`)"
     sources: []
   - id: personal-data.pix-key
     level: high
     public_only: false
-    title: "Chave Pix no repositório"
-    why: "A chave Pix identifica uma pessoa e permite receber valores."
-    how_to_fix: "Remova a chave, troque por um valor fictício e limpe o histórico."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `personal-data.pix-key`)"
+    title: "Pix key in the repository"
+    why: "A Pix key identifies a person and allows receiving payments."
+    how_to_fix: "Remove the key, replace it with a fictitious value and clean the history."
+    how_to_verify: "repoguard scan --format json (filter rule `personal-data.pix-key`)"
     sources: []
   - id: personal-data.email
     level: medium
     public_only: false
-    title: "E-mail no repositório"
-    why: "E-mails pessoais ficam expostos a spam e engenharia social."
-    how_to_fix: "Troque por um endereço de contato público ou por um exemplo como `exemplo@example.com`."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `personal-data.email`)"
+    title: "E-mail in the repository"
+    why: "Personal e-mails are exposed to spam and social engineering."
+    how_to_fix: "Replace it with a public contact address or an example such as `exemplo@example.com`."
+    how_to_verify: "repoguard scan --format json (filter rule `personal-data.email`)"
     sources: []
   - id: personal-data.phone
     level: medium
     public_only: false
-    title: "Telefone no repositório"
-    why: "Número de telefone identifica uma pessoa e fica exposto a golpes e spam."
-    how_to_fix: "Remova o número ou troque por um valor fictício."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `personal-data.phone`)"
+    title: "Phone number in the repository"
+    why: "A phone number identifies a person and is exposed to scams and spam."
+    how_to_fix: "Remove the number or replace it with a fictitious value."
+    how_to_verify: "repoguard scan --format json (filter rule `personal-data.phone`)"
     sources: []
   - id: personal-data.private-ip
     level: low
     public_only: false
-    title: "IP privado ou de Tailscale"
-    why: "Endereços internos revelam a topologia da sua rede."
-    how_to_fix: "Troque por variável de configuração ou por um endereço de documentação."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `personal-data.private-ip`)"
+    title: "Private or Tailscale IP"
+    why: "Internal addresses reveal the topology of your network."
+    how_to_fix: "Replace it with a configuration variable or a documentation address."
+    how_to_verify: "repoguard scan --format json (filter rule `personal-data.private-ip`)"
     sources: []
   - id: personal-data.user-path
     level: low
     public_only: false
-    title: "Caminho de máquina do usuário"
-    why: "Caminhos como `C:\\Users\\nome` revelam o usuário e a estrutura da máquina."
-    how_to_fix: "Use caminhos relativos ou variáveis de ambiente, e gere `.map` e `.pdb` sem caminhos absolutos."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `personal-data.user-path`)"
+    title: "User machine path"
+    why: "Paths such as `C:\\Users\\nome` reveal the user and the machine's structure."
+    how_to_fix: "Use relative paths or environment variables, and generate `.map` and `.pdb` files without absolute paths."
+    how_to_verify: "repoguard scan --format json (filter rule `personal-data.user-path`)"
     sources: []

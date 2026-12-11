@@ -10,48 +10,48 @@ rules:
   - id: android-manifest.debuggable
     level: critical
     public_only: false
-    title: "Manifesto com `debuggable`"
-    why: "Um app debuggable permite anexar depurador e extrair dados em produção."
-    how_to_fix: "Remova `android:debuggable` do manifesto, deixando o build de release controlar o valor."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `android-manifest.debuggable`)"
+    title: "Manifest with `debuggable`"
+    why: "A debuggable app lets a debugger attach and data be extracted in production."
+    how_to_fix: "Remove `android:debuggable` from the manifest and let the release build control the value."
+    how_to_verify: "repoguard scan --format json (filter rule `android-manifest.debuggable`)"
     sources: []
   - id: android-manifest.cleartext
     level: high
     public_only: false
-    title: "Tráfego em texto claro permitido"
-    why: "`usesCleartextTraffic` permite HTTP sem criptografia, sujeito a interceptação."
-    how_to_fix: "Defina `usesCleartextTraffic=\"false\"` e use HTTPS, com `networkSecurityConfig` para exceções."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `android-manifest.cleartext`)"
+    title: "Cleartext traffic allowed"
+    why: "`usesCleartextTraffic` allows unencrypted HTTP, which can be intercepted."
+    how_to_fix: "Set `usesCleartextTraffic=\"false\"` and use HTTPS, with `networkSecurityConfig` for exceptions."
+    how_to_verify: "repoguard scan --format json (filter rule `android-manifest.cleartext`)"
     sources: []
   - id: android-manifest.exported-without-permission
     level: high
     public_only: false
-    title: "Componente exportado sem permissão"
-    why: "Qualquer app instalado pode acionar um componente exportado sem permissão."
-    how_to_fix: "Defina `android:exported=\"false\"` ou exija uma `android:permission` no componente."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `android-manifest.exported-without-permission`)"
+    title: "Exported component without permission"
+    why: "Any installed app can trigger an exported component that has no permission."
+    how_to_fix: "Set `android:exported=\"false\"` or require an `android:permission` on the component."
+    how_to_verify: "repoguard scan --format json (filter rule `android-manifest.exported-without-permission`)"
     sources: []
   - id: android-manifest.allow-backup
     level: medium
     public_only: false
-    title: "`allowBackup` ligado"
-    why: "O backup automático pode copiar dados do app para fora do aparelho."
-    how_to_fix: "Defina `android:allowBackup=\"false\"` ou configure regras de backup que excluam dados sensíveis."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `android-manifest.allow-backup`)"
+    title: "`allowBackup` turned on"
+    why: "Automatic backup can copy the app's data off the device."
+    how_to_fix: "Set `android:allowBackup=\"false\"` or configure backup rules that exclude sensitive data."
+    how_to_verify: "repoguard scan --format json (filter rule `android-manifest.allow-backup`)"
     sources: []
   - id: android-manifest.missing-network-security-config
     level: low
     public_only: false
-    title: "Sem `networkSecurityConfig`"
-    why: "Sem a configuração, a política de rede fica no padrão da plataforma, sem restrições explícitas."
-    how_to_fix: "Crie um `network_security_config.xml` e referencie-o no manifesto."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `android-manifest.missing-network-security-config`)"
+    title: "No `networkSecurityConfig`"
+    why: "Without the configuration, the network policy stays at the platform default, with no explicit restrictions."
+    how_to_fix: "Create a `network_security_config.xml` and reference it in the manifest."
+    how_to_verify: "repoguard scan --format json (filter rule `android-manifest.missing-network-security-config`)"
     sources: []
   - id: android-manifest.dangerous-permission
     level: info
     public_only: false
-    title: "Permissão perigosa declarada"
-    why: "SMS, notificações e localização exigem justificativa e política de privacidade."
-    how_to_fix: "Confirme que a permissão é necessária e documente o uso na política de privacidade."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `android-manifest.dangerous-permission`)"
+    title: "Dangerous permission declared"
+    why: "SMS, notifications and location require a justification and a privacy policy."
+    how_to_fix: "Confirm the permission is needed and document its use in the privacy policy."
+    how_to_verify: "repoguard scan --format json (filter rule `android-manifest.dangerous-permission`)"
     sources: []

@@ -10,32 +10,32 @@ rules:
   - id: android-build.signing-password-in-git
     level: critical
     public_only: false
-    title: "Senha de assinatura no Git"
-    why: "Senha e caminho do keystore em `build.gradle` expõem a chave de assinatura."
-    how_to_fix: "Leia as credenciais de variáveis de ambiente ou de `local.properties` ignorado e gire a senha exposta."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `android-build.signing-password-in-git`)"
+    title: "Signing password in Git"
+    why: "A password and keystore path in `build.gradle` expose the signing key."
+    how_to_fix: "Read the credentials from environment variables or from an ignored `local.properties`, and rotate the exposed password."
+    how_to_verify: "repoguard scan --format json (filter rule `android-build.signing-password-in-git`)"
     sources: []
   - id: android-build.no-minify
     level: medium
     public_only: false
-    title: "Release sem minificação"
-    why: "Sem `isMinifyEnabled`, o código fica legível e o app maior."
-    how_to_fix: "Ligue `isMinifyEnabled = true` no tipo de build release e mantenha as regras de ProGuard."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `android-build.no-minify`)"
+    title: "Release without minification"
+    why: "Without `isMinifyEnabled`, the code stays readable and the app larger."
+    how_to_fix: "Turn on `isMinifyEnabled = true` in the release build type and keep the ProGuard rules."
+    how_to_verify: "repoguard scan --format json (filter rule `android-build.no-minify`)"
     sources: []
   - id: android-build.old-target-sdk
     level: medium
     public_only: false
-    title: "`targetSdk` antigo"
-    why: "Versões antigas perdem proteções da plataforma e podem ser recusadas na Play Store."
-    how_to_fix: "Suba o `targetSdk` para a versão exigida e teste o app."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `android-build.old-target-sdk`)"
+    title: "Old `targetSdk`"
+    why: "Old versions miss platform protections and may be rejected by the Play Store."
+    how_to_fix: "Raise `targetSdk` to the required version and test the app."
+    how_to_verify: "repoguard scan --format json (filter rule `android-build.old-target-sdk`)"
     sources: []
   - id: android-build.lint-abort-disabled
     level: low
     public_only: false
-    title: "Lint não aborta o build"
-    why: "Com `abortOnError=false` ou `checkReleaseBuilds=false`, problemas graves passam sem barrar o release."
-    how_to_fix: "Volte `abortOnError` para `true` e ligue `checkReleaseBuilds`."
-    how_to_verify: "repoguard scan --format json (filtrar a regra `android-build.lint-abort-disabled`)"
+    title: "Lint does not abort the build"
+    why: "With `abortOnError=false` or `checkReleaseBuilds=false`, serious problems get through without blocking the release."
+    how_to_fix: "Set `abortOnError` back to `true` and turn on `checkReleaseBuilds`."
+    how_to_verify: "repoguard scan --format json (filter rule `android-build.lint-abort-disabled`)"
     sources: []

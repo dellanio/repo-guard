@@ -1,0 +1,42 @@
+# Tradução para o português do Brasil: o texto das regras como era antes de o inglês virar a referência.
+# Inglês em conector.yml; aqui só `title`, `why` e `how_to_fix` (ver docs/connectors.md, "Translating").
+
+actions.self-hosted-runner:
+  title: "Runner self-hosted em repositório público"
+  why: "Em repositório público, um PR externo pode executar código na máquina do runner."
+  how_to_fix: "Use runners hospedados pelo GitHub, ou mova o workflow para um repositório privado."
+
+actions.script-injection:
+  title: "Injeção de script em workflow"
+  why: "Expressões `${{ }}` com dados controlados por terceiros dentro de `run:` permitem executar comandos arbitrários."
+  how_to_fix: "Passe o valor por variável de ambiente (`env:`) e use-o entre aspas no script."
+
+actions.unsafe-pull-request-target:
+  title: "`pull_request_target` inseguro"
+  why: "O gatilho roda com segredos e permissão de escrita, e fazer checkout do código do PR externo abre a porta para execução de código."
+  how_to_fix: "Prefira `pull_request`. Se precisar do alvo, não faça checkout nem execute código vindo do fork."
+
+actions.unsafe-workflow-run:
+  title: "`workflow_run` inseguro"
+  why: "O workflow disparado roda com privilégios e pode confiar em artefatos ou código de um PR não confiável."
+  how_to_fix: "Valide a origem do evento, não execute artefatos do fork e limite as permissões."
+
+actions.broad-permissions:
+  title: "Permissões amplas no workflow"
+  why: "Um token com permissões demais amplia o estrago se o workflow for comprometido."
+  how_to_fix: "Reduza `permissions:` ao mínimo necessário por job, sem `write-all`."
+
+actions.unpinned-action:
+  title: "Action não fixada por hash"
+  why: "Uma tag ou branch pode ser reescrita e trocar o código executado sem aviso."
+  how_to_fix: "Fixe cada action pelo hash SHA de 40 caracteres do commit, deixando a versão em comentário."
+
+actions.checkout-persists-credentials:
+  title: "Checkout persiste credenciais"
+  why: "Sem `persist-credentials: false`, o token fica gravado no `.git` e pode vazar para passos seguintes."
+  how_to_fix: "Adicione `persist-credentials: false` ao `actions/checkout`."
+
+actions.missing-top-level-permissions:
+  title: "Workflow sem `permissions:` no topo"
+  why: "Sem o bloco, o token usa as permissões padrão do repositório, em geral maiores que o necessário."
+  how_to_fix: "Declare `permissions: contents: read` no topo e eleve só nos jobs que precisam."

@@ -1,0 +1,7 @@
+# Tradução para o português do Brasil: o texto das regras como era antes de o inglês virar a referência.
+# Inglês em conector.yml; aqui só `title`, `why` e `how_to_fix` (ver docs/connectors.md, "Translating").
+
+patterns.*:
+  title: "Achado do Safe Anything"
+  why: "O scanner encontrou um padrão de risco em código, configuração ou segredo."
+  how_to_fix: "Siga a descrição do achado e corrija ou registre um waiver justificado."
