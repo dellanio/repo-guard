@@ -4,7 +4,7 @@
 use super::erro;
 use repoguard::config::idioma_do_repo;
 use repoguard::escopo::descobrir_raiz;
-use repoguard::i18n::{Idioma, Msg, msg};
+use repoguard::i18n::{Idioma, Msg, msg, t};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -31,7 +31,11 @@ pub fn resolver(flag: Option<&str>, env: Option<&str>, pasta: &Path) -> Result<I
     // A config fica na raiz do repositório, que pode estar acima de `pasta`.
     let raiz = descobrir_raiz(pasta).unwrap_or_else(|_| pasta.to_path_buf());
     match idioma_do_repo(&raiz) {
-        Some(c) => de_codigo(&c),
+        // Mesmo texto do erro de configuração (`ErroConfig::Invalida`), com ou sem `--lang`.
+        Some(c) => Idioma::de_codigo(&c).ok_or_else(|| {
+            let m = msg::config_unknown_language(Idioma::aceitos(), c);
+            msg::config_invalid(t(Idioma::default(), &m))
+        }),
         None => Ok(Idioma::default()),
     }
 }

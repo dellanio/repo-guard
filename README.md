@@ -421,7 +421,7 @@ The report, the rule texts and the CLI messages come out in **English** by defau
 
 1. `--lang <code>`, a global option that works on any command;
 2. the `REPOGUARD_LANG` environment variable (empty counts as not set);
-3. `language:` in the `.repoguard.yml` of the folder being scanned;
+3. `language:` in the repository's `.repoguard.yml`;
 4. `en`.
 
 ```bash
@@ -437,7 +437,7 @@ visibility: public
 language: pt-BR   # en (default), pt-BR, es, fr or zh-CN
 ```
 
-Codes ignore case and accept `_` for `-` (`pt_br` works). An unknown value, in the flag, the variable or the file, is a usage error: exit code 3, with the accepted codes listed. repo-guard does not look at the operating system language. `doctor` and `explain` read `language:` from the current folder.
+Codes ignore case and accept `_` for `-` (`pt_br` works). An unknown value, in the flag, the variable or the file, is a usage error: exit code 3, with the accepted codes listed. repo-guard does not look at the operating system language. `doctor` and `explain` read `language:` from the repository's `.repoguard.yml` too, the same file `scan` uses.
 
 The language changes only the text written for people. JSON keys, rule ids, enum values, the verdict, finding ids and exit codes are the same in every language. The JSON adds `"language"` right after `"schema_version"`, and each item that has a dynamic text carries a stable `code` (`not_verified[].code`, `manual_review[].code`, `coverage.excluded[].code`, `validators[].reason_code`, `findings[].evidence_code`, and `remarks`, a list of `{code, text}`), so tooling never has to match on translated words:
 

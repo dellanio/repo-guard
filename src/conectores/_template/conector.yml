@@ -22,7 +22,7 @@ rules:
     how_to_fix: "What to do to fix it."
     how_to_verify: "repoguard scan --format json (filter the rule `example.something-insecure`)"   # a command: English only
     sources:                    # security rule: at least one checked https:// primary source
-      - "https://exemplo.invalid/documentacao-oficial"
+      - "https://example.invalid/official-docs"
 
 # Messages this connector builds (what could not be verified, what to check by hand, what was left out).
 # Keys start with the connector id. `{name}` is a placeholder (lowercase letters and `_`); a message with

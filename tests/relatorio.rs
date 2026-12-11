@@ -300,7 +300,7 @@ fn ordem_das_secoes_no_texto() {
         EstadoValidador::NaoVerificado(NaoVerificado {
             validador: "ai-traces".to_string(),
             o_que: Texto::Msg(msg::validator_whole()),
-            motivo: msg::history_read_error("teste"),
+            motivo: msg::history_err_read_commit("teste"),
             como_resolver: msg::validator_fix_cause(),
         }),
         vec![],
@@ -441,13 +441,13 @@ fn cobertura_de_escopo_de_repositorio_git() {
     assert_eq!(c.commits, 0);
 }
 
-/// Item com textos conhecidos: `history.read_error` só repete o argumento.
+/// Item com textos conhecidos: `history.err_read_commit` prefixa o argumento.
 fn nv_texto(validador: &str, o_que: &str) -> NaoVerificado {
     NaoVerificado {
         validador: validador.to_string(),
         o_que: Texto::literal(o_que),
-        motivo: msg::history_read_error(format!("motivo de {o_que}")),
-        como_resolver: msg::history_read_error(format!("resolva {o_que}")),
+        motivo: msg::history_err_read_commit(format!("motivo de {o_que}")),
+        como_resolver: msg::history_err_read_commit(format!("resolva {o_que}")),
     }
 }
 
@@ -493,8 +493,14 @@ fn nao_verificado_inteiro_aparece_nas_tres_saidas() {
     let n = &v["not_verified"][0];
     assert_eq!(n["validator"], "ai-traces");
     assert_eq!(n["what"], "o_que inteiro");
-    assert_eq!(n["reason"], "motivo de o_que inteiro");
-    assert_eq!(n["how_to_resolve"], "resolva o_que inteiro");
+    assert_eq!(
+        n["reason"],
+        "could not read a commit: motivo de o_que inteiro"
+    );
+    assert_eq!(
+        n["how_to_resolve"],
+        "could not read a commit: resolva o_que inteiro"
+    );
     assert_eq!(n["accepted"], false);
 }
 
@@ -630,11 +636,11 @@ fn caracteres_de_controle_sao_neutralizados() {
     r.conferir_a_mao.push(mao("mao\r\nlinha"));
     r.cobertura.fora.push(ItemFora {
         o_que: Texto::literal("fora\x1b[2J"),
-        motivo: msg::history_read_error("m\nm"),
+        motivo: msg::history_err_read_commit("m\nm"),
     });
     r.resultados[0].cobertura.fora.push(ItemFora {
         o_que: Texto::literal("vfora\x1b[2J"),
-        motivo: msg::history_read_error("vm\x07\nvm"),
+        motivo: msg::history_err_read_commit("vm\x07\nvm"),
     });
     for f in [Formato::Texto, Formato::Markdown] {
         let t = renderizar(&r, f);
@@ -757,7 +763,7 @@ fn markdown_escapa_html_fora_de_codigo() {
     );
     res_nv.cobertura.fora.push(ItemFora {
         o_que: Texto::literal("x"),
-        motivo: msg::history_read_error("<i>v</i>"),
+        motivo: msg::history_err_read_commit("<i>v</i>"),
     });
     let mut r = montar(
         vec![res_nv],
@@ -768,7 +774,7 @@ fn markdown_escapa_html_fora_de_codigo() {
     );
     r.cobertura.fora.push(ItemFora {
         o_que: Texto::literal("y"),
-        motivo: msg::history_read_error("<u>e</u>"),
+        motivo: msg::history_err_read_commit("<u>e</u>"),
     });
     let md = renderizar(&r, Formato::Markdown);
     for tag in ["<script>", "<img", "<b>", "<i>", "<u>"] {
@@ -793,7 +799,7 @@ fn com_caminhos(
     let nv = NaoVerificado {
         validador: "hygiene".to_string(),
         o_que: Texto::literal("historico"),
-        motivo: msg::history_read_error(usar(&format!(
+        motivo: msg::history_err_read_commit(usar(&format!(
             "falha ao abrir {r_str}/.git/objects/pack: acesso negado"
         ))),
         como_resolver: msg::history_fix_cause(),
@@ -802,7 +808,9 @@ fn com_caminhos(
     r.resultados[0].nao_verificados.push(nv);
     r.cobertura.fora.push(ItemFora {
         o_que: Texto::literal("x"),
-        motivo: msg::history_read_error(usar(&format!("sem permissao em {h_str}/outra/pasta"))),
+        motivo: msg::history_err_read_commit(usar(&format!(
+            "sem permissao em {h_str}/outra/pasta"
+        ))),
     });
     r.observacoes.push(msg::scan_profile_downgraded(
         usar(&format!("config em {r_str}\\.repoguard.yml")),
@@ -912,7 +920,7 @@ fn conferir_a_mao_neutraliza_todos_os_campos() {
     r.conferir_a_mao = vec![ConferirAMao {
         validador: format!("v\x1b[31m{raiz_s}"),
         o_que: Texto::Literal(format!("o\x1b[2J{raiz_s}/x")),
-        motivo: msg::history_read_error(format!("mot\r\nivo `{raiz_s}/y`")),
+        motivo: msg::history_err_read_commit(format!("mot\r\nivo `{raiz_s}/y`")),
         arquivo: Some(format!("{raiz_s}/a\x07b.yml")),
         linha: Some(1),
     }];
@@ -1307,7 +1315,9 @@ fn caminho_absoluto_em_argumento_some() {
     let nv = NaoVerificado {
         validador: "secrets".to_string(),
         o_que: Texto::Msg(msg::scope_history()),
-        motivo: msg::history_read_error(format!("falha ao abrir {raiz_s}/.git/objects: negado")),
+        motivo: msg::history_err_read_commit(format!(
+            "falha ao abrir {raiz_s}/.git/objects: negado"
+        )),
         como_resolver: msg::history_fix_cause(),
     };
     r.avaliacao.nao_verificados.push(nv);

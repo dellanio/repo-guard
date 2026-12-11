@@ -416,3 +416,18 @@ fn detect_waiver_e_explain_em_pt_br() {
         "erro: regra desconhecida: nao.existe"
     );
 }
+
+#[test]
+fn language_desconhecido_no_arquivo_nomeia_o_arquivo_com_ou_sem_flag() {
+    let d = pasta(Some("language: xx\n"));
+    let (c1, sem_flag) = stderr_de(rg(d.path()).arg("scan"));
+    let (c2, com_flag) = stderr_de(rg(d.path()).args(["scan", "--lang", "en"]));
+    assert_eq!((c1, c2), (Some(3), Some(3)), "{sem_flag} / {com_flag}");
+    assert!(sem_flag.contains(".repoguard.yml"), "{sem_flag}");
+    assert!(sem_flag.contains("unknown language 'xx'"), "{sem_flag}");
+    assert_eq!(sem_flag, com_flag);
+    let (c3, em_fr) = stderr_de(rg(d.path()).args(["scan", "--lang", "fr"]));
+    assert_eq!(c3, Some(3), "{em_fr}");
+    assert!(em_fr.contains(".repoguard.yml"), "{em_fr}");
+    assert!(em_fr.contains("langue inconnue 'xx'"), "{em_fr}");
+}

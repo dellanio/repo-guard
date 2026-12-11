@@ -19,7 +19,7 @@ personal-data.pix-key:
 personal-data.email:
   title: "E-mail dans le dépôt"
   why: "Les e-mails personnels sont exposés au spam et à l'ingénierie sociale."
-  how_to_fix: "Remplacez-le par une adresse de contact publique ou un exemple comme `exemplo@example.com`."
+  how_to_fix: "Remplacez-le par une adresse de contact publique ou un exemple comme `example@example.com`."
 
 personal-data.phone:
   title: "Numéro de téléphone dans le dépôt"
@@ -33,5 +33,5 @@ personal-data.private-ip:
 
 personal-data.user-path:
   title: "Chemin de la machine de l'utilisateur"
-  why: "Des chemins comme `C:\\Users\\nome` révèlent l'utilisateur et la structure de la machine."
+  why: "Des chemins comme `C:\\Users\\name` révèlent l'utilisateur et la structure de la machine."
   how_to_fix: "Utilisez des chemins relatifs ou des variables d'environnement, et générez les fichiers `.map` et `.pdb` sans chemins absolus."

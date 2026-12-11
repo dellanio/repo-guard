@@ -421,23 +421,23 @@ Le rapport, les textes des règles et les messages de la CLI sortent en **anglai
 
 1. `--lang <code>`, option globale qui fonctionne sur n'importe quelle commande ;
 2. la variable d'environnement `REPOGUARD_LANG` (vide, elle compte comme non définie) ;
-3. `language:` dans le `.repoguard.yml` du dossier analysé ;
+3. `language:` dans le `.repoguard.yml` du dépôt ;
 4. `en`.
 
 ```bash
-repoguard scan . --lang es                 # 1. flag, on any command
-REPOGUARD_LANG=fr repoguard scan .         # 2. environment variable
-repoguard scan .                           # 3. "language: pt-BR" in ./.repoguard.yml
+repoguard scan . --lang es                 # 1. option, sur n'importe quelle commande
+REPOGUARD_LANG=fr repoguard scan .         # 2. variable d'environnement
+repoguard scan .                           # 3. "language: pt-BR" dans ./.repoguard.yml
 ```
 
 ```yaml
 # .repoguard.yml
 profile: standard
 visibility: public
-language: pt-BR   # en (default), pt-BR, es, fr or zh-CN
+language: pt-BR   # en (par défaut), pt-BR, es, fr ou zh-CN
 ```
 
-Les codes ignorent la casse et acceptent `_` à la place de `-` (`pt_br` fonctionne). Une valeur inconnue, dans l'option, la variable ou le fichier, est une erreur d'utilisation : code de sortie 3, avec la liste des codes acceptés. repo-guard ne regarde pas la langue du système d'exploitation. `doctor` et `explain` lisent `language:` dans le dossier courant.
+Les codes ignorent la casse et acceptent `_` à la place de `-` (`pt_br` fonctionne). Une valeur inconnue, dans l'option, la variable ou le fichier, est une erreur d'utilisation : code de sortie 3, avec la liste des codes acceptés. repo-guard ne regarde pas la langue du système d'exploitation. `doctor` et `explain` lisent aussi `language:` dans le `.repoguard.yml` du dépôt, le même fichier que `scan`.
 
 La langue ne change que le texte écrit pour les humains. Les clés du JSON, les ids de règle, les valeurs d'énumération, le verdict, l'`id` des constats et les codes de sortie sont identiques dans toutes les langues. Le JSON ajoute `"language"` juste après `"schema_version"`, et chaque élément à texte dynamique porte un `code` stable (`not_verified[].code`, `manual_review[].code`, `coverage.excluded[].code`, `validators[].reason_code`, `findings[].evidence_code`, et `remarks`, une liste de `{code, text}`), si bien que les outils n'ont jamais à comparer des mots traduits :
 

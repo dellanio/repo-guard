@@ -48,7 +48,6 @@ history.shallow_with_notes: "clon superficial (shallow): el historial y las nota
 history.fix_shallow: "use fetch-depth: 0 (o git fetch --unshallow)"
 history.no_git: "carpeta sin Git: el historial no se evaluó"
 history.fix_no_git: "ejecute dentro de un repositorio Git para evaluar el historial"
-history.read_error: "{error}"
 history.fix_cause: "corrija la causa indicada y ejecute de nuevo"
 
 validator.whole: "validador completo"
@@ -246,7 +245,7 @@ config.waiver_scope_count: "waiver '{id}': indique exactamente un alcance entre 
 config.waiver_target_github: "waiver '{id}': 'target' solo acepta 'github'"
 config.waiver_scope_repository: "waiver '{id}': 'scope' solo acepta 'repository'"
 config.visibility_and_public: "use 'visibility' o 'public', no ambos"
-config.unknown_language: "language: idioma desconocido '{value}' (aceptados: {accepted})"
+config.unknown_language: ".repoguard.yml: language: idioma desconocido '{value}' (aceptados: {accepted})"
 config.glob_invalid: "ignored: glob no válido '{glob}': {error}"
 config.ignored_matches_config: "ignored: '{glob}' coincidiría con {file}, que no se puede ignorar"
 config.unknown_connector: "disabled: conector desconocido '{id}'"

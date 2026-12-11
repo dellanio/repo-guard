@@ -78,7 +78,7 @@ fn nv(id: &str) -> NaoVerificado {
     NaoVerificado {
         validador: id.into(),
         o_que: Texto::literal("parte"),
-        motivo: msg::history_read_error("m"),
+        motivo: msg::history_err_read_commit("m"),
         como_resolver: msg::validator_fix_cause(),
     }
 }
@@ -110,11 +110,11 @@ impl Validador for Falso {
                 nao_verificados: vec![],
                 conferir_a_mao: vec![],
             }),
-            Comportamento::Erro(m) => Err(msg::history_read_error(m)),
+            Comportamento::Erro(m) => Err(msg::history_err_read_commit(m)),
             Comportamento::Panico => panic!("explodiu"),
             Comportamento::Dorme(ms) => {
                 std::thread::sleep(Duration::from_millis(*ms));
-                Err(msg::history_read_error("tarde demais"))
+                Err(msg::history_err_read_commit("tarde demais"))
             }
             Comportamento::Achados => Ok(SaidaValidador {
                 criticas: vec![critica_de(&regra_de(self.id))],
@@ -163,7 +163,7 @@ fn erro_vira_nao_verificado() {
     );
     match &achar(&r, "zeta").estado {
         EstadoValidador::NaoVerificado(n) => {
-            assert_eq!(n.motivo, msg::history_read_error("deu ruim"))
+            assert_eq!(n.motivo, msg::history_err_read_commit("deu ruim"))
         }
         e => panic!("{e:?}"),
     }
@@ -526,7 +526,7 @@ impl Validador for Impostor {
         let item = |validador: &str| repoguard::modelo::ConferirAMao {
             validador: validador.to_string(),
             o_que: Texto::literal("algo"),
-            motivo: msg::history_read_error("porque"),
+            motivo: msg::history_err_read_commit("porque"),
             arquivo: None,
             linha: None,
         };

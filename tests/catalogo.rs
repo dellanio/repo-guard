@@ -1023,7 +1023,10 @@ mod por_conector {
 fn textos_ingleses_sem_portugues() {
     // Acentos e palavras inteiras que só existem em português ("a", "o" e "de" são palavras válidas em inglês).
     const ACENTOS: &[char] = &['ã', 'õ', 'ç', 'á', 'é', 'í', 'ó', 'ú', 'â', 'ê', 'ô', 'à'];
-    const PALAVRAS: &[&str] = &["não", "para", "com", "uma", "é"];
+    const PALAVRAS: &[&str] = &[
+        "não", "para", "com", "uma", "é", "exemplo", "nome", "arquivo", "arquivos", "pasta",
+        "senha", "usuario", "chave", "regra", "caminho",
+    ];
     for r in todas() {
         let t = repoguard::catalogo::textos(repoguard::i18n::Idioma::En, r.id);
         for (campo, texto) in [
@@ -1037,8 +1040,9 @@ fn textos_ingleses_sem_portugues() {
                 panic!("{} ({campo}) tem `{c}`: {texto}", r.id);
             }
             let palavras: Vec<&str> = minusculo
-                .split_whitespace()
-                .map(|p| p.trim_matches(|c: char| !c.is_alphanumeric()))
+                .split(|c: char| !c.is_alphanumeric() && c != '.')
+                .map(|p| p.trim_matches('.'))
+                .filter(|p| !p.is_empty())
                 .collect();
             if let Some(p) = PALAVRAS.iter().find(|p| palavras.contains(p)) {
                 panic!("{} ({campo}) tem a palavra `{p}`: {texto}", r.id);

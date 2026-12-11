@@ -53,7 +53,6 @@ history.shallow_with_notes: "shallow clone: history and notes were not evaluated
 history.fix_shallow: "use fetch-depth: 0 (or git fetch --unshallow)"
 history.no_git: "folder without Git: history was not evaluated"
 history.fix_no_git: "run inside a Git repository to evaluate history"
-history.read_error: "{error}"
 history.fix_cause: "fix the cause shown and run again"
 
 # The validator runner.
@@ -258,7 +257,7 @@ config.waiver_scope_count: "waiver '{id}': give exactly one scope among file, ta
 config.waiver_target_github: "waiver '{id}': 'target' only accepts 'github'"
 config.waiver_scope_repository: "waiver '{id}': 'scope' only accepts 'repository'"
 config.visibility_and_public: "use 'visibility' or 'public', not both"
-config.unknown_language: "language: unknown language '{value}' (accepted: {accepted})"
+config.unknown_language: ".repoguard.yml: language: unknown language '{value}' (accepted: {accepted})"
 config.glob_invalid: "ignored: invalid glob '{glob}': {error}"
 config.ignored_matches_config: "ignored: '{glob}' would match {file}, which cannot be ignored"
 config.unknown_connector: "disabled: unknown connector '{id}'"

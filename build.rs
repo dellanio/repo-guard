@@ -384,7 +384,7 @@ fn ler_mensagens(
     for (nome, caminho) in arquivos {
         let arquivo = format!("src/i18n/{nome}");
         println!("cargo:rerun-if-changed={arquivo}");
-        let codigo = nome.trim_end_matches(".yml");
+        let codigo = nome.strip_suffix(".yml").unwrap_or(&nome);
         let Some(i) = esquema_i18n::IDIOMAS.iter().position(|(c, _)| *c == codigo) else {
             let aceitos: Vec<&str> = esquema_i18n::IDIOMAS.iter().map(|(c, _)| *c).collect();
             erros.push(format!(

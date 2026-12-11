@@ -36,7 +36,7 @@ rules:
     public_only: false
     title: "E-mail in the repository"
     why: "Personal e-mails are exposed to spam and social engineering."
-    how_to_fix: "Replace it with a public contact address or an example such as `exemplo@example.com`."
+    how_to_fix: "Replace it with a public contact address or an example such as `example@example.com`."
     how_to_verify: "repoguard scan --format json (filter rule `personal-data.email`)"
     sources: []
   - id: personal-data.phone
@@ -59,7 +59,7 @@ rules:
     level: low
     public_only: false
     title: "User machine path"
-    why: "Paths such as `C:\\Users\\nome` reveal the user and the machine's structure."
+    why: "Paths such as `C:\\Users\\name` reveal the user and the machine's structure."
     how_to_fix: "Use relative paths or environment variables, and generate `.map` and `.pdb` files without absolute paths."
     how_to_verify: "repoguard scan --format json (filter rule `personal-data.user-path`)"
     sources: []

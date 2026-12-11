@@ -19,7 +19,7 @@ personal-data.pix-key:
 personal-data.email:
   title: "E-mail en el repositorio"
   why: "Los e-mails personales quedan expuestos al spam y a la ingeniería social."
-  how_to_fix: "Reemplácelo por una dirección de contacto pública o un ejemplo como `exemplo@example.com`."
+  how_to_fix: "Reemplácelo por una dirección de contacto pública o un ejemplo como `example@example.com`."
 
 personal-data.phone:
   title: "Número de teléfono en el repositorio"
@@ -33,5 +33,5 @@ personal-data.private-ip:
 
 personal-data.user-path:
   title: "Ruta de la máquina del usuario"
-  why: "Rutas como `C:\\Users\\nome` revelan el usuario y la estructura de la máquina."
+  why: "Rutas como `C:\\Users\\name` revelan el usuario y la estructura de la máquina."
   how_to_fix: "Use rutas relativas o variables de entorno, y genere los archivos `.map` y `.pdb` sin rutas absolutas."

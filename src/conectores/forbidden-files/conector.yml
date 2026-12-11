@@ -61,7 +61,7 @@ rules:
       - "https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases"
       - "https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github"
   - id: personal-data.private-term
-    outside_prefix: "Bate um arquivo versionado contra a denylist: é presença de arquivo, não conteúdo. Decisão do Plano 2a; o id público da regra não muda."
+    outside_prefix: "Matches a tracked file against the denylist: file presence, not content. Decision of Plan 2a; the rule public id does not change."
     level: high
     category: publication
     public_only: false

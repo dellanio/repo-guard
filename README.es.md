@@ -421,23 +421,23 @@ El informe, los textos de las reglas y los mensajes de la CLI salen en **inglés
 
 1. `--lang <código>`, opción global que funciona en cualquier comando;
 2. la variable de entorno `REPOGUARD_LANG` (vacía cuenta como no definida);
-3. `language:` en el `.repoguard.yml` de la carpeta que se analiza;
+3. `language:` en el `.repoguard.yml` del repositorio;
 4. `en`.
 
 ```bash
-repoguard scan . --lang es                 # 1. flag, on any command
-REPOGUARD_LANG=fr repoguard scan .         # 2. environment variable
-repoguard scan .                           # 3. "language: pt-BR" in ./.repoguard.yml
+repoguard scan . --lang es                 # 1. opción, en cualquier comando
+REPOGUARD_LANG=fr repoguard scan .         # 2. variable de entorno
+repoguard scan .                           # 3. "language: pt-BR" en ./.repoguard.yml
 ```
 
 ```yaml
 # .repoguard.yml
 profile: standard
 visibility: public
-language: pt-BR   # en (default), pt-BR, es, fr or zh-CN
+language: pt-BR   # en (por defecto), pt-BR, es, fr o zh-CN
 ```
 
-Los códigos ignoran mayúsculas y aceptan `_` en lugar de `-` (`pt_br` funciona). Un valor desconocido, en la opción, la variable o el archivo, es un error de uso: código de salida 3, con la lista de códigos aceptados. repo-guard no mira el idioma del sistema operativo. `doctor` y `explain` leen `language:` de la carpeta actual.
+Los códigos ignoran mayúsculas y aceptan `_` en lugar de `-` (`pt_br` funciona). Un valor desconocido, en la opción, la variable o el archivo, es un error de uso: código de salida 3, con la lista de códigos aceptados. repo-guard no mira el idioma del sistema operativo. `doctor` y `explain` también leen `language:` del `.repoguard.yml` del repositorio, el mismo archivo que usa `scan`.
 
 El idioma cambia solo el texto escrito para personas. Las claves del JSON, los ids de regla, los valores de enum, el veredicto, el `id` de los hallazgos y los códigos de salida son iguales en cualquier idioma. El JSON incluye `"language"` justo después de `"schema_version"`, y cada elemento con texto dinámico lleva un `code` estable (`not_verified[].code`, `manual_review[].code`, `coverage.excluded[].code`, `validators[].reason_code`, `findings[].evidence_code` y `remarks`, una lista de `{code, text}`), de modo que las herramientas nunca tienen que comparar palabras traducidas:
 

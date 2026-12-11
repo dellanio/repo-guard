@@ -18,7 +18,7 @@ personal-data.pix-key:
 personal-data.email:
   title: "仓库中的电子邮箱"
   why: "个人电子邮箱容易遭到垃圾邮件和社会工程攻击。"
-  how_to_fix: "替换为公开的联系地址，或 `exemplo@example.com` 这样的示例地址。"
+  how_to_fix: "替换为公开的联系地址，或 `example@example.com` 这样的示例地址。"
 
 personal-data.phone:
   title: "仓库中的电话号码"
@@ -32,5 +32,5 @@ personal-data.private-ip:
 
 personal-data.user-path:
   title: "用户机器路径"
-  why: "`C:\\Users\\nome` 这样的路径会泄露用户和机器的结构。"
+  why: "`C:\\Users\\name` 这样的路径会泄露用户和机器的结构。"
   how_to_fix: "使用相对路径或环境变量，并生成不含绝对路径的 `.map` 和 `.pdb` 文件。"

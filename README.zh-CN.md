@@ -413,7 +413,7 @@ repoguard doctor
 
 ### 报告格式
 
-`text` 面向人，`markdown` 适合放进拉取请求或 CI 步骤摘要，`json` 面向工具。JSON 带有 `"schema_version": 3`：`manual_review`（需要人工检查的项目）是对象列表，包含 `validator`、`what`、`reason`、`file` 和 `line`；`missing_tools` 列出缺失的工具，包含 `tool`、`version` 和 `connectors`。 它还包含 `"language"` 和稳定的 `code` 字段（参见[报告语言](#报告语言)）。
+`text` 面向人，`markdown` 适合放进拉取请求或 CI 步骤摘要，`json` 面向工具。JSON 带有 `"schema_version": 3`：`manual_review`（需要人工检查的项目）是对象列表，包含 `validator`、`what`、`reason`、`file` 和 `line`；`missing_tools` 列出缺失的工具，包含 `tool`、`version` 和 `connectors`。它还包含 `"language"` 和稳定的 `code` 字段（参见[报告语言](#报告语言)）。
 
 ### 报告语言
 
@@ -421,23 +421,23 @@ repoguard doctor
 
 1. `--lang <代码>`，全局选项，对任何命令都有效；
 2. 环境变量 `REPOGUARD_LANG`（为空视为未设置）；
-3. 被扫描文件夹中 `.repoguard.yml` 的 `language:`；
+3. 仓库的 `.repoguard.yml` 中的 `language:`；
 4. `en`。
 
 ```bash
-repoguard scan . --lang es                 # 1. flag, on any command
-REPOGUARD_LANG=fr repoguard scan .         # 2. environment variable
-repoguard scan .                           # 3. "language: pt-BR" in ./.repoguard.yml
+repoguard scan . --lang es                 # 1. 选项，适用于任何命令
+REPOGUARD_LANG=fr repoguard scan .         # 2. 环境变量
+repoguard scan .                           # 3. 在 ./.repoguard.yml 中设置 "language: pt-BR"
 ```
 
 ```yaml
 # .repoguard.yml
 profile: standard
 visibility: public
-language: pt-BR   # en (default), pt-BR, es, fr or zh-CN
+language: pt-BR   # en（默认）、pt-BR、es、fr 或 zh-CN
 ```
 
-代码不区分大小写，并接受用 `_` 代替 `-`（`pt_br` 可用）。未知的值，无论来自选项、环境变量还是文件，都属于使用错误：退出码为 3，并列出可接受的代码。repo-guard 不会读取操作系统语言。`doctor` 和 `explain` 从当前文件夹读取 `language:`。
+代码不区分大小写，并接受用 `_` 代替 `-`（`pt_br` 可用）。未知的值，无论来自选项、环境变量还是文件，都属于使用错误：退出码为 3，并列出可接受的代码。repo-guard 不会读取操作系统语言。`doctor` 和 `explain` 也从仓库的 `.repoguard.yml` 读取 `language:`，与 `scan` 使用同一个文件。
 
 语言只改变写给人看的文本。JSON 的键、规则 id、枚举值、结论、发现项的 `id` 和退出码在任何语言下都相同。JSON 在 `"schema_version"` 之后紧跟 `"language"`，每个带动态文本的条目都有稳定的 `code`（`not_verified[].code`、`manual_review[].code`、`coverage.excluded[].code`、`validators[].reason_code`、`findings[].evidence_code`，以及 `remarks`，它是 `{code, text}` 的列表），因此工具无需匹配翻译后的文字：
 
