@@ -1,0 +1,32 @@
+# Traducción al español del texto de las reglas. El inglés vive en conector.yml; aquí solo `title`, `why` y `how_to_fix`
+# (ver docs/connectors.md, "Translating").
+
+android-artifact.debug-certificate:
+  title: "Artefacto firmado con certificado de depuración"
+  why: "Cualquiera puede compilar un APK con la misma clave de depuración y suplantar la app."
+  how_to_fix: "Firme el release con la clave de producción y vuelva a publicar el artefacto."
+
+android-artifact.debuggable:
+  title: "Artefacto `debuggable`"
+  why: "El artefacto publicado permite depurar y extraer datos en los dispositivos de los usuarios."
+  how_to_fix: "Compile el release sin `debuggable` y reemplace el artefacto publicado."
+
+android-artifact.missing-v2-v3-signature:
+  title: "APK sin firma v2 ni v3"
+  why: "Una firma solo v1 es frágil y apunta a un APK antiguo o de depuración."
+  how_to_fix: "Firme el APK con el esquema v2 o v3 (`apksigner` o un Gradle reciente)."
+
+android-artifact.allow-backup:
+  title: "Artefacto con `allowBackup`"
+  why: "El APK o AAB publicado permite hacer copia de seguridad de los datos de la app."
+  how_to_fix: "Desactive `allowBackup` en el manifiesto y compile el artefacto de nuevo."
+
+android-artifact.outdated:
+  title: "Artefacto desactualizado respecto al código"
+  why: "El Release difiere del código actual, así que los usuarios instalan algo que nadie revisó."
+  how_to_fix: "Compile y publique un nuevo Release desde HEAD."
+
+android-artifact.insecure-old-release:
+  title: "Release antiguo e inseguro aún publicado"
+  why: "Releases públicos antiguos con firma débil o de depuración siguen disponibles para instalar."
+  how_to_fix: "Elimine o vuelva a publicar los Releases listados con artefactos corregidos."

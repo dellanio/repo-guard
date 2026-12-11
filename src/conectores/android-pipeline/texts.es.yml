@@ -1,0 +1,12 @@
+# Traducción al español del texto de las reglas. El inglés vive en conector.yml; aquí solo `title`, `why` y `how_to_fix`
+# (ver docs/connectors.md, "Translating").
+
+android-pipeline.release-with-debug:
+  title: "Release publicado con una tarea de depuración"
+  why: "Un Release compilado con `assemble*Debug` entrega un APK depurable firmado con la clave de depuración."
+  how_to_fix: "Use la tarea de release en el workflow que publica los Releases."
+
+android-pipeline.debug-fallback:
+  title: "El pipeline recurre a debug sin el secreto"
+  why: "Cuando falta el secreto de firma, el workflow publica un build de depuración en lugar de fallar."
+  how_to_fix: "Haga que el workflow falle si el secreto de firma no existe."

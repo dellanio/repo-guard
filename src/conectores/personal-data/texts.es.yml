@@ -1,0 +1,37 @@
+# Traducción al español del texto de las reglas. El inglés vive en conector.yml; aquí solo `title`, `why` y `how_to_fix`
+# (ver docs/connectors.md, "Translating").
+
+personal-data.tax-id:
+  title: "CPF o CNPJ en el repositorio"
+  why: "Los documentos reales son datos personales y no deben ser públicos."
+  how_to_fix: "Quite el documento, reemplácelo por valores ficticios y limpie el historial si es necesario."
+
+personal-data.real-data-in-fixture:
+  title: "Datos reales en un fixture de pruebas"
+  why: "Los fixtures con datos reales publican información personal bajo la apariencia de una prueba."
+  how_to_fix: "Reemplácelos por datos sintéticos y limpie el historial."
+
+personal-data.pix-key:
+  title: "Clave Pix en el repositorio"
+  why: "Una clave Pix identifica a una persona y permite recibir pagos."
+  how_to_fix: "Quite la clave, reemplácela por un valor ficticio y limpie el historial."
+
+personal-data.email:
+  title: "E-mail en el repositorio"
+  why: "Los e-mails personales quedan expuestos al spam y a la ingeniería social."
+  how_to_fix: "Reemplácelo por una dirección de contacto pública o un ejemplo como `exemplo@example.com`."
+
+personal-data.phone:
+  title: "Número de teléfono en el repositorio"
+  why: "Un número de teléfono identifica a una persona y queda expuesto a estafas y spam."
+  how_to_fix: "Quite el número o reemplácelo por un valor ficticio."
+
+personal-data.private-ip:
+  title: "IP privada o de Tailscale"
+  why: "Las direcciones internas revelan la topología de su red."
+  how_to_fix: "Reemplácela por una variable de configuración o una dirección de documentación."
+
+personal-data.user-path:
+  title: "Ruta de la máquina del usuario"
+  why: "Rutas como `C:\\Users\\nome` revelan el usuario y la estructura de la máquina."
+  how_to_fix: "Use rutas relativas o variables de entorno, y genere los archivos `.map` y `.pdb` sin rutas absolutas."

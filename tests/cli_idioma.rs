@@ -149,8 +149,8 @@ fn stderr_de(c: &mut Command) -> (Option<i32>, String) {
 fn yaml_quebrado_com_flag_sai_no_idioma() {
     let d = pasta(Some("profile: [\n"));
     let arquivo = d.path().join(".repoguard.yml");
-    // O texto do erro vem do catálogo no idioma pedido; `arquivo:linha:` é dado. O espanhol ainda não
-    // tem arquivo e cai no inglês: o teste compara com `t`, sem frase fixa.
+    // O texto do erro vem do catálogo no idioma pedido; `arquivo:linha:` é dado. O teste compara com `t`,
+    // sem frase fixa.
     for (extra, idioma) in [(&["--lang", "es"][..], Idioma::Es), (&[][..], Idioma::En)] {
         let (codigo, err) = stderr_de(rg(d.path()).arg("scan").args(extra));
         assert_eq!(codigo, Some(3), "{err}");

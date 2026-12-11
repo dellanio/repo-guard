@@ -1,0 +1,56 @@
+# Traducción al español del texto de las reglas. El inglés vive en conector.yml; aquí solo `title`, `why` y `how_to_fix`
+# (ver docs/connectors.md, "Translating").
+
+forbidden-files.signing-key:
+  title: "Clave de firma incluida en un commit"
+  why: "Quien tenga el keystore puede firmar versiones falsas de la app en su nombre."
+  how_to_fix: "Quite `*.keystore`, `*.jks` y `*.p12` de Git y del historial, genere una clave nueva y manténgala fuera del repositorio."
+
+forbidden-files.committed-env:
+  title: "Archivo `.env` incluido en un commit"
+  why: "El `.env` suele contener credenciales y direcciones de infraestructura."
+  how_to_fix: "Quite el archivo de Git, agregue `.env` a `.gitignore` y conserve solo un `.env.example` con marcadores de posición."
+
+forbidden-files.google-services-server-key:
+  title: "`google-services.json` con clave de servidor"
+  why: "Una clave de servidor de Firebase en un archivo de cliente permite abusar del proyecto."
+  how_to_fix: "Reemplace la clave, quite el archivo de Git e inyecte la configuración real solo en el build oficial."
+
+forbidden-files.local-properties:
+  title: "`local.properties` incluido en un commit"
+  why: "El archivo contiene rutas de la máquina del desarrollador y, a veces, claves de API."
+  how_to_fix: "Quítelo de Git y agregue `local.properties` a `.gitignore`."
+
+forbidden-files.build-artifact:
+  title: "Artefacto de build incluido en un commit"
+  why: "Los archivos APK, AAB y JAR en Git pueden ocultar código antiguo o de depuración e inflar el repositorio."
+  how_to_fix: "Quite los artefactos de Git y publíquelos solo en Releases compilados por el pipeline."
+
+personal-data.private-term:
+  title: "Término de la denylist encontrado"
+  why: "Un término que el propietario marcó como privado apareció en el repositorio."
+  how_to_fix: "Quite o reemplace el término y reescriba el historial si ya se hizo commit."
+
+forbidden-files.cloud-client-config:
+  title: "Configuración de cliente de la nube incluida en un commit"
+  why: "Archivos como `google-services.json` y `GoogleService-Info.plist` exponen identificadores del proyecto en la nube."
+  how_to_fix: "Haga commit solo de un archivo `.example` e inyecte el real en los Secrets del release oficial."
+
+forbidden-files.agent-trace:
+  title: "Rastro de agente de IA en el repositorio"
+  why: "Las carpetas y archivos de agentes (`.claude/`, `AGENTS.md`, `docs/superpowers/` etc.) exponen conversaciones y trabajo interno."
+  how_to_fix: "Quítelos de Git, agréguelos a `.gitignore` y limpie el historial con `git filter-repo`."
+
+forbidden-files.large-binary:
+  title: "Binario grande incluido en un commit"
+  why: "Los binarios grandes inflan el repositorio para siempre, aunque se eliminen después."
+  how_to_fix: "Quite el archivo, use Git LFS o publíquelo como asset de un Release."
+
+messages:
+  forbidden-files.larger_than_limit: "por encima de 5 MiB"
+  forbidden-files.agent_folder_files:
+    one: "{count} archivo"
+    other: "{count} archivos"
+  forbidden-files.server_key_in_history: "clave de servidor en {path} (solo en el historial)"
+  forbidden-files.history_only_content: "el contenido que existe solo en el historial no se evalúa en esta versión"
+  forbidden-files.check_server_key_in_history: "revise el archivo en el historial y, si tiene una clave de servidor, revoque la clave y reescriba el historial"

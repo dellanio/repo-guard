@@ -1,0 +1,19 @@
+# Traducción al español del texto de las reglas. El inglés vive en conector.yml; aquí solo `title`, `why` y `how_to_fix`
+# (ver docs/connectors.md, "Translating").
+# Los marcadores del `why` usan escapes de YAML (\x6e es la letra n), para que la autoexploración no los tome por
+# supresiones en este archivo; el texto cargado es el mismo.
+
+loose-suppressions.suppression-comment:
+  title: "Comentario de supresión sin waiver"
+  why: "`\x6eosemgrep`, `# \x6eosec` y similares silencian escáneres sin una justificación registrada."
+  how_to_fix: "Corrija el hallazgo o registre un waiver con un motivo y un plazo."
+
+messages:
+  loose-suppressions.binary_files:
+    one: "{count} archivo binario"
+    other: "{count} archivos binarios"
+  loose-suppressions.binary_not_read: "binario: contenido no leído"
+  loose-suppressions.files:
+    one: "{count} archivo"
+    other: "{count} archivos"
+  loose-suppressions.not_read: "excluido: por encima del límite de tamaño, enlace simbólico o ilegible"

@@ -1,0 +1,107 @@
+# Traducción al español del texto de las reglas. El inglés vive en conector.yml; aquí solo `title`, `why` y `how_to_fix`
+# (ver docs/connectors.md, "Translating").
+
+hygiene.agent-folder-not-ignored:
+  title: "Carpeta de agente fuera de `.gitignore`"
+  why: "Una carpeta de agente local que no está ignorada va al commit en el próximo `git add .`."
+  how_to_fix: "Agregue la carpeta a `.gitignore`."
+
+hygiene.missing-readme:
+  title: "Sin README"
+  why: "Sin README, nadie sabe qué hace el proyecto ni cómo usarlo."
+  how_to_fix: "Cree un `README.md` con descripción, instalación y uso."
+
+hygiene.gitignore-without-secrets:
+  title: "`.gitignore` sin bloque de secretos"
+  why: "Sin ignorar `.env` y las claves, un `git add .` puede incluir credenciales en un commit."
+  how_to_fix: "Agregue a `.gitignore` los patrones de `.env`, claves y keystores."
+
+hygiene.incomplete-readme:
+  title: "README sin instalación, build y pruebas, ni limitaciones"
+  why: "Quien llega a un proyecto público necesita instalar, compilar, probar y conocer los límites."
+  how_to_fix: "Complete el README con instalación, build y pruebas, y una sección de limitaciones."
+
+hygiene.env-example-mismatch:
+  title: "`.env.example` incoherente con el código"
+  why: "Las variables que se leen en el código y faltan en el ejemplo estorban a quien configura el proyecto."
+  how_to_fix: "Actualice `.env.example` con todas las variables usadas, sin valores reales."
+
+hygiene.security-md-without-pvr:
+  title: "`SECURITY.md` sin Private Vulnerability Reporting"
+  why: "El `SECURITY.md` debe apuntar al canal privado de GitHub y no exponer un e-mail personal."
+  how_to_fix: "Apunte a `/security/advisories/new` y quite los e-mails personales."
+
+hygiene.hardcoded-path-in-build:
+  title: "Ruta de máquina fija en el build"
+  why: "Las rutas absolutas en los scripts de build impiden que otras personas compilen el proyecto."
+  how_to_fix: "Reemplácelas por rutas relativas o variables de entorno."
+
+hygiene.incomplete-gitignore:
+  title: "`.gitignore` incompleto para el stack"
+  why: "Faltan bloques como build, IDE, SO o capturas de pantalla, y los archivos locales terminan en un commit."
+  how_to_fix: "Complete el `.gitignore` con los bloques que pide el stack."
+
+hygiene.missing-security-md:
+  title: "Sin `SECURITY.md`"
+  why: "Sin una política, quien encuentra una falla no sabe cómo informarla."
+  how_to_fix: "Cree el `SECURITY.md` con el canal de reporte y qué esperar."
+
+hygiene.missing-dependabot:
+  title: "Sin Dependabot ni Renovate"
+  why: "Sin actualizaciones automáticas, las dependencias y las actions se quedan desactualizadas."
+  how_to_fix: "Agregue `.github/dependabot.yml`, incluido el ecosistema `github-actions`."
+
+hygiene.missing-pr-ci:
+  title: "Sin CI en los pull requests"
+  why: "Sin build ni pruebas en los PRs, los cambios rotos llegan a la rama principal."
+  how_to_fix: "Cree un workflow en `pull_request` que compile y ejecute las pruebas."
+
+hygiene.missing-contributing:
+  title: "Sin `CONTRIBUTING.md`"
+  why: "Los proyectos públicos deben decir cómo contribuir."
+  how_to_fix: "Cree el `CONTRIBUTING.md` con el flujo de PRs, el estilo y las pruebas."
+
+hygiene.missing-gitattributes:
+  title: "Sin `.gitattributes`"
+  why: "Sin normalización de fin de línea, LF y CRLF causan diffs y errores entre sistemas."
+  how_to_fix: "Cree `.gitattributes` con `* text=auto` y reglas para binarios."
+
+messages:
+  hygiene.no_readme: "sin README en la raíz"
+  hygiene.missing_sections: "secciones ausentes: {sections}"
+  hygiene.no_security_md: "sin SECURITY.md en la raíz ni en .github/"
+  hygiene.no_pvr_link: "no apunta a security/advisories/new"
+  hygiene.gitignore_without_env: ".gitignore no cubre .env"
+  hygiene.no_gitignore: "sin .gitignore en la raíz"
+  hygiene.missing_gitignore_blocks: "bloques ausentes: {blocks}"
+  hygiene.agent_folder_files:
+    one: "{count} archivo"
+    other: "{count} archivos"
+  hygiene.no_workflow: "ningún workflow en .github/workflows"
+  hygiene.no_pr_workflow: "ningún workflow se ejecuta en pull_request"
+  hygiene.no_dependabot: "sin dependabot.yml ni renovate.json"
+  hygiene.dependabot_without_actions: "dependabot sin el ecosistema github-actions"
+  hygiene.no_contributing: "sin CONTRIBUTING.md en la raíz ni en .github/"
+  hygiene.no_gitattributes: "sin .gitattributes en la raíz"
+  hygiene.no_line_ending_normalization: "sin normalización de fin de línea"
+  hygiene.env_example_missing_vars: "ausentes de .env.example: {names}"
+  hygiene.no_env_example: "sin .env.example; variables leídas: {names}"
+  hygiene.invalid_workflow_yaml: "workflow con YAML no válido"
+  hygiene.fix_workflow_yaml: "Corrija el YAML del workflow y ejecute de nuevo."
+  hygiene.make_file_readable: "Haga el archivo legible (texto, hasta 5 MiB, sin enlace simbólico)."
+  hygiene.not_read.binary: "no leído: binario"
+  hygiene.not_read.symlink: "no leído: enlace simbólico"
+  hygiene.not_read.too_large: "no leído: por encima del límite de tamaño"
+  hygiene.not_read.unreadable: "no leído: ilegible"
+  hygiene.not_read.invalid_path: "no leído: ruta no válida en esta plataforma"
+  hygiene.not_read.unreadable_metadata: "no leído: metadatos ilegibles"
+  hygiene.not_read.through_symlink: "no leído: pasa por un enlace simbólico"
+  hygiene.not_read.missing: "no leído: ausente del árbol de trabajo"
+  hygiene.file_not_read.binary: "archivo no leído: binario"
+  hygiene.file_not_read.symlink: "archivo no leído: enlace simbólico"
+  hygiene.file_not_read.too_large: "archivo no leído: por encima del límite de tamaño"
+  hygiene.file_not_read.unreadable: "archivo no leído: ilegible"
+  hygiene.file_not_read.invalid_path: "archivo no leído: ruta no válida en esta plataforma"
+  hygiene.file_not_read.unreadable_metadata: "archivo no leído: metadatos ilegibles"
+  hygiene.file_not_read.through_symlink: "archivo no leído: pasa por un enlace simbólico"
+  hygiene.file_not_read.missing: "archivo no leído: ausente del árbol de trabajo"

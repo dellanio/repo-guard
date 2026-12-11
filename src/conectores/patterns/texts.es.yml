@@ -1,0 +1,7 @@
+# Traducción al español del texto de las reglas. El inglés vive en conector.yml; aquí solo `title`, `why` y `how_to_fix`
+# (ver docs/connectors.md, "Translating").
+
+patterns.*:
+  title: "Hallazgo de Safe Anything"
+  why: "El escáner encontró un patrón de riesgo en el código, la configuración o un secreto."
+  how_to_fix: "Siga la descripción del hallazgo y corríjalo o registre un waiver justificado."

@@ -1,0 +1,92 @@
+# Traducción al español del texto de las reglas. El inglés vive en conector.yml; aquí solo `title`, `why` y `how_to_fix`
+# (ver docs/connectors.md, "Translating").
+
+github.self-hosted-runner:
+  title: "Runner self-hosted en un repositorio público (GitHub)"
+  why: "La configuración de GitHub muestra runners propios en un repositorio público, donde un PR externo ejecuta código en la máquina del runner."
+  how_to_fix: "Quite el runner del repositorio público o use runners hospedados por GitHub."
+
+github.unprotected-branch:
+  title: "Rama predeterminada sin protección"
+  why: "Sin protección, cualquier colaborador puede cambiar la rama principal sin revisión."
+  how_to_fix: "Cree una regla de protección o un ruleset para la rama predeterminada, con PRs y checks obligatorios."
+
+github.force-push-allowed:
+  title: "Force push permitido"
+  why: "Un force push reescribe el historial de la rama y puede borrar trabajo u ocultar cambios."
+  how_to_fix: "Desactive el force push en la regla de protección de la rama."
+
+github.secret-scanning-disabled:
+  title: "Secret scanning desactivado"
+  why: "Sin esta función, los secretos enviados a GitHub pasan inadvertidos."
+  how_to_fix: "Active el secret scanning en la configuración de seguridad del repositorio."
+
+github.push-protection-disabled:
+  title: "Push protection desactivado"
+  why: "Sin él, un push con un secreto conocido no se bloquea."
+  how_to_fix: "Active el push protection en la configuración de seguridad del repositorio."
+
+github.branch-deletion-allowed:
+  title: "Eliminación de ramas permitida"
+  why: "Permitir la eliminación de la rama protegida abre la puerta a una pérdida accidental o maliciosa."
+  how_to_fix: "Desactive la eliminación de ramas en la regla de protección."
+
+github.missing-status-checks:
+  title: "Sin status checks obligatorios"
+  why: "Sin checks obligatorios, se puede fusionar código que no compila o no pasa las pruebas."
+  how_to_fix: "Exija los checks de CI en la regla de protección de la rama."
+
+github.dependabot-disabled:
+  title: "Dependabot desactivado"
+  why: "Sin alertas ni actualizaciones de seguridad, las dependencias vulnerables pasan inadvertidas."
+  how_to_fix: "Active las alertas y las actualizaciones de seguridad de Dependabot."
+
+github.actions-token-write:
+  title: "Token de Actions con escritura por defecto"
+  why: "Un `GITHUB_TOKEN` con acceso de escritura en todos los workflows aumenta el daño de un workflow comprometido."
+  how_to_fix: "Defina el token predeterminado como solo lectura en la configuración de Actions."
+
+github.fork-pr-without-approval:
+  title: "PRs de forks se ejecutan sin aprobación"
+  why: "Los workflows de PRs externos se ejecutan sin revisión y pueden ejecutar código malicioso."
+  how_to_fix: "Exija aprobación para todos los colaboradores externos, el nivel más estricto, en la configuración de Actions."
+
+github.pvr-disabled:
+  title: "Private Vulnerability Reporting desactivado"
+  why: "Sin el canal privado, quien encuentra una falla no tiene cómo informarla sin exponerla."
+  how_to_fix: "Active Private Vulnerability Reporting en la configuración de seguridad."
+
+github.unprotected-release-tags:
+  title: "Etiquetas de release sin protección"
+  why: "Las etiquetas mutables permiten cambiar el código de una versión ya publicada."
+  how_to_fix: "Cree una regla de protección de etiquetas para el patrón de versión, como `v*`."
+
+github.secret-scanning-without-extras:
+  title: "Secret scanning sin patrones adicionales"
+  why: "Sin patrones personalizados ni comprobaciones de validez, las filtraciones en un formato propio pasan inadvertidas."
+  how_to_fix: "Active las comprobaciones de validez y agregue los patrones personalizados del proyecto."
+
+github.mutable-releases:
+  title: "Releases mutables"
+  why: "Los Releases que se pueden editar después de publicarse permiten cambiar binarios sin dejar rastro."
+  how_to_fix: "Active la inmutabilidad de los Releases cuando esté disponible, o publique versiones nuevas en lugar de editar."
+
+github.plan-without-protection:
+  title: "El plan no permite protección de ramas"
+  why: "En un repositorio privado de una cuenta gratuita, la protección y los rulesets no se aplican."
+  how_to_fix: "Cambie a un plan que ofrezca protección o registre un control compensatorio en un waiver."
+
+github.human-review:
+  title: "Revisión humana no obligatoria"
+  why: "Sin revisión obligatoria, cualquiera con acceso de escritura fusiona sin una segunda lectura."
+  how_to_fix: "Exija al menos una aprobación de PR en la regla de protección de la rama."
+
+github.history-outside-git:
+  title: "Se expondría historial que está fuera de Git"
+  why: "Hacer público el repositorio expone issues, PRs, comentarios y registros de Actions que Git no almacena."
+  how_to_fix: "Publique el árbol y el historial ya saneados en un repositorio nuevo."
+
+github.inventory.*:
+  title: "Inventario previo a la publicación"
+  why: "Las ejecuciones de Actions, issues, PRs, wiki y Pages viven fuera de Git y se vuelven públicos junto con el repositorio."
+  how_to_fix: "Revise el inventario y elimine o archive lo que no deba ser público antes de publicar."

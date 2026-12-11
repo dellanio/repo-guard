@@ -1,0 +1,7 @@
+# Traducción al español del texto de las reglas. El inglés vive en conector.yml; aquí solo `title`, `why` y `how_to_fix`
+# (ver docs/connectors.md, "Translating").
+
+authors.personal-email:
+  title: "E-mail personal en los commits"
+  why: "Los commits públicos con un e-mail personal exponen la dirección de quien los hizo."
+  how_to_fix: "Use el e-mail noreply de GitHub y reescriba el historial con `git filter-repo --mailmap`."

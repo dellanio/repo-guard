@@ -122,9 +122,9 @@ fn chaves_soltas_sao_literais() {
 #[test]
 fn traducao_faltante_cai_no_ingles() {
     let m = msg::cli_unknown_language("en", "xx");
-    assert_eq!(t(Idioma::Es, &m), t(Idioma::En, &m));
+    assert_eq!(t(Idioma::Fr, &m), t(Idioma::En, &m));
     let m = msg::scan_missing_tools(1, "gitleaks");
-    assert_eq!(t(Idioma::Es, &m), "Missing 1 tool: gitleaks");
+    assert_eq!(t(Idioma::Fr, &m), "Missing 1 tool: gitleaks");
     assert_eq!(t(Idioma::ZhCn, &m), "Missing 1 tool: gitleaks");
 }
 
@@ -134,23 +134,23 @@ fn faltantes_por_idioma() {
     // As mensagens do núcleo em pt-BR estão completas; os textos das regras entram na Tarefa 3.
     let pt = faltantes(Idioma::PtBr);
     assert!(!pt.contains(&"scan.missing_tools"), "{pt:?}");
-    let es = faltantes(Idioma::Es);
-    assert!(es.contains(&"cli.unknown_language"), "{es:?}");
-    assert!(es.contains(&"scan.missing_tools"), "{es:?}");
+    let fr = faltantes(Idioma::Fr);
+    assert!(fr.contains(&"cli.unknown_language"), "{fr:?}");
+    assert!(fr.contains(&"scan.missing_tools"), "{fr:?}");
 }
 
 #[test]
 fn faltantes_inclui_textos_de_regra_sem_traducao() {
-    let es = faltantes(Idioma::Es);
+    let fr = faltantes(Idioma::Fr);
     for chave in [
         "secrets.secret-in-code.title",
         "secrets.secret-in-code.why",
         "secrets.secret-in-code.how_to_fix",
     ] {
-        assert!(es.contains(&chave), "{chave} não está em {es:?}");
+        assert!(fr.contains(&chave), "{chave} não está em {fr:?}");
     }
     // `how_to_verify` não se traduz, então nunca falta.
-    assert!(es.iter().all(|k| !k.ends_with(".how_to_verify")));
+    assert!(fr.iter().all(|k| !k.ends_with(".how_to_verify")));
     assert!(faltantes(Idioma::En).is_empty());
 }
 
@@ -461,6 +461,13 @@ fn pt_br_completo_no_nucleo() {
     // Todo texto português que a CLI já tinha foi para os catálogos: nada falta em pt-BR.
     let pt = faltantes(Idioma::PtBr);
     assert!(pt.is_empty(), "faltam em pt-BR: {pt:?}");
+}
+
+#[test]
+fn es_completo() {
+    // Espanhol traduzido por inteiro: nenhuma chave do inglês falta.
+    let es = faltantes(Idioma::Es);
+    assert!(es.is_empty(), "faltam em es: {es:?}");
 }
 
 #[test]

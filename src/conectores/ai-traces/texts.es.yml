@@ -1,0 +1,47 @@
+# Traducción al español del texto de las reglas. El inglés vive en conector.yml; aquí solo `title`, `why` y `how_to_fix`
+# (ver docs/connectors.md, "Translating").
+
+ai-traces.transcript:
+  title: "Transcripción de sesión de IA"
+  why: "Los volcados de conversación contienen prompts, contexto y datos que no pertenecen al repositorio."
+  how_to_fix: "Elimine el archivo, agréguelo a `.gitignore` y quítelo del historial con `git filter-repo`."
+
+ai-traces.prompt-envelope:
+  title: "Envoltorio de prompt o de sistema"
+  why: "Marcadores como `<system-reminder>` muestran texto pegado de una sesión de agente."
+  how_to_fix: "Quite el fragmento y limpie el historial si ya se hizo commit."
+
+ai-traces.dialogue:
+  title: "Diálogo de chat con IA"
+  why: "Los intercambios `User:` y `Assistant:` indican una conversación pegada en el repositorio."
+  how_to_fix: "Quite el diálogo y limpie el historial si es necesario."
+
+ai-traces.conversation-link:
+  title: "Enlace público a una conversación con IA"
+  why: "Los enlaces para compartir dan acceso a una conversación completa."
+  how_to_fix: "Elimine el enlace, quítelo del historial y revoque el uso compartido en el servicio."
+
+ai-traces.git-notes:
+  title: "Conversación en Git Notes"
+  why: "Las notas en `refs/notes/*` guardan transcripciones que un simple `git log` no muestra."
+  how_to_fix: "Elimine la ref con `git update-ref -d refs/notes/NAME` y no la envíe al remoto."
+
+ai-traces.chat-phrase:
+  title: "Frase típica de respuesta de chat"
+  why: "Un texto como \"Of course! Here is...\" sugiere contenido pegado de un chat, con menor confianza."
+  how_to_fix: "Revise el fragmento y reescríbalo con sus propias palabras si es necesario."
+
+ai-traces.commit-message:
+  title: "Mensaje de commit con rastro de IA"
+  why: "Los mensajes de commit con fragmentos de conversación se vuelven públicos junto con el historial."
+  how_to_fix: "Reescriba los mensajes con `git filter-repo --message-callback`."
+
+ai-traces.agent-trailer:
+  title: "Trailer de agente en un commit"
+  why: "Los `Co-Authored-By` y `Generated with ...` de IA identifican el uso de un agente en commits públicos."
+  how_to_fix: "Quite los trailers con `git filter-repo --message-callback` y evítelos en commits futuros."
+
+ai-traces.conversation-note:
+  title: "Nota interna de conversación"
+  why: "Frases como \"decidido en la conversación\" o \"pegado en la sesión\" filtran el proceso de trabajo."
+  how_to_fix: "Reescriba el texto sin la referencia a la conversación."
