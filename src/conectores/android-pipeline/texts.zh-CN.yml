@@ -1,0 +1,11 @@
+# 规则文本的简体中文翻译。英文在 conector.yml 中；这里只有 `title`、`why` 和 `how_to_fix`
+# （见 docs/connectors.md 的“Translating”一节）。
+android-pipeline.release-with-debug:
+  title: "使用调试任务发布的 Release"
+  why: "由 `assemble*Debug` 构建的 Release 会发布使用调试密钥签名的可调试 APK。"
+  how_to_fix: "在发布 Release 的 workflow 中使用 release 任务。"
+
+android-pipeline.debug-fallback:
+  title: "缺少密钥时流水线回退到调试版"
+  why: "签名密钥缺失时，workflow 会发布调试构建，而不是失败。"
+  how_to_fix: "让 workflow 在签名密钥不存在时失败。"

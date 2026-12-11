@@ -1,0 +1,91 @@
+# 规则文本的简体中文翻译。英文在 conector.yml 中；这里只有 `title`、`why` 和 `how_to_fix`
+# （见 docs/connectors.md 的“Translating”一节）。
+github.self-hosted-runner:
+  title: "公开仓库中的自托管 runner（GitHub）"
+  why: "GitHub 的设置显示公开仓库上有自有 runner，外部 PR 会在 runner 所在的机器上运行代码。"
+  how_to_fix: "从公开仓库中移除该 runner，或使用 GitHub 托管的 runner。"
+
+github.unprotected-branch:
+  title: "默认分支没有保护"
+  why: "没有保护时，任何协作者都可以不经审查就修改主分支。"
+  how_to_fix: "为默认分支创建保护规则或 ruleset，要求 PR 和检查。"
+
+github.force-push-allowed:
+  title: "允许强制推送"
+  why: "强制推送会重写分支历史，可能抹去工作成果或隐藏改动。"
+  how_to_fix: "在分支保护规则中关闭强制推送。"
+
+github.secret-scanning-disabled:
+  title: "Secret scanning 已关闭"
+  why: "没有该功能时，推送到 GitHub 的密钥不会被发现。"
+  how_to_fix: "在仓库的安全设置中开启 secret scanning。"
+
+github.push-protection-disabled:
+  title: "Push protection 已关闭"
+  why: "没有它时，包含已知密钥的推送不会被拦截。"
+  how_to_fix: "在仓库的安全设置中开启 push protection。"
+
+github.branch-deletion-allowed:
+  title: "允许删除分支"
+  why: "允许删除受保护的分支，会带来意外或恶意丢失的风险。"
+  how_to_fix: "在保护规则中关闭分支删除。"
+
+github.missing-status-checks:
+  title: "没有必需的状态检查"
+  why: "没有必需的检查时，无法构建或未通过测试的代码也可以被合并。"
+  how_to_fix: "在分支保护规则中要求 CI 检查通过。"
+
+github.dependabot-disabled:
+  title: "Dependabot 已关闭"
+  why: "没有安全警报和更新时，有漏洞的依赖不会被发现。"
+  how_to_fix: "开启 Dependabot 警报和安全更新。"
+
+github.actions-token-write:
+  title: "Actions token 默认具有写权限"
+  why: "每个 workflow 中的 `GITHUB_TOKEN` 都带有写权限，会在 workflow 被攻破时扩大损失。"
+  how_to_fix: "在 Actions 设置中将 token 默认值设为只读。"
+
+github.fork-pr-without-approval:
+  title: "来自 fork 的 PR 无需批准即可运行"
+  why: "来自外部 PR 的 workflow 不经审查就会运行，并可能执行恶意代码。"
+  how_to_fix: "在 Actions 设置中要求所有外部贡献者都需批准，即最严格的级别。"
+
+github.pvr-disabled:
+  title: "Private Vulnerability Reporting 已关闭"
+  why: "没有私密渠道时，发现漏洞的人无法在不公开漏洞的情况下报告。"
+  how_to_fix: "在安全设置中开启 Private Vulnerability Reporting。"
+
+github.unprotected-release-tags:
+  title: "发布标签没有保护"
+  why: "可变的标签允许替换已发布版本的代码。"
+  how_to_fix: "为版本格式（例如 `v*`）创建标签保护规则。"
+
+github.secret-scanning-without-extras:
+  title: "Secret scanning 没有额外的模式"
+  why: "没有自定义模式和有效性检查时，自定义格式的泄露不会被发现。"
+  how_to_fix: "开启有效性检查，并添加项目的自定义模式。"
+
+github.mutable-releases:
+  title: "可变的 Release"
+  why: "发布后仍可编辑的 Release 允许在不留痕迹的情况下替换二进制文件。"
+  how_to_fix: "在可用时开启 Release 不可变性，或发布新版本而不是编辑。"
+
+github.plan-without-protection:
+  title: "当前套餐不支持分支保护"
+  why: "在免费账号的私有仓库中，保护和 ruleset 不会生效。"
+  how_to_fix: "升级到提供保护功能的套餐，或在豁免中记录补偿性控制措施。"
+
+github.human-review:
+  title: "未要求人工审查"
+  why: "没有必需的审查时，任何有写权限的人都可以在没有第二人审阅的情况下合并。"
+  how_to_fix: "在分支保护规则中要求至少一个 PR 批准。"
+
+github.history-outside-git:
+  title: "Git 之外的历史记录将被暴露"
+  why: "将仓库设为公开会暴露 issue、PR、评论和 Actions 日志，而这些内容不存储在 Git 中。"
+  how_to_fix: "将已经清理过的目录树和历史记录发布到一个新仓库中。"
+
+github.inventory.*:
+  title: "发布前清单"
+  why: "Actions 运行记录、issue、PR、wiki 和 Pages 位于 Git 之外，会随仓库一同公开。"
+  how_to_fix: "审查该清单，并在发布前删除或归档不应公开的内容。"

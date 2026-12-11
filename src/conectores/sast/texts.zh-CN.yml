@@ -1,0 +1,6 @@
+# 规则文本的简体中文翻译。英文在 conector.yml 中；这里只有 `title`、`why` 和 `how_to_fix`
+# （见 docs/connectors.md 的“Translating”一节）。
+sast.*:
+  title: "Opengrep 发现项"
+  why: "静态分析在代码中发现了漏洞模式。"
+  how_to_fix: "修复 Opengrep 规则标出的代码片段，或记录一条有理由的豁免。"

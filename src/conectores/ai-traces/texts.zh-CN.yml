@@ -1,0 +1,46 @@
+# 规则文本的简体中文翻译。英文在 conector.yml 中；这里只有 `title`、`why` 和 `how_to_fix`
+# （见 docs/connectors.md 的“Translating”一节）。
+ai-traces.transcript:
+  title: "AI 会话记录"
+  why: "对话导出文件包含不应出现在仓库中的提示词、上下文和数据。"
+  how_to_fix: "删除该文件，将其加入 `.gitignore`，并使用 `git filter-repo` 从历史记录中移除。"
+
+ai-traces.prompt-envelope:
+  title: "提示词或系统封装"
+  why: "诸如 `<system-reminder>` 之类的标记表明这里粘贴了来自智能体会话的文本。"
+  how_to_fix: "删除该片段；如果已经提交，请清理历史记录。"
+
+ai-traces.dialogue:
+  title: "AI 聊天对话"
+  why: "`User:` 和 `Assistant:` 的往来表明仓库中粘贴了一段对话。"
+  how_to_fix: "删除该对话；必要时清理历史记录。"
+
+ai-traces.conversation-link:
+  title: "指向 AI 对话的公开链接"
+  why: "分享链接可以访问整段对话。"
+  how_to_fix: "删除该链接，将其从历史记录中移除，并在对应服务中撤销分享。"
+
+ai-traces.git-notes:
+  title: "Git Notes 中的对话"
+  why: "`refs/notes/*` 中的备注保存着普通 `git log` 看不到的会话记录。"
+  how_to_fix: "使用 `git update-ref -d refs/notes/NAME` 删除该 ref，并且不要将其推送到远程仓库。"
+
+ai-traces.chat-phrase:
+  title: "典型的聊天回答用语"
+  why: "类似 “当然可以！以下是……” 的文字，暗示内容是从聊天中粘贴而来，可信度较低。"
+  how_to_fix: "检查该片段，必要时用自己的话重写。"
+
+ai-traces.commit-message:
+  title: "带有 AI 痕迹的提交信息"
+  why: "包含对话片段的提交信息会随历史记录一同公开。"
+  how_to_fix: "使用 `git filter-repo --message-callback` 重写这些提交信息。"
+
+ai-traces.agent-trailer:
+  title: "提交中的智能体 trailer"
+  why: "AI 的 `Co-Authored-By` 和 `Generated with ...` 会在公开提交中表明使用了智能体。"
+  how_to_fix: "使用 `git filter-repo --message-callback` 移除这些 trailer，并在今后的提交中避免使用。"
+
+ai-traces.conversation-note:
+  title: "内部对话备注"
+  why: "类似“在对话中决定”或“粘贴自会话”的措辞会泄露工作过程。"
+  how_to_fix: "重写该文字，去掉对对话的引用。"

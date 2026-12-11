@@ -1,0 +1,31 @@
+# 规则文本的简体中文翻译。英文在 conector.yml 中；这里只有 `title`、`why` 和 `how_to_fix`
+# （见 docs/connectors.md 的“Translating”一节）。
+licenses.missing-license:
+  title: "仓库没有许可证"
+  why: "没有许可证时，没有人在法律上有权使用、复制或贡献该代码。"
+  how_to_fix: "添加 `LICENSE` 文件，选用一种 SPDX 许可证。"
+
+licenses.incompatible-dependency:
+  title: "许可证不兼容的依赖"
+  why: "宽松许可的项目中出现强 copyleft（GPL、AGPL）会造成法律冲突。"
+  how_to_fix: "替换该依赖，或为项目采用兼容的许可证。"
+
+licenses.cc-by-sa-without-attribution:
+  title: "未署名的 CC-BY-SA 片段"
+  why: "该许可证要求署名，并要求衍生作品保持相同的许可证。"
+  how_to_fix: "添加恰当的署名，或移除该片段。"
+
+licenses.assets-without-notice:
+  title: "资源没有 `NOTICE`"
+  why: "第三方字体、图标、音频和模型需要许可声明和署名。"
+  how_to_fix: "创建 `THIRD_PARTY_NOTICES` 或 `NOTICE`，列出每个资源的来源和许可证。"
+
+licenses.non-spdx:
+  title: "许可证未被识别为 SPDX"
+  why: "不符合 SPDX 标准的许可证会让人和工具更难读取。"
+  how_to_fix: "在 `LICENSE` 文件中使用某个 SPDX 许可证的官方文本。"
+
+licenses.asset-without-origin:
+  title: "资源没有声明来源"
+  why: "不知道字体、图标或图片来自何处，就无法确认其许可证。"
+  how_to_fix: "记录该资源的来源和许可证，或将其替换。"

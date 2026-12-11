@@ -546,6 +546,13 @@ fn fr_completo() {
 }
 
 #[test]
+fn zh_cn_completo() {
+    // Chinês simplificado traduzido por inteiro: nenhuma chave do inglês falta.
+    let zh = faltantes(Idioma::ZhCn);
+    assert!(zh.is_empty(), "faltam em zh-CN: {zh:?}");
+}
+
+#[test]
 fn pt_br_singular_sem_marca_de_plural() {
     // Singular de verdade nas mensagens que antes traziam "(s)" ou repetiam o plural.
     let um = |m| t(Idioma::PtBr, &m);

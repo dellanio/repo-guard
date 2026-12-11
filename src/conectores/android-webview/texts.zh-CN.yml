@@ -1,0 +1,26 @@
+# 规则文本的简体中文翻译。英文在 conector.yml 中；这里只有 `title`、`why` 和 `how_to_fix`
+# （见 docs/connectors.md 的“Translating”一节）。
+android-webview.allow-file-access:
+  title: "带有 `allowFileAccess` 的 WebView"
+  why: "通过 WebView 访问本地文件，可能把应用的数据暴露给恶意内容。"
+  how_to_fix: "设置 `setAllowFileAccess(false)`，并使用 `WebViewAssetLoader` 提供本地内容。"
+
+android-webview.debugging-outside-debug:
+  title: "非调试版中的 WebView 调试"
+  why: "在发布版中使用 `setWebContentsDebuggingEnabled(true)` 会让任何人都能检查 WebView 的内容。"
+  how_to_fix: "仅在调试构建中开启调试，并用 `BuildConfig.DEBUG` 进行保护。"
+
+android-webview.javascript-bridge:
+  title: "WebView 中的 JavaScript 桥"
+  why: "带有 `@JavascriptInterface` 的方法可以被所加载页面的 JavaScript 调用。"
+  how_to_fix: "只暴露最少的接口，校验输入，并且只加载可信内容。"
+
+android-webview.file-scheme:
+  title: "WebView 加载 `file://`"
+  why: "`file://` 协议会让页面访问应用的文件系统。"
+  how_to_fix: "改用 `WebViewAssetLoader`，使用源 `https://appassets.androidplatform.net`。"
+
+android-webview.weak-csp:
+  title: "嵌入式 HTML 中的 CSP 过弱"
+  why: "没有严格的 Content-Security-Policy 时，注入的脚本可以自由运行。"
+  how_to_fix: "为嵌入式 HTML 添加严格的 CSP，不使用 `unsafe-inline` 或 `unsafe-eval`。"

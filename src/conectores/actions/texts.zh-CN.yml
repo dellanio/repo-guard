@@ -1,0 +1,41 @@
+# 规则文本的简体中文翻译。英文在 conector.yml 中；这里只有 `title`、`why` 和 `how_to_fix`
+# （见 docs/connectors.md 的“Translating”一节）。
+actions.self-hosted-runner:
+  title: "公开仓库中的自托管 runner"
+  why: "在公开仓库中，外部 PR 可以在 runner 所在的机器上运行代码。"
+  how_to_fix: "使用 GitHub 托管的 runner，或将该 workflow 移到私有仓库。"
+
+actions.script-injection:
+  title: "workflow 中的脚本注入"
+  why: "在 `run:` 中使用包含第三方可控数据的 `${{ }}` 表达式，会允许执行任意命令。"
+  how_to_fix: "通过环境变量（`env:`）传递该值，并在脚本中加引号使用。"
+
+actions.unsafe-pull-request-target:
+  title: "不安全的 `pull_request_target`"
+  why: "该触发器带着密钥和写权限运行，而检出外部 PR 的代码会为代码执行敞开大门。"
+  how_to_fix: "优先使用 `pull_request`。如果必须使用 target，请不要检出或运行来自 fork 的代码。"
+
+actions.unsafe-workflow-run:
+  title: "不安全的 `workflow_run`"
+  why: "被触发的 workflow 以特权运行，可能会信任来自不受信任 PR 的构件或代码。"
+  how_to_fix: "校验事件来源，不要运行来自 fork 的构件，并限制权限。"
+
+actions.broad-permissions:
+  title: "workflow 中的权限过宽"
+  why: "权限过多的 token 会在 workflow 被攻破时扩大损失。"
+  how_to_fix: "将 `permissions:` 缩减到每个 job 所需的最小范围，不要使用 `write-all`。"
+
+actions.unpinned-action:
+  title: "action 未按哈希固定"
+  why: "标签或分支可以被改写，在不知情的情况下改变所运行的代码。"
+  how_to_fix: "将每个 action 固定到 40 位字符的提交 SHA 哈希，并在注释中保留版本号。"
+
+actions.checkout-persists-credentials:
+  title: "checkout 保留了凭据"
+  why: "不设置 `persist-credentials: false` 时，token 会存放在 `.git` 中，并可能泄露给后续步骤。"
+  how_to_fix: "在 `actions/checkout` 中添加 `persist-credentials: false`。"
+
+actions.missing-top-level-permissions:
+  title: "workflow 缺少顶层 `permissions:`"
+  why: "没有该块时，token 使用仓库的默认权限，通常比所需的更宽。"
+  how_to_fix: "在顶部声明 `permissions: contents: read`，只在需要的 job 中提升权限。"

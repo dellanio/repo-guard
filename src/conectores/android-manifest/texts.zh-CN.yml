@@ -1,0 +1,31 @@
+# 规则文本的简体中文翻译。英文在 conector.yml 中；这里只有 `title`、`why` 和 `how_to_fix`
+# （见 docs/connectors.md 的“Translating”一节）。
+android-manifest.debuggable:
+  title: "带有 `debuggable` 的清单"
+  why: "可调试的应用允许在生产环境中附加调试器并提取数据。"
+  how_to_fix: "从清单中删除 `android:debuggable`，由 release 构建来决定该值。"
+
+android-manifest.cleartext:
+  title: "允许明文流量"
+  why: "`usesCleartextTraffic` 允许未加密的 HTTP，可能被截获。"
+  how_to_fix: "设置 `usesCleartextTraffic=\"false\"` 并使用 HTTPS，例外情况通过 `networkSecurityConfig` 处理。"
+
+android-manifest.exported-without-permission:
+  title: "未设置权限的导出组件"
+  why: "任何已安装的应用都可以触发没有设置权限的导出组件。"
+  how_to_fix: "设置 `android:exported=\"false\"`，或为该组件要求 `android:permission`。"
+
+android-manifest.allow-backup:
+  title: "已开启 `allowBackup`"
+  why: "自动备份可能把应用的数据复制出设备。"
+  how_to_fix: "设置 `android:allowBackup=\"false\"`，或配置排除敏感数据的备份规则。"
+
+android-manifest.missing-network-security-config:
+  title: "缺少 `networkSecurityConfig`"
+  why: "没有该配置时，网络策略保持平台默认值，没有明确的限制。"
+  how_to_fix: "创建 `network_security_config.xml` 并在清单中引用它。"
+
+android-manifest.dangerous-permission:
+  title: "声明了危险权限"
+  why: "短信、通知和位置权限需要说明理由和隐私政策。"
+  how_to_fix: "确认确实需要该权限，并在隐私政策中说明其用途。"

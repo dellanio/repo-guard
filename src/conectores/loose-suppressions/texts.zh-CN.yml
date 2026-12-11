@@ -1,0 +1,16 @@
+# 规则文本的简体中文翻译。英文在 conector.yml 中；这里只有 `title`、`why` 和 `how_to_fix`
+# （见 docs/connectors.md 的“Translating”一节）。
+# `why` 中的标记使用 YAML 转义（\x6e 即字母 n），这样自我扫描不会把它们当成本文件里的抑制注释；加载后的文本是相同的。
+
+loose-suppressions.suppression-comment:
+  title: "没有豁免的抑制注释"
+  why: "`\x6eosemgrep`、`# \x6eosec` 等类似注释会在没有记录理由的情况下让扫描器保持沉默。"
+  how_to_fix: "修复该发现项，或记录一条带有理由和期限的豁免。"
+
+messages:
+  loose-suppressions.binary_files:
+    other: "{count} 个二进制文件"
+  loose-suppressions.binary_not_read: "二进制文件：内容未读取"
+  loose-suppressions.files:
+    other: "{count} 个文件"
+  loose-suppressions.not_read: "已排除：超过大小限制、符号链接或无法读取"

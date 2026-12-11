@@ -1,0 +1,21 @@
+# 规则文本的简体中文翻译。英文在 conector.yml 中；这里只有 `title`、`why` 和 `how_to_fix`
+# （见 docs/connectors.md 的“Translating”一节）。
+android-build.signing-password-in-git:
+  title: "签名密码在 Git 中"
+  why: "`build.gradle` 中的密码和 keystore 路径会暴露签名密钥。"
+  how_to_fix: "从环境变量或被忽略的 `local.properties` 中读取凭据，并轮换已暴露的密码。"
+
+android-build.no-minify:
+  title: "发布版未启用代码压缩"
+  why: "不启用 `isMinifyEnabled` 时，代码保持可读，应用体积也更大。"
+  how_to_fix: "在 release 构建类型中开启 `isMinifyEnabled = true`，并保留 ProGuard 规则。"
+
+android-build.old-target-sdk:
+  title: "过旧的 `targetSdk`"
+  why: "旧版本缺少平台提供的保护，并可能被 Play Store 拒绝。"
+  how_to_fix: "将 `targetSdk` 提升到要求的版本，并测试应用。"
+
+android-build.lint-abort-disabled:
+  title: "Lint 不会中止构建"
+  why: "设置 `abortOnError=false` 或 `checkReleaseBuilds=false` 后，严重问题不会阻止发布而直接通过。"
+  how_to_fix: "将 `abortOnError` 改回 `true`，并开启 `checkReleaseBuilds`。"

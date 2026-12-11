@@ -1,0 +1,6 @@
+# 规则文本的简体中文翻译。英文在 conector.yml 中；这里只有 `title`、`why` 和 `how_to_fix`
+# （见 docs/connectors.md 的“Translating”一节）。
+authors.personal-email:
+  title: "提交中的个人电子邮箱"
+  why: "带有个人电子邮箱的公开提交会暴露提交者的地址。"
+  how_to_fix: "使用 GitHub 的 noreply 邮箱，并通过 `git filter-repo --mailmap` 重写历史记录。"

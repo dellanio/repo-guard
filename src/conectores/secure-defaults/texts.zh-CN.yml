@@ -1,0 +1,37 @@
+# 规则文本的简体中文翻译。英文在 conector.yml 中；这里只有 `title`、`why` 和 `how_to_fix`
+# （见 docs/connectors.md 的“Translating”一节）。
+secure-defaults.tls-verification-disabled:
+  title: "TLS 证书验证已关闭"
+  why: "不验证服务器证书时，网络上的任何中间方都可以冒充目标并读取或篡改流量。"
+  how_to_fix: "开启验证（例如 `proxy_ssl_verify on`、`SSLProxyVerify require`、`verify required`），并提供上游受信任的 CA，而不是为了规避证书错误而关闭检查。"
+
+secure-defaults.legacy-tls-protocol:
+  title: "启用了旧版 TLS 协议或排除了 TLS 1.3"
+  why: "RFC 8996 和 RFC 9325 禁止 SSLv3、TLS 1.0 和 TLS 1.1；而没有 TLS 1.3 时，连接无法协商混合后量子密钥交换。"
+  how_to_fix: "删除显式配置并使用服务器默认值，或只列出 `TLSv1.2` 和 `TLSv1.3`（最低 TLS 1.2，并允许 TLS 1.3）。"
+
+secure-defaults.fixed-key-exchange-groups:
+  title: "固定的密钥交换组列表不含混合后量子"
+  why: "只有经典曲线的固定列表会关闭 `X25519MLKEM768` 和其他混合组，使流量面临“先收集、后解密”的风险。"
+  how_to_fix: "删除该列表并使用服务器默认值，或在列表中加入 `X25519MLKEM768`（或 `SecP256r1MLKEM768`、`SecP384r1MLKEM1024`）。"
+
+secure-defaults.weakening-godebug:
+  title: "削弱 TLS 或 X.509 的 `godebug`"
+  why: "`go.mod`、`go.work` 或 `//go:debug` 中的 `godebug` 键可能关闭后量子混合，或重新启用 Go 已经放弃的弱算法。"
+  how_to_fix: "删除该行并使用 Go 的默认值；较新的工具链已经移除的键（如 `tlsrsakex` 和 `x509sha1`）也应一并删除，因为它们在较旧的工具链上会导致构建失败或重新启用弱算法。"
+
+secure-defaults.rustls-without-post-quantum:
+  title: "`rustls` 没有后量子密钥交换提供者"
+  why: "rustls 的 `ring` 提供者不支持 `X25519MLKEM768`；使用 `default-features = false` 且只有 `ring` 时，客户端和服务器只会协商经典组。"
+  how_to_fix: "开启 `rustls` 的 `aws_lc_rs`（或 `aws-lc-rs`）特性，或保留默认特性。"
+
+messages:
+  secure-defaults.not_applicable: "没有 TLS 配置、go.mod 或 Cargo.toml"
+  secure-defaults.unreadable: "无法读取：符号链接、超过大小限制或已被移除"
+  secure-defaults.invalid_toml: "TOML 无效：未读取该文件"
+  secure-defaults.include_outside: "include 指向仓库之外：未分析"
+  secure-defaults.external_value: "`{directive}` 的值来自仓库之外"
+  secure-defaults.value_resolved_at_runtime: "该值取决于环境变量或模板，只在运行时才确定"
+  secure-defaults.no_tls13: "{value}（不含 TLSv1.3）"
+  secure-defaults.rustls_ring_only: "rustls default-features=false 且使用 ring，没有 aws_lc_rs"
+  secure-defaults.removed_key: "{value}（已移除的键；请删除该行）"

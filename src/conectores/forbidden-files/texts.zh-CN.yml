@@ -1,0 +1,54 @@
+# 规则文本的简体中文翻译。英文在 conector.yml 中；这里只有 `title`、`why` 和 `how_to_fix`
+# （见 docs/connectors.md 的“Translating”一节）。
+forbidden-files.signing-key:
+  title: "已提交的签名密钥"
+  why: "拿到 keystore 的人可以用你的名义签署伪造的应用版本。"
+  how_to_fix: "从 Git 及历史记录中移除 `*.keystore`、`*.jks` 和 `*.p12`，生成新的密钥，并将其保存在仓库之外。"
+
+forbidden-files.committed-env:
+  title: "已提交的 `.env` 文件"
+  why: "`.env` 通常保存凭据和基础设施地址。"
+  how_to_fix: "将该文件从 Git 中移除，把 `.env` 加入 `.gitignore`，只保留带占位符的 `.env.example`。"
+
+forbidden-files.google-services-server-key:
+  title: "含有服务器密钥的 `google-services.json`"
+  why: "客户端文件中的 Firebase 服务器密钥会让项目遭到滥用。"
+  how_to_fix: "更换该密钥，将文件从 Git 中移除，并且只在正式构建中注入真实配置。"
+
+forbidden-files.local-properties:
+  title: "已提交的 `local.properties`"
+  why: "该文件保存开发者机器上的路径，有时还包含 API 密钥。"
+  how_to_fix: "将其从 Git 中移除，并把 `local.properties` 加入 `.gitignore`。"
+
+forbidden-files.build-artifact:
+  title: "已提交的构建产物"
+  why: "Git 中的 APK、AAB 和 JAR 文件可能隐藏过期代码或调试代码，并使仓库臃肿。"
+  how_to_fix: "将这些构建产物从 Git 中移除，只通过流水线构建的 Release 发布它们。"
+
+personal-data.private-term:
+  title: "发现拒绝列表中的词条"
+  why: "所有者标记为私有的词条出现在了仓库中。"
+  how_to_fix: "移除或替换该词条；如果已经提交，请重写历史记录。"
+
+forbidden-files.cloud-client-config:
+  title: "已提交的云客户端配置"
+  why: "`google-services.json` 和 `GoogleService-Info.plist` 等文件会暴露云项目的标识符。"
+  how_to_fix: "只提交 `.example` 文件，并在正式发布时通过 Secrets 注入真实文件。"
+
+forbidden-files.agent-trace:
+  title: "仓库中的 AI 智能体痕迹"
+  why: "智能体的文件夹和文件（`.claude/`、`AGENTS.md`、`docs/superpowers/` 等）会暴露对话和幕后工作。"
+  how_to_fix: "将它们从 Git 中移除，加入 `.gitignore`，并使用 `git filter-repo` 清理历史记录。"
+
+forbidden-files.large-binary:
+  title: "已提交的大型二进制文件"
+  why: "大型二进制文件会让仓库永久膨胀，即使之后删除也一样。"
+  how_to_fix: "删除该文件，使用 Git LFS，或将其作为 Release 资源发布。"
+
+messages:
+  forbidden-files.larger_than_limit: "大于 5 MiB"
+  forbidden-files.agent_folder_files:
+    other: "{count} 个文件"
+  forbidden-files.server_key_in_history: "{path} 中有服务器密钥（仅在历史记录中）"
+  forbidden-files.history_only_content: "仅存在于历史记录中的内容在此版本中不会被评估"
+  forbidden-files.check_server_key_in_history: "请检查历史记录中的该文件；如果其中有服务器密钥，请撤销该密钥并重写历史记录"

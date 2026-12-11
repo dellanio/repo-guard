@@ -1,0 +1,31 @@
+# 规则文本的简体中文翻译。英文在 conector.yml 中；这里只有 `title`、`why` 和 `how_to_fix`
+# （见 docs/connectors.md 的“Translating”一节）。
+android-artifact.debug-certificate:
+  title: "使用调试证书签名的构件"
+  why: "任何人都可以用同一把调试密钥构建 APK，并冒充该应用。"
+  how_to_fix: "使用正式密钥为发布版签名，并重新发布该构件。"
+
+android-artifact.debuggable:
+  title: "`debuggable` 构件"
+  why: "已发布的构件允许在用户设备上进行调试和数据提取。"
+  how_to_fix: "构建不带 `debuggable` 的发布版，并替换已发布的构件。"
+
+android-artifact.missing-v2-v3-signature:
+  title: "没有 v2 或 v3 签名的 APK"
+  why: "仅有 v1 签名很脆弱，说明这是旧版或调试版 APK。"
+  how_to_fix: "使用 v2 或 v3 方案为 APK 签名（`apksigner` 或较新的 Gradle）。"
+
+android-artifact.allow-backup:
+  title: "带有 `allowBackup` 的构件"
+  why: "已发布的 APK 或 AAB 允许备份应用的数据。"
+  how_to_fix: "在清单中关闭 `allowBackup`，并重新构建该构件。"
+
+android-artifact.outdated:
+  title: "与代码不一致的过期构件"
+  why: "该 Release 与当前代码不同，用户安装的是没有人审查过的内容。"
+  how_to_fix: "基于 HEAD 构建并发布新的 Release。"
+
+android-artifact.insecure-old-release:
+  title: "仍在发布的不安全旧版本"
+  why: "带有调试签名或弱签名的旧公开 Release 仍可供安装。"
+  how_to_fix: "删除所列的 Release，或使用修复后的构件重新发布。"

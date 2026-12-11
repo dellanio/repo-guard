@@ -1,0 +1,105 @@
+# 规则文本的简体中文翻译。英文在 conector.yml 中；这里只有 `title`、`why` 和 `how_to_fix`
+# （见 docs/connectors.md 的“Translating”一节）。
+hygiene.agent-folder-not-ignored:
+  title: "智能体文件夹不在 `.gitignore` 中"
+  why: "未被忽略的本地智能体文件夹会在下一次 `git add .` 时进入提交。"
+  how_to_fix: "将该文件夹加入 `.gitignore`。"
+
+hygiene.missing-readme:
+  title: "没有 README"
+  why: "没有 README 时，没有人知道项目做什么、该如何使用。"
+  how_to_fix: "创建 `README.md`，写明简介、安装和使用方法。"
+
+hygiene.gitignore-without-secrets:
+  title: "`.gitignore` 没有密钥相关的块"
+  why: "不忽略 `.env` 和密钥时，一次 `git add .` 就可能提交凭据。"
+  how_to_fix: "将 `.env`、密钥和 keystore 的模式加入 `.gitignore`。"
+
+hygiene.incomplete-readme:
+  title: "README 缺少安装、构建与测试或限制说明"
+  why: "来到公开项目的人需要安装、构建、测试，并了解其限制。"
+  how_to_fix: "补全 README，加入安装、构建与测试，以及限制说明部分。"
+
+hygiene.env-example-mismatch:
+  title: "`.env.example` 与代码不一致"
+  why: "代码中读取但示例中缺失的变量，会给搭建项目的人带来麻烦。"
+  how_to_fix: "更新 `.env.example`，列出所有用到的变量，且不写真实值。"
+
+hygiene.security-md-without-pvr:
+  title: "`SECURITY.md` 没有指向 Private Vulnerability Reporting"
+  why: "`SECURITY.md` 应该指向 GitHub 的私密渠道，而不是暴露个人电子邮箱。"
+  how_to_fix: "指向 `/security/advisories/new`，并删除个人电子邮箱。"
+
+hygiene.hardcoded-path-in-build:
+  title: "构建中硬编码了机器路径"
+  why: "构建脚本中的绝对路径会让其他人无法构建项目。"
+  how_to_fix: "将其替换为相对路径或环境变量。"
+
+hygiene.incomplete-gitignore:
+  title: "`.gitignore` 对该技术栈不完整"
+  why: "缺少构建、IDE、操作系统或截图等块，本地文件最终会被提交。"
+  how_to_fix: "按该技术栈的需要补全 `.gitignore` 中的块。"
+
+hygiene.missing-security-md:
+  title: "没有 `SECURITY.md`"
+  why: "没有政策时，发现漏洞的人不知道如何报告。"
+  how_to_fix: "创建 `SECURITY.md`，写明报告渠道和后续流程。"
+
+hygiene.missing-dependabot:
+  title: "没有 Dependabot 或 Renovate"
+  why: "没有自动更新时，依赖和 action 会逐渐过时。"
+  how_to_fix: "添加 `.github/dependabot.yml`，并包含 `github-actions` 生态系统。"
+
+hygiene.missing-pr-ci:
+  title: "pull request 没有 CI"
+  why: "PR 上没有构建和测试时，有问题的改动会进入主分支。"
+  how_to_fix: "创建一个在 `pull_request` 上运行的 workflow，用于构建并运行测试。"
+
+hygiene.missing-contributing:
+  title: "没有 `CONTRIBUTING.md`"
+  why: "公开项目需要说明如何参与贡献。"
+  how_to_fix: "创建 `CONTRIBUTING.md`，写明 PR 流程、代码风格和测试。"
+
+hygiene.missing-gitattributes:
+  title: "没有 `.gitattributes`"
+  why: "没有统一行尾时，LF 和 CRLF 会在不同系统间造成差异和错误。"
+  how_to_fix: "创建 `.gitattributes`，包含 `* text=auto` 和针对二进制文件的规则。"
+
+messages:
+  hygiene.no_readme: "根目录没有 README"
+  hygiene.missing_sections: "缺少的章节：{sections}"
+  hygiene.no_security_md: "根目录或 .github/ 中没有 SECURITY.md"
+  hygiene.no_pvr_link: "没有指向 security/advisories/new"
+  hygiene.gitignore_without_env: ".gitignore 没有覆盖 .env"
+  hygiene.no_gitignore: "根目录没有 .gitignore"
+  hygiene.missing_gitignore_blocks: "缺少的块：{blocks}"
+  hygiene.agent_folder_files:
+    other: "{count} 个文件"
+  hygiene.no_workflow: ".github/workflows 中没有 workflow"
+  hygiene.no_pr_workflow: "没有在 pull_request 上运行的 workflow"
+  hygiene.no_dependabot: "没有 dependabot.yml 或 renovate.json"
+  hygiene.dependabot_without_actions: "dependabot 没有包含 github-actions 生态系统"
+  hygiene.no_contributing: "根目录或 .github/ 中没有 CONTRIBUTING.md"
+  hygiene.no_gitattributes: "根目录没有 .gitattributes"
+  hygiene.no_line_ending_normalization: "没有统一行尾"
+  hygiene.env_example_missing_vars: ".env.example 中缺少：{names}"
+  hygiene.no_env_example: "没有 .env.example；读取的变量：{names}"
+  hygiene.invalid_workflow_yaml: "workflow 的 YAML 无效"
+  hygiene.fix_workflow_yaml: "请修复 workflow 的 YAML 后重新运行。"
+  hygiene.make_file_readable: "请让该文件可读（文本，不超过 5 MiB，不是符号链接）。"
+  hygiene.not_read.binary: "未读取：二进制文件"
+  hygiene.not_read.symlink: "未读取：符号链接"
+  hygiene.not_read.too_large: "未读取：超过大小限制"
+  hygiene.not_read.unreadable: "未读取：无法读取"
+  hygiene.not_read.invalid_path: "未读取：在此平台上路径无效"
+  hygiene.not_read.unreadable_metadata: "未读取：元数据无法读取"
+  hygiene.not_read.through_symlink: "未读取：经过符号链接"
+  hygiene.not_read.missing: "未读取：工作树中不存在"
+  hygiene.file_not_read.binary: "文件未读取：二进制文件"
+  hygiene.file_not_read.symlink: "文件未读取：符号链接"
+  hygiene.file_not_read.too_large: "文件未读取：超过大小限制"
+  hygiene.file_not_read.unreadable: "文件未读取：无法读取"
+  hygiene.file_not_read.invalid_path: "文件未读取：在此平台上路径无效"
+  hygiene.file_not_read.unreadable_metadata: "文件未读取：元数据无法读取"
+  hygiene.file_not_read.through_symlink: "文件未读取：经过符号链接"
+  hygiene.file_not_read.missing: "文件未读取：工作树中不存在"

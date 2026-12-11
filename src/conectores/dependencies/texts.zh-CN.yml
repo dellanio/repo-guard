@@ -1,0 +1,11 @@
+# 规则文本的简体中文翻译。英文在 conector.yml 中；这里只有 `title`、`why` 和 `how_to_fix`
+# （见 docs/connectors.md 的“Translating”一节）。
+dependencies.outdated-database:
+  title: "漏洞数据库已过期"
+  why: "离线数据库过旧时，新出现的漏洞不会被发现。"
+  how_to_fix: "运行 `repoguard doctor --update-db` 更新数据库。"
+
+dependencies.cve:
+  title: "存在已知漏洞的依赖"
+  why: "某个依赖在 OSV 数据库中有已公布的 CVE。"
+  how_to_fix: "更新到已修复的版本，或替换该依赖。"
