@@ -280,7 +280,7 @@ fn json_gravado() -> Vec<u8> {
 }
 
 const DOIS_RESULTADOS: &str = r#"{"version":"2.1.0","results":[
- {"check_id":"sast.weak-hash","path":"src/app.py","start":{"line":3,"col":1},"extra":{"lines":"    h = hashlib.md5(x)  \n    outra()","message":"m"}},
+ {"check_id":"sast.weak-hash","path":"src/app.py","start":{"line":3,"col":1},"extra":{"lines":"    h = hashlib.md5(x)  \n    outra()","message":"  Weak hash.  \nSecond line."}},
  {"check_id":"sast.weak-cipher","path":"src\\b.py","start":{"line":10},"extra":{"lines":"requires login"}}
 ],"errors":[],"paths":{"scanned":["src/app.py","src\\b.py"]}}"#;
 
@@ -294,14 +294,15 @@ fn dois_resultados_viram_dois_achados() {
                 regra: "sast.weak-hash".into(),
                 caminho: "src/app.py".into(),
                 linha: Some(3),
-                trecho: Some("h = hashlib.md5(x)".into()),
+                // A primeira linha da mensagem da regra, nunca o trecho (`extra.lines`).
+                mensagem: Some("Weak hash.".into()),
             },
             AchadoMotor {
                 regra: "sast.weak-cipher".into(),
                 caminho: "src\\b.py".into(),
                 linha: Some(10),
-                // "requires login": sem evidência, sem falhar.
-                trecho: None,
+                // Sem `extra.message`: sem evidência, sem falhar.
+                mensagem: None,
             },
         ]
     );
@@ -310,16 +311,35 @@ fn dois_resultados_viram_dois_achados() {
 }
 
 #[test]
-fn trecho_longo_e_cortado_em_120_caracteres() {
-    let longo = "x".repeat(300);
+fn mensagem_longa_e_cortada_em_300_caracteres() {
+    let longo = "x".repeat(400);
     let j = format!(
-        r#"{{"results":[{{"check_id":"a.b","path":"a.py","start":{{"line":1}},"extra":{{"lines":"{longo}"}}}}],"paths":{{"scanned":["a.py"]}}}}"#
+        r#"{{"results":[{{"check_id":"a.b","path":"a.py","start":{{"line":1}},"extra":{{"message":"{longo}"}}}}],"paths":{{"scanned":["a.py"]}}}}"#
     );
     let r = interpretar_saida(Some(0), &[0], Some(j.as_bytes())).unwrap();
-    assert_eq!(r.achados[0].trecho.as_deref().unwrap().chars().count(), 120);
+    assert_eq!(
+        r.achados[0].mensagem.as_deref().unwrap().chars().count(),
+        300
+    );
     let vazio = j.replace(&longo, "   ");
     let r = interpretar_saida(Some(0), &[0], Some(vazio.as_bytes())).unwrap();
-    assert_eq!(r.achados[0].trecho, None);
+    assert_eq!(r.achados[0].mensagem, None);
+}
+
+/// §4.9: o relatório nunca mostra o valor. O trecho do código (`extra.lines`) pode trazer uma senha; a
+/// evidência é só a mensagem fixa da regra.
+#[test]
+fn evidencia_nunca_leva_o_trecho_do_codigo() {
+    let senha = "hunter2-S3nh4";
+    let j = format!(
+        r#"{{"results":[{{"check_id":"sast.weak-hash","path":"a.py","start":{{"line":1}},"extra":{{"lines":"h = hashlib.md5(b\"admin:{senha}\")","message":"MD5 is weak."}}}},{{"check_id":"sast.weak-hash","path":"a.py","start":{{"line":2}},"extra":{{"lines":"x = md5(\"{senha}\")"}}}}],"paths":{{"scanned":["a.py"]}}}}"#
+    );
+    let r = interpretar_saida(Some(0), &[0], Some(j.as_bytes())).unwrap();
+    assert_eq!(r.achados.len(), 2);
+    assert_eq!(r.achados[0].mensagem.as_deref(), Some("MD5 is weak."));
+    assert_eq!(r.achados[1].mensagem, None);
+    let tudo = format!("{r:?}");
+    assert!(!tudo.contains(senha), "{tudo}");
 }
 
 #[test]
@@ -386,10 +406,7 @@ fn erro_com_caminho_vira_nao_lido_e_sai_dos_varridos() {
             ("sast.weak-hash", "<PASTA>\\py\\hash.py", Some(7)),
         ]
     );
-    assert_eq!(
-        r.achados[0].trecho.as_deref(),
-        Some("Cipher c = Cipher.getInstance(\"AES\");")
-    );
+    assert_eq!(r.achados[0].mensagem.as_deref(), Some("ECB by default"));
     // Separadores diferentes entre `errors[].path` e `paths.scanned` não enganam.
     let misto = String::from_utf8(json_gravado()).unwrap().replace(
         "\"path\":\"<PASTA>\\\\py\\\\broken.py\"",
@@ -449,7 +466,7 @@ fn auxiliar_escreve_saida() {
     );
     let absoluto_b = format!("{pasta_txt}/src/b.py");
     let achados = format!(
-        r#"{{"results":[{{"check_id":"{REGRA_ACHADA}","path":"src/app.py","start":{{"line":3}},"extra":{{"lines":"    h = md5(x)   \n    y()"}}}}],"errors":[],"paths":{{"scanned":["src/app.py","tests/x.py",{}]}}}}"#,
+        r#"{{"results":[{{"check_id":"{REGRA_ACHADA}","path":"src/app.py","start":{{"line":3}},"extra":{{"lines":"    h = md5(\"hunter2-S3nh4\")   \n    y()","message":"  Weak hash in a test.  "}}}}],"errors":[],"paths":{{"scanned":["src/app.py","tests/x.py",{}]}}}}"#,
         json_str(&absoluto_b)
     );
     let texto = match modo.as_deref() {
@@ -561,9 +578,10 @@ fn motor_leva_o_achado_ao_arquivo_original() {
     assert_eq!(c.local.commit, None);
     assert_eq!(
         c.evidencia.em(repoguard::i18n::Idioma::En),
-        "h = md5(x)",
-        "a primeira linha do trecho, sem espaços nas pontas"
+        "Weak hash in a test.",
+        "a mensagem da regra, sem espaços nas pontas; nunca o trecho do código"
     );
+    assert!(!format!("{:?}", s.criticas).contains("hunter2"));
     // `paths.scanned` cita `src/app.py` e `tests/x.py` (relativos) e `<pasta>/src/b.py` (absoluto): os
     // três voltam a uma origem. O README não casa com `files` e não conta.
     assert_eq!(s.cobertura.itens_varridos, 3);
@@ -691,4 +709,26 @@ fn erro_nas_regras_embutidas_e_nao_verificado() {
         rodar("regra-quebrada", prazo_folgado()).unwrap_err(),
         "engine.embedded_rules_failed"
     );
+}
+
+/// A mensagem de cada regra embutida vira a evidência do achado (§4.9): tem de ser texto fixo, sem
+/// metavariável (`$X`), que o Opengrep trocaria por um pedaço do código avaliado.
+#[test]
+fn mensagens_das_regras_embutidas_sao_texto_fixo() {
+    for conector in ["sast", "secure-defaults"] {
+        let regras = regras_embutidas(conector);
+        assert!(!regras.is_empty(), "{conector}");
+        for (arquivo, conteudo) in regras {
+            let v: serde_yaml_ng::Value = serde_yaml_ng::from_str(conteudo).unwrap();
+            for r in v["rules"].as_sequence().unwrap() {
+                let m = r["message"].as_str().unwrap_or("");
+                assert!(!m.trim().is_empty(), "{conector}/{arquivo}: {:?}", r["id"]);
+                assert!(
+                    !m.contains('$'),
+                    "{conector}/{arquivo}: {:?} interpola metavariável",
+                    r["id"]
+                );
+            }
+        }
+    }
 }

@@ -11,6 +11,10 @@
 //! - troca os marcadores, roda com ambiente limpo e lê `{saida}` com o limite de `LIMITE_SAIDA_BYTES`;
 //! - leva cada caminho da saída de volta à origem com `caminho_da_ferramenta`.
 //!
+//! A evidência de cada achado é a mensagem da regra (`extra.message`), o texto fixo que o repo-guard
+//! escreveu nas regras embutidas, nunca o trecho do código (`extra.lines`): o relatório mostra arquivo,
+//! linha e tipo do achado, nunca o valor (§4.9).
+//!
 //! Regra de cobertura: código de saída fora de `exit_codes`, saída ausente ou ilegível, erro da ferramenta
 //! sem arquivo, erro nas regras embutidas (`errors[].path` dentro de `{config}`), timeout e caminho que
 //! não volta a nenhuma origem deixam o validador `not_verified`. Um arquivo que a ferramenta não
@@ -93,8 +97,8 @@ pub struct Rodada<'a> {
 pub const ORCAMENTO: Duration = Duration::from_secs(110);
 /// Tempo mínimo que precisa sobrar para valer a pena iniciar a ferramenta.
 const MINIMO_FERRAMENTA: Duration = Duration::from_secs(1);
-/// Tamanho máximo da evidência (a primeira linha do trecho), em caracteres.
-const MAX_EVIDENCIA: usize = 120;
+/// Tamanho máximo da evidência (a primeira linha da mensagem da regra), em caracteres.
+const MAX_EVIDENCIA: usize = 300;
 /// Tamanho máximo de um `check_id` ou do tipo de um erro levado ao relatório.
 const MAX_ID: usize = 80;
 
@@ -212,7 +216,8 @@ pub fn rodar_motor(
             regra: texto_seguro(&a.regra),
             nivel_origem: None,
             local,
-            evidencia: Evidencia::texto(a.trecho.clone().unwrap_or_default()),
+            // A mensagem da regra, nunca o trecho do código: o relatório não leva o valor (§4.9).
+            evidencia: Evidencia::texto(a.mensagem.clone().unwrap_or_default()),
             ferramenta: r.ferramenta.to_string(),
         });
     }
@@ -311,9 +316,10 @@ pub struct AchadoMotor {
     pub caminho: String,
     /// `start.line` (começa em 1).
     pub linha: Option<u32>,
-    /// A primeira linha de `extra.lines`, sem espaços nas pontas e com até 120 caracteres. `None` quando
-    /// a ferramenta não mostra o trecho (vazio ou `requires login`).
-    pub trecho: Option<String>,
+    /// A primeira linha de `extra.message` (a mensagem fixa da regra embutida), sem espaços nas pontas,
+    /// sem caracteres de controle e com até 300 caracteres. `None` quando vazia. O trecho do código
+    /// (`extra.lines`) nunca é lido: ele pode trazer um valor sensível.
+    pub mensagem: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -344,7 +350,7 @@ struct PosicaoOpengrep {
 #[derive(Deserialize)]
 struct ExtraOpengrep {
     #[serde(default)]
-    lines: Option<String>,
+    message: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -415,10 +421,10 @@ pub fn interpretar_saida(
             regra: r.check_id,
             caminho: r.path,
             linha: r.start.and_then(|p| p.line),
-            trecho: r
+            mensagem: r
                 .extra
-                .and_then(|e| e.lines)
-                .and_then(|l| primeira_linha(&l)),
+                .and_then(|e| e.message)
+                .and_then(|m| primeira_linha(&m)),
         })
         .collect();
     Ok(RelatorioMotor {
@@ -428,14 +434,19 @@ pub fn interpretar_saida(
     })
 }
 
-/// A primeira linha do trecho, sem espaços nas pontas e com até `MAX_EVIDENCIA` caracteres. `None`
-/// quando vazia ou quando a ferramenta esconde o trecho (`requires login`).
-fn primeira_linha(trecho: &str) -> Option<String> {
-    let l = trecho.lines().next().unwrap_or("").trim();
-    if l.is_empty() || l.eq_ignore_ascii_case("requires login") {
-        return None;
-    }
-    Some(l.chars().take(MAX_EVIDENCIA).collect())
+/// A primeira linha da mensagem, sem espaços nas pontas, sem caracteres de controle e com até
+/// `MAX_EVIDENCIA` caracteres. `None` quando vazia.
+fn primeira_linha(mensagem: &str) -> Option<String> {
+    let l: String = mensagem
+        .lines()
+        .next()
+        .unwrap_or("")
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_EVIDENCIA)
+        .collect();
+    (!l.is_empty()).then_some(l)
 }
 
 /// Só `[A-Za-z0-9._ -]`, com até `MAX_ID` caracteres: o que vem da ferramenta e vira id ou argumento
