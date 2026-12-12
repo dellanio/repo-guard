@@ -1,0 +1,1 @@
+[{"message":"could not parse as YAML: did not find expected '-' indicator","filepath":".github/workflows/bad.yml","line":6,"column":6,"kind":"syntax-check","snippet":"    steps:\n     ^~~~~","end_column":10}]

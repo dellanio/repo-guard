@@ -1,0 +1,101 @@
+{
+  "findings": [
+    {
+      "rule": "config.gha-pull-request-target",
+      "family": "config",
+      "severity": "medium",
+      "path": ".github/workflows/inj.yml",
+      "line": 3,
+      "message": "pull_request_target runs with repository secrets on code from forks; checking out the PR head here is a known takeover path.",
+      "fix": "Use pull_request, or never check out or run the PR's code in this workflow.",
+      "snippet": "pull_request_target:",
+      "cwe": "CWE-829",
+      "owasp": "A08:2021 Software and Data Integrity Failures",
+      "learn_more": "https://cheatsheetseries.owasp.org/cheatsheets/CI_CD_Security_Cheat_Sheet.html"
+    },
+    {
+      "rule": "config.gha-script-injection",
+      "family": "config",
+      "severity": "high",
+      "path": ".github/workflows/inj.yml",
+      "line": 9,
+      "message": "Text an outsider controls (a PR title, issue body, branch name) is pasted into the workflow, so it can run commands.",
+      "fix": "Pass it through an env: variable and use \"$VAR\" in the script.",
+      "snippet": "- run: echo \"${{ github.event.issue.title }}\"",
+      "cwe": "CWE-78",
+      "owasp": "A03:2021 Injection",
+      "learn_more": "https://cheatsheetseries.owasp.org/cheatsheets/CI_CD_Security_Cheat_Sheet.html"
+    },
+    {
+      "rule": "code.tls-verify-off",
+      "family": "code",
+      "severity": "medium",
+      "path": "go/tls.go",
+      "line": 6,
+      "message": "TLS certificate checks are turned off, so anyone on the network can read or change the traffic.",
+      "fix": "Keep verification on; for a private CA, pass its certificate (ca / verify=path) instead of disabling checks.",
+      "snippet": "return &tls.Config{InsecureSkipVerify: true}",
+      "cwe": "CWE-295",
+      "owasp": "A02:2021 Cryptographic Failures",
+      "learn_more": "https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html"
+    },
+    {
+      "rule": "code.weak-hash",
+      "family": "code",
+      "severity": "low",
+      "path": "java/Hash.java",
+      "line": 6,
+      "message": "MD5 and SHA-1 are broken for security use (collisions; too fast for passwords).",
+      "fix": "Use SHA-256 or better for integrity, and bcrypt, scrypt or Argon2 for passwords. Ignore if this is a non-security checksum.",
+      "snippet": "MessageDigest md = MessageDigest.getInstance(\"MD5\");",
+      "cwe": "CWE-328",
+      "owasp": "A02:2021 Cryptographic Failures",
+      "learn_more": "https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html"
+    },
+    {
+      "rule": "code.eval",
+      "family": "code",
+      "severity": "high",
+      "path": "js/ev.js",
+      "line": 2,
+      "message": "Code is evaluated from a string at run time; if any part comes from input, an attacker can run code.",
+      "fix": "Remove eval. Parse data with JSON.parse / json.loads, or map allowed inputs to functions.",
+      "snippet": "return eval(code);",
+      "cwe": "CWE-95",
+      "owasp": "A03:2021 Injection",
+      "learn_more": "https://cheatsheetseries.owasp.org/cheatsheets/Injection_Prevention_Cheat_Sheet.html"
+    },
+    {
+      "rule": "secret.aws-access-key",
+      "family": "secret",
+      "severity": "critical",
+      "path": "js/secret.txt",
+      "line": 1,
+      "message": "An AWS access key id is written in the file.",
+      "fix": "Revoke this credential at the provider, then load it from the environment or a secrets manager and keep it out of the repository.",
+      "snippet": "AWS_KEY = \"AKIA****\"",
+      "cwe": "CWE-798",
+      "owasp": "A07:2021 Identification and Authentication Failures",
+      "learn_more": "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
+    },
+    {
+      "rule": "code.weak-hash",
+      "family": "code",
+      "severity": "low",
+      "path": "py/hash.py",
+      "line": 4,
+      "message": "MD5 and SHA-1 are broken for security use (collisions; too fast for passwords).",
+      "fix": "Use SHA-256 or better for integrity, and bcrypt, scrypt or Argon2 for passwords. Ignore if this is a non-security checksum.",
+      "snippet": "return hashlib.md5(data).hexdigest()",
+      "cwe": "CWE-328",
+      "owasp": "A02:2021 Cryptographic Failures",
+      "learn_more": "https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html"
+    }
+  ],
+  "files_scanned": 6,
+  "packages_checked": 0,
+  "elapsed_ms": 200,
+  "dependency_check": {
+    "status": "skipped"
+  }
+}

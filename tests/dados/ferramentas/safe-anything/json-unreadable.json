@@ -1,0 +1,26 @@
+{
+  "findings": [
+    {
+      "rule": "code.eval",
+      "family": "code",
+      "severity": "high",
+      "path": "src/a.js",
+      "line": 1,
+      "message": "Code is evaluated from a string at run time; if any part comes from input, an attacker can run code.",
+      "fix": "Remove eval. Parse data with JSON.parse / json.loads, or map allowed inputs to functions.",
+      "snippet": "x = eval(input())",
+      "cwe": "CWE-95",
+      "owasp": "A03:2021 Injection",
+      "learn_more": "https://cheatsheetseries.owasp.org/cheatsheets/Injection_Prevention_Cheat_Sheet.html"
+    }
+  ],
+  "files_scanned": 1,
+  "packages_checked": 0,
+  "unreadable": [
+    "src/locked.js"
+  ],
+  "elapsed_ms": 186,
+  "dependency_check": {
+    "status": "skipped"
+  }
+}

@@ -453,3 +453,184 @@ Limites desta tabela: o catálogo (`src/catalogo.rs`) não tem ainda as cinco re
 plano. Para `arquivos-proibidos.google-services-chave-servidor` e `arquivos-proibidos.artefato-de-build`, a
 fonte oficial sustenta parte da justificativa do catálogo, não toda (ver as notas na própria linha); a tarefa que
 escrever o texto da regra deve ajustar o `por_que` ao que a fonte diz.
+
+## Plano 2b-1
+
+Data da verificação: 2026-12-11, no Windows 11 x64. Esta seção é a fonte de verdade das Tarefas 1 a 9 do Plano 2b-1
+(Opengrep, Safe Anything, zizmor e actionlint). Onde um valor do plano divergia do que as ferramentas fizeram, vale o que está aqui.
+
+Método: os 12 assets da tabela "Fatos fixados" foram baixados das URLs exatas, e o SHA-256 de todos bateu antes de extrair.
+Os quatro assets do Windows foram extraídos e executados numa árvore de teste fora do repositório, com ambiente limpo
+(só `PATH`, `SystemRoot`, `TEMP` e `TMP`) e `HOME`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA` e `XDG_*` apontando para uma pasta vazia.
+Nenhuma ferramenta tinha `GH_TOKEN` ou `GITHUB_TOKEN`. Depois de todas as execuções a pasta pessoal continuou vazia.
+As saídas gravadas estão em `tests/dados/ferramentas/` (ver o `README.md` de lá; caminhos trocados por `<PASTA>`).
+Nos itens abaixo, "confirmado no Windows" vale para as execuções acima; o Linux só teve soma e tipo de arquivo conferidos,
+então todo fato de execução fica "não conferido no Linux".
+
+### Assets: soma e conteúdo
+
+Os 12 SHA-256 batem com a tabela. Conteúdo real:
+
+| Asset | Conteúdo |
+|---|---|
+| `opengrep_windows_x86.zip` | na raiz, sem pasta: `opengrep.exe` (204.674.378 bytes) + as 6 DLLs previstas (`libgcc_s_seh-1.dll`, `libgmp-10.dll`, `libpcre2-8-0.dll`, `libstdc++-6.dll`, `libwinpthread-1.dll`, `libzstd-1.dll`) |
+| `opengrep_linux_x86` | ELF 64-bit x86-64, estático, strip (não é arquivo compactado) |
+| `opengrep_linux_aarch64` | ELF 64-bit aarch64, estático, strip |
+| `zizmor-x86_64-pc-windows-msvc.zip` | só `zizmor.exe` na raiz |
+| `zizmor-*-unknown-linux-gnu.tar.gz` (x64 e arm64) | só `zizmor` na raiz |
+| `actionlint_1.7.12_windows_amd64.zip` | `actionlint.exe` na raiz, mais `README.md`, `LICENSE.txt`, `docs/*`, `man/actionlint.1` |
+| `actionlint_1.7.12_linux_{amd64,arm64}.tar.gz` | `actionlint` na raiz, mais os mesmos arquivos extras |
+| `safe-anything-v1.2.1-x86_64-pc-windows-msvc.zip` | pasta de topo `safe-anything-v1.2.1-x86_64-pc-windows-msvc/` com `safe-anything.exe`, `README.md`, `LICENSE`, `CHANGELOG.md` |
+| `safe-anything-v1.2.1-{x86_64,aarch64}-unknown-linux-gnu.tar.gz` | pasta de topo com o nome do asset sem extensão, com `safe-anything`, `README.md`, `LICENSE`, `CHANGELOG.md` |
+
+Todos os membros e caminhos do manifesto do plano estão certos. O `tar` lista a pasta de topo do Safe Anything como entrada própria
+(`.../`), e o `zip` também; o extrator precisa aceitar entradas de pasta.
+
+### Q1. Opengrep: SARIF em arquivo, `ruleId` e código de saída
+
+Comando (regras locais em `<regras>`):
+
+```
+opengrep scan --config <regras> --no-rewrite-rule-ids --disable-nosem --quiet --no-progress-bar --sarif --output <arq> <alvo>
+```
+
+- `--sarif-output <arq>` existe ("Save a copy of the SARIF output to a file"), mas **a saída de texto dos achados continua indo para o stdout**,
+  mesmo com `--quiet` (o texto de 3 achados saiu: `java\Hash.java` / `error  sast.ecb-mode` / `7: Cipher c = ...`). Com `--sarif --output <arq>`
+  o stdout e o stderr ficam vazios e o SARIF vai inteiro para o arquivo. **Para o repo-guard, a forma certa é `--sarif --output <arq>`.**
+- `ruleId` com `--no-rewrite-rule-ids`: o id do YAML, sem prefixo (`"ruleId":"sast.weak-hash"`; sem a flag, o prefixo seria o caminho da pasta de regras).
+  O nível da regra vem em `runs[0].tool.driver.rules[].defaultConfiguration.level` (`error` para `ERROR`, `warning` para `WARNING`).
+- Código de saída: **0 com achados e 0 sem achados** (e 0 com arquivo não analisado). Sem `--error`, o código nunca indica achado.
+- Sem achados o SARIF traz `"results":[]`, `"executionSuccessful":true` e `toolExecutionNotifications:[]`. As regras seguem listadas em `tool.driver.rules`.
+
+Conclusão: usar `--sarif --output`, ler `results[]`; exit 0 é o único código de "rodou" (os demais são erro).
+
+### Q2. Opengrep: `.gitignore` e `.semgrepignore`
+
+Pasta de teste sem `.git`, com `.gitignore` listando `py/ignored.py` e `.semgrepignore` com `*`:
+
+- Com `.semgrepignore` com `*`: `results: []`, `paths.scanned: []`, exit 0. **O arquivo esconde tudo**, em silêncio.
+- Sem `.semgrepignore` e com o `.gitignore`: `py/ignored.py` **foi analisado e gerou achado**. Logo o 2.1.0 **não lê `.gitignore`** em pasta sem `.git`
+  (o mesmo com `--no-git-ignore`; a nota do CHANGELOG, "`.gitignore` files are no longer read", se confirma para esse caso).
+- Com `.semgrepignore` presente, `--semgrepignore-filename .nonexistent-ignore` e `--x-ignore-semgrepignore-files` trazem os arquivos de volta (a segunda imprime aviso de flag `--x-`).
+  Como o repo-guard retém `.semgrepignore` na materialização, nenhuma das duas é necessária; a retenção é o controle.
+- Com `--disable-nosem` o comentário de supressão inline é ignorado: sem a flag, a linha com o marcador não gerou achado; com a flag, gerou.
+
+Conclusão: a retenção de `.semgrepignore` é obrigatória e suficiente; `.gitignore` não afeta o Opengrep numa cópia sem `.git`.
+
+### Q3. Opengrep: arquivo não analisado e trecho no SARIF
+
+Arquivo `py/broken.py` com `def broken(:`. O SARIF registra em `runs[0].invocations[0]`:
+
+```json
+"toolExecutionNotifications":[{"descriptor":{"id":"Syntax error"},"level":"warning","message":{"text":"Syntax error at line <PASTA>\\py\\broken.py:1:\n `:` was unexpected"}}]
+```
+
+- **Só há texto**: o caminho vem dentro de `message.text`, sem campo estruturado, e `executionSuccessful` continua `true`.
+  O JSON (`--json`) traz o mesmo erro estruturado em `errors[]` (`{"code":3,"level":"warn","type":"Syntax error","path":"...","message":"..."}`).
+- O arquivo com erro de sintaxe **continua em `paths.scanned`** no JSON. Esse campo não prova análise bem-sucedida.
+- Erro só aparece para arquivo cuja linguagem tem alguma regra carregada (um `go/broken.go` com erro não gerou aviso porque as regras de teste eram Python e Java).
+- Trecho: `runs[0].results[].locations[0].physicalLocation.region.snippet.text` existe, com a linha inteira (por exemplo `"    return hashlib.md5(data).hexdigest()"`),
+  além de `startLine`, `endLine`, `startColumn` e `endColumn`. **O repo-guard não deve copiar esse trecho para o relatório** (a evidência é a mensagem da regra).
+- Formato do caminho: `artifactLocation.uri` é o caminho do sistema, **não é URI `file://`**: com alvo absoluto vem absoluto com `\` (`C:\...\py\hash.py`),
+  com alvo `.` vem relativo sem `./` (`py\hash.py`). `uriBaseId` é `"%SRCROOT%"` nos dois casos.
+
+Conclusão: para saber que um arquivo não foi analisado, ler `toolExecutionNotifications[].message.text` (e extrair o caminho do texto), ou usar o JSON `errors[].path`.
+O validador declarativo, que só aceita SARIF, precisa tratar qualquer notificação de nível `warning` ou `error` como cobertura incompleta (`manual_review` ou `not_verified`).
+
+### Q4. Opengrep: pasta pessoal e processos filhos
+
+- Depois de todas as execuções (incluindo uma sobre 4.000 arquivos Python, 70 s, SARIF de 57 MB) a pasta pessoal isolada ficou **vazia**. Nenhuma variável além das de isolamento foi necessária.
+- Processos filhos: uma sonda por instantâneo de processos a cada 0,2 s, durante os 70 s, **não viu nenhum descendente** do `opengrep.exe`
+  (o paralelismo é interno ao processo). Isso é amostragem, não garantia; a árvore ainda deve ser morta no timeout, como o plano já prevê.
+- `opengrep --version` imprime `2.1.0` e sai com 0. Não executei em máquina sem rede: a afirmação "não toca a rede" continua inferida do código (`--config` local).
+
+### Q5. zizmor: caminhos, `dangerous-triggers`, `excessive-permissions`, códigos
+
+Comando: `zizmor --offline --no-config --no-ignores --format=json --no-progress <alvo>`. Funcionam juntas.
+
+- `verbatim_path` no Windows: com alvo `.` é `.\\.github\\workflows\\inj.yml` (JSON; o caminho real é `.\.github\workflows\inj.yml`);
+  com alvo absoluto é **misto**: `C:/Users/.../pasta\\.github\\workflows\\inj.yml` (barras `/` no prefixo do alvo e `\` depois).
+  O normalizador precisa aceitar `.\`, `./`, `\` e `/` misturados.
+- Local principal: o achado tem um local com `symbolic.kind == "Primary"`; a linha é `concrete.location.start_point.row + 1` (0-based confirmado: `template-injection` em `row: 8` é a linha 9 do arquivo).
+- `dangerous-triggers`, `determinations`: `{"confidence":"Medium","severity":"High","persona":"Regular"}`, `desc` = `use of fundamentally insecure workflow trigger`. A diferença entre os gatilhos está só na anotação do local `Primary`:
+  `pull_request_target is almost always used insecurely` e `workflow_run is almost always used insecurely`. **Não há campo próprio com o gatilho**; o repo-guard lê o gatilho do workflow (como o plano já diz) ou casa a anotação.
+- `excessive-permissions` sem bloco `permissions:`: `severity: Medium`, `confidence: Medium`, `desc` = `overly broad permissions`, anotação do `Primary` = `default permissions used due to no permissions: block`, localizado na chave do job (`row: 4`).
+- `template-injection`: `severity: High`, `confidence: High`, `desc` = `code injection via template expansion`, anotação `may expand into attacker-controllable code`, linha do `run:`.
+- Outros achados dessa árvore: `artipacked` (Medium), `unpinned-uses` (High, `action is not pinned to a hash (required by blanket policy)`). O `self-hosted-runner` **não saiu** no perfil `regular` para `runs-on: self-hosted` (é auditoria de persona mais alta).
+- Códigos de saída: **14** com o achado mais grave `High`; **0** com `[]` (arquivo `json-sem-achados.json`); **3** numa pasta sem workflow (`error: no inputs collected` no stderr, stdout vazio).
+- Configuração do repositório: com um `zizmor.yml` que desliga `template-injection`, **sem `--no-config` o achado some**; com `--no-config` ele volta. Confirma que `--no-config` é necessário.
+- `--no-ignores` **não esconde nada, só marca**: um `template-injection` com comentário de ignore inline saiu com `"ignored": true` (sem a flag, não saiu). **O repo-guard deve contar o achado mesmo com `ignored: true`.**
+- stdout é só o JSON. O stderr traz logs (`INFO`, e `WARN` do `github-env` com um bloco de depuração enorme); `-qq` deixa o stderr vazio, `-q` ainda deixa o `WARN`.
+  Acrescentar `-qq` aos argumentos evita que o limite de saída capturada seja consumido por log.
+- A pasta pessoal ficou vazia.
+
+### Q6. actionlint: `-config-file`, expressão não confiável, saída
+
+- `-config-file` com `{}` é aceito. **Um arquivo de zero byte também é aceito** (mesmo resultado). Manter `{}` por segurança.
+- Expressão não confiável (`${{ github.event.issue.title }}` em `run:`), `kind: "expression"`:
+
+  ```json
+  {"message":"\"github.event.issue.title\" is potentially untrusted. avoid using it directly in inline scripts. instead, pass it through an environment variable. see https://docs.github.com/en/actions/reference/security/secure-use#good-practices-for-mitigating-script-injection-attacks for more details","filepath":".github/workflows/inj.yml","line":9,"column":24,"kind":"expression","snippet":"      - run: echo \"${{ ... }}\"\n    ^~~~","end_column":47}
+  ```
+
+  O texto contém `is potentially untrusted` (em minúsculas), como o plano supõe.
+- YAML inválido: `{"message":"could not parse as YAML: did not find expected '-' indicator","filepath":".github/workflows/bad.yml","line":6,"column":6,"kind":"syntax-check",...}`.
+- Códigos de saída: 0 sem problema (`[]`), 1 com problema (inclusive `syntax-check`), 2 para opção inexistente (`flag provided but not defined`).
+- `filepath`: igual ao argumento quando relativo (`.github/workflows/inj.yml`, com `/`); com argumento absoluto e a pasta de trabalho dentro dele, vem relativo à pasta de trabalho e com `\` (`.github\workflows\inj.yml`).
+  Normalizar `\` e `/`.
+- `-shellcheck= -pyflakes=` aceitos; nada foi gravado na pasta pessoal.
+
+### Q7. Safe Anything: saída, caminhos e regras de pular arquivo
+
+Comando: `safe-anything --offline --include-tests --fail-on never --json .`.
+
+- Código de saída: **0 com achados** (com `--fail-on never`); **1** sem `--fail-on never` e com achado `high` (padrão `--fail-on high`).
+- **`--fail-on never` também faz o código ser 0 quando a varredura ficou incompleta.** Com um arquivo que não pôde ser lido (aberto sem compartilhamento por outro processo)
+  o JSON trouxe `"unreadable":["src/locked.js"]`, o stderr trouxe `warning: the scan did not finish: 1 file or folder could not be read and was not scanned: src/locked.js.` e o exit foi **0**;
+  sem `--fail-on never` o mesmo cenário saiu com **2** (`error: the scan did not finish: ...`). No código (`main.rs`) o exit 2 só existe quando `fail_on` está definido.
+  Logo o repo-guard deve ler `unreadable`, `lockfiles_too_large`, `lockfiles_binary` e `tracked_files_unlisted` do JSON, não o código de saída.
+- Caminhos em `findings[].path`: relativos à pasta varrida, **sempre com `/`** no Windows (`.github/workflows/inj.yml`, `go/tls.go`), sem `./`.
+- Ids vistos: `config.gha-pull-request-target` (medium), `config.gha-script-injection` (high), `code.tls-verify-off` (medium), `code.weak-hash` (low), `code.eval` (high), `secret.aws-access-key` (critical).
+  `snippet` vem com o segredo mascarado (`AWS_KEY = "AKIA****"`), mas o plano já manda usar só `message`.
+  `config.gha-unpinned-action` não saiu para `actions/checkout@v4`.
+- Sem achados: `{"findings":[],"files_scanned":1,...,"dependency_check":{"status":"skipped"}}`. Com `--offline`, `dependency_check.status` é `skipped`.
+- `.safe-anything-ignore` com `*` esconde tudo (`files_scanned: 0`, exit 0). `.gitignore` é lido **mesmo sem `.git`** (`require_git(false)`): um arquivo listado nele não foi varrido.
+  A retenção desses dois arquivos na materialização é, portanto, necessária.
+- Supressão inline: o comentário de supressão do próprio Safe Anything, com o id `code.eval`, suprimiu o achado (sem flag para desligar), como o plano já documenta como limitação.
+- Regras de pular arquivo (código-fonte na tag v1.2.1, `src/engine.rs`; todas conferidas por execução):
+  - Pastas, em qualquer nível: `.git`, `node_modules`, `target`, `vendor`, `dist`, `build`, `.next`, `.venv`, `venv`, `__pycache__`, `Pods`, `.gradle`, e `worktrees` quando o pai é `.claude`. (`build/` e `node_modules/` confirmados.)
+  - Tamanho: `MAX_BYTES = 2 * 1024 * 1024` = **2.097.152 bytes**; arquivo com esse tamanho entra, com 1 byte a mais é **pulado em silêncio** (não entra em `files_scanned` nem em `unreadable`). Lockfile tem limite de 64 MiB (`MAX_LOCK_BYTES`) e vai para `lockfiles_too_large`.
+  - Nome: `*.min.js` e as extensões `map`, `jsonl`, `log`.
+  - Extensões de binário (por extensão, sem abrir): `png jpg jpeg gif webp ico icns bmp tif tiff avif heic psd woff woff2 ttf otf ttc zip jar gz tgz bz2 xz zst 7z rar mp3 mp4 m4a mov wav flac exe dll class wasm pyc`.
+  - Detecção de binário: se os primeiros 8.192 bytes têm um byte zero, o arquivo é binário e é pulado (exceto UTF-16 com marca de ordem de bytes, que é decodificado). Binário que não é lockfile some sem registro. Um `bin.js` com bytes zero foi pulado.
+  - Links simbólicos e outros não-arquivos: ignorados (`is_file()`).
+  - Lista: `.gitignore` e `.safe-anything-ignore` (em qualquer nível, ancestrais incluídos).
+- Pasta pessoal: ficou **vazia**. Atenção: o Safe Anything executa o binário `git` (`git ls-files -z -c -i --exclude-standard`, `current_dir(raiz)`) a partir do `PATH`,
+  em toda varredura que não é de um único arquivo. Numa pasta sem `.git` isso devolve "not a git repository" e é aceito; se o `git` faltar também é aceito.
+  Se a cópia ficasse dentro de um repositório Git, ou se o `git` reclamasse de dono da pasta, o campo `tracked_files_unlisted` apareceria (e o exit 2 sem `--fail-on never`). Não testei esses dois casos.
+
+### Q8. Argumentos finais para as Tarefas 5 a 8
+
+Todos testados juntos com ambiente limpo; `<pasta>` é a cópia materializada, `<saida>` o arquivo de saída, `<cfg>` um arquivo com `{}`.
+
+| Ferramenta | Argumentos |
+|---|---|
+| Opengrep | `scan --config <regras> --no-rewrite-rule-ids --disable-nosem --quiet --no-progress-bar --sarif --output <saida> <pasta>` |
+| zizmor | `--offline --no-config --no-ignores --format=json --no-progress -qq <pasta>`; saída no stdout (JSON); exit 0, 11 a 14 e 3 como descrito |
+| actionlint | `-config-file <cfg> -shellcheck= -pyflakes= -no-color -format {{json .}} <arquivos dos workflows>`; saída no stdout |
+| Safe Anything | `--offline --include-tests --fail-on never --json <pasta>`; saída no stdout |
+
+Observações para as tarefas:
+
+- Opengrep: o plano previa `--sarif-output {saida}`; isso deixa o texto dos achados no stdout. Usar `--sarif --output {saida}`. `--quiet` e `--no-progress-bar` não são
+  estritamente necessários com `--output`, mas não prejudicam. Exit 0 é o único código de "rodou".
+- zizmor: passar a pasta; `.` não é necessário (com a pasta de trabalho na cópia e `.`, os caminhos saem `.\...`). Aceitar `ignored: true` como achado.
+- actionlint: passar os arquivos de workflow explicitamente (caminho relativo à pasta de trabalho), pois sem argumento ele procura o repositório a partir do cwd.
+- Safe Anything: `--fail-on never` esconde a varredura incompleta do código de saída; usar os campos do JSON.
+
+### Limites desta conferência
+
+- Linux: só soma e tipo de arquivo. Nada foi executado no Linux x64 nem no ARM64.
+- Opengrep: não executado sem rede.
+- Safe Anything: não testado dentro de um repositório Git nem com `git` ausente do `PATH`.
+- A árvore de teste era pequena; os tempos do Opengrep (70 s para 4.000 arquivos Python) vêm de uma máquina e não valem como limite.

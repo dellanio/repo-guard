@@ -1,0 +1,9 @@
+{
+  "findings": [],
+  "files_scanned": 1,
+  "packages_checked": 0,
+  "elapsed_ms": 201,
+  "dependency_check": {
+    "status": "skipped"
+  }
+}
