@@ -5,3 +5,13 @@ patterns.*:
   title: "Hallazgo de Safe Anything"
   why: "El escáner encontró un patrón de riesgo en el código, la configuración o un secreto."
   how_to_fix: "Siga la descripción del hallazgo y corríjalo o registre un waiver justificado."
+
+messages:
+  patterns.no_exit_code: "safe-anything: el proceso terminó sin código de salida (terminado por una señal)"
+  patterns.exit_code_failure: "safe-anything: terminó con el código {code}; solo el código 0 significa que se ejecutó"
+  patterns.output_empty: "safe-anything: no imprimió nada en la salida estándar"
+  patterns.output_invalid: "safe-anything: la salida no es un JSON válido en el formato esperado"
+  patterns.unexpected_severity: "safe-anything: hallazgo {rule} con severidad {severity}, que no es critical, high, medium ni low"
+  patterns.scan_incomplete: "safe-anything informó que el análisis está incompleto (archivos rastreados que no pudo listar, o lockfiles demasiado grandes o binarios)"
+  patterns.scan_incomplete_what: "integridad del análisis de safe-anything"
+  patterns.scan_incomplete_fix: "Ejecute safe-anything a mano en el repositorio, lea los campos `tracked_files_unlisted`, `lockfiles_too_large` y `lockfiles_binary` de su salida JSON y corrija lo que listan."

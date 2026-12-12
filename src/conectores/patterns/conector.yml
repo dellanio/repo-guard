@@ -2,10 +2,14 @@ id: patterns
 category: security
 stacks: [universal]
 public_only: false
-status: planned
+status: active
 flavor: rust
-tools: []
+tools: [safe-anything]
 order: 30
+# Safe Anything 1.2.1 sobre a cópia da árvore de trabalho (`--offline --include-tests --fail-on never --json`).
+# Regras com dono ativo em outro conector (segredos, criptografia fraca, TLS, GitHub Actions) são
+# descartadas: `dono_externo` em `mod.rs`. Limitação: o Safe Anything não tem flag para desligar a
+# supressão inline no código; essa supressão vale.
 rules:
   - id: patterns.*
     level: from_source
@@ -14,4 +18,17 @@ rules:
     why: "The scanner found a risky pattern in code, configuration or a secret."
     how_to_fix: "Follow the finding's description and fix it or record a justified waiver."
     how_to_verify: "repoguard scan --format json (filter rule `patterns.*`)"
-    sources: []
+    sources:
+      - "https://owasp.org/www-project-top-ten/"
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Injection_Prevention_Cheat_Sheet.html"
+      - "https://github.com/erkamyaman/safe-anything"
+
+messages:
+  patterns.no_exit_code: "safe-anything: the process ended without an exit code (killed by a signal)"
+  patterns.exit_code_failure: "safe-anything: exited with code {code}; only code 0 means it ran"
+  patterns.output_empty: "safe-anything: printed nothing to the standard output"
+  patterns.output_invalid: "safe-anything: the output is not valid JSON in the expected format"
+  patterns.unexpected_severity: "safe-anything: finding {rule} with severity {severity}, which is not critical, high, medium or low"
+  patterns.scan_incomplete: "safe-anything reported that the scan is incomplete (tracked files it could not list, or lockfiles that were too large or binary)"
+  patterns.scan_incomplete_what: "safe-anything scan completeness"
+  patterns.scan_incomplete_fix: "Run safe-anything by hand on the repository, read the `tracked_files_unlisted`, `lockfiles_too_large` and `lockfiles_binary` fields of its JSON output and fix what they list."

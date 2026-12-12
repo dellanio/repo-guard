@@ -16,6 +16,9 @@ mod higiene;
 mod ignores_soltos;
 #[path = "secure-defaults/mod.rs"]
 mod padrao_seguro;
+/// Público para os testes do parser, do mapeamento e do ambiente do Safe Anything.
+#[path = "patterns/mod.rs"]
+pub mod padroes;
 /// Público para os testes do parser e do mapeamento do relatório do Gitleaks.
 #[path = "secrets/mod.rs"]
 pub mod segredos;
@@ -29,6 +32,7 @@ pub use arquivos_proibidos::ArquivosProibidos;
 pub use higiene::Higiene;
 pub use ignores_soltos::IgnoresSoltos;
 pub use padrao_seguro::PadraoSeguro;
+pub use padroes::Padroes;
 pub use segredos::Segredos;
 
 use crate::validador::Validador;
@@ -47,6 +51,7 @@ pub fn todos() -> Vec<Box<dyn Validador>> {
         Box::new(Higiene),
         Box::new(IgnoresSoltos),
         Box::new(PadraoSeguro),
+        Box::new(Padroes),
         Box::new(Segredos),
     ];
     for d in declarativo::DECLARATIVOS {

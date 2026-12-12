@@ -5,3 +5,13 @@ patterns.*:
   title: "Constat de Safe Anything"
   why: "Le scanner a trouvé un motif risqué dans le code, la configuration ou un secret."
   how_to_fix: "Suivez la description du constat et corrigez-le, ou consignez un waiver justifié."
+
+messages:
+  patterns.no_exit_code: "safe-anything : le processus s'est terminé sans code de sortie (arrêté par un signal)"
+  patterns.exit_code_failure: "safe-anything : terminé avec le code {code} ; seul le code 0 signifie qu'il s'est exécuté"
+  patterns.output_empty: "safe-anything : n'a rien écrit sur la sortie standard"
+  patterns.output_invalid: "safe-anything : la sortie n'est pas un JSON valide au format attendu"
+  patterns.unexpected_severity: "safe-anything : constat {rule} avec la gravité {severity}, qui n'est ni critical, ni high, ni medium, ni low"
+  patterns.scan_incomplete: "safe-anything a signalé que l'analyse est incomplète (fichiers suivis qu'il n'a pas pu lister, ou lockfiles trop volumineux ou binaires)"
+  patterns.scan_incomplete_what: "exhaustivité de l'analyse de safe-anything"
+  patterns.scan_incomplete_fix: "Lancez safe-anything à la main sur le dépôt, lisez les champs `tracked_files_unlisted`, `lockfiles_too_large` et `lockfiles_binary` de sa sortie JSON et corrigez ce qu'ils listent."

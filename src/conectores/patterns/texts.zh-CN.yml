@@ -4,3 +4,13 @@ patterns.*:
   title: "Safe Anything 发现项"
   why: "扫描器在代码、配置或密钥中发现了有风险的模式。"
   how_to_fix: "按发现项的描述进行修复，或记录一条有理由的豁免。"
+
+messages:
+  patterns.no_exit_code: "safe-anything：进程结束时没有退出码（被信号终止）"
+  patterns.exit_code_failure: "safe-anything：以退出码 {code} 结束；只有退出码 0 表示它已运行"
+  patterns.output_empty: "safe-anything：标准输出中没有任何内容"
+  patterns.output_invalid: "safe-anything：输出不是预期格式的有效 JSON"
+  patterns.unexpected_severity: "safe-anything：发现项 {rule} 的严重级别为 {severity}，不属于 critical、high、medium 或 low"
+  patterns.scan_incomplete: "safe-anything 报告扫描不完整（有无法列出的已跟踪文件，或过大或为二进制的 lockfile）"
+  patterns.scan_incomplete_what: "safe-anything 扫描的完整性"
+  patterns.scan_incomplete_fix: "请在仓库上手动运行 safe-anything，查看其 JSON 输出中的 `tracked_files_unlisted`、`lockfiles_too_large` 和 `lockfiles_binary` 字段，并修复它们列出的问题。"

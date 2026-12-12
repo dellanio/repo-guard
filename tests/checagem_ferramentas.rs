@@ -158,11 +158,11 @@ fn scan_avisa_no_stderr_e_json_fica_limpo() {
     }));
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(
-        err.contains("Missing 2 tools: gitleaks (secrets), opengrep (sast, secure-defaults)"),
+        err.contains("Missing 3 tools: gitleaks (secrets), opengrep (sast, secure-defaults), safe-anything (patterns)"),
         "{err}"
     );
     assert!(err.contains("repoguard doctor --install"), "{err}");
-    assert!(!String::from_utf8_lossy(&o.stdout).contains("Missing 2 tools"));
+    assert!(!String::from_utf8_lossy(&o.stdout).contains("Missing 3 tools"));
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn scan_sem_ausentes_nao_imprime_aviso() {
     let pasta = tempfile::tempdir().unwrap();
     let p = ferramentas::plataforma_atual().expect("plataforma suportada");
     // Toda ferramenta de conector ativo, com os companheiros do pacote (as DLLs do Opengrep no Windows).
-    for nome in ["gitleaks", "opengrep"] {
+    for nome in ["gitleaks", "opengrep", "safe-anything"] {
         let f = ferramentas::buscar(nome).unwrap();
         let bin = ferramentas::caminho_instalado(f, p, pasta.path()).unwrap();
         std::fs::create_dir_all(bin.parent().unwrap()).unwrap();

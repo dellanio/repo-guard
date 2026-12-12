@@ -5,3 +5,13 @@ patterns.*:
   title: "Achado do Safe Anything"
   why: "O scanner encontrou um padrão de risco em código, configuração ou segredo."
   how_to_fix: "Siga a descrição do achado e corrija ou registre um waiver justificado."
+
+messages:
+  patterns.no_exit_code: "safe-anything: o processo terminou sem código de saída (encerrado por sinal)"
+  patterns.exit_code_failure: "safe-anything: terminou com o código {code}; só o código 0 significa que ele rodou"
+  patterns.output_empty: "safe-anything: não imprimiu nada na saída padrão"
+  patterns.output_invalid: "safe-anything: a saída não é um JSON válido no formato esperado"
+  patterns.unexpected_severity: "safe-anything: achado {rule} com severidade {severity}, que não é critical, high, medium nem low"
+  patterns.scan_incomplete: "o safe-anything informou que a varredura está incompleta (arquivos rastreados que ele não conseguiu listar, ou lockfiles grandes demais ou binários)"
+  patterns.scan_incomplete_what: "completude da varredura do safe-anything"
+  patterns.scan_incomplete_fix: "Rode o safe-anything à mão no repositório, leia os campos `tracked_files_unlisted`, `lockfiles_too_large` e `lockfiles_binary` da saída JSON e corrija o que eles listam."

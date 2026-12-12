@@ -1,0 +1,514 @@
+//! Conector `patterns` (§4.4): padrões de risco em código e configuração, com o Safe Anything do manifesto.
+//!
+//! Isolamento (§4.14):
+//! - o Safe Anything só vê a cópia da árvore de trabalho (`materializar_arvore`), no layout original, sem os
+//!   arquivos que configuram ferramentas (`.gitignore`, `.safe-anything-ignore`): o repositório avaliado
+//!   não esconde achado com eles;
+//! - roda com ambiente limpo, pasta pessoal isolada (`pasta_pessoal_isolada`), `GIT_CEILING_DIRECTORIES`
+//!   apontando para a pasta pai da cópia e `GIT_CONFIG_NOSYSTEM=1`. Ele chama o `git` do `PATH`
+//!   (`git ls-files`) em toda varredura; assim o `git` nunca acha um repositório ao redor da cópia nem lê
+//!   a configuração do sistema. O código do repo-guard nunca chama o `git`.
+//!
+//! Saída: JSON no stdout (`--fail-on never` faz o código ser 0 até com varredura incompleta). Só o
+//! código 0 vale. A varredura incompleta aparece apenas nos campos do JSON (`unreadable`,
+//! `lockfiles_too_large`, `lockfiles_binary`, `tracked_files_unlisted`).
+//!
+//! Limitação: o Safe Anything não tem flag para desligar a supressão inline no código; ela vale.
+//!
+//! Dono único: regra cujo problema tem dono **ativo** em outro conector é descartada (`dono_externo`):
+//! `secret.*` (secrets), `code.weak-hash` e `code.weak-cipher` (sast), `code.tls-verify-off` e
+//! `config.weak-tls-version` (secure-defaults), `config.gha-*` da tabela (actions). Regra cujo dono ainda
+//! é `planned` continua saindo como `patterns.*`, para nada sumir enquanto o dono não existe.
+
+use crate::conectores::declarativo::ORCAMENTO;
+use crate::escopo::Escopo;
+use crate::ferramentas::executar::{TIMEOUT_FERRAMENTA, pasta_pessoal_isolada, rodar_em};
+use crate::ferramentas::{self, Ferramenta};
+use crate::i18n::{Msg, msg};
+use crate::materializar::{
+    LIMITE_MATERIALIZACAO_BYTES, Origem, caminho_da_ferramenta, materializar_arvore,
+};
+use crate::modelo::{Critica, Evidencia, ItemFora, NaoVerificado, Nivel, Texto};
+use crate::validador::{Contexto, Estado, SaidaValidador, Validador, esperado};
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
+use std::io::Read;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+const ID: &str = "patterns";
+const FERRAMENTA: &str = "safe-anything";
+/// Tempo mínimo que precisa sobrar para valer a pena iniciar a ferramenta.
+const MINIMO_FERRAMENTA: Duration = Duration::from_secs(1);
+/// Tamanho máximo de um id de regra e da mensagem levados ao relatório, em caracteres.
+const MAX_REGRA: usize = 80;
+const MAX_MENSAGEM: usize = 300;
+
+/// Tamanho máximo de arquivo que o Safe Anything lê (`MAX_BYTES`); um byte a mais é pulado em silêncio.
+const MAX_ARQUIVO_SA: u64 = 2 * 1024 * 1024;
+/// Quantos bytes iniciais o Safe Anything olha para decidir que um arquivo é binário.
+const BYTES_BINARIO: usize = 8192;
+/// Pastas que o Safe Anything pula em qualquer nível (comparadas com maiúsculas e minúsculas).
+const PASTAS_PULADAS: &[&str] = &[
+    ".git",
+    "node_modules",
+    "target",
+    "vendor",
+    "dist",
+    "build",
+    ".next",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "Pods",
+    ".gradle",
+];
+/// Extensões que o Safe Anything pula sem abrir o arquivo (sem diferenciar maiúsculas): as de
+/// `map`/`jsonl`/`log` e as de binário.
+const EXTENSOES_PULADAS: &[&str] = &[
+    "map", "jsonl", "log", "png", "jpg", "jpeg", "gif", "webp", "ico", "icns", "bmp", "tif",
+    "tiff", "avif", "heic", "psd", "woff", "woff2", "ttf", "otf", "ttc", "zip", "jar", "gz", "tgz",
+    "bz2", "xz", "zst", "7z", "rar", "mp3", "mp4", "m4a", "mov", "wav", "flac", "exe", "dll",
+    "class", "wasm", "pyc",
+];
+
+pub struct Padroes;
+
+fn safe_anything() -> Option<&'static Ferramenta> {
+    ferramentas::buscar(FERRAMENTA)
+}
+
+impl Validador for Padroes {
+    fn id(&self) -> &'static str {
+        ID
+    }
+
+    fn ferramenta(&self) -> &'static str {
+        FERRAMENTA
+    }
+
+    fn versao(&self) -> Option<String> {
+        safe_anything().map(|f| f.versao.to_string())
+    }
+
+    fn aplica(&self, _ctx: &Contexto) -> bool {
+        true
+    }
+
+    fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
+        let bin = safe_anything().and_then(ferramentas::localizar);
+        varrer_ate(&ctx.escopo, bin.as_deref(), Instant::now() + ORCAMENTO)
+    }
+}
+
+/// O dono de uma regra do Safe Anything cujo problema outro conector cobre, ou `None`. A tabela vale
+/// quer o dono esteja ativo ou não; `descartada` confere o estado.
+pub fn dono_externo(regra_sa: &str) -> Option<&'static str> {
+    if regra_sa.starts_with("secret.") {
+        return Some("secrets");
+    }
+    match regra_sa {
+        "code.weak-hash" | "code.weak-cipher" => Some("sast"),
+        "code.tls-verify-off" | "config.weak-tls-version" => Some("secure-defaults"),
+        "config.gha-pull-request-target"
+        | "config.gha-script-injection"
+        | "config.gha-unpinned-action"
+        | "config.gha-write-all" => Some("actions"),
+        _ => None,
+    }
+}
+
+/// `true` se a regra tem dono em outro conector **ativo** (o achado sai pelo dono, não por aqui).
+pub fn descartada(regra_sa: &str) -> bool {
+    dono_externo(regra_sa)
+        .and_then(esperado)
+        .is_some_and(|e| e.estado == Estado::Ativo)
+}
+
+/// Um achado do Safe Anything, sem o trecho do código (`snippet`) nem o resto: só o que o repo-guard usa.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AchadoSA {
+    /// O id da regra do Safe Anything (`code.eval`), só com `[a-z0-9.-]`.
+    pub regra: String,
+    pub nivel: Nivel,
+    /// Relativo à pasta varrida, como a ferramenta o escreveu.
+    pub caminho: String,
+    pub linha: Option<u32>,
+    /// A `message` da ferramenta (evidência), primeira linha e curta.
+    pub mensagem: String,
+}
+
+/// O que o repo-guard tira da saída do Safe Anything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelatorioSA {
+    pub achados: Vec<AchadoSA>,
+    /// `files_scanned`.
+    pub arquivos_varridos: u64,
+    /// `unreadable`: arquivos que a ferramenta não conseguiu ler.
+    pub nao_lidos: Vec<String>,
+    /// `tracked_files_unlisted`, `lockfiles_too_large` ou `lockfiles_binary` presentes e não vazios.
+    pub incompleto: bool,
+}
+
+#[derive(Deserialize)]
+struct SaidaSA {
+    findings: Vec<ResultadoSA>,
+    files_scanned: u64,
+    #[serde(default)]
+    unreadable: Option<Vec<String>>,
+    #[serde(default)]
+    tracked_files_unlisted: Option<Value>,
+    #[serde(default)]
+    lockfiles_too_large: Option<Value>,
+    #[serde(default)]
+    lockfiles_binary: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct ResultadoSA {
+    rule: String,
+    severity: String,
+    path: String,
+    #[serde(default)]
+    line: Option<u32>,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+/// `true` se o campo existe e diz que há algo (lista, objeto ou texto não vazios, número diferente de
+/// zero, `true`). Na dúvida sobre o formato, conta como presente: nunca esconde incompletude.
+fn presente(v: &Option<Value>) -> bool {
+    match v {
+        None | Some(Value::Null) => false,
+        Some(Value::Array(a)) => !a.is_empty(),
+        Some(Value::Object(o)) => !o.is_empty(),
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(Value::Bool(b)) => *b,
+        Some(Value::Number(n)) => n.as_f64().is_some_and(|x| x != 0.0),
+    }
+}
+
+/// Só `[a-z0-9.-]` (maiúsculas viram minúsculas), com até `MAX_REGRA` caracteres. Vai para o id público.
+fn regra_segura(r: &str) -> String {
+    r.chars()
+        .take(MAX_REGRA)
+        .map(|c| {
+            let c = c.to_ascii_lowercase();
+            if c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
+/// A primeira linha da mensagem, sem caracteres de controle e com até `MAX_MENSAGEM` caracteres.
+fn mensagem_segura(m: &str) -> String {
+    m.lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_MENSAGEM)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+fn nivel_da_severidade(s: &str) -> Option<Nivel> {
+    match s {
+        "critical" => Some(Nivel::Critico),
+        "high" => Some(Nivel::Alto),
+        "medium" => Some(Nivel::Medio),
+        "low" => Some(Nivel::Baixo),
+        _ => None,
+    }
+}
+
+/// Confere o código de saída e lê o JSON do stdout.
+///
+/// - sinal (`None`) ou código diferente de 0: `Err` (com `--fail-on never` a ferramenta sai 0 até
+///   incompleta; outro código é falha dela);
+/// - stdout vazio, JSON ilegível ou sem `findings`/`files_scanned`: `Err`;
+/// - severidade fora de `critical`, `high`, `medium` e `low`: `Err` (saída inesperada).
+pub fn interpretar(codigo: Option<i32>, stdout: &[u8]) -> Result<RelatorioSA, Msg> {
+    let codigo = codigo.ok_or_else(msg::patterns_no_exit_code)?;
+    if codigo != 0 {
+        return Err(msg::patterns_exit_code_failure(codigo));
+    }
+    if stdout.iter().all(u8::is_ascii_whitespace) {
+        return Err(msg::patterns_output_empty());
+    }
+    let s: SaidaSA = serde_json::from_slice(stdout).map_err(|_| msg::patterns_output_invalid())?;
+    let mut achados = Vec::with_capacity(s.findings.len());
+    for r in s.findings {
+        let regra = regra_segura(&r.rule);
+        if regra.trim_matches(['.', '-']).is_empty() {
+            return Err(msg::patterns_output_invalid());
+        }
+        let nivel = nivel_da_severidade(&r.severity)
+            .ok_or_else(|| msg::patterns_unexpected_severity(&regra, regra_segura(&r.severity)))?;
+        achados.push(AchadoSA {
+            regra,
+            nivel,
+            caminho: r.path,
+            linha: r.line,
+            mensagem: mensagem_segura(r.message.as_deref().unwrap_or("")),
+        });
+    }
+    Ok(RelatorioSA {
+        achados,
+        arquivos_varridos: s.files_scanned,
+        nao_lidos: s.unreadable.unwrap_or_default(),
+        incompleto: presente(&s.tracked_files_unlisted)
+            || presente(&s.lockfiles_too_large)
+            || presente(&s.lockfiles_binary),
+    })
+}
+
+/// `true` se o Safe Anything pula o arquivo em silêncio por nome ou tamanho (Tarefa 0, Q7): pasta da
+/// lista em qualquer nível (comparada com maiúsculas e minúsculas), `.claude/worktrees`, mais de
+/// 2.097.152 bytes, `*.min.js` e as extensões de `EXTENSOES_PULADAS` (sem diferenciar maiúsculas). O
+/// byte zero nos 8 KB iniciais é outra regra: `tem_byte_zero`.
+pub fn pulado_pelo_safe_anything(rel: &str, tamanho: u64) -> bool {
+    if tamanho > MAX_ARQUIVO_SA {
+        return true;
+    }
+    let partes: Vec<&str> = rel.split('/').collect();
+    let Some((nome, pastas)) = partes.split_last() else {
+        return false;
+    };
+    if pastas.iter().any(|p| PASTAS_PULADAS.contains(p)) {
+        return true;
+    }
+    if pastas
+        .windows(2)
+        .any(|w| w[0] == ".claude" && w[1] == "worktrees")
+    {
+        return true;
+    }
+    let nome = nome.to_ascii_lowercase();
+    if nome.ends_with(".min.js") {
+        return true;
+    }
+    nome.rsplit_once('.')
+        .is_some_and(|(_, ext)| EXTENSOES_PULADAS.contains(&ext))
+}
+
+/// `true` se os primeiros 8.192 bytes de `inicio` têm um byte zero: o Safe Anything trata o arquivo como
+/// binário e o pula. Exceção dele: UTF-16 com marca de ordem de bytes é decodificado.
+pub fn tem_byte_zero(inicio: &[u8]) -> bool {
+    let inicio = &inicio[..inicio.len().min(BYTES_BINARIO)];
+    if inicio.starts_with(&[0xFF, 0xFE]) || inicio.starts_with(&[0xFE, 0xFF]) {
+        return false;
+    }
+    inicio.contains(&0)
+}
+
+/// O Safe Anything pula o arquivo materializado `rel` (em `pasta`)? Nome e tamanho, depois o byte zero.
+/// Arquivo que não dá para medir ou abrir não conta como pulado (a ferramenta mostra o que não leu em
+/// `unreadable`).
+fn arquivo_pulado(pasta: &Path, rel: &str) -> bool {
+    let caminho = rel.split('/').fold(pasta.to_path_buf(), |p, c| p.join(c));
+    let Ok(meta) = std::fs::metadata(&caminho) else {
+        return false;
+    };
+    if pulado_pelo_safe_anything(rel, meta.len()) {
+        return true;
+    }
+    let mut inicio = Vec::new();
+    std::fs::File::open(&caminho)
+        .and_then(|f| f.take(BYTES_BINARIO as u64).read_to_end(&mut inicio))
+        .is_ok()
+        && tem_byte_zero(&inicio)
+}
+
+/// O ambiente da execução, além da lista permitida: pasta pessoal isolada (`aux/home`),
+/// `GIT_CEILING_DIRECTORIES` com a pasta pai da cópia (o `git` do Safe Anything nunca sobe até um
+/// repositório ao redor) e `GIT_CONFIG_NOSYSTEM=1`.
+pub fn ambiente_da_execucao(
+    aux: &Path,
+    copia: &Path,
+) -> std::io::Result<Vec<(&'static str, OsString)>> {
+    let mut ambiente = pasta_pessoal_isolada(aux)?;
+    let pai = copia.parent().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "a cópia não tem pasta pai",
+        )
+    })?;
+    ambiente.push((
+        "GIT_CEILING_DIRECTORIES",
+        std::path::absolute(pai)?.into_os_string(),
+    ));
+    ambiente.push(("GIT_CONFIG_NOSYSTEM", "1".into()));
+    Ok(ambiente)
+}
+
+/// Roda o Safe Anything `bin` sobre `copia`, com a pasta atual `aux/cwd` (vazia) e o ambiente de
+/// `ambiente_da_execucao`, e lê a saída.
+pub fn executar_safe_anything(
+    bin: &Path,
+    copia: &Path,
+    aux: &Path,
+    timeout: Duration,
+) -> Result<RelatorioSA, Msg> {
+    let cwd = aux.join("cwd");
+    std::fs::create_dir_all(&cwd).map_err(msg::engine_temp_folder_failed)?;
+    let ambiente = ambiente_da_execucao(aux, copia).map_err(msg::engine_temp_folder_failed)?;
+    let mut args: Vec<OsString> = [
+        "--offline",
+        "--include-tests",
+        "--fail-on",
+        "never",
+        "--json",
+    ]
+    .iter()
+    .map(OsString::from)
+    .collect();
+    args.push(copia.as_os_str().to_os_string());
+    let s = rodar_em(bin, &args, &cwd, timeout, &ambiente).map_err(msg::engine_run_failed)?;
+    interpretar(s.codigo, &s.stdout)
+}
+
+/// Materializa a árvore de trabalho, roda o Safe Anything `bin` e mapeia os achados, dentro de `prazo`.
+/// `None` (Safe Anything ausente) é `Err` com a instrução do `doctor --install`.
+pub fn varrer_ate(
+    escopo: &Escopo,
+    bin: Option<&Path>,
+    prazo: Instant,
+) -> Result<SaidaValidador, Msg> {
+    let bin = bin.ok_or_else(|| {
+        msg::validator_tool_missing(FERRAMENTA, safe_anything().map_or("", |f| f.versao))
+    })?;
+    let aux = tempfile::Builder::new()
+        .prefix(".repoguard-run-")
+        .tempdir()
+        .map_err(msg::engine_temp_folder_failed)?;
+    let mut m = materializar_arvore(escopo, &|_| true, LIMITE_MATERIALIZACAO_BYTES, Some(prazo))?;
+    if m.esgotado {
+        return Err(msg::scan_materialization_timeout());
+    }
+    for nv in &mut m.nao_verificados {
+        nv.validador = ID.to_string();
+    }
+    let mut base = SaidaValidador {
+        cobertura: m.cobertura,
+        nao_verificados: m.nao_verificados,
+        ..Default::default()
+    };
+    if m.origens.is_empty() {
+        // Nada a varrer: o núcleo transforma zero itens em `nao_verificado`.
+        base.cobertura.itens_varridos = 0;
+        return Ok(base);
+    }
+    let resta = prazo.saturating_duration_since(Instant::now());
+    if resta < MINIMO_FERRAMENTA {
+        return Err(msg::validator_timeout());
+    }
+    let rel = executar_safe_anything(
+        bin,
+        m.pasta.path(),
+        aux.path(),
+        resta.min(TIMEOUT_FERRAMENTA),
+    )?;
+    montar(rel, &m.origens, m.pasta.path(), base)
+}
+
+/// Junta o relatório da ferramenta à cobertura de `base` (a da materialização):
+/// - cada achado de regra sem dono ativo vira `patterns.<regra>` no arquivo original, com a mensagem da
+///   ferramenta como evidência e o nível dela como `nivel_origem`;
+/// - `itens_varridos` é `files_scanned`; `unreadable` vira item fora (`coverage.tool_could_not_analyze`) e
+///   o arquivo que a ferramenta pula calada (`pulado_pelo_safe_anything`, `tem_byte_zero`) vira item fora
+///   (`coverage.tool_skipped`);
+/// - campos de varredura incompleta entram como um `nao_verificado` parcial (`patterns.scan_incomplete`),
+///   sem tirar os achados;
+/// - caminho que não volta a uma origem é `Err` (a saída cita arquivos que ela não recebeu).
+pub fn montar(
+    rel: RelatorioSA,
+    origens: &[Origem],
+    pasta: &Path,
+    base: SaidaValidador,
+) -> Result<SaidaValidador, Msg> {
+    let mut saida = base;
+    let tabela: HashMap<&str, &Origem> = origens
+        .iter()
+        .map(|o| (o.relativo_na_pasta.as_str(), o))
+        .collect();
+    let mut sem_origem: u64 = 0;
+    let mut achar = |informado: &str| -> Option<&Origem> {
+        let o =
+            caminho_da_ferramenta(pasta, informado).and_then(|c| tabela.get(c.as_str()).copied());
+        if o.is_none() {
+            sem_origem += 1;
+        }
+        o
+    };
+
+    let mut criticas = Vec::new();
+    for a in &rel.achados {
+        if descartada(&a.regra) {
+            continue;
+        }
+        let Some(o) = achar(&a.caminho) else {
+            continue;
+        };
+        let mut local = o.local.clone();
+        local.linha = a.linha.filter(|l| *l > 0);
+        let evidencia = if a.mensagem.is_empty() {
+            a.regra.clone()
+        } else {
+            a.mensagem.clone()
+        };
+        criticas.push(Critica {
+            regra: format!("patterns.{}", a.regra),
+            nivel_origem: Some(a.nivel),
+            local,
+            evidencia: Evidencia::texto(evidencia),
+            ferramenta: FERRAMENTA.to_string(),
+        });
+    }
+
+    let mut nao_lidos: Vec<&Origem> = Vec::new();
+    let mut vistos: HashSet<&str> = HashSet::new();
+    for c in &rel.nao_lidos {
+        if let Some(o) = achar(c)
+            && vistos.insert(o.relativo_na_pasta.as_str())
+        {
+            nao_lidos.push(o);
+        }
+    }
+    if sem_origem > 0 {
+        return Err(msg::engine_path_outside_copy(sem_origem));
+    }
+    for o in nao_lidos {
+        saida.cobertura.fora.push(ItemFora {
+            o_que: Texto::literal(o.local.arquivo.clone().unwrap_or_default()),
+            motivo: msg::coverage_tool_could_not_analyze(),
+        });
+    }
+    for o in origens {
+        if !vistos.contains(o.relativo_na_pasta.as_str())
+            && arquivo_pulado(pasta, &o.relativo_na_pasta)
+        {
+            saida.cobertura.fora.push(ItemFora {
+                o_que: Texto::literal(o.local.arquivo.clone().unwrap_or_default()),
+                motivo: msg::coverage_tool_skipped(),
+            });
+        }
+    }
+    if rel.incompleto {
+        saida.nao_verificados.push(NaoVerificado {
+            validador: ID.to_string(),
+            o_que: Texto::Msg(msg::patterns_scan_incomplete_what()),
+            motivo: msg::patterns_scan_incomplete(),
+            como_resolver: msg::patterns_scan_incomplete_fix(),
+        });
+    }
+    saida.cobertura.itens_varridos = rel.arquivos_varridos;
+    saida.criticas = criticas;
+    Ok(saida)
+}
