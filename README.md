@@ -268,7 +268,7 @@ These connectors are already in the catalog (so `repoguard explain` knows their 
 | Rule | Severity | Objective |
 |---|:---:|---|
 | `licenses.missing-license` | 🟠 | No license, so nobody may legally use or contribute to the code. |
-| `licenses.incompatible-dependency` | 🟠 | Strong copyleft dependencies (GPL, AGPL) in a permissive project. |
+| `licenses.incompatible-dependency` | 🟠 🌐 | Strong copyleft dependencies (GPL, AGPL) in a permissive project. |
 | `licenses.cc-by-sa-without-attribution` | 🟡 🌐 | CC-BY-SA excerpts without attribution. |
 | `licenses.assets-without-notice` | 🟡 🌐 | Third-party fonts, icons, audio or models without a `NOTICE`. |
 | `licenses.non-spdx` | 🟡 | A license that is not a recognized SPDX identifier. |

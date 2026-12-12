@@ -4,6 +4,7 @@
 
 use crate::conectores::padrao_seguro::codigo_conferido;
 use crate::escopo::Escopo;
+use crate::i18n::{Msg, msg};
 use std::collections::BTreeSet;
 
 /// Extensões de documento lidas, além do código que o `secure-defaults` confere.
@@ -43,6 +44,8 @@ pub struct SemAtribuicao {
 pub struct Varredura {
     pub achados: Vec<SemAtribuicao>,
     pub lidos: Vec<String>,
+    /// Arquivos de texto candidatos que não foram lidos (grandes demais ou ilegíveis). Binário não entra.
+    pub fora: Vec<(String, Msg)>,
 }
 
 fn e_palavra(c: char) -> bool {
@@ -155,13 +158,19 @@ pub fn varrer(escopo: &Escopo, arquivos: &[String], licencas: &[String]) -> Varr
         if fora.contains(arq.as_str()) || !e_candidato(arq) {
             continue;
         }
-        if escopo
-            .metadados(arq)
-            .map_or(true, |m| !m.is_file() || m.len() > LIMITE_BYTES)
-        {
-            continue;
+        match escopo.metadados(arq) {
+            Ok(m) if m.is_file() && m.len() > LIMITE_BYTES => {
+                v.fora.push((arq.clone(), msg::coverage_too_large()));
+                continue;
+            }
+            Ok(m) if m.is_file() => {}
+            _ => {
+                v.fora.push((arq.clone(), msg::coverage_unreadable()));
+                continue;
+            }
         }
         let Some(bytes) = escopo.ler(arq) else {
+            v.fora.push((arq.clone(), msg::coverage_unreadable()));
             continue;
         };
         if bytes[..bytes.len().min(BYTES_DO_INICIO)].contains(&0) {

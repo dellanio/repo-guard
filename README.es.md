@@ -268,7 +268,7 @@ Estos conectores ya están en el catálogo (por eso `repoguard explain` conoce s
 | Regla | Severidad | Objetivo |
 |---|:---:|---|
 | `licenses.missing-license` | 🟠 | Sin licencia, de modo que nadie puede usar el código ni contribuir a él legalmente. |
-| `licenses.incompatible-dependency` | 🟠 | Dependencias con copyleft fuerte (GPL, AGPL) en un proyecto permisivo. |
+| `licenses.incompatible-dependency` | 🟠 🌐 | Dependencias con copyleft fuerte (GPL, AGPL) en un proyecto permisivo. |
 | `licenses.cc-by-sa-without-attribution` | 🟡 🌐 | Fragmentos CC-BY-SA sin atribución. |
 | `licenses.assets-without-notice` | 🟡 🌐 | Fuentes, íconos, audio o modelos de terceros sin un `NOTICE`. |
 | `licenses.non-spdx` | 🟡 | Una licencia que no es un identificador SPDX reconocido. |

@@ -438,7 +438,7 @@ const ESPERADO: &[(&str, Nivel, Categoria, bool)] = &[
         "licenses.incompatible-dependency",
         Nivel::Alto,
         Categoria::Publicacao,
-        false,
+        true,
     ),
     (
         "licenses.cc-by-sa-without-attribution",

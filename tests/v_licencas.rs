@@ -857,3 +857,83 @@ fn assets_contam_na_cobertura() {
     // LICENSE + fonts/README.md (texto varrido atrás de CC-BY-SA) + o asset.
     assert_eq!(s.cobertura.itens_varridos, 3, "{:?}", s.cobertura);
 }
+
+// ---- rodada de correção 1 ----------------------------------------------------------------------
+
+#[test]
+fn cc_by_sa_arquivo_grande_ou_ilegivel_vai_para_a_cobertura() {
+    let d = TempDir::new().unwrap();
+    fs::write(d.path().join("LICENSE"), MIT).unwrap();
+    fs::write(d.path().join("grande.md"), vec![b'a'; 1024 * 1024 + 1]).unwrap();
+    let mut bin = b"CC-BY-SA".to_vec();
+    bin.push(0);
+    fs::write(d.path().join("binario.md"), &bin).unwrap();
+    // `sumiu.md` está na lista, mas não no disco.
+    let e = Escopo::para_teste(
+        d.path().to_path_buf(),
+        v(&["LICENSE", "grande.md", "binario.md", "sumiu.md"]),
+        vec![],
+    );
+    let s = Licenses
+        .executar(&contexto(e, Visibilidade::Publica))
+        .unwrap();
+    let fora: Vec<(String, &str)> = s
+        .cobertura
+        .fora
+        .iter()
+        .map(|f| (f.o_que.em(Idioma::En), f.motivo.chave()))
+        .collect();
+    assert_eq!(
+        fora,
+        vec![
+            ("grande.md".to_string(), "coverage.too_large"),
+            ("sumiu.md".to_string(), "coverage.unreadable"),
+        ]
+    );
+}
+
+#[test]
+fn requirements_e_locks_do_gradle_contam_como_ecossistema_sem_licenca() {
+    let s = rodar(&[("LICENSE", MIT), ("requirements.txt", "requests==2.0\n")]);
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+    assert!(s.nao_verificados[0].o_que.em(Idioma::En).contains("PyPI"));
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        ("gradle/dependency-locks/runtime.lockfile", "x\n"),
+        ("Gemfile.lock", "x\n"),
+        ("uv.lock", "x\n"),
+    ]);
+    let o = s.nao_verificados[0].o_que.em(Idioma::En);
+    for eco in ["Maven", "RubyGems", "PyPI"] {
+        assert!(o.contains(eco), "{o}");
+    }
+}
+
+#[test]
+fn shrinkwrap_e_lido_como_package_lock() {
+    let gpl = fixture("npm-v3");
+    let s = rodar(&[("LICENSE", MIT), ("npm-shrinkwrap.json", &gpl)]);
+    assert_eq!(de(&s, "licenses.incompatible-dependency").len(), 3);
+    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+}
+
+#[test]
+fn shrinkwrap_tem_precedencia_sobre_package_lock_na_mesma_pasta() {
+    let gpl = fixture("npm-v3");
+    let limpo = r#"{"lockfileVersion": 3, "packages": {"node_modules/a": {"version": "1.0.0", "license": "MIT"}}}"#;
+    // O package-lock.json com GPL é ignorado pelo npm: só o shrinkwrap vale.
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        ("npm-shrinkwrap.json", limpo),
+        ("package-lock.json", &gpl),
+    ]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    assert!(s.nao_verificados.is_empty());
+    // Numa pasta sem shrinkwrap, o package-lock.json vale.
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        ("a/npm-shrinkwrap.json", limpo),
+        ("b/package-lock.json", &gpl),
+    ]);
+    assert_eq!(s.criticas.len(), 3, "{:?}", s.criticas);
+}

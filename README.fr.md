@@ -268,7 +268,7 @@ Ces connecteurs sont déjà dans le catalogue (donc `repoguard explain` connaît
 | Règle | Gravité | Objectif |
 |---|:---:|---|
 | `licenses.missing-license` | 🟠 | Pas de licence : personne ne peut légalement utiliser le code ni y contribuer. |
-| `licenses.incompatible-dependency` | 🟠 | Dépendances à copyleft fort (GPL, AGPL) dans un projet permissif. |
+| `licenses.incompatible-dependency` | 🟠 🌐 | Dépendances à copyleft fort (GPL, AGPL) dans un projet permissif. |
 | `licenses.cc-by-sa-without-attribution` | 🟡 🌐 | Extraits sous CC-BY-SA sans attribution. |
 | `licenses.assets-without-notice` | 🟡 🌐 | Polices, icônes, audio ou modèles de tiers sans `NOTICE`. |
 | `licenses.non-spdx` | 🟡 | Une licence qui n'est pas un identifiant SPDX reconnu. |

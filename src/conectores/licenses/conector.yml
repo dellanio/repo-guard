@@ -17,7 +17,7 @@ rules:
     sources: []
   - id: licenses.incompatible-dependency
     level: high
-    public_only: false
+    public_only: true
     title: "Dependency with an incompatible license"
     why: "Strong copyleft (GPL, AGPL) in a permissive project creates a legal conflict."
     how_to_fix: "Replace the dependency, or adopt a compatible license for the project."

@@ -21,7 +21,7 @@ pub use spdx::{
     reconhecer_todos, textos_embutidos,
 };
 
-use crate::conectores::dependencies::ecossistemas::LOCKFILES;
+use crate::conectores::dependencies::ecossistemas::rotulo_de_lockfile;
 use crate::escopo::Escopo;
 use crate::i18n::{Msg, msg};
 use crate::modelo::{
@@ -81,29 +81,37 @@ struct Dependencias {
     lidos: u64,
 }
 
-/// O nome do ecossistema de um lockfile para a lista do `not_verified`.
-fn rotulo(l: &crate::conectores::dependencies::ecossistemas::Lockfile) -> String {
-    l.base
-        .map_or_else(|| format!("{:?}", l.gerenciador), str::to_string)
-}
-
-/// Lê as licenças dos `package-lock.json` (v2/v3) e `composer.lock` e aponta as dependências de produção
-/// em que toda alternativa tem copyleft forte. Os demais lockfiles ficam como indisponíveis.
+/// Lê as licenças dos `npm-shrinkwrap.json`/`package-lock.json` (v2/v3) e `composer.lock` e aponta as
+/// dependências de produção em que toda alternativa tem copyleft forte. Os demais lockfiles (e os
+/// ilegíveis) ficam como indisponíveis. Na mesma pasta o npm dá precedência ao `npm-shrinkwrap.json`:
+/// o `package-lock.json` ao lado dele não é lido.
 fn dependencias(escopo: &Escopo, arquivos: &[String]) -> Dependencias {
     let mut d = Dependencias::default();
     for arq in arquivos {
-        let Some(lock) = LOCKFILES.iter().find(|l| l.nome == nome_base(arq)) else {
+        let base = nome_base(arq);
+        let Some(rotulo) = rotulo_de_lockfile(arq) else {
             continue;
         };
-        let lidas = match lock.nome {
-            "package-lock.json" => escopo.ler(arq).map(|b| licencas_npm(&b)),
+        let lidas = match base {
+            "package-lock.json" | "npm-shrinkwrap.json" => {
+                if base == "package-lock.json" {
+                    let irmao = match arq.rsplit_once('/') {
+                        Some((p, _)) => format!("{p}/npm-shrinkwrap.json"),
+                        None => "npm-shrinkwrap.json".to_string(),
+                    };
+                    if arquivos.contains(&irmao) {
+                        continue;
+                    }
+                }
+                escopo.ler(arq).map(|b| licencas_npm(&b))
+            }
             "composer.lock" => escopo.ler(arq).map(|b| licencas_composer(&b)),
             _ => None,
         };
-        let pacotes = match (lock.nome, lidas) {
-            ("package-lock.json" | "composer.lock", Some(Ok(p))) => p,
+        let pacotes = match lidas {
+            Some(Ok(p)) => p,
             _ => {
-                d.indisponiveis.insert(rotulo(lock));
+                d.indisponiveis.insert(rotulo);
                 continue;
             }
         };
@@ -208,6 +216,12 @@ impl Validador for Licenses {
         if publica {
             let t = trechos::varrer(&ctx.escopo, &arquivos, &arquivos_de_licenca(&arquivos));
             varridos += t.lidos.len() as u64;
+            for (arq, motivo) in t.fora {
+                saida.cobertura.fora.push(ItemFora {
+                    o_que: Texto::literal(arq),
+                    motivo,
+                });
+            }
             for a in t.achados {
                 saida.criticas.push(critica_em(
                     "cc-by-sa-without-attribution",

@@ -175,6 +175,23 @@ fn e_requirements(base: &str) -> bool {
     l.ends_with(".txt") && l.contains("requirements")
 }
 
+/// O rótulo do ecossistema de um arquivo que a regra do lockfile trata como lockfile (qualquer item de
+/// `LOCKFILES`, `requirements*.txt` e os locks do Gradle por configuração), ou `None`. Para o `licenses`,
+/// que não lê as licenças desses ecossistemas.
+pub fn rotulo_de_lockfile(caminho: &str) -> Option<String> {
+    let base = nome_base(caminho);
+    if pasta_de_locks_gradle(caminho).is_some() {
+        return Some("Maven".to_string());
+    }
+    if e_requirements(base) {
+        return Some("PyPI".to_string());
+    }
+    lockfile_de(base).map(|l| {
+        l.base
+            .map_or_else(|| format!("{:?}", l.gerenciador), str::to_string)
+    })
+}
+
 fn e_libs_versions(caminho: &str) -> bool {
     caminho == LIBS_VERSIONS || caminho.ends_with(&format!("/{LIBS_VERSIONS}"))
 }

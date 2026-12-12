@@ -268,7 +268,7 @@
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
 | `licenses.missing-license` | 🟠 | 没有许可证，任何人都无权合法使用代码或为其贡献。 |
-| `licenses.incompatible-dependency` | 🟠 | 宽松许可的项目中使用了强 copyleft 依赖（GPL、AGPL）。 |
+| `licenses.incompatible-dependency` | 🟠 🌐 | 宽松许可的项目中使用了强 copyleft 依赖（GPL、AGPL）。 |
 | `licenses.cc-by-sa-without-attribution` | 🟡 🌐 | 使用了 CC-BY-SA 内容但没有署名。 |
 | `licenses.assets-without-notice` | 🟡 🌐 | 第三方字体、图标、音频或模型没有 `NOTICE`。 |
 | `licenses.non-spdx` | 🟡 | 许可证不是可识别的 SPDX 标识符。 |
