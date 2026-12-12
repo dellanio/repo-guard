@@ -937,3 +937,50 @@ fn shrinkwrap_tem_precedencia_sobre_package_lock_na_mesma_pasta() {
     ]);
     assert_eq!(s.criticas.len(), 3, "{:?}", s.criticas);
 }
+
+// ---- aninhamento das expressões (revisão final, Crítico 1) --------------------------------------
+
+/// `n` parênteses abertos, `MIT` e `n` fechados.
+fn aninhada(n: usize) -> String {
+    format!("{}MIT{}", "(".repeat(n), ")".repeat(n))
+}
+
+#[test]
+fn expressao_aninhada_ate_64_niveis_vale_e_acima_nao_faz_parse() {
+    use repoguard::conectores::licenses::spdx::ids_da_expressao;
+    assert_eq!(
+        ids_da_expressao(&aninhada(64)),
+        Some(vec!["MIT".to_string()])
+    );
+    assert_eq!(copyleft_forte(&aninhada(64)), Some(false));
+    assert_eq!(ids_da_expressao(&aninhada(65)), None);
+    assert_eq!(copyleft_forte(&aninhada(65)), None);
+}
+
+#[test]
+fn vinte_mil_parenteses_nao_estouram_a_pilha() {
+    use repoguard::conectores::licenses::spdx::ids_da_expressao;
+    let e = aninhada(20_000);
+    assert_eq!(ids_da_expressao(&e), None);
+    assert_eq!(copyleft_forte(&e), None);
+    assert_eq!(reconhecer(&format!("SPDX-License-Identifier: {e}\n")), None);
+}
+
+#[test]
+fn licenca_e_dependencia_aninhadas_demais_no_validador() {
+    let e = aninhada(20_000);
+    let licenca = format!("SPDX-License-Identifier: {e}\n");
+    let s = rodar(&[("LICENSE", &licenca)]);
+    assert_eq!(de(&s, "licenses.non-spdx").len(), 1, "{:?}", s.criticas);
+    let lock = format!(
+        r#"{{"lockfileVersion": 3, "packages": {{"": {{"name": "app"}},
+        "node_modules/fundo": {{"version": "1.0.0", "license": "{e}"}}}}}}"#
+    );
+    let s = rodar(&[("LICENSE", MIT), ("package-lock.json", &lock)]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    assert_eq!(s.cobertura.fora.len(), 1, "{:?}", s.cobertura.fora);
+    assert_eq!(
+        s.cobertura.fora[0].motivo.chave(),
+        "licenses.unparsed_dependency_license"
+    );
+}

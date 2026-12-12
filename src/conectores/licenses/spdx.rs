@@ -184,10 +184,34 @@ pub(super) fn id_valido(p: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':'))
 }
 
+/// Nível máximo de parênteses aninhados numa expressão. Acima disso a expressão não faz parse: um
+/// repositório hostil (`(((...MIT...)))` com milhares de níveis) não estoura a pilha do validador.
+pub const MAX_ANINHAMENTO: usize = 64;
+
+/// Uma expressão de licença SPDX já analisada. Os ids saem sem o `+`; as exceções (`WITH`) não entram.
+#[derive(Debug, PartialEq)]
+pub(super) enum Expressao {
+    Licenca(String),
+    E(Vec<Expressao>),
+    Ou(Vec<Expressao>),
+}
+
+impl Expressao {
+    fn coletar_ids(&self, ids: &mut Vec<String>) {
+        match self {
+            Expressao::Licenca(id) => ids.push(id.clone()),
+            Expressao::E(v) | Expressao::Ou(v) => v.iter().for_each(|e| e.coletar_ids(ids)),
+        }
+    }
+}
+
+/// Análise descendente da gramática `OR` > `AND` > (`(` expressão `)` | id [`WITH` id]), com o nível de
+/// parênteses limitado a [`MAX_ANINHAMENTO`]. Compartilhada pela licença do projeto e pela das
+/// dependências (`expressao`).
 struct Parser<'a> {
     t: Vec<Tok<'a>>,
     i: usize,
-    ids: Vec<String>,
+    nivel: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -195,39 +219,51 @@ impl<'a> Parser<'a> {
         self.t.get(self.i)
     }
 
-    fn expressao(&mut self) -> Option<()> {
-        self.termo()?;
+    fn expressao(&mut self) -> Option<Expressao> {
+        let mut v = vec![self.termo()?];
         while self.proximo() == Some(&Tok::Ou) {
             self.i += 1;
-            self.termo()?;
+            v.push(self.termo()?);
         }
-        Some(())
+        Some(if v.len() == 1 {
+            v.remove(0)
+        } else {
+            Expressao::Ou(v)
+        })
     }
 
-    fn termo(&mut self) -> Option<()> {
-        self.fator()?;
+    fn termo(&mut self) -> Option<Expressao> {
+        let mut v = vec![self.fator()?];
         while self.proximo() == Some(&Tok::E) {
             self.i += 1;
-            self.fator()?;
+            v.push(self.fator()?);
         }
-        Some(())
+        Some(if v.len() == 1 {
+            v.remove(0)
+        } else {
+            Expressao::E(v)
+        })
     }
 
-    fn fator(&mut self) -> Option<()> {
+    fn fator(&mut self) -> Option<Expressao> {
         match self.t.get(self.i)? {
             Tok::Abre => {
+                if self.nivel >= MAX_ANINHAMENTO {
+                    return None;
+                }
                 self.i += 1;
-                self.expressao()?;
+                self.nivel += 1;
+                let e = self.expressao()?;
+                self.nivel -= 1;
                 if self.proximo() != Some(&Tok::Fecha) {
                     return None;
                 }
                 self.i += 1;
-                Some(())
+                Some(e)
             }
             Tok::Id(p) if id_valido(p) => {
                 let id = p.strip_suffix('+').unwrap_or(p).to_string();
                 self.i += 1;
-                self.ids.push(id);
                 if self.proximo() == Some(&Tok::Com) {
                     self.i += 1;
                     match self.t.get(self.i)? {
@@ -235,23 +271,31 @@ impl<'a> Parser<'a> {
                         _ => return None,
                     }
                 }
-                Some(())
+                Some(Expressao::Licenca(id))
             }
             _ => None,
         }
     }
 }
 
-/// Os ids de licença de uma expressão SPDX (`AND`, `OR`, `WITH`, parênteses e `+`), ou `None` se ela
-/// não é válida. Os ids de exceção (depois de `WITH`) não entram.
-pub fn ids_da_expressao(expressao: &str) -> Option<Vec<String>> {
+/// A expressão SPDX analisada, ou `None` se ela não é válida (vazia, parêntese sem par, texto livre,
+/// mais de [`MAX_ANINHAMENTO`] níveis de parênteses).
+pub(super) fn analisar(expressao: &str) -> Option<Expressao> {
     let mut p = Parser {
         t: tokens(expressao),
         i: 0,
-        ids: Vec::new(),
+        nivel: 0,
     };
-    p.expressao()?;
-    (p.i == p.t.len()).then_some(p.ids)
+    let e = p.expressao()?;
+    (p.i == p.t.len()).then_some(e)
+}
+
+/// Os ids de licença de uma expressão SPDX (`AND`, `OR`, `WITH`, parênteses e `+`), ou `None` se ela
+/// não é válida. Os ids de exceção (depois de `WITH`) não entram.
+pub fn ids_da_expressao(expressao: &str) -> Option<Vec<String>> {
+    let mut ids = Vec::new();
+    analisar(expressao)?.coletar_ids(&mut ids);
+    Some(ids)
 }
 
 /// O id embutido (com a grafia do SPDX) para um identificador, sem diferenciar maiúsculas.

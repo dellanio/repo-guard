@@ -981,3 +981,33 @@ fn auto_varredura_sem_segredos() {
         "segredos precisa sair ok: {segredos}"
     );
 }
+
+/// Revisão final, Crítico 1: uma expressão SPDX com 20 000 parênteses aninhados (no `LICENSE` e na
+/// licença de uma dependência) não derruba o scan; a licença sai `licenses.non-spdx`.
+#[test]
+fn expressao_spdx_aninhada_demais_nao_derruba_o_scan() {
+    let r = repo(true);
+    let e = format!("{}MIT{}", "(".repeat(20_000), ")".repeat(20_000));
+    r.escrever("LICENSE", format!("SPDX-License-Identifier: {e}\n"));
+    r.escrever(
+        "package-lock.json",
+        format!(
+            r#"{{"lockfileVersion": 3, "packages": {{"": {{"name": "app"}},
+            "node_modules/fundo": {{"version": "1.0.0", "license": "{e}"}}}}}}"#
+        ),
+    );
+    r.commit("aninhada");
+    let vazia = tempfile::tempdir().unwrap();
+    let saida = rg(r.caminho())
+        .env("REPOGUARD_TOOLS_DIR", vazia.path())
+        .args(["scan", "--public", "--format", "json", "--fail-on", "never"])
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&saida.stdout).unwrap_or_else(|e| {
+        panic!(
+            "json inválido ({e}); stderr: {}",
+            String::from_utf8_lossy(&saida.stderr)
+        )
+    });
+    assert!(tem_regra(&v, "licenses.non-spdx"), "{v}");
+}
