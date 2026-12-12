@@ -1,6 +1,15 @@
 //! Execução de ferramenta externa com as regras de processo do Plano 2a: nunca por shell, ambiente limpo
-//! (só `VARIAVEIS_PERMITIDAS`), timeout próprio com o processo morto ao estourar, e stdout e stderr lidos
-//! ao mesmo tempo, cada um limitado a `64 MiB`.
+//! (só `VARIAVEIS_PERMITIDAS`, mais as sobreposições de `rodar_em`), timeout próprio, e stdout e stderr
+//! lidos ao mesmo tempo, cada um limitado a `64 MiB`.
+//!
+//! A árvore de processos inteira morre no timeout, no estouro de saída e também depois de uma saída
+//! normal, para nenhum neto sobrar (os workers do Opengrep, por exemplo):
+//! - Windows: o filho entra num Job Object com `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` logo depois do
+//!   spawn, e os descendentes entram junto; `TerminateJobObject` encerra todos. Limitação: um neto criado
+//!   antes da associação (uma janela de microssegundos) escapa do Job.
+//! - Unix: o filho abre um grupo de processos próprio (`process_group(0)`), herdado pelos descendentes, e
+//!   `killpg(SIGKILL)` encerra o grupo. Limitação: um descendente que abre sessão ou grupo próprio
+//!   (`setsid`, `setpgid`) escapa.
 
 use crate::i18n::{Idioma, Msg, msg, t};
 use std::ffi::OsString;
@@ -100,7 +109,19 @@ pub fn rodar(
     cwd: &Path,
     timeout: Duration,
 ) -> Result<SaidaProcesso, ErroProcesso> {
-    rodar_com_limite(bin, args, cwd, timeout, LIMITE_SAIDA_BYTES)
+    rodar_em(bin, args, cwd, timeout, &[])
+}
+
+/// Como `rodar`, com variáveis que se somam à lista permitida. Uma variável de `ambiente` com o nome
+/// de uma da lista a substitui (no Windows, o nome é comparado sem diferenciar maiúsculas).
+pub fn rodar_em(
+    bin: &Path,
+    args: &[OsString],
+    cwd: &Path,
+    timeout: Duration,
+    ambiente: &[(&str, OsString)],
+) -> Result<SaidaProcesso, ErroProcesso> {
+    rodar_interno(bin, args, cwd, timeout, LIMITE_SAIDA_BYTES, ambiente)
 }
 
 /// Como `rodar`, com o limite de saída explícito (os testes usam um limite pequeno).
@@ -110,6 +131,39 @@ pub fn rodar_com_limite(
     cwd: &Path,
     timeout: Duration,
     limite_saida: usize,
+) -> Result<SaidaProcesso, ErroProcesso> {
+    rodar_interno(bin, args, cwd, timeout, limite_saida, &[])
+}
+
+/// As variáveis de pasta pessoal e de configuração que `pasta_pessoal_isolada` aponta para a pasta
+/// isolada: assim a ferramenta não lê configuração nem cache da pessoa que roda o repo-guard.
+pub const VARIAVEIS_PASTA_PESSOAL: [&str; 6] = [
+    "HOME",
+    "USERPROFILE",
+    "XDG_CONFIG_HOME",
+    "XDG_CACHE_HOME",
+    "APPDATA",
+    "LOCALAPPDATA",
+];
+
+/// Cria `aux/home` e devolve as `VARIAVEIS_PASTA_PESSOAL` apontando para ela, prontas para `rodar_em`.
+/// `aux` é a pasta auxiliar da execução, nova a cada vez; por isso `home` começa vazia.
+pub fn pasta_pessoal_isolada(aux: &Path) -> std::io::Result<Vec<(&'static str, OsString)>> {
+    let home = std::path::absolute(aux.join("home"))?;
+    std::fs::create_dir_all(&home)?;
+    Ok(VARIAVEIS_PASTA_PESSOAL
+        .iter()
+        .map(|k| (*k, home.clone().into_os_string()))
+        .collect())
+}
+
+fn rodar_interno(
+    bin: &Path,
+    args: &[OsString],
+    cwd: &Path,
+    timeout: Duration,
+    limite_saida: usize,
+    ambiente: &[(&str, OsString)],
 ) -> Result<SaidaProcesso, ErroProcesso> {
     if !bin.is_absolute() {
         return Err(ErroProcesso::CaminhoNaoAbsoluto);
@@ -136,9 +190,19 @@ pub fn rodar_com_limite(
             cmd.env(chave, valor);
         }
     }
+    for (chave, valor) in ambiente {
+        cmd.env(chave, valor);
+    }
+    let mut arvore =
+        arvore::Arvore::preparar(&mut cmd).map_err(|e| ErroProcesso::NaoIniciou(e.to_string()))?;
     let mut filho = cmd
         .spawn()
         .map_err(|e| ErroProcesso::NaoIniciou(e.to_string()))?;
+    if let Err(e) = arvore.associar(&filho) {
+        let _ = filho.kill();
+        let _ = filho.wait();
+        return Err(ErroProcesso::NaoIniciou(e.to_string()));
+    }
     let prazo = Instant::now() + timeout;
 
     // Um leitor por fluxo, ao mesmo tempo: ler um depois do outro trava quando o pipe do outro enche.
@@ -159,7 +223,9 @@ pub fn rodar_com_limite(
     }
     drop(tx);
 
+    // A árvore morre antes de o filho ser recolhido: no Unix, o id do grupo é o do filho.
     let matar = |filho: &mut std::process::Child| {
+        arvore.encerrar();
         let _ = filho.kill();
         let _ = filho.wait();
     };
@@ -185,8 +251,10 @@ pub fn rodar_com_limite(
         std::thread::sleep(INTERVALO);
     };
 
-    // O processo saiu; os leitores terminam quando os pipes fecham. Um neto que herdou o pipe pode
-    // mantê-lo aberto: a espera respeita o mesmo prazo, e os leitores ficam soltos se ele estourar.
+    // O processo saiu: os netos que ainda vivem morrem agora. Os leitores terminam quando os pipes
+    // fecham. Um neto que escapou da árvore e herdou o pipe pode mantê-lo aberto: a espera respeita o
+    // mesmo prazo, e os leitores ficam soltos se ele estourar.
+    arvore.encerrar();
     let mut stdout = None;
     let mut stderr = None;
     while stdout.is_none() || stderr.is_none() {
@@ -232,4 +300,119 @@ fn ler_ate(mut r: Box<dyn Read + Send>, limite: usize, estourou: &AtomicBool) ->
         }
     }
     buf
+}
+
+/// A árvore de processos do filho no Windows: um Job Object.
+#[cfg(windows)]
+mod arvore {
+    use std::io;
+    use std::os::windows::io::AsRawHandle;
+    use std::process::{Child, Command};
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, TerminateJobObject,
+    };
+
+    /// Dono do handle do Job; o `Drop` o fecha, e com `KILL_ON_JOB_CLOSE` fechar mata o que restar.
+    pub struct Arvore {
+        job: HANDLE,
+    }
+
+    impl Arvore {
+        /// Cria o Job antes do spawn. O `Command` não muda: a associação vem depois, em `associar`.
+        pub fn preparar(_cmd: &mut Command) -> io::Result<Self> {
+            // SAFETY: sem atributos de segurança e sem nome, os dois ponteiros nulos são aceitos pela API.
+            let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+            if job.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let arvore = Arvore { job };
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let tamanho = u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>())
+                .expect("a estrutura cabe em u32");
+            // SAFETY: `job` é um handle válido (criado acima, fechado só no `Drop`), e `info` é a
+            // estrutura que a classe `JobObjectExtendedLimitInformation` pede, viva durante a chamada e
+            // com o tamanho informado.
+            let ok = unsafe {
+                SetInformationJobObject(
+                    arvore.job,
+                    JobObjectExtendedLimitInformation,
+                    (&raw const info).cast(),
+                    tamanho,
+                )
+            };
+            if ok == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(arvore)
+        }
+
+        /// Põe o filho no Job, logo depois do spawn; os processos que ele criar depois entram junto.
+        pub fn associar(&mut self, filho: &Child) -> io::Result<()> {
+            // SAFETY: o handle do Job vale enquanto `self` vive, e o do processo enquanto `filho` vive
+            // (o `Child` só o fecha no próprio `Drop`).
+            let ok = unsafe { AssignProcessToJobObject(self.job, filho.as_raw_handle()) };
+            if ok == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        }
+
+        /// Mata todos os processos do Job. Encerrar um Job já vazio não é erro.
+        pub fn encerrar(&self) {
+            // SAFETY: o handle do Job vale enquanto `self` vive.
+            unsafe {
+                TerminateJobObject(self.job, 1);
+            }
+        }
+    }
+
+    impl Drop for Arvore {
+        fn drop(&mut self) {
+            // SAFETY: `job` é um handle válido, deste dono só, e não é usado depois daqui.
+            unsafe {
+                CloseHandle(self.job);
+            }
+        }
+    }
+}
+
+/// A árvore de processos do filho no Unix: um grupo de processos próprio.
+#[cfg(unix)]
+mod arvore {
+    use std::io;
+    use std::os::unix::process::CommandExt;
+    use std::process::{Child, Command};
+
+    pub struct Arvore {
+        grupo: Option<libc::pid_t>,
+    }
+
+    impl Arvore {
+        /// O filho abre um grupo com o próprio id; os descendentes o herdam.
+        pub fn preparar(cmd: &mut Command) -> io::Result<Self> {
+            cmd.process_group(0);
+            Ok(Arvore { grupo: None })
+        }
+
+        pub fn associar(&mut self, filho: &Child) -> io::Result<()> {
+            let id = libc::pid_t::try_from(filho.id())
+                .map_err(|_| io::Error::other("id de processo fora do intervalo de pid_t"))?;
+            self.grupo = Some(id);
+            Ok(())
+        }
+
+        /// Manda `SIGKILL` ao grupo inteiro. `ESRCH` (grupo já vazio) é ignorado.
+        pub fn encerrar(&self) {
+            if let Some(grupo) = self.grupo {
+                // SAFETY: `killpg` só envia um sinal; não lê nem escreve memória deste processo.
+                unsafe {
+                    libc::killpg(grupo, libc::SIGKILL);
+                }
+            }
+        }
+    }
 }

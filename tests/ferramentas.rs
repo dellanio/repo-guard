@@ -11,7 +11,8 @@ mod comum;
 
 use assert_cmd::Command as CmdTeste;
 use repoguard::ferramentas::executar::{
-    ErroProcesso, LIMITE_SAIDA_BYTES, VARIAVEIS_PERMITIDAS, rodar, rodar_com_limite,
+    ErroProcesso, LIMITE_SAIDA_BYTES, VARIAVEIS_PERMITIDAS, pasta_pessoal_isolada, rodar,
+    rodar_com_limite, rodar_em,
 };
 use repoguard::ferramentas::instalar::{
     ErroInstalacao, LIMITE_PACOTE_BYTES, baixar_https, instalar_em,
@@ -889,6 +890,8 @@ const MARCA: &str = "repoguard-auxiliar-de-teste";
 const INICIO_AMBIENTE: &str = "AMBIENTE-DO-FILHO-INICIO";
 const AUXILIAR_OK: &str = "AUXILIAR-CONFERIU-O-AMBIENTE";
 const SINAL_ACORDOU: &str = "acordou.txt";
+const SINAL_NETO_CRIADO: &str = "neto-criado.txt";
+const INICIO_PASTAS: &str = "PASTAS-DO-FILHO-INICIO";
 
 /// Caminho deste executável e os argumentos que fazem o harness rodar só o teste auxiliar `nome`.
 fn auxiliar(nome: &str) -> (PathBuf, Vec<OsString>) {
@@ -944,6 +947,62 @@ fn auxiliar_fala_muito() {
         for _ in 0..32 {
             out.write_all(&bloco).unwrap();
             err.write_all(&bloco).unwrap();
+        }
+    }
+}
+
+/// Cria um neto (`auxiliar_dorme`, que deixa `SINAL_ACORDOU` na pasta de trabalho depois de 3 s) e marca
+/// que o criou. O neto fica solto de propósito: o teste confere que a árvore inteira morre.
+#[allow(
+    clippy::zombie_processes,
+    reason = "o neto precisa sobreviver ao filho; quem o encerra é a execução sob teste"
+)]
+fn criar_neto() {
+    let (exe, args) = auxiliar("auxiliar_dorme");
+    Command::new(exe)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    std::fs::write(SINAL_NETO_CRIADO, b"o neto foi criado").unwrap();
+}
+
+#[test]
+#[ignore = "auxiliar: só faz algo quando um teste o chama com a marca"]
+fn auxiliar_cria_neto_e_dorme() {
+    if chamado_como_auxiliar() {
+        criar_neto();
+        std::thread::sleep(Duration::from_secs(90));
+    }
+}
+
+#[test]
+#[ignore = "auxiliar: só faz algo quando um teste o chama com a marca"]
+fn auxiliar_cria_neto_e_sai() {
+    if chamado_como_auxiliar() {
+        // Sai na hora; o neto continua dormindo, a menos que a árvore seja encerrada.
+        criar_neto();
+    }
+}
+
+#[test]
+#[ignore = "auxiliar: só faz algo quando um teste o chama com a marca"]
+fn auxiliar_imprime_pastas() {
+    if chamado_como_auxiliar() {
+        println!("{INICIO_PASTAS}");
+        for chave in [
+            "HOME",
+            "USERPROFILE",
+            "XDG_CONFIG_HOME",
+            "XDG_CACHE_HOME",
+            "APPDATA",
+            "LOCALAPPDATA",
+        ] {
+            if let Some(v) = std::env::var_os(chave) {
+                println!("{chave}={}", v.to_string_lossy());
+            }
         }
     }
 }
@@ -1014,6 +1073,95 @@ fn rodar_mata_processo_lento() {
         !tmp.path().join(SINAL_ACORDOU).exists(),
         "o processo continuou rodando depois do timeout"
     );
+}
+
+#[test]
+fn timeout_mata_os_netos() {
+    let tmp = TempDir::new().unwrap();
+    let (exe, args) = auxiliar("auxiliar_cria_neto_e_dorme");
+    let inicio = Instant::now();
+    let e = rodar(&exe, &args, tmp.path(), Duration::from_secs(1)).unwrap_err();
+    let gasto = inicio.elapsed();
+    assert!(matches!(e, ErroProcesso::TempoEsgotado), "{e}");
+    assert!(
+        gasto < Duration::from_secs(30),
+        "rodar esperou o processo: {gasto:?}"
+    );
+    // O neto acordaria 3 s depois de nascer; 5 s depois do timeout, o sinal dele não pode existir.
+    std::thread::sleep(Duration::from_secs(5));
+    assert!(
+        !tmp.path().join(SINAL_ACORDOU).exists(),
+        "o neto sobreviveu ao timeout"
+    );
+    assert!(
+        tmp.path().join(SINAL_NETO_CRIADO).exists(),
+        "o filho morreu antes de criar o neto: o teste não conferiu nada"
+    );
+}
+
+#[test]
+fn saida_normal_nao_deixa_netos() {
+    let tmp = TempDir::new().unwrap();
+    let (exe, args) = auxiliar("auxiliar_cria_neto_e_sai");
+    let s = rodar(&exe, &args, tmp.path(), Duration::from_secs(60)).unwrap();
+    assert_eq!(s.codigo, Some(0));
+    assert!(
+        tmp.path().join(SINAL_NETO_CRIADO).exists(),
+        "o filho saiu sem criar o neto: o teste não conferiu nada"
+    );
+    std::thread::sleep(Duration::from_secs(4));
+    assert!(
+        !tmp.path().join(SINAL_ACORDOU).exists(),
+        "o neto sobreviveu à saída do filho"
+    );
+}
+
+#[test]
+fn ambiente_isolado_sobrepoe_a_lista() {
+    let tmp = TempDir::new().unwrap();
+    let aux = tmp.path().join("aux");
+    std::fs::create_dir(&aux).unwrap();
+    let ambiente = pasta_pessoal_isolada(&aux).unwrap();
+    let home = aux.join("home");
+    assert!(home.is_dir(), "a pasta pessoal não foi criada");
+    assert_eq!(
+        std::fs::read_dir(&home).unwrap().count(),
+        0,
+        "a pasta pessoal não está vazia"
+    );
+    let mut chaves: Vec<&str> = ambiente.iter().map(|(k, _)| *k).collect();
+    chaves.sort_unstable();
+    assert_eq!(
+        chaves,
+        [
+            "APPDATA",
+            "HOME",
+            "LOCALAPPDATA",
+            "USERPROFILE",
+            "XDG_CACHE_HOME",
+            "XDG_CONFIG_HOME"
+        ]
+    );
+
+    let (exe, args) = auxiliar("auxiliar_imprime_pastas");
+    let s = rodar_em(&exe, &args, tmp.path(), Duration::from_secs(60), &ambiente).unwrap();
+    let out = String::from_utf8_lossy(&s.stdout);
+    assert!(out.contains(INICIO_PASTAS), "{out}");
+    let esperado = home.to_string_lossy();
+    for chave in [
+        "HOME",
+        "USERPROFILE",
+        "XDG_CONFIG_HOME",
+        "XDG_CACHE_HOME",
+        "APPDATA",
+        "LOCALAPPDATA",
+    ] {
+        let linha = format!("{chave}={esperado}");
+        assert!(
+            out.lines().any(|l| l == linha),
+            "{chave} não aponta para a pasta isolada: {out}"
+        );
+    }
 }
 
 #[test]

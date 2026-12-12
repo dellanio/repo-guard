@@ -33,6 +33,14 @@ toml = "1.2.3"
 ureq = "3.6.0"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
+# Encerrar a árvore de processos de cada ferramenta (`ferramentas::executar`): Job Object no Windows,
+# grupo de processos no Unix. Versões já presentes no `Cargo.lock`, sem pacote novo.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
 [build-dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_yaml_ng = "0.10"
