@@ -30,6 +30,8 @@ coverage.unreadable_metadata: "metadatos ilegibles"
 coverage.through_symlink: "pasa por un enlace simbólico"
 coverage.missing_from_worktree: "ausente del árbol de trabajo"
 coverage.unreadable: "ilegible"
+coverage.tool_config_withheld: "archivo de configuración de herramienta, no entregado a los escáneres (el repositorio no puede ocultar hallazgos)"
+coverage.path_not_portable: "nombre de ruta no portable (reservado o inválido en alguna plataforma), no analizado"
 coverage.unreadable_folders:
   one: "No se pudo leer {count} carpeta"
   other: "No se pudieron leer {count} carpetas"

@@ -34,6 +34,8 @@ coverage.unreadable_metadata: "unreadable metadata"
 coverage.through_symlink: "goes through a symbolic link"
 coverage.missing_from_worktree: "missing from the working tree"
 coverage.unreadable: "unreadable"
+coverage.tool_config_withheld: "tool configuration file, not given to the scanners (the repository must not be able to hide findings)"
+coverage.path_not_portable: "path name not portable (reserved or invalid on some platforms), not scanned"
 coverage.unreadable_folders:
   one: "{count} folder could not be read"
   other: "{count} folders could not be read"

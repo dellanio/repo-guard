@@ -29,6 +29,8 @@ coverage.unreadable_metadata: "元数据无法读取"
 coverage.through_symlink: "经过符号链接"
 coverage.missing_from_worktree: "工作树中不存在"
 coverage.unreadable: "无法读取"
+coverage.tool_config_withheld: "工具配置文件，不提供给扫描器（仓库不能借此隐藏发现）"
+coverage.path_not_portable: "路径名不可移植（在某些平台上为保留或无效名称），未扫描"
 coverage.unreadable_folders:
   other: "有 {count} 个文件夹无法读取"
 coverage.unreadable_entries:

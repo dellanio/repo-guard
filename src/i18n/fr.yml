@@ -25,6 +25,8 @@ coverage.unreadable_metadata: "métadonnées illisibles"
 coverage.through_symlink: "passe par un lien symbolique"
 coverage.missing_from_worktree: "absent de l'arbre de travail"
 coverage.unreadable: "illisible"
+coverage.tool_config_withheld: "fichier de configuration d'outil, non transmis aux scanners (le dépôt ne doit pas pouvoir masquer des résultats)"
+coverage.path_not_portable: "nom de chemin non portable (réservé ou invalide sur certaines plateformes), non analysé"
 coverage.unreadable_folders:
   one: "{count} dossier n'a pas pu être lu"
   other: "{count} dossiers n'ont pas pu être lus"

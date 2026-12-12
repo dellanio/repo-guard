@@ -52,7 +52,12 @@ const MAX_NOME: usize = 120;
 const MAX_EXTENSAO: usize = 24;
 
 /// Prefixos das pastas temporárias do repo-guard (`tempfile` acrescenta 6 caracteres aleatórios).
-pub const PREFIXOS_TEMPORARIOS: [&str; 2] = [".repoguard-mat-", ".repoguard-gitleaks-"];
+pub const PREFIXOS_TEMPORARIOS: [&str; 4] = [
+    ".repoguard-mat-",
+    ".repoguard-gitleaks-",
+    ".repoguard-arv-",
+    ".repoguard-run-",
+];
 
 /// De onde veio um arquivo materializado.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -368,6 +373,230 @@ pub fn materializar_ate(
         nao_verificados,
         esgotado: m.esgotado,
     })
+}
+
+/// Nomes-base (sem diferenciar maiúsculas, em qualquer pasta) de arquivos que configuram as ferramentas
+/// externas. Eles nunca chegam às ferramentas: o repositório avaliado não pode esconder achados.
+pub const CONFIGS_DE_FERRAMENTA: &[&str] = &[
+    ".gitignore",
+    ".semgrepignore",
+    ".safe-anything-ignore",
+    "zizmor.yml",
+    "zizmor.yaml",
+    "actionlint.yaml",
+    "actionlint.yml",
+];
+
+fn e_config_de_ferramenta(rel: &str) -> bool {
+    let base = rel.rsplit('/').next().unwrap_or("").to_lowercase();
+    CONFIGS_DE_FERRAMENTA.iter().any(|c| *c == base)
+}
+
+/// `true` se todo componente de `rel` (separado por `/`) é um nome de arquivo válido em qualquer
+/// plataforma: não vazio, nem `.` nem `..`, sem `<>:"|?*\` nem caractere de controle, sem ponto ou
+/// espaço no fim e que não seja nome reservado do Windows (`CON`, `AUX`, `COM1`…, com ou sem extensão).
+pub fn nome_portavel(rel: &str) -> bool {
+    !rel.is_empty() && rel.split('/').all(componente_portavel)
+}
+
+fn componente_portavel(c: &str) -> bool {
+    if c.is_empty() || c == "." || c == ".." {
+        return false;
+    }
+    if c.chars()
+        .any(|ch| ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '\\' | '|' | '?' | '*'))
+    {
+        return false;
+    }
+    if c.ends_with(['.', ' ']) {
+        return false;
+    }
+    let raiz = c.split('.').next().unwrap_or("").trim_end().to_uppercase();
+    !RESERVADOS.iter().any(|r| r.to_uppercase() == raiz)
+}
+
+/// Monta a pasta com a árvore de trabalho (rastreados e não rastreados) no **layout original**:
+/// `<pasta>/<caminho relativo>`. Sem histórico nem notes. Só entram os arquivos para os quais
+/// `incluir(rel)` é verdadeiro. Dos incluídos, ficam de fora (em `cobertura.fora`) o que tem nome não
+/// portável (`coverage.path_not_portable`), o que configura ferramenta (`coverage.tool_config_withheld`),
+/// links, ilegíveis e acima de `LIMITE_ARQUIVO_BYTES`. `Origem.relativo_na_pasta` é o próprio `rel`.
+pub fn materializar_arvore(
+    escopo: &Escopo,
+    incluir: &dyn Fn(&str) -> bool,
+    limite_bytes: u64,
+    prazo: Option<Instant>,
+) -> Result<Materializado, Msg> {
+    let pasta = tempfile::Builder::new()
+        .prefix(".repoguard-arv-")
+        .tempdir()
+        .map_err(msg::scan_materialization_create_failed)?;
+    let raiz = pasta.path().to_path_buf();
+    let mut m = Montagem {
+        raiz: raiz.clone(),
+        origens: Vec::new(),
+        fora: Vec::new(),
+        total: 0,
+        limite: limite_bytes,
+        contador: 0,
+        estourou: false,
+        prazo,
+        esgotado: false,
+    };
+    let mut nao_verificados = Vec::new();
+    let arvore = escopo
+        .rastreados
+        .iter()
+        .map(|c| (Grupo::Rastreado, c))
+        .chain(
+            escopo
+                .nao_rastreados
+                .iter()
+                .map(|c| (Grupo::NaoRastreado, c)),
+        );
+    for (grupo, rel) in arvore {
+        if m.venceu() {
+            break;
+        }
+        if !incluir(rel) {
+            continue;
+        }
+        if !nome_portavel(rel) {
+            m.fora(rel, msg::coverage_path_not_portable());
+            continue;
+        }
+        if e_config_de_ferramenta(rel) {
+            m.fora(rel, msg::coverage_tool_config_withheld());
+            continue;
+        }
+        let Some(bytes) = escopo.ler(rel) else {
+            m.fora(rel, motivo_nao_lido(escopo, rel));
+            continue;
+        };
+        if bytes.len() as u64 > LIMITE_ARQUIVO_BYTES {
+            m.fora(rel, msg::coverage_too_large());
+            continue;
+        }
+        if !m.cabe(bytes.len() as u64) {
+            nao_verificados.push(nv_limite(
+                msg::scope_worktree(),
+                msg::scan_materialization_limit_tree(),
+            ));
+            break;
+        }
+        let destino = rel.split('/').fold(raiz.clone(), |p, c| p.join(c));
+        if let Some(pai) = destino.parent() {
+            fs::create_dir_all(pai).map_err(msg::scan_materialization_folder_failed)?;
+        }
+        fs::write(&destino, &bytes).map_err(msg::scan_materialization_write_failed)?;
+        m.total += bytes.len() as u64;
+        m.origens.push(Origem {
+            relativo_na_pasta: rel.clone(),
+            local: local(grupo, rel, None),
+        });
+    }
+    if m.esgotado {
+        nao_verificados.push(nv(
+            msg::scan_materialized_scope(),
+            msg::scan_materialization_timeout(),
+            msg::scan_materialization_timeout_fix(),
+        ));
+    }
+    let cobertura = Cobertura {
+        itens_varridos: m.origens.len() as u64,
+        fora: m.fora,
+    };
+    Ok(Materializado {
+        pasta,
+        origens: m.origens,
+        cobertura,
+        nao_verificados,
+        esgotado: m.esgotado,
+    })
+}
+
+/// Traz o caminho que uma ferramenta imprimiu de volta ao caminho relativo (com `/`) dentro de `pasta`.
+/// Aceita `./a/b`, `.\a\b`, separadores misturados, caminho absoluto (com a `pasta` escrita com `/` ou
+/// `\`; no Windows sem diferenciar maiúsculas) e URI `file://` (só aqui há decodificação de `%XX`).
+/// Devolve `None` para o que resolve fora da `pasta`, tem segmento `..` ou fica vazio.
+pub fn caminho_da_ferramenta(pasta: &Path, informado: &str) -> Option<String> {
+    let mut texto: String = match informado.strip_prefix("file://") {
+        Some(resto) => {
+            let d = decodificar_percentual(resto)?;
+            // `file:///C:/x` -> `C:/x`.
+            match d.strip_prefix('/') {
+                Some(r) if com_letra_de_unidade(r) => r.to_string(),
+                _ => d,
+            }
+        }
+        None => informado.to_string(),
+    };
+    texto = texto.replace('\\', "/");
+    let absoluto = texto.starts_with('/') || com_letra_de_unidade(&texto);
+    let relativo: &str = if absoluto {
+        let mut candidatas = vec![normalizar_pasta(&pasta.to_string_lossy())];
+        if let Ok(c) = fs::canonicalize(pasta) {
+            candidatas.push(normalizar_pasta(&c.to_string_lossy()));
+        }
+        candidatas.iter().find_map(|c| tirar_prefixo(&texto, c))?
+    } else {
+        &texto
+    };
+    let mut partes = Vec::new();
+    for c in relativo.split('/') {
+        match c {
+            "" | "." => {}
+            ".." => return None,
+            _ => partes.push(c),
+        }
+    }
+    if partes.is_empty() {
+        return None;
+    }
+    Some(partes.join("/"))
+}
+
+fn com_letra_de_unidade(s: &str) -> bool {
+    let b = s.as_bytes();
+    b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
+}
+
+/// `/` como separador, sem `\\?\` inicial e sem `/` no fim.
+fn normalizar_pasta(p: &str) -> String {
+    let p = p.replace('\\', "/");
+    let p = p.strip_prefix("//?/").unwrap_or(&p);
+    p.trim_end_matches('/').to_string()
+}
+
+/// O que sobra de `texto` depois de `prefixo/`; no Windows o prefixo não diferencia maiúsculas.
+fn tirar_prefixo<'a>(texto: &'a str, prefixo: &str) -> Option<&'a str> {
+    let n = prefixo.len();
+    let cabeca = texto.get(..n)?;
+    let igual = if cfg!(windows) {
+        cabeca.to_lowercase() == prefixo.to_lowercase()
+    } else {
+        cabeca == prefixo
+    };
+    if !igual {
+        return None;
+    }
+    texto[n..].strip_prefix('/')
+}
+
+fn decodificar_percentual(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut saida = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = s.get(i + 1..i + 3)?;
+            saida.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            saida.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(saida).ok()
 }
 
 /// Apaga, em `dir`, as pastas temporárias do repo-guard (`PREFIXOS_TEMPORARIOS` seguido de exatamente

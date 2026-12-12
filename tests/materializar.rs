@@ -9,8 +9,9 @@ use comum::RepoTeste;
 use repoguard::escopo::{Escopo, montar_escopo};
 use repoguard::i18n::msg;
 use repoguard::materializar::{
-    LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, Materializado, limpar_pastas_velhas,
-    materializar, materializar_ate,
+    CONFIGS_DE_FERRAMENTA, LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, Materializado,
+    caminho_da_ferramenta, limpar_pastas_velhas, materializar, materializar_arvore,
+    materializar_ate, nome_portavel,
 };
 use repoguard::modelo::{Grupo, Texto};
 use std::collections::BTreeSet;
@@ -511,4 +512,249 @@ fn limpeza_apaga_so_pastas_velhas_com_o_nome_do_repo_guard() {
         limpar_pastas_velhas(&d.path().join("nao-existe"), depois, Duration::ZERO),
         0
     );
+}
+
+// ---- materializar_arvore (Plano 2b-1, Tarefa 3) ----
+
+fn tudo(_: &str) -> bool {
+    true
+}
+
+fn fora_de(m: &Materializado) -> Vec<(Texto, &'static str)> {
+    m.cobertura
+        .fora
+        .iter()
+        .map(|f| (f.o_que.clone(), f.motivo.chave()))
+        .collect()
+}
+
+#[test]
+fn arvore_preserva_caminhos() {
+    let r = RepoTeste::novo();
+    r.escrever("src/a b/ç#.py", b"print(1)\n");
+    r.escrever(".github/workflows/ci.yml", b"on: push\n");
+    r.commit("c");
+    r.escrever("novo/nao rastreado.txt", b"x");
+    let m = materializar_arvore(&escopo_de(&r), &tudo, LIMITE_MATERIALIZACAO_BYTES, None).unwrap();
+    assert!(
+        m.pasta
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with(".repoguard-arv-")
+    );
+    assert_eq!(conteudo(&m, "src/a b/ç#.py"), b"print(1)\n");
+    assert_eq!(conteudo(&m, ".github/workflows/ci.yml"), b"on: push\n");
+    assert_eq!(conteudo(&m, "novo/nao rastreado.txt"), b"x");
+    for rel in ["src/a b/ç#.py", ".github/workflows/ci.yml"] {
+        let o = origem(&m, Grupo::Rastreado, rel);
+        assert_eq!(o.len(), 1);
+        assert_eq!(o[0].relativo_na_pasta, rel);
+    }
+    assert_eq!(
+        origem(&m, Grupo::NaoRastreado, "novo/nao rastreado.txt").len(),
+        1
+    );
+    assert_eq!(m.cobertura.itens_varridos, 3);
+}
+
+#[test]
+fn arvore_nao_inclui_historico() {
+    let r = RepoTeste::novo();
+    r.escrever("velho.txt", b"so no historico\n");
+    r.commit("um");
+    r.remover("velho.txt");
+    r.escrever("atual.txt", b"atual\n");
+    r.commit("dois");
+    r.nota("uma nota");
+    let m = materializar_arvore(&escopo_de(&r), &tudo, LIMITE_MATERIALIZACAO_BYTES, None).unwrap();
+    assert_eq!(raiz(&m), BTreeSet::from(["atual.txt".to_string()]));
+    assert!(
+        m.origens
+            .iter()
+            .all(|o| o.local.grupo != Grupo::Historico && o.local.grupo != Grupo::Notes)
+    );
+    assert!(m.nao_verificados.is_empty());
+}
+
+#[test]
+fn filtro_inclui_so_o_pedido() {
+    let r = RepoTeste::novo();
+    r.escrever("a.py", b"1");
+    r.escrever("b.go", b"2");
+    r.escrever("sub/c.py", b"3");
+    r.commit("c");
+    let so_py = |rel: &str| rel.ends_with(".py");
+    let m = materializar_arvore(&escopo_de(&r), &so_py, LIMITE_MATERIALIZACAO_BYTES, None).unwrap();
+    assert!(m.pasta.path().join("a.py").is_file());
+    assert!(m.pasta.path().join("sub").join("c.py").is_file());
+    assert!(!m.pasta.path().join("b.go").exists());
+    assert_eq!(m.cobertura.itens_varridos, 2);
+    assert!(m.cobertura.fora.is_empty());
+}
+
+#[test]
+fn configs_de_ferramenta_ficam_de_fora() {
+    assert_eq!(CONFIGS_DE_FERRAMENTA.len(), 7);
+    let r = RepoTeste::novo();
+    let mut esperados = Vec::new();
+    for n in CONFIGS_DE_FERRAMENTA {
+        r.escrever(n, b"# cfg\n");
+        esperados.push(n.to_string());
+    }
+    r.escrever("sub/.gitignore", b"nada.py\n");
+    esperados.push("sub/.gitignore".to_string());
+    r.escrever("outra/.GitIgnore", b"nada.py\n");
+    esperados.push("outra/.GitIgnore".to_string());
+    r.escrever("outra/ZIZMOR.YML", b"rules: {}\n");
+    esperados.push("outra/ZIZMOR.YML".to_string());
+    r.escrever("app.py", b"print(1)\n");
+    r.commit("c");
+    let m = materializar_arvore(&escopo_de(&r), &tudo, LIMITE_MATERIALIZACAO_BYTES, None).unwrap();
+    let fora = fora_de(&m);
+    for e in &esperados {
+        assert!(
+            fora.contains(&(Texto::literal(e), "coverage.tool_config_withheld")),
+            "{e}: {fora:?}"
+        );
+        assert!(!m.pasta.path().join(e).exists(), "{e}");
+    }
+    assert_eq!(fora.len(), esperados.len(), "{fora:?}");
+    assert_eq!(m.cobertura.itens_varridos, 1);
+    assert!(m.pasta.path().join("app.py").is_file());
+}
+
+#[test]
+fn nome_portavel_casos() {
+    for ruim in [
+        "aux.py",
+        "AUX",
+        "com1.txt",
+        "a:b.py",
+        "x.",
+        "x ",
+        "dir/nul.txt",
+        "COM\u{b9}.txt",
+        "a\\b",
+        "a/../b",
+        "a//b",
+        "",
+        "./a",
+        "a<b",
+        "a?b",
+        "a\u{7}b",
+    ] {
+        assert!(!nome_portavel(ruim), "{ruim:?}");
+    }
+    for bom in [
+        "auxiliar.py",
+        "com10.txt",
+        "src/a b/ç#.py",
+        ".github/workflows/ci.yml",
+        "a.b.c",
+        ".gitignore",
+    ] {
+        assert!(nome_portavel(bom), "{bom:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn nome_nao_portavel_fica_de_fora() {
+    let r = RepoTeste::novo();
+    r.escrever("aux.py", b"1");
+    r.escrever("pasta/a:b.py", b"2");
+    r.escrever("ok.py", b"3");
+    r.commit("c");
+    let m = materializar_arvore(&escopo_de(&r), &tudo, LIMITE_MATERIALIZACAO_BYTES, None).unwrap();
+    let fora = fora_de(&m);
+    assert!(fora.contains(&(Texto::literal("aux.py"), "coverage.path_not_portable")));
+    assert!(fora.contains(&(Texto::literal("pasta/a:b.py"), "coverage.path_not_portable")));
+    assert!(!m.pasta.path().join("aux.py").exists());
+    assert!(!m.pasta.path().join("pasta").exists());
+    assert!(m.pasta.path().join("ok.py").is_file());
+}
+
+#[test]
+fn caminho_da_ferramenta_normaliza() {
+    let d = tempfile::tempdir().unwrap();
+    let pasta = d.path();
+    let barra = pasta.to_string_lossy().replace('\\', "/");
+    let invertida = pasta.to_string_lossy().replace('/', "\\");
+    let f = |s: &str| caminho_da_ferramenta(pasta, s);
+    let ab = Some("a/b.py".to_string());
+    assert_eq!(f("./a/b.py"), ab);
+    assert_eq!(f(".\\a\\b.py"), ab);
+    assert_eq!(f(".\\a/b.py"), ab);
+    assert_eq!(f("a\\b.py"), ab);
+    assert_eq!(f("a/b.py"), ab);
+    assert_eq!(f(&format!("{barra}/a/b.py")), ab);
+    assert_eq!(f(&format!("{invertida}\\a\\b.py")), ab);
+    // Separadores misturados no mesmo caminho absoluto (como o zizmor imprime no Windows).
+    assert_eq!(f(&format!("{invertida}\\a/b.py")), ab);
+    let uri = if barra.starts_with('/') {
+        format!("file://{barra}/a%20b.py")
+    } else {
+        format!("file:///{barra}/a%20b.py")
+    };
+    assert_eq!(f(&uri), Some("a b.py".to_string()));
+    // `%XX` só vale em URI `file://`.
+    assert_eq!(f("a%20b.py"), Some("a%20b.py".to_string()));
+    if cfg!(windows) {
+        assert_eq!(f(&format!("{}/a/b.py", barra.to_uppercase())), ab);
+        assert_eq!(f(&format!("{}\\a\\b.py", invertida.to_lowercase())), ab);
+    }
+    for fora in [
+        "../x",
+        "..\\x",
+        "a/../../x",
+        "a/../b.py",
+        "/etc/passwd",
+        "C:\\Windows\\win.ini",
+        "C:x",
+        "",
+        ".",
+        "./",
+        &format!("{barra}/../x"),
+        &format!("{barra}x/a.py"),
+        "file:///outro/lugar/a.py",
+        "file:///%ZZ",
+    ] {
+        assert_eq!(f(fora), None, "{fora:?}");
+    }
+    // A própria pasta não é um arquivo.
+    assert_eq!(f(&barra), None);
+}
+
+#[test]
+fn prazo_vencido_marca_esgotado() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", b"1");
+    r.commit("c");
+    let prazo = Instant::now() - Duration::from_secs(1);
+    let m = materializar_arvore(
+        &escopo_de(&r),
+        &tudo,
+        LIMITE_MATERIALIZACAO_BYTES,
+        Some(prazo),
+    )
+    .unwrap();
+    assert!(m.esgotado);
+    assert!(m.origens.is_empty());
+    assert!(
+        m.nao_verificados
+            .iter()
+            .any(|n| n.motivo.chave() == "scan.materialization_timeout")
+    );
+}
+
+#[test]
+fn arvore_respeita_limite_total() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", vec![b'x'; 100]);
+    r.commit("c");
+    let m = materializar_arvore(&escopo_de(&r), &tudo, 10, None).unwrap();
+    assert!(m.origens.is_empty());
+    assert_eq!(m.nao_verificados.len(), 1);
 }
