@@ -33,6 +33,7 @@ coverage.unreadable: "ilegível"
 coverage.tool_config_withheld: "arquivo de configuração de ferramenta, não entregue aos scanners (o repositório não pode esconder achados)"
 coverage.path_not_portable: "nome de caminho não portável (reservado ou inválido em alguma plataforma), não varrido"
 coverage.tool_could_not_analyze: "a ferramenta não conseguiu analisar este arquivo (por exemplo, erro de sintaxe)"
+coverage.tool_skipped: "a ferramenta pulou este arquivo sem analisá-lo (por exemplo, pela lista de ignorados padrão dela)"
 coverage.unreadable_folders:
   one: "{count} pasta não pôde ser lida"
   other: "{count} pastas não puderam ser lidas"
@@ -392,6 +393,7 @@ engine.output_unreadable: "não foi possível ler a saída da ferramenta: {error
 engine.output_invalid: "a saída da ferramenta não é um JSON válido no formato esperado"
 engine.tool_error: "a ferramenta relatou um erro que não é de um arquivo ({kind})"
 engine.path_outside_copy: "a saída da ferramenta cita caminhos fora dos arquivos que ela recebeu ({total})"
+engine.embedded_rules_failed: "erro interno: a ferramenta não conseguiu carregar as regras embutidas do repo-guard; reporte o problema"
 
 # Histórico Git: nossa frase em volta do texto de erro do gix (`{error}`).
 history.err_read_notes_refs: "não foi possível ler as refs de notas: {error}"

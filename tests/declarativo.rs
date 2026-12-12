@@ -431,7 +431,7 @@ fn auxiliar_escreve_saida() {
     );
     let absoluto_b = format!("{pasta_txt}/src/b.py");
     let achados = format!(
-        r#"{{"results":[{{"check_id":"{REGRA_ACHADA}","path":"src/app.py","start":{{"line":3}},"extra":{{"lines":"    h = md5(x)   \n    y()"}}}}],"errors":[],"paths":{{"scanned":["src/app.py",{}]}}}}"#,
+        r#"{{"results":[{{"check_id":"{REGRA_ACHADA}","path":"src/app.py","start":{{"line":3}},"extra":{{"lines":"    h = md5(x)   \n    y()"}}}}],"errors":[],"paths":{{"scanned":["src/app.py","tests/x.py",{}]}}}}"#,
         json_str(&absoluto_b)
     );
     let texto = match modo.as_deref() {
@@ -441,11 +441,23 @@ fn auxiliar_escreve_saida() {
             return;
         }
         Some("nao-lido") => format!(
-            r#"{{"results":[],"errors":[{{"code":3,"level":"warn","type":"Syntax error","path":{}}}],"paths":{{"scanned":["src/app.py",{}]}}}}"#,
+            r#"{{"results":[],"errors":[{{"code":3,"level":"warn","type":"Syntax error","path":{}}}],"paths":{{"scanned":["src/app.py","tests/x.py",{}]}}}}"#,
             json_str(&format!("{pasta_txt}\\src\\b.py")),
             json_str(&absoluto_b)
         ),
         Some("fora") => achados.replace("\"path\":\"src/app.py\"", "\"path\":\"outro/x.py\""),
+        // `tests/x.py` foi copiado, mas a ferramenta não o cita nem em `paths.scanned` nem em `errors[]`.
+        Some("pula") => achados.replace("\"tests/x.py\",", ""),
+        // Erro de carga das regras embutidas: o `path` aponta para dentro de `{config}`.
+        Some("regra-quebrada") => {
+            let config = valor("config").expect("config=");
+            let arquivo = config.join(NOME_REGRAS).to_string_lossy().into_owned();
+            format!(
+                r#"{{"results":[],"errors":[{{"code":2,"level":"error","type":"Rule parse error","path":{}}}],"paths":{{"scanned":["src/app.py","tests/x.py",{}]}}}}"#,
+                json_str(&arquivo),
+                json_str(&absoluto_b)
+            )
+        }
         Some("confere-config") => {
             let config = valor("config").expect("config=");
             let lido =
@@ -458,7 +470,7 @@ fn auxiliar_escreve_saida() {
     std::fs::write(saida, texto).unwrap();
 }
 
-/// Árvore de trabalho de teste: dois arquivos Python e um README que não casa com `files`.
+/// Árvore de trabalho de teste: três arquivos Python e um README que não casa com `files`.
 fn escopo_de_teste() -> (tempfile::TempDir, Escopo) {
     let d = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(d.path().join("src")).unwrap();
@@ -468,10 +480,12 @@ fn escopo_de_teste() -> (tempfile::TempDir, Escopo) {
     )
     .unwrap();
     std::fs::write(d.path().join("src/b.py"), "print(1)\n").unwrap();
+    std::fs::create_dir_all(d.path().join("tests")).unwrap();
+    std::fs::write(d.path().join("tests/x.py"), "print(2)\n").unwrap();
     std::fs::write(d.path().join("README.md"), "# x\n").unwrap();
     let e = Escopo::para_teste(
         d.path().to_path_buf(),
-        vec!["README.md".into(), "src/app.py".into()],
+        vec!["README.md".into(), "src/app.py".into(), "tests/x.py".into()],
         vec!["src/b.py".into()],
     );
     (d, e)
@@ -532,9 +546,17 @@ fn motor_leva_o_achado_ao_arquivo_original() {
         "h = md5(x)",
         "a primeira linha do trecho, sem espaços nas pontas"
     );
-    // `paths.scanned` cita `src/app.py` (relativo) e `<pasta>/src/b.py` (absoluto): os dois voltam a
-    // uma origem. O README não casa com `files` e não conta.
-    assert_eq!(s.cobertura.itens_varridos, 2);
+    // `paths.scanned` cita `src/app.py` e `tests/x.py` (relativos) e `<pasta>/src/b.py` (absoluto): os
+    // três voltam a uma origem. O README não casa com `files` e não conta.
+    assert_eq!(s.cobertura.itens_varridos, 3);
+    assert!(
+        s.cobertura
+            .fora
+            .iter()
+            .all(|i| i.motivo.chave() != "coverage.tool_skipped"),
+        "{:?}",
+        s.cobertura.fora
+    );
     assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
 }
 
@@ -562,8 +584,8 @@ fn motor_com_timeout_e_nao_verificado() {
 fn nao_lido_vira_item_fora() {
     let s = rodar("nao-lido", prazo_folgado()).unwrap();
     assert!(s.criticas.is_empty());
-    // `src/b.py` aparece em `paths.scanned`, mas teve erro: só `src/app.py` conta como varrido.
-    assert_eq!(s.cobertura.itens_varridos, 1);
+    // `src/b.py` aparece em `paths.scanned`, mas teve erro: só `src/app.py` e `tests/x.py` contam.
+    assert_eq!(s.cobertura.itens_varridos, 2);
     let fora: Vec<(String, &str)> = s
         .cobertura
         .fora
@@ -627,4 +649,28 @@ fn sem_arquivo_que_case_nao_roda_a_ferramenta() {
     let s = rodar_motor(&r, &bin, &escopo, prazo_folgado()).unwrap();
     assert_eq!(s.cobertura.itens_varridos, 0);
     assert!(s.criticas.is_empty());
+}
+
+#[test]
+fn arquivo_pulado_calado_vira_item_fora() {
+    let s = rodar("pula", prazo_folgado()).unwrap();
+    // `src/app.py` e `src/b.py` continuam contando; `tests/x.py` foi copiado e a ferramenta o pulou.
+    assert_eq!(s.cobertura.itens_varridos, 2);
+    assert_eq!(s.criticas.len(), 1);
+    let pulados: Vec<String> = s
+        .cobertura
+        .fora
+        .iter()
+        .filter(|i| i.motivo.chave() == "coverage.tool_skipped")
+        .map(|i| i.o_que.em(repoguard::i18n::Idioma::En))
+        .collect();
+    assert_eq!(pulados, vec!["tests/x.py"]);
+}
+
+#[test]
+fn erro_nas_regras_embutidas_e_nao_verificado() {
+    assert_eq!(
+        rodar("regra-quebrada", prazo_folgado()).unwrap_err(),
+        "engine.embedded_rules_failed"
+    );
 }

@@ -37,6 +37,7 @@ coverage.unreadable: "unreadable"
 coverage.tool_config_withheld: "tool configuration file, not given to the scanners (the repository must not be able to hide findings)"
 coverage.path_not_portable: "path name not portable (reserved or invalid on some platforms), not scanned"
 coverage.tool_could_not_analyze: "the tool could not analyze this file (for example, a syntax error)"
+coverage.tool_skipped: "the tool skipped this file without analyzing it (for example, its default ignore list)"
 coverage.unreadable_folders:
   one: "{count} folder could not be read"
   other: "{count} folders could not be read"
@@ -404,6 +405,7 @@ engine.output_unreadable: "could not read the tool output: {error}"
 engine.output_invalid: "the tool output is not valid JSON in the expected format"
 engine.tool_error: "the tool reported an error not tied to a file ({kind})"
 engine.path_outside_copy: "the tool output cites paths outside the files it received ({total})"
+engine.embedded_rules_failed: "internal error: the tool could not load the repo-guard embedded rules; report the problem"
 
 # Git history: our own wording around the gix error text (`{error}`).
 history.err_read_notes_refs: "could not read the notes refs: {error}"

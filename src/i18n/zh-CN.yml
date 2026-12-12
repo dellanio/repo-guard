@@ -32,6 +32,7 @@ coverage.unreadable: "无法读取"
 coverage.tool_config_withheld: "工具配置文件，不提供给扫描器（仓库不能借此隐藏发现）"
 coverage.path_not_portable: "路径名不可移植（在某些平台上为保留或无效名称），未扫描"
 coverage.tool_could_not_analyze: "工具无法分析此文件（例如语法错误）"
+coverage.tool_skipped: "工具未经分析就跳过了此文件（例如因其默认忽略列表）"
 coverage.unreadable_folders:
   other: "有 {count} 个文件夹无法读取"
 coverage.unreadable_entries:
@@ -384,6 +385,7 @@ engine.output_unreadable: "无法读取工具输出：{error}"
 engine.output_invalid: "工具输出不是预期格式的有效 JSON"
 engine.tool_error: "工具报告了一个与文件无关的错误（{kind}）"
 engine.path_outside_copy: "工具输出引用了它所收到文件之外的路径（{total}）"
+engine.embedded_rules_failed: "内部错误：工具无法加载 repo-guard 的内置规则；请报告该问题"
 
 # Git 历史记录：gix 错误文本（`{error}`）前后的自有措辞。
 history.err_read_notes_refs: "无法读取备注 ref：{error}"

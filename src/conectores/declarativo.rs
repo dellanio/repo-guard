@@ -12,9 +12,10 @@
 //! - leva cada caminho da saída de volta à origem com `caminho_da_ferramenta`.
 //!
 //! Regra de cobertura: código de saída fora de `exit_codes`, saída ausente ou ilegível, erro da ferramenta
-//! sem arquivo, timeout e caminho que não volta a nenhuma origem deixam o validador `not_verified`. Um
-//! arquivo que a ferramenta não conseguiu analisar (`errors[].path`) sai de `itens_varridos` e entra em
-//! `cobertura.fora`.
+//! sem arquivo, erro nas regras embutidas (`errors[].path` dentro de `{config}`), timeout e caminho que
+//! não volta a nenhuma origem deixam o validador `not_verified`. Um arquivo que a ferramenta não
+//! conseguiu analisar (`errors[].path`) ou que ela pulou calada (copiado, mas fora de `paths.scanned` e
+//! de `errors[]`) sai de `itens_varridos` e entra em `cobertura.fora`.
 
 use crate::escopo::Escopo;
 use crate::ferramentas::executar::{
@@ -176,6 +177,10 @@ pub fn rodar_motor(
         }
         o
     };
+    // Um erro num arquivo da pasta `{config}` é das regras embutidas, não de um arquivo do repositório.
+    if rel.nao_lidos.iter().any(|c| dentro_da_pasta(&config, c)) {
+        return Err(msg::engine_embedded_rules_failed());
+    }
     // Por `relativo_na_pasta`, na ordem em que a ferramenta os citou.
     let mut nao_lidos: Vec<&Origem> = Vec::new();
     let mut vistos: HashSet<&str> = HashSet::new();
@@ -219,9 +224,30 @@ pub fn rodar_motor(
             motivo: msg::coverage_tool_could_not_analyze(),
         });
     }
+    // Copiado e nem varrido nem citado num erro: a ferramenta o pulou calada (a lista de ignorados
+    // padrão do Opengrep, por exemplo). Nunca some: vai para `cobertura.fora`.
+    for o in &m.origens {
+        if !vistos.contains(o.relativo_na_pasta.as_str()) {
+            saida.cobertura.fora.push(ItemFora {
+                o_que: Texto::literal(o.local.arquivo.clone().unwrap_or_default()),
+                motivo: msg::coverage_tool_skipped(),
+            });
+        }
+    }
     saida.cobertura.itens_varridos = varridos;
     saida.criticas = criticas;
     Ok(saida)
+}
+
+/// `true` se `informado` é um caminho absoluto (ou URI `file://`) dentro de `pasta`. Um caminho relativo
+/// nunca conta: a ferramenta escreve relativo à pasta varrida, não à de regras.
+fn dentro_da_pasta(pasta: &Path, informado: &str) -> bool {
+    let b = informado.as_bytes();
+    let absoluto = informado.starts_with("file://")
+        || informado.starts_with('/')
+        || informado.starts_with('\\')
+        || (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':');
+    absoluto && caminho_da_ferramenta(pasta, informado).is_some()
 }
 
 /// Troca cada marcador de `arg` pelo caminho correspondente, sem passar o caminho por `String` (um
