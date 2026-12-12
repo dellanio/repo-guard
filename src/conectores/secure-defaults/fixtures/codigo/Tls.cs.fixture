@@ -1,0 +1,11 @@
+using System.Net.Http;
+
+public static class Tls
+{
+    public static HttpClient Insecure()
+    {
+        var handler = new HttpClientHandler();
+        handler.ServerCertificateCustomValidationCallback = (message, cert, chain, errors) => true;
+        return new HttpClient(handler);
+    }
+}

@@ -1,14 +1,26 @@
 //! Validador `secure-defaults` (Tarefa 10): leitores de nginx, Apache, HAProxy, Caddy, Traefik,
-//! `go.mod`/`go.work`/`//go:debug` e `Cargo.toml`.
+//! `go.mod`/`go.work`/`//go:debug` e `Cargo.toml`. Parte de código (Tarefa 6 do Plano 2b-1): regras
+//! próprias do Opengrep em `src/conectores/secure-defaults/rules/`. Os testes com o Opengrep real exigem
+//! `REPOGUARD_TEST_TOOLS=1` (e a ferramenta na pasta de `REPOGUARD_TOOLS_DIR`); sem isso, retornam cedo.
+//!
+//! As fixtures de código ficam em `src/conectores/secure-defaults/fixtures/codigo/*.fixture`, para a
+//! auto-varredura não as achar, e o teste as copia com a extensão real para uma pasta temporária.
 
+mod comum;
+
+use comum::RepoTeste;
+use repoguard::conectores::declarativo::regras_embutidas;
 use repoguard::conectores::{PadraoSeguro, todos};
 use repoguard::config::ConfigProjeto;
 use repoguard::escopo::Escopo;
 use repoguard::i18n::Idioma;
 use repoguard::modelo::Texto;
 use repoguard::modelo::{Perfil, Visibilidade};
-use repoguard::validador::{Contexto, SaidaValidador, Validador};
+use repoguard::validador::{self, Contexto, SaidaValidador, Validador};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::path::Path;
 use tempfile::TempDir;
 
 const TLS_OFF: &str = "secure-defaults.tls-verification-disabled";
@@ -619,11 +631,12 @@ fn go_debug_diretiva_e_medio() {
         "/* licença\n   texto */\n//go:debug tls3des=1\npackage main\n",
     )]);
     assert_eq!(de(&b, GODEBUG).len(), 1, "{:?}", b.criticas);
-    // `vendor/` não conta
-    sem_criticas(&rodar(&[(
-        "vendor/x/main.go",
-        "//go:debug tlsmlkem=0\npackage main\n",
-    )]));
+    // `vendor/` não conta (o `go.mod` está aí para haver configuração: um `.go` sozinho é só código, e
+    // sem o Opengrep o validador inteiro ficaria `not_verified`)
+    sem_criticas(&rodar(&[
+        ("go.mod", "module m\n"),
+        ("vendor/x/main.go", "//go:debug tlsmlkem=0\npackage main\n"),
+    ]));
 }
 
 #[test]
@@ -741,8 +754,12 @@ fn sem_candidatos_e_pulado() {
     assert!(PadraoSeguro.aplica(&ctx));
     // um go.mod em subpasta e um .go de teste de dados não contam sozinhos?
     let dir = TempDir::new().unwrap();
-    let ctx = contexto(&dir, &[("vendor/x/y.go", b"package y")]);
+    let ctx = contexto(&dir, &[("vendor/x/y.rs", b"fn f() {}")]);
     assert!(!PadraoSeguro.aplica(&ctx));
+    // Um `.go` em `vendor/` não conta para o `//go:debug`, mas é código: a parte de código o confere.
+    let dir = TempDir::new().unwrap();
+    let ctx = contexto(&dir, &[("vendor/x/y.go", b"package y")]);
+    assert!(PadraoSeguro.aplica(&ctx));
 }
 
 #[test]
@@ -880,4 +897,420 @@ fn tuplas_e_prefixos_do_openssl_35_sao_entendidos() {
         )]);
         assert_eq!(de(&s, GRUPOS).len(), 1, "{lista}: {:?}", s.criticas);
     }
+}
+
+// ---- Parte de código (Opengrep) ------------------------------------------------------------------
+
+fn com_ferramentas(teste: &str) -> bool {
+    let sim = std::env::var("REPOGUARD_TEST_TOOLS").as_deref() == Ok("1");
+    if !sim {
+        eprintln!("{teste}: ignorado (defina REPOGUARD_TEST_TOOLS=1 para rodar o Opengrep)");
+    }
+    sim
+}
+
+fn pasta_fixtures_de_codigo() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("src/conectores/secure-defaults/fixtures/codigo")
+}
+
+/// Copia cada `<nome>.fixture` de `fixtures/codigo/` para `<dir>/<nome>` e devolve os nomes, em ordem.
+fn copiar_fixtures_de_codigo(dir: &Path) -> Vec<String> {
+    let mut nomes = Vec::new();
+    for e in fs::read_dir(pasta_fixtures_de_codigo()).unwrap() {
+        let e = e.unwrap();
+        let nome = e.file_name().to_string_lossy().into_owned();
+        let real = nome
+            .strip_suffix(".fixture")
+            .unwrap_or_else(|| panic!("fixture sem o sufixo .fixture: {nome}"));
+        fs::copy(e.path(), dir.join(real)).unwrap();
+        nomes.push(real.to_string());
+    }
+    nomes.sort();
+    nomes
+}
+
+/// `arquivo` → conjunto de `(regra, linha)`.
+fn por_arquivo(s: &SaidaValidador) -> BTreeMap<String, BTreeSet<(String, u32)>> {
+    let mut m: BTreeMap<String, BTreeSet<(String, u32)>> = BTreeMap::new();
+    for c in &s.criticas {
+        m.entry(c.local.arquivo.clone().unwrap_or_default())
+            .or_default()
+            .insert((c.regra.clone(), c.local.linha.unwrap_or(0)));
+    }
+    m
+}
+
+fn conjunto(itens: &[(&str, u32)]) -> BTreeSet<(String, u32)> {
+    itens.iter().map(|(r, l)| (r.to_string(), *l)).collect()
+}
+
+/// Contexto com os arquivos já gravados em `dir`.
+fn contexto_de(dir: &TempDir, rastreados: Vec<String>) -> Contexto {
+    Contexto {
+        escopo: Escopo::para_teste(dir.path().to_path_buf(), rastreados, vec![]),
+        stacks: vec![],
+        perfil: Perfil::Padrao,
+        visibilidade: Visibilidade::Publica,
+        config: ConfigProjeto::default(),
+        denylist: None,
+    }
+}
+
+const NGINX: &str = include_str!("../src/conectores/secure-defaults/fixtures/nginx.conf.fixture");
+const PY_TLS_OFF: &str = "import requests\n\nr = requests.get(u, verify=False)\n";
+
+#[test]
+fn regras_embutidas_do_secure_defaults_sao_do_catalogo() {
+    let regras = regras_embutidas("secure-defaults");
+    assert_eq!(
+        regras.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
+        vec!["tls-code.yml"]
+    );
+    let do_conector: BTreeSet<&str> = [TLS_OFF, ANTIGO, GRUPOS, GODEBUG, RUSTLS].into();
+    let mut ids: Vec<String> = Vec::new();
+    for (nome, texto) in regras {
+        let v: serde_yaml_ng::Value = serde_yaml_ng::from_str(texto).unwrap();
+        for r in v["rules"]
+            .as_sequence()
+            .unwrap_or_else(|| panic!("{nome}: sem rules"))
+        {
+            let id = r["id"].as_str().unwrap().to_string();
+            assert!(
+                do_conector.contains(id.as_str()),
+                "{nome}: {id} não é regra do conector"
+            );
+            let c = repoguard::catalogo::buscar(&id).unwrap();
+            assert_eq!(c.dono, "secure-defaults", "{id}");
+            ids.push(id);
+        }
+    }
+    // Uma regra do Opengrep por id (o Opengrep descarta a segunda com o mesmo id).
+    ids.sort();
+    assert_eq!(ids, vec![GRUPOS, ANTIGO, TLS_OFF]);
+}
+
+#[test]
+fn ferramenta_e_versao_da_parte_de_codigo() {
+    assert_eq!(PadraoSeguro.ferramenta(), "repo-guard, opengrep");
+    assert_eq!(PadraoSeguro.versao().as_deref(), Some("2.1.0"));
+    let e = validador::esperado("secure-defaults").unwrap();
+    assert_eq!(e.ferramentas, &["opengrep"]);
+}
+
+#[test]
+fn so_codigo_tambem_aplica() {
+    let dir = TempDir::new().unwrap();
+    for rel in [
+        "src/app.py",
+        "web/app.js",
+        "web/app.ts",
+        "src/App.java",
+        "src/App.kt",
+        "src/App.cs",
+        "cmd/x/y.go",
+    ] {
+        let ctx = contexto(&dir, &[(rel, b"")]);
+        assert!(PadraoSeguro.aplica(&ctx), "{rel}");
+    }
+}
+
+/// Sem o Opengrep (pasta de ferramentas vazia), pela CLI: a configuração nginx continua dando as três
+/// críticas de hoje, e a parte de código vira um `not_verified` parcial com o código próprio.
+#[test]
+fn codigo_sem_opengrep_e_parcial() {
+    let r = RepoTeste::novo();
+    r.escrever("deploy/nginx/nginx.conf", NGINX);
+    r.escrever("src/app.py", PY_TLS_OFF);
+    r.commit("base");
+    let ferramentas_vazia = TempDir::new().unwrap();
+    let saida = comum::repoguard()
+        .current_dir(r.caminho())
+        .env("REPOGUARD_TOOLS_DIR", ferramentas_vazia.path())
+        .env(
+            "REPOGUARD_DENYLIST",
+            r.caminho().join("nao-existe-denylist.yml"),
+        )
+        .args(["scan", "--format", "json", "--fail-on", "never"])
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&saida.stdout).unwrap_or_else(|e| {
+        panic!(
+            "json inválido ({e}): {}",
+            String::from_utf8_lossy(&saida.stdout)
+        )
+    });
+    let regras: BTreeSet<(String, i64)> = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["rule"].as_str().unwrap().starts_with("secure-defaults."))
+        .map(|c| {
+            assert_eq!(c["file"], "deploy/nginx/nginx.conf", "{c}");
+            assert_eq!(c["tool"], "repo-guard", "{c}");
+            (
+                c["rule"].as_str().unwrap().to_string(),
+                c["line"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        regras,
+        BTreeSet::from([
+            (ANTIGO.to_string(), 6),
+            (GRUPOS.to_string(), 7),
+            (TLS_OFF.to_string(), 10),
+        ])
+    );
+    let nv: Vec<&Value> = v["not_verified"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["validator"] == "secure-defaults")
+        .collect();
+    assert_eq!(nv.len(), 1, "{}", v["not_verified"]);
+    assert_eq!(nv[0]["code"], "secure-defaults.code_needs_opengrep");
+    assert!(
+        nv[0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("repoguard doctor --install"),
+        "{}",
+        nv[0]
+    );
+    let s = v["validators"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "secure-defaults")
+        .unwrap();
+    assert_eq!(s["status"], "has_findings", "{s}");
+    assert_eq!(s["tool"], "repo-guard, opengrep", "{s}");
+    assert_eq!(s["version"], "2.1.0", "{s}");
+    assert_eq!(s["items_scanned"], 1, "{s}");
+}
+
+/// Só código e nenhum Opengrep: nada foi conferido, e o validador inteiro fica `not_verified` com o
+/// mesmo código.
+#[test]
+fn so_codigo_sem_opengrep_e_nao_verificado() {
+    let dir = TempDir::new().unwrap();
+    let ctx = contexto(&dir, &[("src/app.py", PY_TLS_OFF.as_bytes())]);
+    let e = PadraoSeguro.executar_com(&ctx, None).unwrap_err();
+    assert_eq!(e.chave(), "secure-defaults.code_needs_opengrep");
+}
+
+/// Sem código, o Opengrep não faz falta: nenhum `not_verified`.
+#[test]
+fn sem_codigo_nao_precisa_do_opengrep() {
+    let dir = TempDir::new().unwrap();
+    let ctx = contexto(&dir, &[("nginx.conf", NGINX.as_bytes())]);
+    let s = PadraoSeguro.executar_com(&ctx, None).unwrap();
+    assert_eq!(s.criticas.len(), 3, "{:?}", s.criticas);
+    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+}
+
+/// O Opengrep presente que falha (aqui, um arquivo que não é executável) deixa a parte de código
+/// `not_verified`, e as críticas da configuração continuam saindo. Nunca `ok`.
+#[test]
+fn opengrep_que_falha_e_parcial() {
+    let dir = TempDir::new().unwrap();
+    let ctx = contexto(
+        &dir,
+        &[
+            ("nginx.conf", NGINX.as_bytes()),
+            ("src/app.py", PY_TLS_OFF.as_bytes()),
+        ],
+    );
+    let falso = TempDir::new().unwrap();
+    let bin = falso.path().join(if cfg!(windows) {
+        "opengrep.exe"
+    } else {
+        "opengrep"
+    });
+    fs::write(&bin, "isto não é um executável\n").unwrap();
+    let s = PadraoSeguro.executar_com(&ctx, Some(&bin)).unwrap();
+    assert_eq!(s.criticas.len(), 3, "{:?}", s.criticas);
+    assert!(s.criticas.iter().all(|c| c.ferramenta == "repo-guard"));
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+    let nv = &s.nao_verificados[0];
+    assert_eq!(nv.validador, "secure-defaults");
+    assert_eq!(nv.motivo.chave(), "engine.run_failed");
+    assert_eq!(
+        nv.o_que,
+        Texto::Msg(repoguard::i18n::msg::secure_defaults_code_part())
+    );
+    assert_eq!(s.cobertura.itens_varridos, 1);
+}
+
+/// Com o Opengrep real: o conjunto exato `(regra, linha)` por fixture, e nada nas limpas.
+#[test]
+fn achados_de_codigo() {
+    if !com_ferramentas("achados_de_codigo") {
+        return;
+    }
+    let esperado: BTreeMap<&str, BTreeSet<(String, u32)>> = BTreeMap::from([
+        // InsecureSkipVerify: true (não a linha 5, que é comentário), MinVersion TLS10, duas listas
+        // sem híbrido (a segunda em várias linhas, na linha em que começa)
+        (
+            "tls.go",
+            conjunto(&[(TLS_OFF, 8), (ANTIGO, 9), (GRUPOS, 10), (GRUPOS, 11)]),
+        ),
+        // verify=False, _create_unverified_context(), verify_mode = CERT_NONE, PROTOCOL_TLSv1_1,
+        // cert_reqs=CERT_NONE
+        (
+            "tls.py",
+            conjunto(&[
+                (TLS_OFF, 7),
+                (TLS_OFF, 10),
+                (TLS_OFF, 12),
+                (ANTIGO, 13),
+                (TLS_OFF, 14),
+            ]),
+        ),
+        // rejectUnauthorized: false, NODE_TLS_REJECT_UNAUTHORIZED = '0', minVersion 'TLSv1', ecdhCurve
+        (
+            "tls.js",
+            conjunto(&[(TLS_OFF, 4), (TLS_OFF, 5), (ANTIGO, 6), (GRUPOS, 7)]),
+        ),
+        // rejectUnauthorized: false e minVersion 'TLSv1.1' na mesma linha
+        ("tls.ts", conjunto(&[(TLS_OFF, 3), (ANTIGO, 3)])),
+        // checkServerTrusted vazio, HostnameVerifier que devolve true, "TLSv1", setNamedGroups
+        (
+            "Tls.java",
+            conjunto(&[(TLS_OFF, 11), (TLS_OFF, 16), (ANTIGO, 20), (GRUPOS, 21)]),
+        ),
+        // checkServerTrusted vazio, HostnameVerifier { _, _ -> true }, "TLSv1.1", setNamedGroups(arrayOf)
+        (
+            "Tls.kt",
+            conjunto(&[(TLS_OFF, 8), (TLS_OFF, 12), (ANTIGO, 13), (GRUPOS, 16)]),
+        ),
+        // ServerCertificateCustomValidationCallback = (...) => true
+        ("Tls.cs", conjunto(&[(TLS_OFF, 8)])),
+    ]);
+    let dir = TempDir::new().unwrap();
+    let nomes = copiar_fixtures_de_codigo(dir.path());
+    for n in &nomes {
+        assert!(
+            esperado.contains_key(n.as_str()) || n.to_lowercase().starts_with("clean."),
+            "fixture fora da tabela: {n}"
+        );
+    }
+    assert_eq!(nomes.len(), 2 * esperado.len(), "{nomes:?}");
+    let s = PadraoSeguro
+        .executar(&contexto_de(&dir, nomes.clone()))
+        .unwrap();
+    let achado = por_arquivo(&s);
+    for (arquivo, regras) in &esperado {
+        assert_eq!(
+            achado.get(*arquivo),
+            Some(regras),
+            "{arquivo}: {:?}",
+            achado.get(*arquivo)
+        );
+    }
+    for (arquivo, regras) in &achado {
+        assert!(
+            esperado.contains_key(arquivo.as_str()),
+            "achado em fixture limpa {arquivo}: {regras:?}"
+        );
+    }
+    // O total por arquivo também, para que um `(regra, linha)` repetido falhe.
+    for (arquivo, regras) in &esperado {
+        let total = s
+            .criticas
+            .iter()
+            .filter(|c| c.local.arquivo.as_deref() == Some(*arquivo))
+            .count();
+        assert_eq!(total, regras.len(), "{arquivo}: críticas repetidas");
+    }
+    assert_eq!(
+        s.criticas.len(),
+        esperado.values().map(BTreeSet::len).sum::<usize>()
+    );
+    for c in &s.criticas {
+        assert_eq!(c.ferramenta, "opengrep", "{c:?}");
+        assert_eq!(c.nivel_origem, None, "o nível vem do catálogo");
+        assert!(!c.evidencia.em(Idioma::En).is_empty(), "{c:?}");
+    }
+    // Cada fixture conta uma vez, mesmo os `.go`, que os leitores de `//go:debug` também leem.
+    assert_eq!(s.cobertura.itens_varridos, nomes.len() as u64);
+    assert!(s.cobertura.fora.is_empty(), "{:?}", s.cobertura.fora);
+    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+}
+
+/// Com o Opengrep real, pela CLI: as críticas da configuração e as do código saem juntas, cada uma com
+/// a sua ferramenta, e o validador não tem `not_verified`.
+#[test]
+fn configuracao_e_codigo_juntos() {
+    if !com_ferramentas("configuracao_e_codigo_juntos") {
+        return;
+    }
+    let r = RepoTeste::novo();
+    r.escrever("deploy/nginx/nginx.conf", NGINX);
+    r.escrever("src/app.py", PY_TLS_OFF);
+    r.commit("base");
+    let saida = comum::repoguard()
+        .current_dir(r.caminho())
+        .env(
+            "REPOGUARD_DENYLIST",
+            r.caminho().join("nao-existe-denylist.yml"),
+        )
+        .args(["scan", "--format", "json", "--fail-on", "never"])
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&saida.stdout).unwrap();
+    let achados: BTreeSet<(String, String, i64, String)> = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["rule"].as_str().unwrap().starts_with("secure-defaults."))
+        .map(|c| {
+            (
+                c["rule"].as_str().unwrap().to_string(),
+                c["file"].as_str().unwrap().to_string(),
+                c["line"].as_i64().unwrap(),
+                c["tool"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    let nginx = "deploy/nginx/nginx.conf".to_string();
+    let rg = "repo-guard".to_string();
+    assert_eq!(
+        achados,
+        BTreeSet::from([
+            (ANTIGO.to_string(), nginx.clone(), 6, rg.clone()),
+            (GRUPOS.to_string(), nginx.clone(), 7, rg.clone()),
+            (TLS_OFF.to_string(), nginx, 10, rg),
+            (
+                TLS_OFF.to_string(),
+                "src/app.py".to_string(),
+                3,
+                "opengrep".to_string()
+            ),
+        ])
+    );
+    let alto = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["file"] == "src/app.py")
+        .unwrap();
+    assert_eq!(alto["level"], "high");
+    assert!(
+        v["not_verified"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|n| n["validator"] != "secure-defaults"),
+        "{}",
+        v["not_verified"]
+    );
+    let s = v["validators"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "secure-defaults")
+        .unwrap();
+    assert_eq!(s["status"], "has_findings", "{s}");
+    assert_eq!(s["items_scanned"], 2, "{s}");
 }

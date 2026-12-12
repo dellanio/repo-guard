@@ -1,0 +1,129 @@
+# Regras próprias da parte de código do conector `secure-defaults` (Opengrep 2.1.0): TLS sem verificação
+# de certificado, protocolo TLS antigo e lista fixa de grupos de troca de chaves sem híbrido pós-quântico,
+# no código de aplicação em Go, Python, JavaScript/TypeScript, Java/Kotlin e C#. O id de cada regra é o id
+# do catálogo (o build confere), e o nível vem do catálogo, não de `severity`.
+#
+# Uma regra por id: o Opengrep descarta, com só um aviso, a segunda regra com o mesmo id (conferido no
+# 2.1.0), então cada regra cobre todas as linguagens.
+#
+# Numa regra com várias linguagens, o Opengrep analisa cada padrão estrutural (`pattern`) só com a
+# primeira linguagem da lista e casa a árvore resultante com os arquivos de todas (conferido no 2.1.0: um
+# padrão que não é Go válido quebra a regra quando `go` vem primeiro, e um padrão só de Go casa quando `go`
+# vem primeiro). A primeira linguagem aqui é `python`, então:
+# - os padrões estruturais são os que o Python analisa e que têm a mesma forma nas outras linguagens
+#   (chamadas como `SSLContext.getInstance("TLSv1")`, atributos como `ssl.CERT_NONE`, argumentos nomeados
+#   do Python, a atribuição a `process.env.NODE_TLS_REJECT_UNAUTHORIZED`);
+# - o que só existe na sintaxe de outra linguagem (literal composto do Go, objeto do JavaScript, classe e
+#   lambda do Java, do Kotlin e do C#) é `pattern-regex`, sempre com o nome literal da API no começo.
+# Os ramos de `pattern-regex` de uma linha descartam a linha que começa com comentário (`//`, `/*`, `*`).
+#
+# Desempenho: todo ramo tem um nome literal (`InsecureSkipVerify`, `rejectUnauthorized`, `CERT_NONE`,
+# `getInstance`...), para o filtro de literais do Opengrep pular os arquivos sem nenhum deles. Nada de
+# `$F(...)` genérico com `metavariable-regex` sobre o nome.
+#
+# Limitação documentada: valor que vem de variável de ambiente ou de configuração lida em execução
+# (`MinVersion: minFromEnv()`, `ecdhCurve: process.env.CURVES`) não é casado.
+rules:
+  - id: secure-defaults.tls-verification-disabled
+    languages: [python, go, javascript, typescript, java, kotlin, csharp]
+    severity: ERROR
+    message: >-
+      TLS certificate verification is turned off in code. Any intermediary on the network can impersonate
+      the server; keep verification on and trust the server's CA instead.
+    metadata:
+      cwe: ["CWE-295"]
+      references:
+        - https://cwe.mitre.org/data/definitions/295.html
+        - https://pkg.go.dev/crypto/tls#Config
+    pattern-either:
+      # Python: requests.get(u, verify=False) (not PyJWT's jwt.decode(..., verify=False), which is not TLS)
+      - patterns:
+          - pattern: $F(..., verify=False, ...)
+          - pattern-not: jwt.decode(...)
+      # Python: ssl._create_unverified_context()
+      - pattern: ssl._create_unverified_context(...)
+      # Python: ssl.CERT_NONE where it is set (a comparison such as `== ssl.CERT_NONE` is not a finding)
+      - pattern: $C.verify_mode = ssl.CERT_NONE
+      - pattern: $F(..., cert_reqs=ssl.CERT_NONE, ...)
+      - pattern: $F(..., cert_reqs="CERT_NONE", ...)
+      # Node: process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'
+      - pattern: $E.NODE_TLS_REJECT_UNAUTHORIZED = '0'
+      - pattern: $E.NODE_TLS_REJECT_UNAUTHORIZED = 0
+      - patterns:
+          - pattern-either:
+              # Go: tls.Config{InsecureSkipVerify: true}, cfg.InsecureSkipVerify = true
+              - pattern-regex: '\bInsecureSkipVerify\s*[:=]\s*true\b'
+              # Node: { rejectUnauthorized: false }
+              - pattern-regex: '\brejectUnauthorized[''"]?\s*[:=]\s*false\b'
+              # Java/Kotlin: X509TrustManager whose checkServerTrusted has an empty body
+              - pattern-regex: '\bcheckServerTrusted\s*\([^)]*\)[^{;]*\{(\s|//[^\n]*)*\}'
+              # Java: HostnameVerifier.verify(String, SSLSession) { return true; }
+              - pattern-regex: '\bboolean\s+verify\s*\([^)]*\bSSLSession\b[^)]*\)\s*\{\s*return\s+true\s*;\s*\}'
+              # Kotlin: fun verify(hostname: String?, session: SSLSession?) = true / { return true }
+              - pattern-regex: '\bfun\s+verify\s*\([^)]*\bSSLSession\b[^)]*\)\s*(:\s*Boolean\s*)?(=\s*true\b|\{\s*return\s+true\s*\})'
+              # Java/Kotlin lambdas: HostnameVerifier { _, _ -> true }, setHostnameVerifier((h, s) -> true)
+              - pattern-regex: '\bHostnameVerifier\s*\{\s*\w+\s*,\s*\w+\s*->\s*true\s*\}'
+              - pattern-regex: '\bset(Default)?HostnameVerifier\s*(\(\s*\(?\s*\w+\s*,\s*\w+\s*\)?\s*->\s*true\s*\)|\{\s*\w+\s*,\s*\w+\s*->\s*true\s*\})'
+              # C#: handler.ServerCertificateCustomValidationCallback = (m, c, ch, e) => true
+              - pattern-regex: '\bServerCertificate(Custom)?ValidationCallback\s*\+?=\s*(\([^)]*\)|\w+)\s*=>\s*(true\b|\{\s*return\s+true\s*;\s*\})'
+          - pattern-not-regex: '(?m)^[ \t]*(//|/\*|\*).*$'
+
+  - id: secure-defaults.legacy-tls-protocol
+    languages: [python, go, javascript, typescript, java, kotlin, csharp]
+    severity: WARNING
+    message: >-
+      An old TLS protocol (SSLv3, TLS 1.0 or TLS 1.1) is allowed in code. RFC 8996 prohibits them; set the
+      minimum to TLS 1.2 and allow TLS 1.3.
+    metadata:
+      cwe: ["CWE-327"]
+      references:
+        - https://www.rfc-editor.org/rfc/rfc8996.html
+        - https://www.rfc-editor.org/rfc/rfc9325.html
+    pattern-either:
+      # Python: ssl.PROTOCOL_TLSv1_1, ssl.TLSVersion.TLSv1
+      - pattern: ssl.PROTOCOL_SSLv2
+      - pattern: ssl.PROTOCOL_SSLv3
+      - pattern: ssl.PROTOCOL_TLSv1
+      - pattern: ssl.PROTOCOL_TLSv1_1
+      - pattern: ssl.TLSVersion.SSLv3
+      - pattern: ssl.TLSVersion.TLSv1
+      - pattern: ssl.TLSVersion.TLSv1_1
+      # Java/Kotlin: SSLContext.getInstance("TLSv1")
+      - patterns:
+          - pattern: $M.getInstance($A, ...)
+          - metavariable-regex: {metavariable: $M, regex: '^(javax\.net\.ssl\.)?SSLContext$'}
+          - metavariable-regex: {metavariable: $A, regex: '^"(SSLv2|SSLv3|TLSv1|TLSv1\.1)"$'}
+      - patterns:
+          - pattern-either:
+              # Go: MinVersion: tls.VersionTLS10
+              - pattern-regex: '\bMinVersion\s*[:=]\s*tls\.Version(SSL30|TLS10|TLS11)\b'
+              # Node: { minVersion: 'TLSv1' }
+              - pattern-regex: '\bminVersion[''"]?\s*[:=]\s*[''"](SSLv3|TLSv1|TLSv1\.1)[''"]'
+          - pattern-not-regex: '(?m)^[ \t]*(//|/\*|\*).*$'
+
+  - id: secure-defaults.fixed-key-exchange-groups
+    languages: [python, go, javascript, typescript, java, kotlin, csharp]
+    severity: WARNING
+    message: >-
+      A fixed key exchange group list without a hybrid post-quantum group is set in code. It turns off
+      X25519MLKEM768; drop the list to use the default, or include X25519MLKEM768.
+    metadata:
+      references:
+        - https://www.rfc-editor.org/rfc/rfc10024.html
+        - https://csrc.nist.gov/pubs/fips/203/final
+    patterns:
+      - pattern-either:
+          # Go: CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256} (may span lines)
+          - pattern-regex: '\bCurvePreferences\s*[:=]\s*\[\]tls\.CurveID\s*\{[^}]*\}'
+          - patterns:
+              - pattern-either:
+                  # Node: { ecdhCurve: 'X25519:P-256' } ('auto' is the default)
+                  - pattern-regex: '\becdhCurve[''"]?\s*[:=]\s*[''"][^''"\n]*[''"]'
+                  # Java: params.setNamedGroups(new String[]{"x25519"})
+                  - pattern-regex: '\bsetNamedGroups\s*\(\s*new\s+String\s*\[\s*\]\s*\{[^}]*\}\s*\)'
+                  # Kotlin: params.setNamedGroups(arrayOf("x25519"))
+                  - pattern-regex: '\bsetNamedGroups\s*\(\s*arrayOf\s*\([^)]*\)\s*\)'
+              - pattern-not-regex: '(?i)\becdhCurve[''"]?\s*[:=]\s*[''"]auto[''"]'
+              - pattern-not-regex: '(?m)^[ \t]*(//|/\*|\*).*$'
+      # A list with an ML-KEM hybrid group (X25519MLKEM768, SecP256r1MLKEM768...), in any case, is clean.
+      - pattern-not-regex: '(?i)mlkem'

@@ -95,7 +95,7 @@ Ejecuta el Gitleaks del manifiesto sobre una copia temporal del alcance (árbol,
 
 #### `secure-defaults`: regresiones respecto a los valores seguros por defecto
 
-Lee la configuración de nginx, Apache, HAProxy, Caddy y Traefik, `go.mod`, `go.work` y `//go:debug`, y `Cargo.toml`. Sin configuración se aplica el valor por defecto del runtime y no se reporta nada.
+Lee la configuración de nginx, Apache, HAProxy, Caddy y Traefik, `go.mod`, `go.work` y `//go:debug`, y `Cargo.toml`. Con Opengrep, también lee el código de la aplicación en Go, Python, JavaScript/TypeScript, Java/Kotlin y C# (verificación de certificado desactivada, versiones antiguas de TLS, listas fijas de grupos de intercambio de claves); sin Opengrep, esa revisión del código aparece como no verificada. Sin configuración se aplica el valor por defecto del runtime y no se reporta nada.
 
 | Regla | Severidad | Objetivo |
 |---|:---:|---|
@@ -486,7 +486,7 @@ Las pruebas que ejecutan el Gitleaks real solo corren con `REPOGUARD_TEST_TOOLS=
 ## ⚠️ Limitaciones
 
 - Hoy solo se ejecutan `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions` y `waivers`. Los demás conectores aparecen como `not_verified` ("todavía no disponible").
-- `secure-defaults` todavía no lee código fuente; las reglas de código llegarán en una versión posterior.
+- En el código de la aplicación, `secure-defaults` solo ve la configuración de TLS escrita en el propio código. Un valor leído cuando el programa se ejecuta (una variable de entorno, un archivo de configuración) no se revisa.
 - `secure-defaults` no sigue un `include` relativo a un archivo que no sea a su vez un candidato (por ejemplo `include snippets/tls.inc;` en nginx). Tampoco se sigue un `include` de un archivo fuera del repositorio: se lista en `coverage.excluded` (fuera de la cobertura) y no cambia el veredicto.
 - `secrets` analiza una copia temporal aplanada del alcance, por lo que no se aplican las exclusiones de carpetas por defecto de Gitleaks (como `node_modules/` y `vendor/`). Esto puede añadir hallazgos, nunca ocultarlos. Los archivos de más de 5.000.000 de bytes se omiten y se listan en la cobertura con el motivo.
 - Los stacks detectados que no tienen un conector propio dan como resultado una evaluación parcial.

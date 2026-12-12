@@ -1,6 +1,15 @@
 //! Validador `secure-defaults` (§4.4): regressão explícita de padrão seguro na configuração de
-//! servidores (nginx, Apache, HAProxy, Caddy, Traefik), no `go.mod`/`go.work`/`//go:debug` e no
-//! `Cargo.toml`. Sem configuração vale o padrão do runtime e não há crítica.
+//! servidores (nginx, Apache, HAProxy, Caddy, Traefik), no `go.mod`/`go.work`/`//go:debug`, no
+//! `Cargo.toml` e no código de aplicação. Sem configuração vale o padrão do runtime e não há crítica.
+//!
+//! Duas partes:
+//! - **configuração:** os leitores deste módulo, sem ferramenta externa;
+//! - **código:** o Opengrep com as regras próprias de `rules/tls-code.yml` (TLS sem verificação,
+//!   protocolo antigo e lista fixa de grupos sem híbrido em Go, Python, JavaScript/TypeScript,
+//!   Java/Kotlin e C#), pelo mesmo motor do sabor declarativo e com os mesmos argumentos fixos do `sast`.
+//!   Sem arquivo de código, essa parte não roda e o Opengrep não faz falta. Sem o Opengrep, ou com ele
+//!   falhando, a parte de código vira um `not_verified` parcial e as críticas da configuração continuam
+//!   saindo; se não há nada de configuração, o validador inteiro fica `not_verified`.
 //!
 //! Cada leitor devolve `Achado`s com a linha da diretiva. Valor de diretiva de segurança que vem de
 //! fora do repositório (variável de ambiente, modelo) nunca vira crítica nem `ok` daquele item: vai
@@ -18,16 +27,47 @@ mod haproxy;
 mod nginx;
 mod traefik;
 
+use crate::conectores::declarativo::{
+    self, DECLARATIVOS, Declarativo, Rodada, regras_embutidas, rodar_motor,
+};
 use crate::escopo::Escopo;
+use crate::ferramentas::{self, Ferramenta};
 use crate::i18n::{Idioma, Msg, msg};
-use crate::modelo::{Cobertura, ConferirAMao, Critica, Evidencia, Grupo, ItemFora, Local, Texto};
+use crate::modelo::{
+    Cobertura, ConferirAMao, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Texto,
+};
 use crate::validador::{Contexto, SaidaValidador, Validador};
 use crate::valor_externo;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use std::collections::{BTreeSet, HashSet};
+use std::path::Path;
 use std::sync::LazyLock;
+use std::time::Instant;
 
 const ID: &str = "secure-defaults";
+/// A ferramenta da parte de código.
+const OPENGREP: &str = "opengrep";
+/// O conector de quem a parte de código lê os argumentos fixos do Opengrep (`run.args`) e os códigos de
+/// saída aceitos (`run.exit_codes`), para as duas execuções nunca divergirem.
+const ARGS_DE: &str = "sast";
+
+/// O código que a parte com o Opengrep confere: Go, Python, JavaScript/TypeScript, Java/Kotlin e C#.
+const ARQUIVOS_DE_CODIGO: [&str; 14] = [
+    "**/*.go",
+    "**/*.py",
+    "**/*.js",
+    "**/*.mjs",
+    "**/*.cjs",
+    "**/*.jsx",
+    "**/*.ts",
+    "**/*.tsx",
+    "**/*.mts",
+    "**/*.cts",
+    "**/*.java",
+    "**/*.kt",
+    "**/*.kts",
+    "**/*.cs",
+];
 
 pub const VERIFICACAO_TLS: &str = "secure-defaults.tls-verification-disabled";
 pub const PROTOCOLO_ANTIGO: &str = "secure-defaults.legacy-tls-protocol";
@@ -376,6 +416,67 @@ fn tem_go_work_acima(go_mod: &str, arquivos: &HashSet<&str>) -> bool {
     }
 }
 
+static CODIGO: LazyLock<GlobSet> = LazyLock::new(|| conjunto(&ARQUIVOS_DE_CODIGO));
+
+/// Algum arquivo do escopo é código que a parte com o Opengrep confere?
+fn tem_codigo(escopo: &Escopo) -> bool {
+    escopo
+        .rastreados
+        .iter()
+        .chain(escopo.nao_rastreados.iter())
+        .any(|c| CODIGO.is_match(c))
+}
+
+fn opengrep() -> Option<&'static Ferramenta> {
+    ferramentas::buscar(OPENGREP)
+}
+
+/// O `run:` do `sast`, de onde saem os argumentos e os códigos de saída do Opengrep.
+fn execucao_do_opengrep() -> Option<&'static Declarativo> {
+    DECLARATIVOS
+        .iter()
+        .find(|d| d.id == ARGS_DE && d.ferramenta == OPENGREP)
+}
+
+/// Roda o Opengrep `bin` com as regras próprias sobre o código do escopo.
+fn rodar_codigo(bin: &Path, escopo: &Escopo, prazo: Instant) -> Result<SaidaValidador, Msg> {
+    // Sem o `run:` do `sast` (um erro interno que um teste impede), não há com que rodar.
+    let d = execucao_do_opengrep().ok_or_else(msg::engine_embedded_rules_failed)?;
+    let r = Rodada {
+        validador: ID,
+        ferramenta: OPENGREP,
+        args: d.args,
+        codigos: d.codigos,
+        arquivos: &CODIGO,
+        regras: regras_embutidas(ID),
+    };
+    rodar_motor(&r, bin, escopo, prazo)
+}
+
+/// Junta à saída dos leitores de configuração a da parte de código. Um arquivo que os leitores leram
+/// (um `.go`, pelo `//go:debug`) e que o Opengrep varreu conta uma vez em `itens_varridos`: só não foi
+/// varrido o que a parte de código pôs em `cobertura.fora`.
+fn juntar(saida: &mut SaidaValidador, codigo: SaidaValidador, lidos: &BTreeSet<String>) {
+    let fora_do_codigo: HashSet<&str> = codigo
+        .cobertura
+        .fora
+        .iter()
+        .filter_map(|i| match &i.o_que {
+            Texto::Literal(c) => Some(c.as_str()),
+            Texto::Msg(_) => None,
+        })
+        .collect();
+    let nos_dois = lidos
+        .iter()
+        .filter(|c| CODIGO.is_match(c.as_str()) && !fora_do_codigo.contains(c.as_str()))
+        .count() as u64;
+    saida.cobertura.itens_varridos += codigo.cobertura.itens_varridos.saturating_sub(nos_dois);
+    saida.cobertura.fora.extend(codigo.cobertura.fora);
+    saida.criticas.extend(codigo.criticas);
+    saida.nao_verificados.extend(codigo.nao_verificados);
+    saida.conferir_a_mao.extend(codigo.conferir_a_mao);
+}
+
 fn local(grupo: Grupo, arquivo: &str, linha: u32) -> Local {
     Local {
         grupo,
@@ -385,9 +486,60 @@ fn local(grupo: Grupo, arquivo: &str, linha: u32) -> Local {
     }
 }
 
+/// O que os leitores de configuração devolvem: a saída, os caminhos lidos e quantos candidatos havia
+/// (lidos ou não).
+struct Configuracao {
+    saida: SaidaValidador,
+    lidos: BTreeSet<String>,
+    candidatos: usize,
+}
+
+impl PadraoSeguro {
+    /// Como `executar`, com o executável do Opengrep em `bin` (`None`: ausente). Público para os testes.
+    pub fn executar_com(&self, ctx: &Contexto, bin: Option<&Path>) -> Result<SaidaValidador, Msg> {
+        let prazo = Instant::now() + declarativo::ORCAMENTO;
+        let Configuracao {
+            mut saida,
+            lidos,
+            candidatos,
+        } = configuracoes(&ctx.escopo);
+        if !tem_codigo(&ctx.escopo) {
+            return Ok(saida);
+        }
+        let codigo = match bin {
+            Some(bin) => rodar_codigo(bin, &ctx.escopo, prazo),
+            None => Err(msg::secure_defaults_code_needs_opengrep(
+                opengrep().map_or("", |f| f.versao),
+            )),
+        };
+        match codigo {
+            Ok(c) => juntar(&mut saida, c, &lidos),
+            // Sem nada de configuração, a parte de código é o validador inteiro.
+            Err(motivo) if candidatos == 0 => return Err(motivo),
+            Err(motivo) => saida.nao_verificados.push(NaoVerificado {
+                validador: ID.to_string(),
+                o_que: Texto::Msg(msg::secure_defaults_code_part()),
+                motivo,
+                como_resolver: msg::validator_fix_cause(),
+            }),
+        }
+        Ok(saida)
+    }
+}
+
 impl Validador for PadraoSeguro {
     fn id(&self) -> &'static str {
         ID
+    }
+
+    /// Os leitores do repo-guard e, na parte de código, o Opengrep.
+    fn ferramenta(&self) -> &'static str {
+        "repo-guard, opengrep"
+    }
+
+    /// A versão do Opengrep no manifesto (os leitores não têm versão própria além da do repo-guard).
+    fn versao(&self) -> Option<String> {
+        opengrep().map(|f| f.versao.to_string())
     }
 
     fn motivo_nao_aplica(&self) -> Msg {
@@ -395,133 +547,191 @@ impl Validador for PadraoSeguro {
     }
 
     fn aplica(&self, ctx: &Contexto) -> bool {
-        ctx.escopo
-            .rastreados
-            .iter()
-            .chain(ctx.escopo.nao_rastreados.iter())
-            .any(|c| !tipos_do_caminho(c).is_empty())
+        tem_codigo(&ctx.escopo)
+            || ctx
+                .escopo
+                .rastreados
+                .iter()
+                .chain(ctx.escopo.nao_rastreados.iter())
+                .any(|c| !tipos_do_caminho(c).is_empty())
     }
 
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
-        let escopo: &Escopo = &ctx.escopo;
-        let raiz = escopo.raiz.to_string_lossy().into_owned();
-        let todos: HashSet<&str> = escopo
-            .rastreados
-            .iter()
-            .chain(escopo.nao_rastreados.iter())
-            .map(String::as_str)
-            .collect();
-        let candidatos = escopo
-            .rastreados
-            .iter()
-            .map(|c| (Grupo::Rastreado, c))
-            .chain(
-                escopo
-                    .nao_rastreados
-                    .iter()
-                    .map(|c| (Grupo::NaoRastreado, c)),
-            );
+        let bin = opengrep().and_then(ferramentas::localizar);
+        self.executar_com(ctx, bin.as_deref())
+    }
+}
 
-        let mut saida = SaidaValidador::default();
-        let mut varridos = 0u64;
-        let mut fora: Vec<ItemFora> = Vec::new();
-        let mut vistos: BTreeSet<(String, String, u32, String)> = BTreeSet::new();
-        let mut vistos_conferir: BTreeSet<(String, u32, String)> = BTreeSet::new();
-        let mut vistos_fora: BTreeSet<String> = BTreeSet::new();
+/// Os leitores de configuração sobre os candidatos do escopo.
+fn configuracoes(escopo: &Escopo) -> Configuracao {
+    let raiz = escopo.raiz.to_string_lossy().into_owned();
+    let todos: HashSet<&str> = escopo
+        .rastreados
+        .iter()
+        .chain(escopo.nao_rastreados.iter())
+        .map(String::as_str)
+        .collect();
+    let candidatos = escopo
+        .rastreados
+        .iter()
+        .map(|c| (Grupo::Rastreado, c))
+        .chain(
+            escopo
+                .nao_rastreados
+                .iter()
+                .map(|c| (Grupo::NaoRastreado, c)),
+        );
 
-        for (grupo, caminho) in candidatos {
-            let tipos = tipos_do_caminho(caminho);
-            if tipos.is_empty() {
-                continue;
-            }
-            let Some(bytes) = escopo.ler(caminho) else {
-                fora.push(ItemFora {
-                    o_que: Texto::literal(caminho),
-                    motivo: msg::secure_defaults_unreadable(),
-                });
-                continue;
-            };
-            varridos += 1;
-            let texto = String::from_utf8_lossy(&bytes);
-            let mut achados: Vec<Achado> = Vec::new();
-            for tipo in tipos {
-                match tipo {
-                    Tipo::Nginx => achados.extend(nginx::analisar(&texto, &raiz)),
-                    Tipo::Apache => achados.extend(apache::analisar(&texto, &raiz)),
-                    Tipo::Haproxy => achados.extend(haproxy::analisar(&texto)),
-                    Tipo::Caddy => achados.extend(caddy::analisar(&texto, &raiz)),
-                    Tipo::Traefik => achados.extend(traefik::analisar(&texto)),
-                    // Com `go.work` no diretório ou acima, o Go ignora o `godebug` do `go.mod`:
-                    // valem as linhas do `go.work`, que é candidato por si.
-                    Tipo::GoMod => {
-                        if !tem_go_work_acima(caminho, &todos) {
-                            achados.extend(go::analisar_godebug(&texto));
-                        }
+    let mut saida = SaidaValidador::default();
+    let mut lidos: BTreeSet<String> = BTreeSet::new();
+    let mut candidatos_vistos = 0usize;
+    let mut fora: Vec<ItemFora> = Vec::new();
+    let mut vistos: BTreeSet<(String, String, u32, String)> = BTreeSet::new();
+    let mut vistos_conferir: BTreeSet<(String, u32, String)> = BTreeSet::new();
+    let mut vistos_fora: BTreeSet<String> = BTreeSet::new();
+
+    for (grupo, caminho) in candidatos {
+        let tipos = tipos_do_caminho(caminho);
+        if tipos.is_empty() {
+            continue;
+        }
+        candidatos_vistos += 1;
+        let Some(bytes) = escopo.ler(caminho) else {
+            fora.push(ItemFora {
+                o_que: Texto::literal(caminho),
+                motivo: msg::secure_defaults_unreadable(),
+            });
+            continue;
+        };
+        lidos.insert(caminho.clone());
+        let texto = String::from_utf8_lossy(&bytes);
+        let mut achados: Vec<Achado> = Vec::new();
+        for tipo in tipos {
+            match tipo {
+                Tipo::Nginx => achados.extend(nginx::analisar(&texto, &raiz)),
+                Tipo::Apache => achados.extend(apache::analisar(&texto, &raiz)),
+                Tipo::Haproxy => achados.extend(haproxy::analisar(&texto)),
+                Tipo::Caddy => achados.extend(caddy::analisar(&texto, &raiz)),
+                Tipo::Traefik => achados.extend(traefik::analisar(&texto)),
+                // Com `go.work` no diretório ou acima, o Go ignora o `godebug` do `go.mod`:
+                // valem as linhas do `go.work`, que é candidato por si.
+                Tipo::GoMod => {
+                    if !tem_go_work_acima(caminho, &todos) {
+                        achados.extend(go::analisar_godebug(&texto));
                     }
-                    Tipo::GoWork => achados.extend(go::analisar_godebug(&texto)),
-                    Tipo::GoFonte => achados.extend(go::analisar_fonte(caminho, &texto)),
-                    Tipo::Cargo => match cargo::analisar(&texto) {
-                        Ok(a) => achados.extend(a),
-                        Err(motivo) => fora.push(ItemFora {
-                            o_que: Texto::literal(caminho),
-                            motivo,
-                        }),
-                    },
                 }
-            }
-            for a in achados {
-                match a {
-                    Achado::Critica {
-                        regra,
-                        linha,
-                        evidencia,
-                    } => {
-                        if vistos.insert((
-                            regra.to_string(),
-                            caminho.clone(),
-                            linha,
-                            evidencia.para_id(),
-                        )) {
-                            saida.criticas.push(Critica {
-                                regra: regra.to_string(),
-                                nivel_origem: None,
-                                local: local(grupo, caminho, linha),
-                                evidencia,
-                                ferramenta: "repo-guard".to_string(),
-                            });
-                        }
-                    }
-                    Achado::Conferir {
-                        o_que,
+                Tipo::GoWork => achados.extend(go::analisar_godebug(&texto)),
+                Tipo::GoFonte => achados.extend(go::analisar_fonte(caminho, &texto)),
+                Tipo::Cargo => match cargo::analisar(&texto) {
+                    Ok(a) => achados.extend(a),
+                    Err(motivo) => fora.push(ItemFora {
+                        o_que: Texto::literal(caminho),
                         motivo,
+                    }),
+                },
+            }
+        }
+        for a in achados {
+            match a {
+                Achado::Critica {
+                    regra,
+                    linha,
+                    evidencia,
+                } => {
+                    if vistos.insert((
+                        regra.to_string(),
+                        caminho.clone(),
                         linha,
-                    } => {
-                        if vistos_conferir.insert((caminho.clone(), linha, o_que.em(Idioma::En))) {
-                            saida.conferir_a_mao.push(ConferirAMao {
-                                validador: ID.to_string(),
-                                o_que,
-                                motivo,
-                                arquivo: Some(caminho.clone()),
-                                linha: Some(linha),
-                            });
-                        }
+                        evidencia.para_id(),
+                    )) {
+                        saida.criticas.push(Critica {
+                            regra: regra.to_string(),
+                            nivel_origem: None,
+                            local: local(grupo, caminho, linha),
+                            evidencia,
+                            ferramenta: "repo-guard".to_string(),
+                        });
                     }
-                    Achado::Fora { o_que } => {
-                        if vistos_fora.insert(o_que.clone()) {
-                            fora.push(ItemFora {
-                                o_que: Texto::Literal(o_que),
-                                motivo: msg::secure_defaults_include_outside(),
-                            });
-                        }
+                }
+                Achado::Conferir {
+                    o_que,
+                    motivo,
+                    linha,
+                } => {
+                    if vistos_conferir.insert((caminho.clone(), linha, o_que.em(Idioma::En))) {
+                        saida.conferir_a_mao.push(ConferirAMao {
+                            validador: ID.to_string(),
+                            o_que,
+                            motivo,
+                            arquivo: Some(caminho.clone()),
+                            linha: Some(linha),
+                        });
+                    }
+                }
+                Achado::Fora { o_que } => {
+                    if vistos_fora.insert(o_que.clone()) {
+                        fora.push(ItemFora {
+                            o_que: Texto::Literal(o_que),
+                            motivo: msg::secure_defaults_include_outside(),
+                        });
                     }
                 }
             }
         }
+    }
 
-        saida.cobertura = Cobertura {
-            itens_varridos: varridos,
-            fora,
-        };
-        Ok(saida)
+    saida.cobertura = Cobertura {
+        itens_varridos: lidos.len() as u64,
+        fora,
+    };
+    Configuracao {
+        saida,
+        lidos,
+        candidatos: candidatos_vistos,
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    /// A parte de código roda o Opengrep com os argumentos e os códigos de saída do `sast`, lidos do
+    /// `run:` dele: as flags fixas (supressão inline e lista de ignorados desligadas) valem para as duas.
+    #[test]
+    fn opengrep_roda_com_o_run_do_sast() {
+        let d = execucao_do_opengrep().expect("o sast é declarativo e roda o opengrep");
+        for flag in [
+            "--config",
+            "{config}",
+            "--no-rewrite-rule-ids",
+            "--disable-nosem",
+            "--x-ignore-semgrepignore-files",
+            "--json",
+            "{saida}",
+            "{pasta}",
+        ] {
+            assert!(d.args.contains(&flag), "{flag}: {:?}", d.args);
+        }
+        assert_eq!(d.codigos, &[0]);
+        assert_eq!(
+            regras_embutidas(ID)
+                .iter()
+                .map(|(n, _)| *n)
+                .collect::<Vec<_>>(),
+            vec!["tls-code.yml"]
+        );
+    }
+
+    #[test]
+    fn codigo_das_linguagens_da_parte_de_codigo() {
+        for c in [
+            "a.go", "b/a.py", "a.js", "a.mjs", "a.cjs", "a.jsx", "a.ts", "a.tsx", "a.mts", "a.cts",
+            "A.java", "A.kt", "a.kts", "A.cs",
+        ] {
+            assert!(CODIGO.is_match(c), "{c}");
+        }
+        for c in ["a.rs", "a.php", "a.rb", "nginx.conf", "a.go.fixture"] {
+            assert!(!CODIGO.is_match(c), "{c}");
+        }
     }
 }

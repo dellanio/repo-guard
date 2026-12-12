@@ -1,0 +1,10 @@
+import javax.net.ssl.HostnameVerifier
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLParameters
+
+val strict = HostnameVerifier { hostname, _ -> hostname == "example.org" }
+val modern: SSLContext = SSLContext.getInstance("TLS")
+
+fun configure(params: SSLParameters) {
+    params.setNamedGroups(arrayOf("x25519mlkem768", "x25519"))
+}

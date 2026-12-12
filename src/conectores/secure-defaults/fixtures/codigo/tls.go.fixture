@@ -1,0 +1,15 @@
+package main
+
+import "crypto/tls"
+
+// InsecureSkipVerify: true in a comment is not a finding.
+func configs() []*tls.Config {
+	return []*tls.Config{
+		{InsecureSkipVerify: true},
+		{MinVersion: tls.VersionTLS10},
+		{CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256}},
+		{CurvePreferences: []tls.CurveID{
+			tls.CurveP384,
+		}},
+	}
+}

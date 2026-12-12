@@ -26,7 +26,7 @@ secure-defaults.rustls-without-post-quantum:
   how_to_fix: "开启 `rustls` 的 `aws_lc_rs`（或 `aws-lc-rs`）特性，或保留默认特性。"
 
 messages:
-  secure-defaults.not_applicable: "没有 TLS 配置、go.mod 或 Cargo.toml"
+  secure-defaults.not_applicable: "没有 TLS 配置、go.mod、Cargo.toml，也没有 Go、Python、JavaScript、TypeScript、Java、Kotlin 或 C# 代码"
   secure-defaults.unreadable: "无法读取：符号链接、超过大小限制或已被移除"
   secure-defaults.invalid_toml: "TOML 无效：未读取该文件"
   secure-defaults.include_outside: "include 指向仓库之外：未分析"
@@ -35,3 +35,5 @@ messages:
   secure-defaults.no_tls13: "{value}（不含 TLSv1.3）"
   secure-defaults.rustls_ring_only: "rustls default-features=false 且使用 ring，没有 aws_lc_rs"
   secure-defaults.removed_key: "{value}（已移除的键；请删除该行）"
+  secure-defaults.code_part: "应用代码中的 TLS（Go、Python、JavaScript/TypeScript、Java/Kotlin、C#）"
+  secure-defaults.code_needs_opengrep: "repo-guard 工具文件夹中未安装 opengrep {version}，因此未检查应用代码；请运行 `repoguard doctor --install`"

@@ -1,0 +1,14 @@
+import ssl
+
+import requests
+
+
+def fetch(u):
+    return requests.get(u, verify=False)
+
+
+ctx = ssl._create_unverified_context()
+strict = ssl.create_default_context()
+strict.verify_mode = ssl.CERT_NONE
+legacy = ssl.SSLContext(ssl.PROTOCOL_TLSv1_1)
+sock = ssl.wrap_socket(raw, cert_reqs=ssl.CERT_NONE)

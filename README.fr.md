@@ -95,7 +95,7 @@ Exécute le Gitleaks du manifeste sur une copie temporaire du périmètre (arbor
 
 #### `secure-defaults` : régressions par rapport aux valeurs sûres par défaut
 
-Lit la configuration de nginx, Apache, HAProxy, Caddy et Traefik, `go.mod`, `go.work` et `//go:debug`, ainsi que `Cargo.toml`. Sans configuration, la valeur par défaut du runtime s'applique et rien n'est signalé.
+Lit la configuration de nginx, Apache, HAProxy, Caddy et Traefik, `go.mod`, `go.work` et `//go:debug`, ainsi que `Cargo.toml`. Avec Opengrep, il lit aussi le code de l'application en Go, Python, JavaScript/TypeScript, Java/Kotlin et C# (vérification du certificat désactivée, anciennes versions de TLS, listes fixes de groupes d'échange de clés) ; sans Opengrep, cette vérification du code apparaît comme non vérifiée. Sans configuration, la valeur par défaut du runtime s'applique et rien n'est signalé.
 
 | Règle | Gravité | Objectif |
 |---|:---:|---|
@@ -486,7 +486,7 @@ Les tests qui exécutent le vrai Gitleaks ne s'exécutent qu'avec `REPOGUARD_TES
 ## ⚠️ Limitations
 
 - Seuls `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions` et `waivers` s'exécutent aujourd'hui. Les autres connecteurs apparaissent comme `not_verified` (« pas encore disponible »).
-- `secure-defaults` ne lit pas encore le code source ; les règles sur le code arriveront dans une version ultérieure.
+- Dans le code de l'application, `secure-defaults` ne voit que la configuration TLS écrite dans le code lui-même. Une valeur lue à l'exécution du programme (une variable d'environnement, un fichier de configuration) n'est pas vérifiée.
 - `secure-defaults` ne suit pas un `include` relatif vers un fichier qui n'est pas lui-même un candidat (par exemple `include snippets/tls.inc;` dans nginx). Un `include` vers un fichier situé hors du dépôt n'est pas suivi non plus : il est listé sous `coverage.excluded` (hors couverture) et ne change pas le verdict.
 - `secrets` analyse une copie temporaire aplatie du périmètre, donc les exclusions de dossiers par défaut de Gitleaks (comme `node_modules/` et `vendor/`) ne s'appliquent pas. Cela peut ajouter des constats, jamais en masquer. Les fichiers de plus de 5 000 000 d'octets sont ignorés et listés dans la couverture avec le motif.
 - Les stacks détectées sans connecteur propre donnent une évaluation partielle.

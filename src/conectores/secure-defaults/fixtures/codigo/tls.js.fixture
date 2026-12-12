@@ -1,0 +1,7 @@
+const https = require('https');
+const tls = require('tls');
+
+const agent = new https.Agent({ rejectUnauthorized: false });
+process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+const legacy = tls.createSecureContext({ minVersion: 'TLSv1' });
+const fixed = tls.createSecureContext({ ecdhCurve: 'X25519:P-256' });

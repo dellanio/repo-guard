@@ -1,0 +1,30 @@
+import java.security.cert.CertificateException;
+import java.security.cert.X509Certificate;
+import javax.net.ssl.HostnameVerifier;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSession;
+import javax.net.ssl.X509TrustManager;
+
+public class Clean {
+    static class Delegating implements X509TrustManager {
+        private final X509TrustManager inner;
+        Delegating(X509TrustManager inner) { this.inner = inner; }
+        public void checkClientTrusted(X509Certificate[] chain, String authType) throws CertificateException {
+            inner.checkClientTrusted(chain, authType);
+        }
+        public void checkServerTrusted(X509Certificate[] chain, String authType) throws CertificateException {
+            inner.checkServerTrusted(chain, authType);
+        }
+        public X509Certificate[] getAcceptedIssuers() { return inner.getAcceptedIssuers(); }
+    }
+
+    static final HostnameVerifier STRICT = new HostnameVerifier() {
+        public boolean verify(String hostname, SSLSession session) { return "example.org".equals(hostname); }
+    };
+
+    void configure(SSLParameters params) throws Exception {
+        SSLContext modern = SSLContext.getInstance("TLSv1.3");
+        params.setNamedGroups(new String[]{"X25519MLKEM768", "x25519"});
+    }
+}

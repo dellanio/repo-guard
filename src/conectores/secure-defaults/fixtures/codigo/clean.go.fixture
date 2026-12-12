@@ -1,0 +1,16 @@
+package main
+
+import "crypto/tls"
+
+func configs() []*tls.Config {
+	return []*tls.Config{
+		{InsecureSkipVerify: false},
+		{MinVersion: tls.VersionTLS13},
+		{MinVersion: tls.VersionTLS12},
+		{CurvePreferences: []tls.CurveID{tls.X25519MLKEM768, tls.X25519}},
+		{CurvePreferences: []tls.CurveID{
+			tls.X25519,
+			tls.SecP256r1MLKEM768,
+		}},
+	}
+}

@@ -4,7 +4,10 @@ stacks: [universal]
 public_only: false
 status: active
 flavor: rust
-tools: []
+# A parte de código roda o Opengrep com as regras próprias de `rules/` e os mesmos argumentos fixos do
+# `sast` (lidos do `run.args` dele, nunca copiados). Os leitores de configuração não precisam de
+# ferramenta: sem o Opengrep, eles continuam valendo, e só a parte de código fica `not_verified`.
+tools: [opengrep]
 order: 55
 rules:
   - id: secure-defaults.tls-verification-disabled
@@ -76,7 +79,7 @@ rules:
       - "https://www.rfc-editor.org/rfc/rfc10024.html"
 
 messages:
-  secure-defaults.not_applicable: "no TLS configuration, go.mod or Cargo.toml"
+  secure-defaults.not_applicable: "no TLS configuration, go.mod, Cargo.toml or Go, Python, JavaScript, TypeScript, Java, Kotlin or C# code"
   secure-defaults.unreadable: "unreadable: symbolic link, above the size limit or removed"
   secure-defaults.invalid_toml: "invalid TOML: the file was not read"
   secure-defaults.include_outside: "include outside the repository: not analyzed"
@@ -86,3 +89,5 @@ messages:
   secure-defaults.no_tls13: "{value} (no TLSv1.3)"
   secure-defaults.rustls_ring_only: "rustls default-features=false with ring, no aws_lc_rs"
   secure-defaults.removed_key: "{value} (removed key; delete the line)"
+  secure-defaults.code_part: "TLS in the application code (Go, Python, JavaScript/TypeScript, Java/Kotlin, C#)"
+  secure-defaults.code_needs_opengrep: "opengrep {version} is not installed in the repo-guard tools folder, so the application code was not checked; run `repoguard doctor --install`"

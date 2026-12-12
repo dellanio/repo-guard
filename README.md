@@ -95,7 +95,7 @@ Runs the manifest's Gitleaks on a temporary copy of the scope (tree, history and
 
 #### `secure-defaults`: regressions from secure defaults
 
-Reads nginx, Apache, HAProxy, Caddy and Traefik configuration, `go.mod`, `go.work` and `//go:debug`, and `Cargo.toml`. No configuration means the runtime default applies, and nothing is reported.
+Reads nginx, Apache, HAProxy, Caddy and Traefik configuration, `go.mod`, `go.work` and `//go:debug`, and `Cargo.toml`. With Opengrep, it also reads application code in Go, Python, JavaScript/TypeScript, Java/Kotlin and C# (certificate verification turned off, old TLS versions, fixed key-exchange group lists); without Opengrep, that code check is listed as not verified. No configuration means the runtime default applies, and nothing is reported.
 
 | Rule | Severity | Objective |
 |---|:---:|---|
@@ -486,7 +486,7 @@ The tests that run the real Gitleaks only run with `REPOGUARD_TEST_TOOLS=1`, aft
 ## ⚠️ Limitations
 
 - Only `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions` and `waivers` run today. The other connectors appear as `not_verified` ("not available yet").
-- `secure-defaults` does not read source code yet; code rules come in a later version.
+- In application code, `secure-defaults` only sees TLS settings written in the code itself. A value read when the program runs (an environment variable, a configuration file) is not checked.
 - `secure-defaults` does not follow a relative `include` of a file that is not itself a candidate (for example `include snippets/tls.inc;` in nginx). An `include` of a file outside the repository is not followed either: it is listed under `coverage.excluded` (out of coverage) and does not change the verdict.
 - `secrets` scans a flattened temporary copy of the scope, so Gitleaks' default folder exclusions (such as `node_modules/` and `vendor/`) do not apply. This can add findings, never hide them. Files over 5,000,000 bytes are skipped and listed in the coverage with the reason.
 - Detected stacks without their own connector come out as a partial evaluation.

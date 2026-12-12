@@ -1,0 +1,19 @@
+import ssl
+
+import requests
+
+
+def fetch(u):
+    return requests.get(u, verify=True)
+
+
+ctx = ssl.create_default_context()
+ctx.verify_mode = ssl.CERT_REQUIRED
+modern = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+modern.minimum_version = ssl.TLSVersion.TLSv1_2
+
+if ctx.verify_mode == ssl.CERT_NONE:
+    raise ValueError("certificate verification is off")
+
+# PyJWT 1.x: not TLS, so not a finding of this rule.
+claims = jwt.decode(token, verify=False)

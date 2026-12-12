@@ -27,7 +27,7 @@ secure-defaults.rustls-without-post-quantum:
   how_to_fix: "Activez la feature `aws_lc_rs` (ou `aws-lc-rs`) de `rustls`, ou gardez les features par défaut."
 
 messages:
-  secure-defaults.not_applicable: "pas de configuration TLS, de go.mod ni de Cargo.toml"
+  secure-defaults.not_applicable: "pas de configuration TLS, de go.mod, de Cargo.toml ni de code Go, Python, JavaScript, TypeScript, Java, Kotlin ou C#"
   secure-defaults.unreadable: "illisible : lien symbolique, au-dessus de la limite de taille ou supprimé"
   secure-defaults.invalid_toml: "TOML invalide : le fichier n'a pas été lu"
   secure-defaults.include_outside: "include hors du dépôt : non analysé"
@@ -36,3 +36,5 @@ messages:
   secure-defaults.no_tls13: "{value} (sans TLSv1.3)"
   secure-defaults.rustls_ring_only: "rustls default-features=false avec ring, sans aws_lc_rs"
   secure-defaults.removed_key: "{value} (clé supprimée ; retirez la ligne)"
+  secure-defaults.code_part: "TLS dans le code de l'application (Go, Python, JavaScript/TypeScript, Java/Kotlin, C#)"
+  secure-defaults.code_needs_opengrep: "opengrep {version} n'est pas installé dans le dossier des outils de repo-guard, donc le code de l'application n'a pas été vérifié ; exécutez `repoguard doctor --install`"

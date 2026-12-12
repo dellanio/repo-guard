@@ -95,7 +95,7 @@ Roda o Gitleaks do manifesto em uma cópia temporária do escopo (árvore, hist�
 
 #### `secure-defaults`: retrocessos em relação aos padrões seguros
 
-Lê a configuração de nginx, Apache, HAProxy, Caddy e Traefik, `go.mod`, `go.work` e `//go:debug`, e `Cargo.toml`. Sem configuração, vale o padrão do runtime e nada é reportado.
+Lê a configuração de nginx, Apache, HAProxy, Caddy e Traefik, `go.mod`, `go.work` e `//go:debug`, e `Cargo.toml`. Com o Opengrep, lê também o código da aplicação em Go, Python, JavaScript/TypeScript, Java/Kotlin e C# (verificação de certificado desligada, versões antigas de TLS, listas fixas de grupos de troca de chaves); sem o Opengrep, essa conferência do código aparece como não verificada. Sem configuração, vale o padrão do runtime e nada é reportado.
 
 | Regra | Gravidade | Objetivo |
 |---|:---:|---|
@@ -486,7 +486,7 @@ Os testes que rodam o Gitleaks de verdade só rodam com `REPOGUARD_TEST_TOOLS=1`
 ## ⚠️ Limitações
 
 - Hoje só rodam `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions` e `waivers`. Os outros conectores aparecem como `not_verified` ("ainda não disponível").
-- O `secure-defaults` ainda não lê código-fonte; as regras de código chegam em uma versão futura.
+- No código da aplicação, o `secure-defaults` só vê a configuração de TLS escrita no próprio código. Um valor lido quando o programa roda (variável de ambiente, arquivo de configuração) não é conferido.
 - O `secure-defaults` não segue um `include` relativo de um arquivo que não seja, ele mesmo, um candidato (por exemplo `include snippets/tls.inc;` no nginx). Um `include` de um arquivo fora do repositório também não é seguido: ele aparece em `coverage.excluded` (fora da cobertura) e não muda o veredito.
 - O `secrets` analisa uma cópia temporária achatada do escopo, então as exclusões de pasta padrão do Gitleaks (como `node_modules/` e `vendor/`) não valem. Isso pode acrescentar achados, nunca escondê-los. Arquivos com mais de 5.000.000 de bytes são pulados e listados na cobertura com o motivo.
 - Stacks detectadas sem conector próprio resultam em uma avaliação parcial.

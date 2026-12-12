@@ -150,14 +150,15 @@ fn scan_avisa_no_stderr_e_json_fica_limpo() {
                 .contains(&"secrets".into())
             && a["version"].is_string()
     }));
-    // O `sast` é ativo e universal: o Opengrep entra na lista mesmo que o repositório não tenha arquivo
-    // das linguagens dele (a checagem olha a stack e a configuração, não os arquivos).
+    // O `sast` e o `secure-defaults` são ativos e universais: o Opengrep entra na lista mesmo que o
+    // repositório não tenha arquivo das linguagens deles (a checagem olha a stack e a configuração, não
+    // os arquivos).
     assert!(aus.iter().any(|a| {
         a["tool"] == "opengrep" && a["connectors"].as_array().unwrap().contains(&"sast".into())
     }));
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(
-        err.contains("Missing 2 tools: gitleaks (secrets), opengrep (sast)"),
+        err.contains("Missing 2 tools: gitleaks (secrets), opengrep (sast, secure-defaults)"),
         "{err}"
     );
     assert!(err.contains("repoguard doctor --install"), "{err}");

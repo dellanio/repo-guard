@@ -95,7 +95,7 @@
 
 #### `secure-defaults`：安全默认值的退化
 
-读取 nginx、Apache、HAProxy、Caddy 和 Traefik 的配置，`go.mod`、`go.work` 和 `//go:debug`，以及 `Cargo.toml`。没有配置意味着采用运行时默认值，此时不会报告任何内容。
+读取 nginx、Apache、HAProxy、Caddy 和 Traefik 的配置，`go.mod`、`go.work` 和 `//go:debug`，以及 `Cargo.toml`。安装 Opengrep 后，还会读取 Go、Python、JavaScript/TypeScript、Java/Kotlin 和 C# 的应用代码（关闭证书验证、旧版 TLS、固定的密钥交换组列表）；没有 Opengrep 时，这项代码检查会列为未验证。没有配置意味着采用运行时默认值，此时不会报告任何内容。
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
@@ -486,7 +486,7 @@ cargo test --locked
 ## ⚠️ 限制
 
 - 目前只有 `secrets`、`forbidden-files`、`secure-defaults`、`hygiene`、`loose-suppressions` 和 `waivers` 会运行。其他连接器显示为 `not_verified`（“尚不可用”）。
-- `secure-defaults` 目前还不读取源代码；代码规则将在后续版本中提供。
+- 在应用代码中，`secure-defaults` 只能看到写在代码里的 TLS 设置。程序运行时才读取的值（环境变量、配置文件）不会被检查。
 - `secure-defaults` 不会跟随对本身不是候选文件的相对 `include`（例如 nginx 中的 `include snippets/tls.inc;`）。对仓库之外文件的 `include` 同样不会被跟随：它会列在 `coverage.excluded`（覆盖范围之外）下，不影响结论。
 - `secrets` 扫描的是范围的扁平化临时副本，因此 Gitleaks 默认的文件夹排除规则（如 `node_modules/` 和 `vendor/`）不会生效。这可能增加发现，但绝不会隐藏发现。超过 5,000,000 字节的文件会被跳过，并连同原因列在覆盖范围中。
 - 检测到但没有专属连接器的技术栈，评估结果为部分评估。

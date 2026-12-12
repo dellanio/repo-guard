@@ -27,7 +27,7 @@ secure-defaults.rustls-without-post-quantum:
   how_to_fix: "Ligue a feature `aws_lc_rs` (ou `aws-lc-rs`) do `rustls`, ou deixe os recursos padrão."
 
 messages:
-  secure-defaults.not_applicable: "nenhuma configuração TLS, go.mod ou Cargo.toml"
+  secure-defaults.not_applicable: "nenhuma configuração TLS, go.mod, Cargo.toml nem código em Go, Python, JavaScript, TypeScript, Java, Kotlin ou C#"
   secure-defaults.unreadable: "ilegível: link simbólico, acima do limite de tamanho ou removido"
   secure-defaults.invalid_toml: "TOML inválido: o arquivo não foi lido"
   secure-defaults.include_outside: "include fora do repositório: não analisado"
@@ -36,3 +36,5 @@ messages:
   secure-defaults.no_tls13: "{value} (sem TLSv1.3)"
   secure-defaults.rustls_ring_only: "rustls default-features=false com ring, sem aws_lc_rs"
   secure-defaults.removed_key: "{value} (chave removida; remova a linha)"
+  secure-defaults.code_part: "TLS no código da aplicação (Go, Python, JavaScript/TypeScript, Java/Kotlin, C#)"
+  secure-defaults.code_needs_opengrep: "o opengrep {version} não está instalado na pasta de ferramentas do repo-guard, então o código da aplicação não foi conferido; rode `repoguard doctor --install`"

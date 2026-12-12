@@ -88,8 +88,9 @@ pub struct Rodada<'a> {
     pub regras: &'a [(&'a str, &'a str)],
 }
 
-/// Prazo do conector declarativo, abaixo dos 120 s do executor de validadores.
-const ORCAMENTO: Duration = Duration::from_secs(110);
+/// Prazo do conector declarativo (e da parte de código do `secure-defaults`), abaixo dos 120 s do executor
+/// de validadores.
+pub const ORCAMENTO: Duration = Duration::from_secs(110);
 /// Tempo mínimo que precisa sobrar para valer a pena iniciar a ferramenta.
 const MINIMO_FERRAMENTA: Duration = Duration::from_secs(1);
 /// Tamanho máximo da evidência (a primeira linha do trecho), em caracteres.

@@ -85,8 +85,11 @@ No rule text in Rust code. Translations live next to it (see "Translating" below
   placeholders only, never text from the repository), the output format and the files it receives. Opengrep
   rules live in `rules/*.yml`, embedded in the binary; each rule id must be a catalog rule of the same
   connector. Opengrep keeps only the first rule with a given id and drops the others with just a warning,
-  so write one rule per id; a rule that covers several languages needs patterns that parse in all of them
-  (see `src/conectores/sast/rules/weak-crypto.yml`).
+  so write one rule per id. In a rule that covers several languages, Opengrep parses each `pattern` with
+  the first language of `languages` only and matches the result against files of every language: every
+  `pattern` must be valid in that first language, and syntax that exists only in another language goes in a
+  `pattern-regex` (see `src/conectores/sast/rules/weak-crypto.yml` and
+  `src/conectores/secure-defaults/rules/tls-code.yml`).
 
 ## How to register a new connector
 

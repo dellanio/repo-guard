@@ -1,0 +1,3 @@
+import * as https from 'https';
+
+export const agent = new https.Agent({ rejectUnauthorized: true, minVersion: 'TLSv1.3' });
