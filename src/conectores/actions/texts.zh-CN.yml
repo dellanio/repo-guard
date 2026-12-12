@@ -39,3 +39,27 @@ actions.missing-top-level-permissions:
   title: "workflow 缺少顶层 `permissions:`"
   why: "没有该块时，token 使用仓库的默认权限，通常比所需的更宽。"
   how_to_fix: "在顶部声明 `permissions: contents: read`，只在需要的 job 中提升权限。"
+
+actions.zizmor.*:
+  title: "zizmor 发现的问题"
+  why: "zizmor 在工作流、action 或 Dependabot 配置中发现了有风险的模式。"
+  how_to_fix: "阅读该审计项的文档并修复问题，或记录一个有理由的豁免（waiver）。"
+
+messages:
+  actions.not_applicable: "没有 GitHub Actions 工作流（`.github/workflows/*.yml`）或 action（`action.yml`）"
+  actions.unreadable: "无法读取：符号链接、超过大小限制或已删除"
+  actions.invalid_yaml: "不是有效的 YAML，或不是映射：repo-guard 的规则没有检查此文件"
+  actions.invalid_yaml_fix: "修正 YAML（GitHub 同样会拒绝它）后重新运行。"
+  actions.no_top_level_permissions: "顶层没有 `permissions:` 块"
+  actions.runs_on: "作业 `{job}` 的 `runs-on`：{value}"
+  actions.uses: "`uses: {value}`"
+  actions.value_is_expression: "该值是 `${{ }}` 表达式，只有在工作流运行时才能确定"
+  actions.runner_group: "该作业在 runner 组上运行，组中可能有自托管 runner"
+  actions.unknown_runner_label: "该标签不是 GitHub 托管 runner（`ubuntu-*`、`windows-*`、`macos-*`），可能是自托管 runner"
+  actions.syntax_check: "actionlint 无法读取该工作流（{message}）；GitHub 可能拒绝它，检查可能不完整"
+  actions.zizmor_part: "zizmor 对工作流和 action 的审计"
+  actions.actionlint_part: "actionlint 对工作流的检查"
+  actions.zizmor_missing: "repo-guard 工具文件夹中未安装 zizmor {version}，因此没有运行它的审计；请运行 `repoguard doctor --install`"
+  actions.actionlint_missing: "repo-guard 工具文件夹中未安装 actionlint {version}，因此没有运行它的检查；请运行 `repoguard doctor --install`"
+  actions.exit_code_mismatch: "{tool}：退出码 {code} 与其输出中的发现不一致"
+  actions.zizmor_unexpected_severity: "zizmor：审计项 {audit} 的严重性为 {severity}，不是 High、Medium、Low 或 Informational"

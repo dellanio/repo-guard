@@ -271,14 +271,13 @@ fn donos_externos() {
 /// Os donos da tabela do desenho. Todo dono tem de existir no catálogo de conectores; e só se descarta
 /// regra cujo dono está ATIVO (senão o achado some enquanto ninguém o cobre).
 ///
-/// `AINDA_PLANEJADOS` é uma catraca: enquanto o `actions` é `planned` (até a Tarefa 8), as regras
-/// `config.gha-*` saem como `patterns.config.gha-*`. Quando o `actions` ficar `active`, a segunda
-/// asserção abaixo falha de propósito: quem ativa o `actions` tem de esvaziar esta lista (e o teste
-/// passa a exigir que o dono esteja ativo, e que as regras `config.gha-*` sejam descartadas).
+/// `AINDA_PLANEJADOS` é uma catraca: enquanto um dono é `planned`, as regras dele saem como `patterns.*`.
+/// O `actions` ficou ativo na Tarefa 8 e saiu da lista: todo dono tem de estar ativo, e as regras
+/// `config.gha-*` são descartadas.
 #[test]
 fn todo_dono_externo_esta_ativo() {
     const DONOS: [&str; 4] = ["secrets", "sast", "secure-defaults", "actions"];
-    const AINDA_PLANEJADOS: [&str; 1] = ["actions"];
+    const AINDA_PLANEJADOS: [&str; 0] = [];
     for dono in DONOS {
         let e = VALIDADORES_ESPERADOS
             .iter()
@@ -324,6 +323,10 @@ fn descarta_so_com_dono_ativo() {
         "code.weak-cipher",
         "code.tls-verify-off",
         "config.weak-tls-version",
+        "config.gha-pull-request-target",
+        "config.gha-script-injection",
+        "config.gha-unpinned-action",
+        "config.gha-write-all",
     ] {
         assert!(descartada(regra), "{regra}: dono ativo, descarta");
     }
@@ -501,21 +504,17 @@ fn regras_com_dono_ativo_somem_e_as_demais_saem() {
         "{regras:?}"
     );
     assert!(regras.contains(&"patterns.code.eval"), "{regras:?}");
-    // `actions` ainda é planejado: `config.gha-*` sai como `patterns.config.gha-*`; ao ativá-lo (Tarefa 8)
-    // `descartada` passa a ser verdadeira e estas duas somem sem mudar o código.
-    let actions_ativo = VALIDADORES_ESPERADOS
-        .iter()
-        .any(|e| e.id == "actions" && e.estado == Estado::Ativo);
+    // O `actions` é ativo (Tarefa 8): `config.gha-*` é dele e não sai como `patterns.config.gha-*`.
     for regra in [
         "patterns.config.gha-pull-request-target",
         "patterns.config.gha-script-injection",
     ] {
-        assert_eq!(
-            regras.contains(&regra),
-            !actions_ativo,
-            "{regra}: {regras:?}"
-        );
+        assert!(!regras.contains(&regra), "{regra}: {regras:?}");
     }
+    assert!(
+        !regras.iter().any(|r| r.starts_with("patterns.config.gha-")),
+        "{regras:?}"
+    );
 }
 
 #[test]

@@ -8,6 +8,9 @@
 pub mod declarativo;
 pub mod esquema;
 
+/// Público para os testes das regras próprias e da leitura do zizmor e do actionlint.
+#[path = "actions/mod.rs"]
+pub mod actions;
 #[path = "forbidden-files/mod.rs"]
 mod arquivos_proibidos;
 #[path = "hygiene/mod.rs"]
@@ -28,6 +31,7 @@ pub mod segredos;
 #[path = "_template/mod.rs"]
 mod modelo;
 
+pub use actions::Actions;
 pub use arquivos_proibidos::ArquivosProibidos;
 pub use higiene::Higiene;
 pub use ignores_soltos::IgnoresSoltos;
@@ -47,6 +51,7 @@ pub(crate) mod gerado {
 /// ativa está aqui e vice-versa.
 pub fn todos() -> Vec<Box<dyn Validador>> {
     let mut v: Vec<Box<dyn Validador>> = vec![
+        Box::new(Actions),
         Box::new(ArquivosProibidos),
         Box::new(Higiene),
         Box::new(IgnoresSoltos),

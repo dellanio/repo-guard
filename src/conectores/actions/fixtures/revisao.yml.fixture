@@ -1,0 +1,26 @@
+on: push
+permissions:
+  contents: read
+jobs:
+  matriz:
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: ${{ matrix.acao }}
+  grupo:
+    runs-on:
+      group: x
+    steps:
+      - run: echo oi
+  rotulo:
+    runs-on: gpu-box
+    steps:
+      - run: echo oi
+  hospedado:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - run: echo ok
+  rotulos:
+    runs-on:
+      labels: [self-hosted, gpu]
+    steps:
+      - run: echo ok

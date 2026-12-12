@@ -93,3 +93,54 @@ fn sem_arquivos_nao_varre_nada() {
     let s = rodar(&r);
     assert_eq!(s.cobertura.itens_varridos, 0);
 }
+
+/// O comentário de ignorar do zizmor e a forma curta do marcador do Opengrep, montados em tempo de execução
+/// para este arquivo não ter os marcadores literais (o repo-guard se varre).
+fn zizmor_ignore() -> String {
+    format!("{}: ignore[template-injection]", "zizmor")
+}
+
+fn opengrep_curto() -> String {
+    format!("no{}", "sem")
+}
+
+#[test]
+fn ignore_do_zizmor_e_forma_curta_do_opengrep() {
+    let r = RepoTeste::novo();
+    let z = zizmor_ignore();
+    let o = opengrep_curto();
+    r.escrever(
+        ".github/workflows/a.yml",
+        format!("on: push\njobs: {{}}\n      - run: echo  # {z}\n"),
+    );
+    r.escrever(
+        "a.py",
+        format!("x = 1  # {o}\ny = 2  // {o}: regra.id\nz = 3  # {o}antic\nw = 4  # x{o}\n"),
+    );
+    r.escrever("ci.sh", format!("opengrep scan --disable-{o} --json .\n"));
+    r.commit("c");
+    let s = rodar(&r);
+    let mut achados: Vec<(String, u32, String)> = s
+        .criticas
+        .iter()
+        .map(|c| {
+            assert_eq!(c.regra, REGRA);
+            (
+                c.local.arquivo.clone().unwrap(),
+                c.local.linha.unwrap(),
+                c.evidencia.em(Idioma::En),
+            )
+        })
+        .collect();
+    achados.sort();
+    let marcador_zizmor = format!("{}: ignore[", "zizmor");
+    assert_eq!(
+        achados,
+        vec![
+            (".github/workflows/a.yml".to_string(), 3, marcador_zizmor),
+            ("a.py".to_string(), 1, o.clone()),
+            ("a.py".to_string(), 2, o.clone()),
+        ],
+        "a palavra mais longa, a que só termina no marcador e a flag do Opengrep não contam"
+    );
+}

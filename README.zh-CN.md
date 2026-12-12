@@ -136,7 +136,7 @@
 这些连接器已在目录中（因此 `repoguard explain` 认识它们的规则），但尚未运行。在运行之前，它们在报告中显示为 `not_verified`（“尚不可用”），绝不会显示为 `ok`。
 
 <details>
-<summary><b>GitHub Actions</b>（<code>actions</code>，8 条规则）</summary>
+<summary><b>GitHub Actions</b>（<code>actions</code>，9 条规则）</summary>
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
@@ -148,6 +148,7 @@
 | `actions.unpinned-action` | 🟡 | 通过标签或分支而不是提交哈希引用 Actions。 |
 | `actions.checkout-persists-credentials` | 🟡 | `actions/checkout` 没有设置 `persist-credentials: false`，令牌会留在 `.git` 中。 |
 | `actions.missing-top-level-permissions` | 🔵 | 工作流顶层没有 `permissions:` 块。 |
+| `actions.zizmor.*` | 取决于来源 | zizmor 对工作流、action 和 Dependabot 配置的其他审计（例如缓存投毒）。 |
 
 </details>
 

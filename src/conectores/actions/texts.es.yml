@@ -40,3 +40,27 @@ actions.missing-top-level-permissions:
   title: "Workflow sin `permissions:` de nivel superior"
   why: "Sin el bloque, el token usa los permisos predeterminados del repositorio, normalmente más amplios de lo necesario."
   how_to_fix: "Declare `permissions: contents: read` al inicio y súbalo solo en los jobs que lo necesiten."
+
+actions.zizmor.*:
+  title: "Hallazgo de zizmor"
+  why: "zizmor encontró un patrón de riesgo en un workflow, una action o la configuración de Dependabot."
+  how_to_fix: "Lea la documentación de la auditoría del hallazgo y corríjalo, o registre un waiver justificado."
+
+messages:
+  actions.not_applicable: "ningún workflow de GitHub Actions (`.github/workflows/*.yml`) ni action (`action.yml`)"
+  actions.unreadable: "ilegible: enlace simbólico, por encima del límite de tamaño o eliminado"
+  actions.invalid_yaml: "no es YAML válido, o no es un mapa: las reglas de repo-guard no revisaron este archivo"
+  actions.invalid_yaml_fix: "Corrija el YAML (GitHub también lo rechaza) y ejecute de nuevo."
+  actions.no_top_level_permissions: "sin bloque `permissions:` en el nivel superior"
+  actions.runs_on: "`runs-on` del job `{job}`: {value}"
+  actions.uses: "`uses: {value}`"
+  actions.value_is_expression: "el valor es una expresión `${{ }}`, conocida solo cuando el workflow se ejecuta"
+  actions.runner_group: "el job se ejecuta en un grupo de runners, que puede tener runners autoalojados"
+  actions.unknown_runner_label: "la etiqueta no es de un runner hospedado por GitHub (`ubuntu-*`, `windows-*`, `macos-*`) y puede ser un runner autoalojado"
+  actions.syntax_check: "actionlint no pudo leer el workflow ({message}); GitHub puede rechazarlo y las revisiones pueden estar incompletas"
+  actions.zizmor_part: "auditorías de zizmor en los workflows y actions"
+  actions.actionlint_part: "revisiones de actionlint en los workflows"
+  actions.zizmor_missing: "zizmor {version} no está instalado en la carpeta de herramientas de repo-guard, así que sus auditorías no se ejecutaron; ejecute `repoguard doctor --install`"
+  actions.actionlint_missing: "actionlint {version} no está instalado en la carpeta de herramientas de repo-guard, así que sus revisiones no se ejecutaron; ejecute `repoguard doctor --install`"
+  actions.exit_code_mismatch: "{tool}: el código de salida {code} no coincide con los hallazgos de su salida"
+  actions.zizmor_unexpected_severity: "zizmor: auditoría {audit} con severidad {severity}, que no es High, Medium, Low ni Informational"

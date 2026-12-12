@@ -2,10 +2,16 @@ id: actions
 category: security
 stacks: [github-actions]
 public_only: false
-status: planned
+status: active
 flavor: rust
-tools: []
+tools: [zizmor, actionlint]
 order: 60
+# Três camadas, todas sobre `.github/workflows/*.yml|yaml` e `action.yml|yaml`:
+# - regras próprias (mod `workflow`), que sempre rodam, mesmo sem ferramenta;
+# - zizmor 1.33.1 (`--offline --no-config --no-ignores`), com achado marcado como ignorado contando como achado;
+# - actionlint 1.7.12 (`-config-file` com `{}`, `-shellcheck=`, `-pyflakes=`).
+# Sem uma das ferramentas, ou com ela falhando, a parte dela vira um `not_verified` parcial e as regras
+# próprias continuam saindo. O mapeamento dos achados das ferramentas está em `zizmor.rs` e `actionlint.rs`.
 rules:
   - id: actions.self-hosted-runner
     level: critical
@@ -14,7 +20,9 @@ rules:
     why: "In a public repository, an outside PR can run code on the runner machine."
     how_to_fix: "Use GitHub-hosted runners, or move the workflow to a private repository."
     how_to_verify: "repoguard scan --format json (filter rule `actions.self-hosted-runner`)"
-    sources: []
+    sources:
+      - "https://docs.github.com/en/actions/reference/security/secure-use"
+      - "https://docs.zizmor.sh/audits/#self-hosted-runner"
   - id: actions.script-injection
     level: high
     public_only: false
@@ -22,7 +30,10 @@ rules:
     why: "`${{ }}` expressions with third-party-controlled data inside `run:` allow arbitrary commands to run."
     how_to_fix: "Pass the value through an environment variable (`env:`) and use it quoted in the script."
     how_to_verify: "repoguard scan --format json (filter rule `actions.script-injection`)"
-    sources: []
+    sources:
+      - "https://docs.github.com/en/actions/reference/security/secure-use#good-practices-for-mitigating-script-injection-attacks"
+      - "https://securitylab.github.com/resources/github-actions-untrusted-input/"
+      - "https://docs.zizmor.sh/audits/#template-injection"
   - id: actions.unsafe-pull-request-target
     level: high
     public_only: false
@@ -30,7 +41,9 @@ rules:
     why: "The trigger runs with secrets and write permission, and checking out the outside PR's code opens the door to code execution."
     how_to_fix: "Prefer `pull_request`. If you need the target, do not check out or run code from the fork."
     how_to_verify: "repoguard scan --format json (filter rule `actions.unsafe-pull-request-target`)"
-    sources: []
+    sources:
+      - "https://securitylab.github.com/resources/github-actions-preventing-pwn-requests/"
+      - "https://docs.zizmor.sh/audits/#dangerous-triggers"
   - id: actions.unsafe-workflow-run
     level: high
     public_only: false
@@ -38,7 +51,9 @@ rules:
     why: "The triggered workflow runs with privileges and may trust artifacts or code from an untrusted PR."
     how_to_fix: "Validate the event's origin, do not run artifacts from the fork, and limit the permissions."
     how_to_verify: "repoguard scan --format json (filter rule `actions.unsafe-workflow-run`)"
-    sources: []
+    sources:
+      - "https://securitylab.github.com/resources/github-actions-preventing-pwn-requests/"
+      - "https://docs.zizmor.sh/audits/#dangerous-triggers"
   - id: actions.broad-permissions
     level: medium
     public_only: false
@@ -46,7 +61,9 @@ rules:
     why: "A token with too many permissions increases the damage if the workflow is compromised."
     how_to_fix: "Reduce `permissions:` to the minimum needed per job, without `write-all`."
     how_to_verify: "repoguard scan --format json (filter rule `actions.broad-permissions`)"
-    sources: []
+    sources:
+      - "https://docs.github.com/en/actions/reference/security/secure-use"
+      - "https://docs.zizmor.sh/audits/#excessive-permissions"
   - id: actions.unpinned-action
     level: medium
     public_only: false
@@ -54,7 +71,9 @@ rules:
     why: "A tag or branch can be rewritten and change the code that runs without notice."
     how_to_fix: "Pin each action to the 40-character commit SHA hash and keep the version in a comment."
     how_to_verify: "repoguard scan --format json (filter rule `actions.unpinned-action`)"
-    sources: []
+    sources:
+      - "https://docs.github.com/en/actions/reference/security/secure-use"
+      - "https://docs.zizmor.sh/audits/#unpinned-uses"
   - id: actions.checkout-persists-credentials
     level: medium
     public_only: false
@@ -62,7 +81,9 @@ rules:
     why: "Without `persist-credentials: false`, the token is stored in `.git` and can leak to later steps."
     how_to_fix: "Add `persist-credentials: false` to `actions/checkout`."
     how_to_verify: "repoguard scan --format json (filter rule `actions.checkout-persists-credentials`)"
-    sources: []
+    sources:
+      - "https://github.com/actions/checkout"
+      - "https://docs.zizmor.sh/audits/#artipacked"
   - id: actions.missing-top-level-permissions
     level: low
     public_only: false
@@ -70,4 +91,37 @@ rules:
     why: "Without the block, the token uses the repository's default permissions, usually broader than needed."
     how_to_fix: "Declare `permissions: contents: read` at the top and raise it only in the jobs that need it."
     how_to_verify: "repoguard scan --format json (filter rule `actions.missing-top-level-permissions`)"
-    sources: []
+    sources:
+      - "https://docs.github.com/en/actions/reference/security/secure-use"
+      - "https://docs.zizmor.sh/audits/#excessive-permissions"
+  - id: actions.zizmor.*
+    level: from_source
+    public_only: false
+    title: "zizmor finding"
+    why: "zizmor found a risky pattern in a workflow, an action or the Dependabot configuration."
+    how_to_fix: "Read the audit's documentation for the finding and fix it, or record a justified waiver."
+    how_to_verify: "repoguard scan --format json (filter rule `actions.zizmor.*`)"
+    sources:
+      - "https://docs.zizmor.sh/audits/"
+
+messages:
+  actions.not_applicable: "no GitHub Actions workflow (`.github/workflows/*.yml`) or action (`action.yml`)"
+  actions.unreadable: "unreadable: symbolic link, above the size limit or removed"
+  actions.invalid_yaml: "not valid YAML, or not a mapping: the repo-guard rules did not check this file"
+  actions.invalid_yaml_fix: "Fix the YAML (GitHub rejects it too) and run again."
+  # Evidence of `actions.missing-top-level-permissions`.
+  actions.no_top_level_permissions: "no top-level `permissions:` block"
+  # Manual review: the value is data from the repository; only the frame is translated.
+  actions.runs_on: "`runs-on` of job `{job}`: {value}"
+  actions.uses: "`uses: {value}`"
+  actions.value_is_expression: "the value is a `${{ }}` expression, known only when the workflow runs"
+  actions.runner_group: "the job runs on a runner group, which may hold self-hosted runners"
+  actions.unknown_runner_label: "the label is not a GitHub-hosted runner (`ubuntu-*`, `windows-*`, `macos-*`) and may be a self-hosted runner"
+  actions.syntax_check: "actionlint could not read the workflow ({message}); GitHub may reject it and the checks may be incomplete"
+  # Partial `not_verified` of each tool.
+  actions.zizmor_part: "zizmor audits of the workflows and actions"
+  actions.actionlint_part: "actionlint checks of the workflows"
+  actions.zizmor_missing: "zizmor {version} is not installed in the repo-guard tools folder, so its audits did not run; run `repoguard doctor --install`"
+  actions.actionlint_missing: "actionlint {version} is not installed in the repo-guard tools folder, so its checks did not run; run `repoguard doctor --install`"
+  actions.exit_code_mismatch: "{tool}: exit code {code} does not match the findings in its output"
+  actions.zizmor_unexpected_severity: "zizmor: audit {audit} with severity {severity}, which is not High, Medium, Low or Informational"

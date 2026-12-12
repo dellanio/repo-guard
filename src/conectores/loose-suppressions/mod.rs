@@ -1,6 +1,10 @@
 //! Validador `loose-suppressions` (§4.4): comentários que silenciam scanners (`nosemgrep`, `nosec`,
 //! `gitleaks:allow`, `safe-anything:ignore`, `@SuppressLint` de segurança).
 //!
+//! Também o comentário de ignorar do zizmor (com a lista de regras entre colchetes) e a forma curta do
+//! marcador do Opengrep, como palavra inteira. Os dois marcadores novos ficam montados por `concat!`, para o
+//! próprio código-fonte não ter o marcador literal.
+//!
 //! Lê arquivos de texto rastreados e não rastreados (não ignorados), até `LIMITE_BLOB_BYTES`. Uma
 //! crítica por linha; a evidência é só o marcador, nunca o resto da linha. Para `@SuppressLint(`, o
 //! marcador inclui o id de segurança encontrado.
@@ -11,11 +15,18 @@ use crate::validador::{Contexto, SaidaValidador, Validador};
 
 pub struct IgnoresSoltos;
 
+/// Comentário de ignorar do zizmor: o marcador vai até o `[` que abre a lista de regras.
+const ZIZMOR: &str = concat!("zizmor", ": ignore[");
+/// A forma curta do marcador do Opengrep, como palavra inteira (uma palavra que só começa com ele não conta).
+const OPENGREP_CURTO: &str = concat!("no", "sem");
+
 const MARCADORES: &[&str] = &[
     "safe-anything:ignore",
     "nosemgrep",
     "gitleaks:allow",
     "nosec",
+    ZIZMOR,
+    OPENGREP_CURTO,
 ];
 const IDS_SUPPRESS_LINT: &[&str] = &[
     "SetJavaScriptEnabled",
@@ -32,12 +43,17 @@ fn e_palavra(c: Option<char>) -> bool {
     c.is_some_and(|c| c.is_alphanumeric() || c == '_')
 }
 
-/// Acha `marcador` na linha com fronteira de palavra dos dois lados.
+/// Acha `marcador` na linha com fronteira de palavra em cada ponta que é letra, dígito ou `_` (o `[` do
+/// fim do marcador do zizmor já é a fronteira). A forma curta do Opengrep logo depois de `-` é o nome de
+/// uma flag de linha de comando (a que desliga a supressão inline), não um comentário: não conta.
 fn acha(linha: &str, marcador: &str) -> bool {
+    let borda_inicio = e_palavra(marcador.chars().next());
+    let borda_fim = e_palavra(marcador.chars().next_back());
     linha.match_indices(marcador).any(|(i, _)| {
         let antes = linha[..i].chars().next_back();
         let depois = linha[i + marcador.len()..].chars().next();
-        !e_palavra(antes) && !e_palavra(depois)
+        let flag = marcador == OPENGREP_CURTO && antes == Some('-');
+        !(borda_inicio && e_palavra(antes)) && !(borda_fim && e_palavra(depois)) && !flag
     })
 }
 

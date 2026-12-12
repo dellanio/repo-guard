@@ -1,0 +1,11 @@
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+permissions:
+  contents: read
+jobs:
+  b:
+    runs-on: windows-2022
+    steps:
+      - run: echo "${{ github.event.workflow_run.head_branch }}"

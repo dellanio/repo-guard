@@ -40,3 +40,27 @@ actions.missing-top-level-permissions:
   title: "Workflow sans `permissions:` au niveau supérieur"
   why: "Sans ce bloc, le token utilise les permissions par défaut du dépôt, généralement plus larges que nécessaire."
   how_to_fix: "Déclarez `permissions: contents: read` en haut et ne l'élargissez que dans les jobs qui en ont besoin."
+
+actions.zizmor.*:
+  title: "Résultat de zizmor"
+  why: "zizmor a trouvé un motif à risque dans un workflow, une action ou la configuration de Dependabot."
+  how_to_fix: "Lisez la documentation de l'audit du résultat et corrigez-le, ou enregistrez un waiver justifié."
+
+messages:
+  actions.not_applicable: "aucun workflow GitHub Actions (`.github/workflows/*.yml`) ni action (`action.yml`)"
+  actions.unreadable: "illisible : lien symbolique, au-delà de la limite de taille ou supprimé"
+  actions.invalid_yaml: "YAML invalide, ou pas un dictionnaire : les règles de repo-guard n'ont pas vérifié ce fichier"
+  actions.invalid_yaml_fix: "Corrigez le YAML (GitHub le refuse aussi) et relancez."
+  actions.no_top_level_permissions: "aucun bloc `permissions:` au niveau supérieur"
+  actions.runs_on: "`runs-on` du job `{job}` : {value}"
+  actions.uses: "`uses: {value}`"
+  actions.value_is_expression: "la valeur est une expression `${{ }}`, connue seulement à l'exécution du workflow"
+  actions.runner_group: "le job s'exécute sur un groupe de runners, qui peut contenir des runners auto-hébergés"
+  actions.unknown_runner_label: "l'étiquette n'est pas celle d'un runner hébergé par GitHub (`ubuntu-*`, `windows-*`, `macos-*`) et peut désigner un runner auto-hébergé"
+  actions.syntax_check: "actionlint n'a pas pu lire le workflow ({message}) ; GitHub peut le refuser et les vérifications peuvent être incomplètes"
+  actions.zizmor_part: "audits de zizmor sur les workflows et les actions"
+  actions.actionlint_part: "vérifications d'actionlint sur les workflows"
+  actions.zizmor_missing: "zizmor {version} n'est pas installé dans le dossier des outils de repo-guard, donc ses audits n'ont pas tourné ; exécutez `repoguard doctor --install`"
+  actions.actionlint_missing: "actionlint {version} n'est pas installé dans le dossier des outils de repo-guard, donc ses vérifications n'ont pas tourné ; exécutez `repoguard doctor --install`"
+  actions.exit_code_mismatch: "{tool} : le code de sortie {code} ne correspond pas aux résultats de sa sortie"
+  actions.zizmor_unexpected_severity: "zizmor : audit {audit} de sévérité {severity}, qui n'est ni High, ni Medium, ni Low, ni Informational"

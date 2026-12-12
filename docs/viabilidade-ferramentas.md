@@ -41,7 +41,7 @@ pelo projeto.
 - Checksums: não há arquivo de somas na release; apenas o digest SHA-256 exibido pelo GitHub por asset.
 - Saída JSON: sim, `--format=json` (alias de `json-v1`). Também SARIF.
 - Modo offline: sim, `--offline` (ou `ZIZMOR_OFFLINE`). Auditorias que dependem da API do GitHub ficam de fora.
-- Desligar a supressão inline: sim, `--no-ignores` (desde a v1.25.0; desliga comentários `# zizmor: ignore[...]` e
+- Desligar a supressão inline: sim, `--no-ignores` (desde a v1.25.0; desliga os comentários de ignorar do zizmor, `zizmor: ignore` com a lista de regras entre colchetes, e
   regras de ignorar do `zizmor.yml`).
 - Códigos de saída: 0 sem achados; 11 a 14 com achados (por severidade máxima); 1 erro; 3 sem entradas.
 

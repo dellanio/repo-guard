@@ -136,7 +136,7 @@ Reads nginx, Apache, HAProxy, Caddy and Traefik configuration, `go.mod`, `go.wor
 These connectors are already in the catalog (so `repoguard explain` knows their rules) but do not run yet. Until they do, they appear in the report as `not_verified` ("not available yet"), never as `ok`.
 
 <details>
-<summary><b>GitHub Actions</b> (<code>actions</code>, 8 rules)</summary>
+<summary><b>GitHub Actions</b> (<code>actions</code>, 9 rules)</summary>
 
 | Rule | Severity | Objective |
 |---|:---:|---|
@@ -148,6 +148,7 @@ These connectors are already in the catalog (so `repoguard explain` knows their 
 | `actions.unpinned-action` | 🟡 | Actions referenced by tag or branch instead of a commit hash. |
 | `actions.checkout-persists-credentials` | 🟡 | `actions/checkout` without `persist-credentials: false`, leaving the token in `.git`. |
 | `actions.missing-top-level-permissions` | 🔵 | Workflows without a top-level `permissions:` block. |
+| `actions.zizmor.*` | from the source | Other zizmor audits of workflows, actions and the Dependabot configuration (for example cache poisoning). |
 
 </details>
 

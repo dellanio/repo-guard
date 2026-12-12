@@ -1,0 +1,28 @@
+name: inseguro
+on:
+  pull_request_target:
+jobs:
+  build:
+    runs-on: self-hosted
+    permissions: write-all
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: "false"
+      - uses: ./acao-local
+      - uses: docker://alpine@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      - uses: docker://alpine:3
+      - uses: dono/repo/caminho@0123456789abcdef0123456789abcdef01234567
+      - name: script com bloco
+        run: |
+          echo "uses: isto/nao@conta"
+          echo fim
+  reuso:
+    uses: dono/repo/.github/workflows/x.yml@main
+  lista:
+    runs-on: [self-hosted, linux]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: true

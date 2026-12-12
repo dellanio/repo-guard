@@ -40,3 +40,27 @@ actions.missing-top-level-permissions:
   title: "Workflow sem `permissions:` no topo"
   why: "Sem o bloco, o token usa as permissões padrão do repositório, em geral maiores que o necessário."
   how_to_fix: "Declare `permissions: contents: read` no topo e eleve só nos jobs que precisam."
+
+actions.zizmor.*:
+  title: "Achado do zizmor"
+  why: "O zizmor encontrou um padrão de risco num workflow, numa action ou na configuração do Dependabot."
+  how_to_fix: "Leia a documentação da auditoria do achado e corrija, ou registre um waiver justificado."
+
+messages:
+  actions.not_applicable: "nenhum workflow do GitHub Actions (`.github/workflows/*.yml`) nem action (`action.yml`)"
+  actions.unreadable: "ilegível: link simbólico, acima do limite de tamanho ou removido"
+  actions.invalid_yaml: "não é YAML válido, ou não é um mapa: as regras do repo-guard não conferiram este arquivo"
+  actions.invalid_yaml_fix: "Corrija o YAML (o GitHub também o recusa) e rode de novo."
+  actions.no_top_level_permissions: "sem bloco `permissions:` no topo"
+  actions.runs_on: "`runs-on` do job `{job}`: {value}"
+  actions.uses: "`uses: {value}`"
+  actions.value_is_expression: "o valor é uma expressão `${{ }}`, conhecida só quando o workflow roda"
+  actions.runner_group: "o job roda num grupo de runners, que pode ter runners self-hosted"
+  actions.unknown_runner_label: "o rótulo não é de runner hospedado pelo GitHub (`ubuntu-*`, `windows-*`, `macos-*`) e pode ser um runner self-hosted"
+  actions.syntax_check: "o actionlint não conseguiu ler o workflow ({message}); o GitHub pode recusá-lo e as verificações podem estar incompletas"
+  actions.zizmor_part: "auditorias do zizmor nos workflows e actions"
+  actions.actionlint_part: "verificações do actionlint nos workflows"
+  actions.zizmor_missing: "o zizmor {version} não está instalado na pasta de ferramentas do repo-guard, então as auditorias dele não rodaram; rode `repoguard doctor --install`"
+  actions.actionlint_missing: "o actionlint {version} não está instalado na pasta de ferramentas do repo-guard, então as verificações dele não rodaram; rode `repoguard doctor --install`"
+  actions.exit_code_mismatch: "{tool}: o código de saída {code} não combina com os achados da saída"
+  actions.zizmor_unexpected_severity: "zizmor: auditoria {audit} com severidade {severity}, que não é High, Medium, Low nem Informational"
