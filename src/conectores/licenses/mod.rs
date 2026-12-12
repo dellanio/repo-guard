@@ -76,7 +76,8 @@ fn nome_base(caminho: &str) -> &str {
 #[derive(Default)]
 struct Dependencias {
     criticas: Vec<Critica>,
-    fora: Vec<ItemFora>,
+    /// Lockfile e quantas licenças de dependência nele não deu para checar.
+    sem_leitura: Vec<(String, u64)>,
     indisponiveis: BTreeSet<String>,
     lidos: u64,
 }
@@ -143,10 +144,7 @@ fn dependencias(escopo: &Escopo, arquivos: &[String]) -> Dependencias {
             }
         }
         if sem_leitura > 0 {
-            d.fora.push(ItemFora {
-                o_que: Texto::literal(arq),
-                motivo: msg::licenses_unparsed_dependency_license(sem_leitura),
-            });
+            d.sem_leitura.push((arq.clone(), sem_leitura));
         }
     }
     d
@@ -208,7 +206,14 @@ impl Validador for Licenses {
             let d = dependencias(&ctx.escopo, &arquivos);
             varridos += d.lidos;
             saida.criticas.extend(d.criticas);
-            saida.cobertura.fora.extend(d.fora);
+            for (arq, n) in d.sem_leitura {
+                saida.nao_verificados.push(NaoVerificado {
+                    validador: ID.to_string(),
+                    o_que: Texto::literal(arq),
+                    motivo: msg::licenses_unparsed_dependency_license(n),
+                    como_resolver: msg::licenses_fix_unparsed_dependency_license(),
+                });
+            }
             if !d.indisponiveis.is_empty() {
                 let lista: Vec<String> = d.indisponiveis.into_iter().collect();
                 saida.nao_verificados.push(NaoVerificado {

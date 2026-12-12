@@ -272,6 +272,13 @@ impl<'a> Parser<'a> {
                         _ => return None,
                     }
                 }
+                // `GPLv3 or later`: "later" não é id SPDX, e quem escreve assim quer dizer `GPLv3+`. Sem
+                // isso o `OR` viraria uma alternativa de licença e esconderia o copyleft.
+                if self.proximo() == Some(&Tok::Ou)
+                    && matches!(self.t.get(self.i + 1), Some(Tok::Id(l)) if l.eq_ignore_ascii_case("later"))
+                {
+                    self.i += 2;
+                }
                 Some(Expressao::Licenca(id))
             }
             _ => None,

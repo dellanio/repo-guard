@@ -487,6 +487,14 @@ fn rodar_em(arquivos: &[(&str, &str)], vis: Visibilidade) -> SaidaValidador {
     Licenses.executar(&contexto(e, vis)).unwrap()
 }
 
+/// Os não verificados que não são licença de dependência sem leitura (`unparsed_dependency_license`).
+fn sem_ser_licenca_sem_leitura(s: &SaidaValidador) -> Vec<&repoguard::modelo::NaoVerificado> {
+    s.nao_verificados
+        .iter()
+        .filter(|n| n.motivo.chave() != "licenses.unparsed_dependency_license")
+        .collect()
+}
+
 fn evid(c: &Critica) -> String {
     c.evidencia.em(Idioma::En)
 }
@@ -511,14 +519,14 @@ fn npm_v3_gpl_em_projeto_mit() {
         assert_eq!(x.local.arquivo.as_deref(), Some("package-lock.json"));
         assert_eq!(x.local.linha, None);
     }
-    // weird-lib ("see LICENSE") e nolicense-lib: ignoradas, contadas na cobertura.
-    assert_eq!(s.cobertura.fora.len(), 1, "{:?}", s.cobertura.fora);
+    // weird-lib ("see LICENSE") e nolicense-lib: não checadas, então o validador não fica `ok`.
+    assert!(s.cobertura.fora.is_empty(), "{:?}", s.cobertura.fora);
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
     assert_eq!(
-        s.cobertura.fora[0].motivo.chave(),
+        s.nao_verificados[0].motivo.chave(),
         "licenses.unparsed_dependency_license"
     );
-    assert_eq!(s.cobertura.fora[0].motivo.contagem(), Some(2));
-    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+    assert_eq!(s.nao_verificados[0].motivo.contagem(), Some(2));
     // LICENSE + package-lock.json.
     assert_eq!(s.cobertura.itens_varridos, 2);
 }
@@ -551,9 +559,10 @@ fn composer_packages_dev_fora() {
         "{:?}",
         s.criticas
     );
-    // `vendor/unknown-pkg`, sem licença.
-    assert_eq!(s.cobertura.fora.len(), 1);
-    assert_eq!(s.cobertura.fora[0].motivo.contagem(), Some(1));
+    // `vendor/unknown-pkg`, sem licença: não checada, então não verificado.
+    assert!(s.cobertura.fora.is_empty(), "{:?}", s.cobertura.fora);
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+    assert_eq!(s.nao_verificados[0].motivo.contagem(), Some(1));
 }
 
 #[test]
@@ -914,7 +923,12 @@ fn shrinkwrap_e_lido_como_package_lock() {
     let gpl = fixture("npm-v3");
     let s = rodar(&[("LICENSE", MIT), ("npm-shrinkwrap.json", &gpl)]);
     assert_eq!(de(&s, "licenses.incompatible-dependency").len(), 3);
-    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+    // Só as licenças ausentes ou fora do SPDX da fixture ficam sem verificar; o shrinkwrap foi lido.
+    assert!(
+        sem_ser_licenca_sem_leitura(&s).is_empty(),
+        "{:?}",
+        s.nao_verificados
+    );
 }
 
 #[test]
@@ -978,9 +992,9 @@ fn licenca_e_dependencia_aninhadas_demais_no_validador() {
     );
     let s = rodar(&[("LICENSE", MIT), ("package-lock.json", &lock)]);
     assert!(s.criticas.is_empty(), "{:?}", s.criticas);
-    assert_eq!(s.cobertura.fora.len(), 1, "{:?}", s.cobertura.fora);
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
     assert_eq!(
-        s.cobertura.fora[0].motivo.chave(),
+        s.nao_verificados[0].motivo.chave(),
         "licenses.unparsed_dependency_license"
     );
 }
@@ -1074,7 +1088,11 @@ fn manifesto_com_lockfile_legivel_na_pasta_ou_acima_nao_e_indisponivel() {
         ("php/composer.json", "{}"),
         ("php/composer.lock", &lock),
     ]);
-    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+    assert!(
+        sem_ser_licenca_sem_leitura(&s).is_empty(),
+        "{:?}",
+        s.nao_verificados
+    );
     // Lockfile só numa subpasta não cobre o manifesto de cima.
     let s = rodar(&[
         ("LICENSE", MIT),
@@ -1164,10 +1182,59 @@ fn grafias_comuns_de_gpl_sao_copyleft_forte_e_lgpl_nao() {
         "LGPLv3+",
         "lgpl3-or-later",
         "(MIT OR GPLv3)",
-        "GPLv1",
     ] {
         assert_eq!(copyleft_forte(expr), Some(false), "{expr}");
     }
+}
+
+/// "or later" escrito por extenso vale como `+`; qualquer outra palavra que não é id SPDX (nem
+/// `LicenseRef-*`, nem grafia conhecida de GPL/LGPL) deixa a expressão sem leitura, em vez de virar
+/// uma alternativa permissiva de `OR` que esconde o copyleft.
+#[test]
+fn or_later_por_extenso_e_copyleft_e_palavra_desconhecida_fica_sem_leitura() {
+    for expr in [
+        "GPLv3 or later",
+        "GPL-3.0 OR later",
+        "(GPLv2 or later)",
+        "AGPL-3.0 or LATER",
+        "MIT AND (GPL-2.0 or later)",
+    ] {
+        assert_eq!(copyleft_forte(expr), Some(true), "{expr}");
+    }
+    for expr in [
+        "GPLv3 or any later version",
+        "Foo",
+        "GPLv1",
+        "GPL-3.0 OR Proprietary",
+        "later",
+    ] {
+        assert_eq!(copyleft_forte(expr), None, "{expr}");
+    }
+    // Uma alternativa conhecida e sem copyleft forte basta para o `OR` não obrigar a dependência.
+    for expr in [
+        "MIT",
+        "MIT OR LicenseRef-x",
+        "LGPLv2.1 OR MIT",
+        "Apache-2.0 WITH LLVM-exception",
+        "MIT OR Foo",
+    ] {
+        assert_eq!(copyleft_forte(expr), Some(false), "{expr}");
+    }
+}
+
+#[test]
+fn dependencia_gpl_or_later_por_extenso_nao_sai_ok() {
+    let lock = r#"{"lockfileVersion": 3, "packages": {"": {"name": "app"},
+        "node_modules/a": {"version": "1.0.0", "license": "GPLv3 or later"},
+        "node_modules/b": {"version": "2.0.0", "license": "GPLv3 or any later version"}}}"#;
+    let s = rodar(&[("LICENSE", MIT), ("package-lock.json", lock)]);
+    let evs: Vec<String> = s.criticas.iter().map(evid).collect();
+    assert_eq!(evs, vec!["a 1.0.0: GPLv3 or later"], "{:?}", s.criticas);
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+    assert_eq!(
+        s.nao_verificados[0].motivo.chave(),
+        "licenses.unparsed_dependency_license"
+    );
 }
 
 #[test]

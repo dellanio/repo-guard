@@ -41,6 +41,7 @@ messages:
   licenses.dependency_licenses_what: "licencias de las dependencias de {ecosystems} (lockfiles, y manifiestos sin lockfile)"
   licenses.dependency_licenses_unavailable: "no se pueden leer las licencias de estas dependencias, así que la comprobación de licencias incompatibles (copyleft fuerte en un proyecto permisivo) no las cubrió: solo package-lock.json (lockfileVersion 2 o 3) y composer.lock traen ese dato"
   licenses.fix_dependency_licenses_unavailable: "Compruebe las licencias de estas dependencias con las herramientas de su gestor de paquetes antes de publicar; en npm, regenere package-lock.json con npm 7 o posterior (lockfileVersion 3)."
+  licenses.fix_unparsed_dependency_license: "Revisa a mano las licencias de esas dependencias. Si un paquete no declara licencia o usa una que no es SPDX (por ejemplo \"GPLv3 or any later version\"), pide a sus mantenedores que usen una expresión SPDX."
   licenses.unparsed_dependency_license:
     one: "{count} licencia de dependencia falta o no es una expresión SPDX válida, así que no se comprobó"
     other: "{count} licencias de dependencias faltan o no son expresiones SPDX válidas, así que no se comprobaron"

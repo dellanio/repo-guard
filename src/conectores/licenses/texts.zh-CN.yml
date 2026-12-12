@@ -40,6 +40,7 @@ messages:
   licenses.dependency_licenses_what: "{ecosystems} 中依赖的许可证（lockfile，以及没有 lockfile 的清单文件）"
   licenses.dependency_licenses_unavailable: "无法读取这些依赖的许可证，因此不兼容许可证检查（宽松项目中的强 copyleft）没有覆盖它们：只有 package-lock.json（lockfileVersion 2 或 3）和 composer.lock 带有这项数据"
   licenses.fix_dependency_licenses_unavailable: "发布前请用包管理器自带的工具检查这些依赖的许可证；npm 请用 npm 7 或更高版本重新生成 package-lock.json（lockfileVersion 3）。"
+  licenses.fix_unparsed_dependency_license: "请手动检查这些依赖的许可证。如果某个包没有声明许可证，或使用的不是 SPDX 表达式（例如 \"GPLv3 or any later version\"），请让其维护者改用 SPDX 表达式。"
   licenses.unparsed_dependency_license:
     other: "{count} 个依赖的许可证缺失或不是有效的 SPDX 表达式，因此没有检查"
   licenses.assets_without_notice_in:

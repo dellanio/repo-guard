@@ -65,6 +65,7 @@ messages:
   licenses.dependency_licenses_what: "dependency licenses of {ecosystems} (lockfiles, and manifests without a lockfile)"
   licenses.dependency_licenses_unavailable: "these dependencies' licenses cannot be read, so the check for incompatible licenses (strong copyleft in a permissive project) did not cover them: only package-lock.json (lockfileVersion 2 or 3) and composer.lock carry them"
   licenses.fix_dependency_licenses_unavailable: "Check these dependencies' licenses with your package manager's own tools before publishing; for npm, regenerate package-lock.json with npm 7 or later (lockfileVersion 3)."
+  licenses.fix_unparsed_dependency_license: "Check these dependencies' licenses by hand. If a package declares no license or a non-SPDX one (for example \"GPLv3 or any later version\"), ask its maintainers to use an SPDX expression."
   licenses.unparsed_dependency_license:
     one: "{count} dependency license is missing or is not a valid SPDX expression, so it was not checked"
     other: "{count} dependency licenses are missing or are not valid SPDX expressions, so they were not checked"
