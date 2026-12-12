@@ -68,6 +68,7 @@ rules:
     how_to_fix: "Use an authenticated mode such as AES-GCM with a unique nonce per message, and always name the full transformation (for example `AES/GCM/NoPadding`)."
     how_to_verify: "repoguard scan --format json (filter rule `sast.ecb-mode`); check the call at the report's file and line"
     sources:
+      - "https://csrc.nist.gov/pubs/sp/800/38/a/final"
       - "https://cwe.mitre.org/data/definitions/327.html"
-      - "https://csrc.nist.gov/pubs/sp/800/131/a/r2/final"
+      - "https://docs.oracle.com/en/java/javase/21/security/oracle-providers.html"
       - "https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html"

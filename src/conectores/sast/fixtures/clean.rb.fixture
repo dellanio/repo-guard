@@ -6,3 +6,15 @@ def modern(data)
   b = OpenSSL::Cipher.new('aes-256-gcm')
   [a, b]
 end
+
+class Asset
+  attr_reader :md5, :sha1
+
+  def checksum_matches?(other)
+    md5 == other
+  end
+
+  def to_h
+    { md5: md5, sha1: sha1 }
+  end
+end

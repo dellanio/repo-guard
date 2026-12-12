@@ -259,7 +259,7 @@ Ces connecteurs sont déjà dans le catalogue (donc `repoguard explain` connaît
 | `dependencies.outdated-database` | 🔵 | Une base de vulnérabilités hors ligne obsolète. |
 | `sast.weak-hash` | 🟡 | MD5 ou SHA-1 via une API de hachage standard (Opengrep avec nos propres règles). |
 | `sast.weak-cipher` | 🟠 | DES, Triple DES ou RC4 via une API de chiffrement standard. |
-| `sast.ecb-mode` | 🟠 | Chiffrement par bloc en mode ECB, y compris `Cipher.getInstance("AES")` en Java. | |
+| `sast.ecb-mode` | 🟠 | Chiffrement par bloc en mode ECB, y compris `Cipher.getInstance("AES")` en Java. |
 | `patterns.*` | selon la source | Motifs à risque dans le code, la configuration ou les secrets. |
 
 </details>

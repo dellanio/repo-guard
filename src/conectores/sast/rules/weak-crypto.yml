@@ -7,6 +7,12 @@
 # padrão precisa ser analisável em todas elas. Por isso a forma de cada chamada é genérica
 # (`$M.$F(...)`, `$F($A, ...)`) e o que é próprio de uma linguagem fica em `metavariable-regex`, que
 # compara o texto do trecho casado (`Digest::MD5` do Ruby, `DES.new` do Python, a string do algoritmo).
+# Onde o nome cabe em todas as linguagens, ele fica literal no padrão (`md5($X, ...)`, `md5.Sum(...)`).
+#
+# Desempenho: o Opengrep pula um arquivo quando ele não tem nenhum literal exigido por um ramo. Todo ramo
+# precisa de um literal: um nome no padrão ou um `metavariable-regex` sobre o nome da função ou do
+# método (`$F`). Um regex só sobre o receptor (`$M`) não serve de filtro, e um ramo assim faz a regra
+# casar toda chamada de método do repositório (num corpo de 800 arquivos sem criptografia, 7 s contra 1 s).
 # O texto casado de um literal de string inclui as aspas, e os padrões as exigem: uma variável chamada
 # `md5` ou `sha` não conta.
 rules:
@@ -24,9 +30,8 @@ rules:
     patterns:
       - pattern-either:
           # Python: hashlib.md5(...), hashlib.sha1(...), hashlib.new("md5")
-          - patterns:
-              - pattern: hashlib.$F(...)
-              - metavariable-regex: {metavariable: $F, regex: '^(md5|sha1)$'}
+          - pattern: hashlib.md5(...)
+          - pattern: hashlib.sha1(...)
           - patterns:
               - pattern: hashlib.$F($A, ...)
               - metavariable-regex: {metavariable: $F, regex: '^new$'}
@@ -43,26 +48,31 @@ rules:
               - metavariable-regex: {metavariable: $M, regex: '^(java\.security\.)?MessageDigest$'}
               - metavariable-regex: {metavariable: $A, regex: '(?i)^"(md5|sha-?1|sha)"$'}
           # Go: md5.New(), md5.Sum(...), sha1.New(), sha1.Sum(...)
-          - patterns:
-              - pattern: $P.$F(...)
-              - metavariable-regex: {metavariable: $P, regex: '^(md5|sha1)$'}
-              - metavariable-regex: {metavariable: $F, regex: '^(New|Sum)$'}
+          - pattern: md5.New(...)
+          - pattern: md5.Sum(...)
+          - pattern: sha1.New(...)
+          - pattern: sha1.Sum(...)
           # C#: MD5.Create(), SHA1.Create()
           - patterns:
               - pattern: $K.Create(...)
               - metavariable-regex: {metavariable: $K, regex: '^(System\.Security\.Cryptography\.)?(MD5|SHA1)$'}
-          # PHP: md5(...), sha1(...), md5_file(...), sha1_file(...), hash('md5', ...)
-          - patterns:
-              - pattern: $F(...)
-              - metavariable-regex: {metavariable: $F, regex: '^(md5|sha1|md5_file|sha1_file)$'}
+          # PHP: md5($x), sha1($x), md5_file($f), sha1_file($f), hash('md5', ...). At least one argument:
+          # in Ruby a bare `md5` (an attribute read) also parses as a call.
+          - pattern: md5($X, ...)
+          - pattern: sha1($X, ...)
+          - pattern: md5_file($X, ...)
+          - pattern: sha1_file($X, ...)
           - patterns:
               - pattern: $F($A, ...)
               - metavariable-regex: {metavariable: $F, regex: '^(hash|hash_file|hash_init)$'}
               - metavariable-regex: {metavariable: $A, regex: '(?i)^[''"](md5|sha1)[''"]$'}
           # Ruby: Digest::MD5.hexdigest(...), OpenSSL::Digest::SHA1.new, OpenSSL::Digest.new('md5')
+          # (the method list gives Opengrep a literal to skip files without one; without it the branch
+          # matched every method call and slowed the whole scan down)
           - patterns:
               - pattern: $M.$F(...)
               - metavariable-regex: {metavariable: $M, regex: '^(::)?(OpenSSL::)?Digest::(MD5|SHA1)$'}
+              - metavariable-regex: {metavariable: $F, regex: '^(hexdigest|digest|base64digest|new|file)$'}
           - patterns:
               - pattern: $M.$F($A, ...)
               - metavariable-regex: {metavariable: $M, regex: '^(::)?OpenSSL::Digest$'}
@@ -139,8 +149,8 @@ rules:
     metadata:
       cwe: ["CWE-327"]
       references:
+        - https://csrc.nist.gov/pubs/sp/800/38/a/final
         - https://cwe.mitre.org/data/definitions/327.html
-        - https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html
     pattern-either:
       # Python (PyCryptodome): AES.new(key, AES.MODE_ECB)
       - pattern: $X.MODE_ECB

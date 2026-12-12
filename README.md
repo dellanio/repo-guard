@@ -259,7 +259,7 @@ These connectors are already in the catalog (so `repoguard explain` knows their 
 | `dependencies.outdated-database` | 🔵 | An outdated offline vulnerability database. |
 | `sast.weak-hash` | 🟡 | MD5 or SHA-1 through a standard hashing API (Opengrep with our own rules). |
 | `sast.weak-cipher` | 🟠 | DES, Triple DES or RC4 through a standard cipher API. |
-| `sast.ecb-mode` | 🟠 | A block cipher in ECB mode, including Java's `Cipher.getInstance("AES")`. | |
+| `sast.ecb-mode` | 🟠 | A block cipher in ECB mode, including Java's `Cipher.getInstance("AES")`. |
 | `patterns.*` | from the source | Risky patterns in code, configuration or secrets. |
 
 </details>

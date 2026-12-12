@@ -288,6 +288,20 @@ fn achados_por_linguagem() {
             "achado em fixture limpa {arquivo}: {regras:?}"
         );
     }
+    // Os conjuntos escondem repetição: o total de críticas por arquivo também precisa bater, para que um
+    // `(regra, linha)` duplicado falhe.
+    for (arquivo, regras) in &esperado {
+        let total = s
+            .criticas
+            .iter()
+            .filter(|c| c.local.arquivo.as_deref() == Some(*arquivo))
+            .count();
+        assert_eq!(total, regras.len(), "{arquivo}: críticas repetidas");
+    }
+    assert_eq!(
+        s.criticas.len(),
+        esperado.values().map(BTreeSet::len).sum::<usize>()
+    );
     for c in &s.criticas {
         assert_eq!(c.ferramenta, "opengrep");
         assert_eq!(c.nivel_origem, None, "o nível vem do catálogo");
