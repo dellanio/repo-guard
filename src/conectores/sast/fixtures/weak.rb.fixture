@@ -1,0 +1,9 @@
+require 'digest'
+require 'openssl'
+
+def legacy(data)
+  a = Digest::MD5.hexdigest(data)
+  b = OpenSSL::Cipher.new('des')
+  c = OpenSSL::Cipher.new('aes-128-ecb')
+  [a, b, c]
+end

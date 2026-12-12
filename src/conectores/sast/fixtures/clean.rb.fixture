@@ -1,0 +1,8 @@
+require 'digest'
+require 'openssl'
+
+def modern(data)
+  a = Digest::SHA256.hexdigest(data)
+  b = OpenSSL::Cipher.new('aes-256-gcm')
+  [a, b]
+end

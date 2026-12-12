@@ -1,7 +1,17 @@
 # Traducción al español del texto de las reglas. El inglés vive en conector.yml; aquí solo `title`, `why` y `how_to_fix`
 # (ver docs/connectors.md, "Translating").
 
-sast.*:
-  title: "Hallazgo de Opengrep"
-  why: "El análisis estático encontró un patrón de vulnerabilidad en el código."
-  how_to_fix: "Corrija el fragmento señalado por la regla de Opengrep o registre un waiver justificado."
+sast.weak-hash:
+  title: "Hash débil (MD5 o SHA-1)"
+  why: "MD5 y SHA-1 tienen ataques de colisión prácticos, así que una firma, comprobación de integridad o identificador hecho con ellos puede falsificarse, y son demasiado rápidos para contraseñas."
+  how_to_fix: "Use SHA-256 o más fuerte (SHA-3, BLAKE2) para integridad y firmas, y Argon2id, scrypt, bcrypt o PBKDF2 para contraseñas. En Python, un hash sin función de seguridad puede declararse con `usedforsecurity=False`."
+
+sast.weak-cipher:
+  title: "Cifrado débil (DES, Triple DES o RC4)"
+  why: "Las claves DES pueden romperse por fuerza bruta, Triple DES fue retirado para cifrar por su bloque de 64 bits, y RC4 tiene sesgos que filtran el texto claro, así que los datos cifrados con ellos no están protegidos."
+  how_to_fix: "Cifre con AES-GCM o ChaCha20-Poly1305 mediante la biblioteca estándar del lenguaje, y vuelva a cifrar los datos guardados que usaron el cifrado antiguo."
+
+sast.ecb-mode:
+  title: "Cifrado de bloque en modo ECB"
+  why: "ECB cifra bloques iguales de texto claro en bloques iguales de texto cifrado, así que la estructura de los datos se ve, y no da integridad. En Java, `Cipher.getInstance(\"AES\")` usa ECB por defecto."
+  how_to_fix: "Use un modo autenticado como AES-GCM con un nonce único por mensaje, e indique siempre la transformación completa (por ejemplo `AES/GCM/NoPadding`)."

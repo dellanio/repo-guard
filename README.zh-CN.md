@@ -257,7 +257,9 @@
 | `licenses.asset-without-origin` | 🔵 | 资源没有声明来源。 |
 | `dependencies.cve` | 取决于来源 | 依赖在 OSV 数据库中存在已知漏洞。 |
 | `dependencies.outdated-database` | 🔵 | 离线漏洞数据库已过时。 |
-| `sast.*` | 取决于来源 | 来自 Opengrep 的静态分析发现。 |
+| `sast.weak-hash` | 🟡 | 通过标准哈希 API 使用 MD5 或 SHA-1（Opengrep 加自有规则）。 |
+| `sast.weak-cipher` | 🟠 | 通过标准加密 API 使用 DES、Triple DES 或 RC4。 |
+| `sast.ecb-mode` | 🟠 | ECB 模式的分组密码，包括 Java 的 `Cipher.getInstance("AES")`。 | |
 | `patterns.*` | 取决于来源 | 代码、配置或密钥中的风险模式。 |
 
 </details>

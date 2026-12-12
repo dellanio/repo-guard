@@ -120,18 +120,23 @@ fn limite_por_perfil() {
 #[test]
 fn nivel_da_origem_e_info() {
     let c = critica(
-        "sast.x",
+        "patterns.code.x",
         Some(Nivel::Critico),
         Grupo::Rastreado,
         Some("a.rs"),
     );
-    let r = com_critica("sast", c);
+    let r = com_critica("patterns", c);
     let a = aval(&r, Perfil::Poc, Visibilidade::Publica, &cfg());
     assert_eq!(a.criticas[0].nivel, Nivel::Critico);
     assert_eq!(a.criticas[0].estado, EstadoCritica::Ativa(Tipo::Erro));
-    let c = critica("sast.x", Some(Nivel::Info), Grupo::Rastreado, Some("a.rs"));
+    let c = critica(
+        "patterns.code.x",
+        Some(Nivel::Info),
+        Grupo::Rastreado,
+        Some("a.rs"),
+    );
     let a = aval(
-        &com_critica("sast", c),
+        &com_critica("patterns", c),
         Perfil::Producao,
         Visibilidade::Publica,
         &cfg(),

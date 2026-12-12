@@ -394,6 +394,9 @@ pub fn conferir_regras_embutidas(d: &Declaracao, arquivos: &[(&str, &str)]) -> R
             d.id
         ));
     }
+    // O Opengrep fica só com a primeira regra de cada id e descarta as outras com um aviso (2.1.0): um id
+    // repetido, no mesmo arquivo ou em outro, é regra que nunca roda.
+    let mut vistos: Vec<String> = Vec::new();
     for (nome, texto) in arquivos {
         let onde = format!("rules/{nome}");
         let valor: serde_yaml_ng::Value =
@@ -415,6 +418,13 @@ pub fn conferir_regras_embutidas(d: &Declaracao, arquivos: &[(&str, &str)]) -> R
                     d.id
                 ));
             }
+            if vistos.iter().any(|v| v == id) {
+                return Err(format!(
+                    "{onde}: field `rules[{i}].id`: `{id}` is repeated; Opengrep runs only the first \
+                     rule with a given id, so write one rule per id"
+                ));
+            }
+            vistos.push(id.to_string());
         }
     }
     Ok(())

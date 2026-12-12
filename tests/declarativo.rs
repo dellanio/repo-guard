@@ -182,6 +182,24 @@ fn regras_embutidas_conferem_o_catalogo_do_conector() {
 }
 
 #[test]
+fn id_repetido_nas_regras_embutidas_e_recusado() {
+    // O Opengrep 2.1.0 roda só a primeira regra de cada id: a repetida nunca rodaria.
+    let d = ler(VALIDO).unwrap();
+    let duas = format!(
+        "{REGRAS_OK}  - id: example.alguma-coisa\n    languages: [go]\n    severity: ERROR\n    \
+         message: x\n    pattern: md5.Sum(...)\n"
+    );
+    let e = esquema::conferir_regras_embutidas(&d, &[("a.yml", &duas)]).unwrap_err();
+    assert!(e.contains("rules/a.yml"), "{e}");
+    assert!(e.contains("example.alguma-coisa"), "{e}");
+    assert!(e.contains("repeated"), "{e}");
+    // Também entre arquivos diferentes.
+    let e = esquema::conferir_regras_embutidas(&d, &[("a.yml", REGRAS_OK), ("b.yml", REGRAS_OK)])
+        .unwrap_err();
+    assert!(e.contains("rules/b.yml"), "{e}");
+}
+
+#[test]
 fn config_sem_regras_e_recusado() {
     let d = ler(VALIDO).unwrap();
     let e = esquema::conferir_regras_embutidas(&d, &[]).unwrap_err();
@@ -237,7 +255,7 @@ fn todos_registra_todo_conector_declarativo_ativo() {
         .iter()
         .map(|v| v.id().to_string())
         .collect();
-    // Vazio até a Tarefa 5 (o `sast` é o primeiro declarativo); a partir dela, morde.
+    // O `sast` é o primeiro declarativo: tirá-lo do registro faz este laço falhar.
     for d in DECLARATIVOS {
         assert!(registrados.contains(d.id), "{} não registrado", d.id);
         let v = ValidadorDeclarativo(d);

@@ -9,7 +9,7 @@ use crate::modelo::{Categoria, Nivel};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NivelRegra {
     Fixo(Nivel),
-    /// Famílias de scanner (`patterns.*`, `sast.*`, `dependencies.cve`): o nível é convertido da origem.
+    /// Famílias de scanner (`patterns.*`, `dependencies.cve`): o nível é convertido da origem.
     DaOrigem,
 }
 

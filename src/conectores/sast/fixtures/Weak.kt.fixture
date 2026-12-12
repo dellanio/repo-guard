@@ -1,0 +1,9 @@
+import java.security.MessageDigest
+import javax.crypto.Cipher
+
+fun legacy() {
+    val md5 = MessageDigest.getInstance("MD5")
+    val aes = Cipher.getInstance("AES")
+    val ecb = Cipher.getInstance("AES/ECB/PKCS5Padding")
+    val des = Cipher.getInstance("DESede/CBC/PKCS5Padding")
+}

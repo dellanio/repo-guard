@@ -1,0 +1,8 @@
+<?php
+
+function modern($data, $key, $iv)
+{
+    $a = hash('sha256', $data);
+    $b = openssl_encrypt($data, 'aes-256-gcm', $key, OPENSSL_RAW_DATA, $iv, $tag);
+    return [$a, $b, $tag];
+}

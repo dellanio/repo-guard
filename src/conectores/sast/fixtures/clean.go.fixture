@@ -1,0 +1,16 @@
+package clean
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/sha256"
+)
+
+func Modern(data, key []byte) (cipher.AEAD, error) {
+	_ = sha256.Sum256(data)
+	b, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	return cipher.NewGCM(b)
+}

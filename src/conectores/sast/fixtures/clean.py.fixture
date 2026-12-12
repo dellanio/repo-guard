@@ -1,0 +1,9 @@
+import hashlib
+
+from Crypto.Cipher import AES
+
+
+def modern(data, key, nonce):
+    digest = hashlib.sha256(data).hexdigest()
+    cipher = AES.new(key, AES.MODE_GCM, nonce=nonce)
+    return digest, cipher.encrypt_and_digest(data)

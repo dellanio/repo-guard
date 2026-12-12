@@ -46,6 +46,9 @@ const ESPERADO: &[(&str, Nivel, Categoria, bool)] = &[
         Categoria::Seguranca,
         false,
     ),
+    ("sast.weak-hash", Nivel::Medio, Categoria::Seguranca, false),
+    ("sast.weak-cipher", Nivel::Alto, Categoria::Seguranca, false),
+    ("sast.ecb-mode", Nivel::Alto, Categoria::Seguranca, false),
     (
         "forbidden-files.signing-key",
         Nivel::Critico,
@@ -651,7 +654,7 @@ const ESPERADO: &[(&str, Nivel, Categoria, bool)] = &[
 
 #[test]
 fn catalogo_bate_com_a_especificacao() {
-    assert_eq!(ESPERADO.len(), 108);
+    assert_eq!(ESPERADO.len(), 111);
     for (id, nivel, categoria, so_publico) in ESPERADO {
         let regra = buscar(id).unwrap_or_else(|| panic!("regra ausente no catálogo: {id}"));
         assert_eq!(regra.nivel, NivelRegra::Fixo(*nivel), "nível de {id}");
@@ -669,7 +672,7 @@ fn familia_de_inventario_e_info_so_publico() {
 
 #[test]
 fn familias_de_scanner_usam_nivel_da_origem() {
-    for id in ["patterns.qualquer", "sast.x.y", "dependencies.cve"] {
+    for id in ["patterns.qualquer", "dependencies.cve"] {
         let regra = buscar(id).unwrap_or_else(|| panic!("família ausente: {id}"));
         assert_eq!(regra.nivel, NivelRegra::DaOrigem, "{id}");
     }

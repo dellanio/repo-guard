@@ -257,7 +257,9 @@ Estes conectores já estão no catálogo (então o `repoguard explain` conhece a
 | `licenses.asset-without-origin` | 🔵 | Assets sem origem declarada. |
 | `dependencies.cve` | conforme a fonte | Dependências com vulnerabilidade conhecida na base OSV. |
 | `dependencies.outdated-database` | 🔵 | Uma base de vulnerabilidades offline desatualizada. |
-| `sast.*` | conforme a fonte | Achados de análise estática do Opengrep. |
+| `sast.weak-hash` | 🟡 | MD5 ou SHA-1 por uma API de hash padrão (Opengrep com regras próprias). |
+| `sast.weak-cipher` | 🟠 | DES, Triple DES ou RC4 por uma API de cifra padrão. |
+| `sast.ecb-mode` | 🟠 | Cifra de bloco no modo ECB, inclusive `Cipher.getInstance("AES")` em Java. | |
 | `patterns.*` | conforme a fonte | Padrões de risco em código, configuração ou segredos. |
 
 </details>

@@ -1,0 +1,181 @@
+# Regras próprias do conector `sast` (Opengrep 2.1.0): criptografia fraca pela API padrão ou comum de cada
+# linguagem. O id de cada regra é o id do catálogo (o build confere), e o nível vem do catálogo, não de
+# `severity`.
+#
+# Uma regra por id: o Opengrep descarta, com só um aviso, a segunda regra com o mesmo id (conferido no
+# 2.1.0), então não dá para ter uma regra por linguagem. Cada regra cobre as nove linguagens, e todo
+# padrão precisa ser analisável em todas elas. Por isso a forma de cada chamada é genérica
+# (`$M.$F(...)`, `$F($A, ...)`) e o que é próprio de uma linguagem fica em `metavariable-regex`, que
+# compara o texto do trecho casado (`Digest::MD5` do Ruby, `DES.new` do Python, a string do algoritmo).
+# O texto casado de um literal de string inclui as aspas, e os padrões as exigem: uma variável chamada
+# `md5` ou `sha` não conta.
+rules:
+  - id: sast.weak-hash
+    languages: [python, javascript, typescript, java, kotlin, go, csharp, php, ruby]
+    severity: WARNING
+    message: >-
+      MD5 or SHA-1 is used through a standard hashing API. Both are broken for collision resistance;
+      use SHA-256 or stronger, or a password hashing function for passwords.
+    metadata:
+      cwe: ["CWE-327", "CWE-328"]
+      references:
+        - https://cwe.mitre.org/data/definitions/328.html
+        - https://csrc.nist.gov/pubs/sp/800/131/a/r2/final
+    patterns:
+      - pattern-either:
+          # Python: hashlib.md5(...), hashlib.sha1(...), hashlib.new("md5")
+          - patterns:
+              - pattern: hashlib.$F(...)
+              - metavariable-regex: {metavariable: $F, regex: '^(md5|sha1)$'}
+          - patterns:
+              - pattern: hashlib.$F($A, ...)
+              - metavariable-regex: {metavariable: $F, regex: '^new$'}
+              - metavariable-regex: {metavariable: $A, regex: '(?i)^[''"](md5|sha1)[''"]$'}
+          # JavaScript/TypeScript: crypto.createHash('md5'), createHash('sha1')
+          - patterns:
+              - pattern-either:
+                  - pattern: $C.createHash($A, ...)
+                  - pattern: createHash($A, ...)
+              - metavariable-regex: {metavariable: $A, regex: '(?i)^[''"](md5|sha1)[''"]$'}
+          # Java/Kotlin: MessageDigest.getInstance("MD5"), "SHA-1", "SHA" (SHA-1 in the JCA)
+          - patterns:
+              - pattern: $M.getInstance($A, ...)
+              - metavariable-regex: {metavariable: $M, regex: '^(java\.security\.)?MessageDigest$'}
+              - metavariable-regex: {metavariable: $A, regex: '(?i)^"(md5|sha-?1|sha)"$'}
+          # Go: md5.New(), md5.Sum(...), sha1.New(), sha1.Sum(...)
+          - patterns:
+              - pattern: $P.$F(...)
+              - metavariable-regex: {metavariable: $P, regex: '^(md5|sha1)$'}
+              - metavariable-regex: {metavariable: $F, regex: '^(New|Sum)$'}
+          # C#: MD5.Create(), SHA1.Create()
+          - patterns:
+              - pattern: $K.Create(...)
+              - metavariable-regex: {metavariable: $K, regex: '^(System\.Security\.Cryptography\.)?(MD5|SHA1)$'}
+          # PHP: md5(...), sha1(...), md5_file(...), sha1_file(...), hash('md5', ...)
+          - patterns:
+              - pattern: $F(...)
+              - metavariable-regex: {metavariable: $F, regex: '^(md5|sha1|md5_file|sha1_file)$'}
+          - patterns:
+              - pattern: $F($A, ...)
+              - metavariable-regex: {metavariable: $F, regex: '^(hash|hash_file|hash_init)$'}
+              - metavariable-regex: {metavariable: $A, regex: '(?i)^[''"](md5|sha1)[''"]$'}
+          # Ruby: Digest::MD5.hexdigest(...), OpenSSL::Digest::SHA1.new, OpenSSL::Digest.new('md5')
+          - patterns:
+              - pattern: $M.$F(...)
+              - metavariable-regex: {metavariable: $M, regex: '^(::)?(OpenSSL::)?Digest::(MD5|SHA1)$'}
+          - patterns:
+              - pattern: $M.$F($A, ...)
+              - metavariable-regex: {metavariable: $M, regex: '^(::)?OpenSSL::Digest$'}
+              - metavariable-regex: {metavariable: $F, regex: '^new$'}
+              - metavariable-regex: {metavariable: $A, regex: '(?i)^[''"](md5|sha1)[''"]$'}
+      # Python 3.9+: a hash declared as not used for security is not a finding.
+      - pattern-not-regex: 'usedforsecurity\s*=\s*False'
+
+  - id: sast.weak-cipher
+    languages: [python, javascript, typescript, java, kotlin, go, csharp, php, ruby]
+    severity: ERROR
+    message: >-
+      DES, Triple DES or RC4 is used through a standard cipher API. These ciphers are disallowed or
+      deprecated for encryption; use AES-GCM or ChaCha20-Poly1305.
+    metadata:
+      cwe: ["CWE-327"]
+      references:
+        - https://cwe.mitre.org/data/definitions/327.html
+        - https://csrc.nist.gov/pubs/sp/800/131/a/r2/final
+    pattern-either:
+      # Python (PyCryptodome): DES.new(...), DES3.new(...), ARC4.new(...)
+      - patterns:
+          - pattern: $M.$F(...)
+          - metavariable-regex: {metavariable: $M, regex: '^((Crypto|Cryptodome)\.Cipher\.)?(DES|DES3|ARC4)$'}
+          - metavariable-regex: {metavariable: $F, regex: '^new$'}
+      # Python (cryptography): algorithms.TripleDES(...), algorithms.ARC4(...)
+      - patterns:
+          - pattern: $M.$F(...)
+          - metavariable-regex: {metavariable: $M, regex: '^([A-Za-z_][A-Za-z0-9_]*\.)*algorithms$'}
+          - metavariable-regex: {metavariable: $F, regex: '^(TripleDES|ARC4)$'}
+      # JavaScript/TypeScript: createCipheriv('des-ede3-cbc', ...), also createDecipheriv
+      - patterns:
+          - pattern-either:
+              - pattern: $C.$F($A, ...)
+              - pattern: $F($A, ...)
+          - metavariable-regex: {metavariable: $F, regex: '^create(De)?[Cc]ipher(iv)?$'}
+          - metavariable-regex: {metavariable: $A, regex: '(?i)^[''"](des|des3|des-[a-z0-9-]+|rc4|rc4-[a-z0-9-]+)[''"]$'}
+      # PHP: openssl_encrypt($data, 'des-ecb', ...), openssl_decrypt
+      - patterns:
+          - pattern: $F($D, $A, ...)
+          - metavariable-regex: {metavariable: $F, regex: '^openssl_(en|de)crypt$'}
+          - metavariable-regex: {metavariable: $A, regex: '(?i)^[''"](des|des3|des-[a-z0-9-]+|rc4|rc4-[a-z0-9-]+)[''"]$'}
+      # Java/Kotlin: Cipher.getInstance("DES"), "DESede/...", "RC4", "ARCFOUR"
+      - patterns:
+          - pattern: $M.getInstance($A, ...)
+          - metavariable-regex: {metavariable: $M, regex: '^(javax\.crypto\.)?Cipher$'}
+          - metavariable-regex: {metavariable: $A, regex: '(?i)^"(des|desede|tripledes|rc4|arcfour)(/[^"]*)?"$'}
+      # Go: des.NewCipher(...), des.NewTripleDESCipher(...), rc4.NewCipher(...)
+      - patterns:
+          - pattern: $P.$F(...)
+          - metavariable-regex: {metavariable: $P, regex: '^(des|rc4)$'}
+          - metavariable-regex: {metavariable: $F, regex: '^New(TripleDES)?Cipher$'}
+      # C#: DES.Create(), TripleDES.Create()
+      - patterns:
+          - pattern: $K.Create(...)
+          - metavariable-regex: {metavariable: $K, regex: '^(System\.Security\.Cryptography\.)?(DES|TripleDES)$'}
+      # Ruby: OpenSSL::Cipher.new('des'), OpenSSL::Cipher.new('des-ede3-cbc'), OpenSSL::Cipher::DES.new
+      - patterns:
+          - pattern: $M.$F($A, ...)
+          - metavariable-regex: {metavariable: $M, regex: '^(::)?OpenSSL::Cipher$'}
+          - metavariable-regex: {metavariable: $F, regex: '^new$'}
+          - metavariable-regex: {metavariable: $A, regex: '(?i)^[''"](des|des3|des-[a-z0-9-]+|rc4|rc4-[a-z0-9-]+)[''"]$'}
+      - patterns:
+          - pattern: $M.$F(...)
+          - metavariable-regex: {metavariable: $M, regex: '^(::)?OpenSSL::Cipher::(DES|RC4)$'}
+          - metavariable-regex: {metavariable: $F, regex: '^new$'}
+
+  - id: sast.ecb-mode
+    languages: [python, javascript, typescript, java, kotlin, go, csharp, php, ruby]
+    severity: ERROR
+    message: >-
+      A block cipher is used in ECB mode, which encrypts equal blocks to equal ciphertext and leaks
+      patterns. Java's Cipher.getInstance("AES") defaults to ECB. Use an authenticated mode such as GCM.
+    metadata:
+      cwe: ["CWE-327"]
+      references:
+        - https://cwe.mitre.org/data/definitions/327.html
+        - https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html
+    pattern-either:
+      # Python (PyCryptodome): AES.new(key, AES.MODE_ECB)
+      - pattern: $X.MODE_ECB
+      # Python (cryptography): modes.ECB()
+      - patterns:
+          - pattern: $M.$F(...)
+          - metavariable-regex: {metavariable: $M, regex: '^([A-Za-z_][A-Za-z0-9_]*\.)*modes$'}
+          - metavariable-regex: {metavariable: $F, regex: '^ECB$'}
+      # JavaScript/TypeScript: createCipheriv('aes-128-ecb', ...)
+      - patterns:
+          - pattern-either:
+              - pattern: $C.$F($A, ...)
+              - pattern: $F($A, ...)
+          - metavariable-regex: {metavariable: $F, regex: '^create(De)?[Cc]ipher(iv)?$'}
+          - metavariable-regex: {metavariable: $A, regex: '(?i)^[''"][a-z0-9-]*-ecb[''"]$'}
+      # PHP: openssl_encrypt($data, 'aes-128-ecb', ...)
+      - patterns:
+          - pattern: $F($D, $A, ...)
+          - metavariable-regex: {metavariable: $F, regex: '^openssl_(en|de)crypt$'}
+          - metavariable-regex: {metavariable: $A, regex: '(?i)^[''"][a-z0-9-]*-ecb[''"]$'}
+      # Java/Kotlin: Cipher.getInstance("AES/ECB/PKCS5Padding") and Cipher.getInstance("AES") (ECB by default)
+      - patterns:
+          - pattern: $M.getInstance($A, ...)
+          - metavariable-regex: {metavariable: $M, regex: '^(javax\.crypto\.)?Cipher$'}
+          - metavariable-regex: {metavariable: $A, regex: '(?i)^"([^"/]+/ECB/[^"]*|AES)"$'}
+      # C#: CipherMode.ECB, aes.EncryptEcb(...), aes.DecryptEcb(...)
+      - patterns:
+          - pattern: $M.ECB
+          - metavariable-regex: {metavariable: $M, regex: '^(System\.Security\.Cryptography\.)?CipherMode$'}
+      - patterns:
+          - pattern: $O.$F(...)
+          - metavariable-regex: {metavariable: $F, regex: '^(En|De)cryptEcb$'}
+      # Ruby: OpenSSL::Cipher.new('aes-128-ecb')
+      - patterns:
+          - pattern: $M.$F($A, ...)
+          - metavariable-regex: {metavariable: $M, regex: '^(::)?OpenSSL::Cipher$'}
+          - metavariable-regex: {metavariable: $F, regex: '^new$'}
+          - metavariable-regex: {metavariable: $A, regex: '(?i)^[''"][a-z0-9-]*-ecb[''"]$'}

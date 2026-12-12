@@ -1,0 +1,9 @@
+import java.security.MessageDigest;
+import javax.crypto.Cipher;
+
+public class Clean {
+    public void modern() throws Exception {
+        MessageDigest sha = MessageDigest.getInstance("SHA-256");
+        Cipher gcm = Cipher.getInstance("AES/GCM/NoPadding");
+    }
+}

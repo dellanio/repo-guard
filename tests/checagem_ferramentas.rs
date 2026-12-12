@@ -150,10 +150,18 @@ fn scan_avisa_no_stderr_e_json_fica_limpo() {
                 .contains(&"secrets".into())
             && a["version"].is_string()
     }));
+    // O `sast` é ativo e universal: o Opengrep entra na lista mesmo que o repositório não tenha arquivo
+    // das linguagens dele (a checagem olha a stack e a configuração, não os arquivos).
+    assert!(aus.iter().any(|a| {
+        a["tool"] == "opengrep" && a["connectors"].as_array().unwrap().contains(&"sast".into())
+    }));
     let err = String::from_utf8_lossy(&o.stderr);
-    assert!(err.contains("Missing 1 tool: gitleaks (secrets)"), "{err}");
+    assert!(
+        err.contains("Missing 2 tools: gitleaks (secrets), opengrep (sast)"),
+        "{err}"
+    );
     assert!(err.contains("repoguard doctor --install"), "{err}");
-    assert!(!String::from_utf8_lossy(&o.stdout).contains("Missing 1 tools"));
+    assert!(!String::from_utf8_lossy(&o.stdout).contains("Missing 2 tools"));
 }
 
 #[test]
@@ -176,10 +184,16 @@ fn scan_sem_ausentes_nao_imprime_aviso() {
     let r = repo_minimo();
     let pasta = tempfile::tempdir().unwrap();
     let p = ferramentas::plataforma_atual().expect("plataforma suportada");
-    let f = ferramentas::buscar("gitleaks").unwrap();
-    let bin = ferramentas::caminho_instalado(f, p, pasta.path()).unwrap();
-    std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
-    std::fs::write(&bin, b"nao e um executavel").unwrap();
+    // Toda ferramenta de conector ativo, com os companheiros do pacote (as DLLs do Opengrep no Windows).
+    for nome in ["gitleaks", "opengrep"] {
+        let f = ferramentas::buscar(nome).unwrap();
+        let bin = ferramentas::caminho_instalado(f, p, pasta.path()).unwrap();
+        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        std::fs::write(&bin, b"nao e um executavel").unwrap();
+        for c in f.pacote(p).unwrap().companheiros {
+            std::fs::write(bin.parent().unwrap().join(c), b"x").unwrap();
+        }
+    }
     let o = rg(r.caminho(), pasta.path())
         .args(["scan", "--format", "json"])
         .output()

@@ -1,6 +1,17 @@
 # 规则文本的简体中文翻译。英文在 conector.yml 中；这里只有 `title`、`why` 和 `how_to_fix`
 # （见 docs/connectors.md 的“Translating”一节）。
-sast.*:
-  title: "Opengrep 发现项"
-  why: "静态分析在代码中发现了漏洞模式。"
-  how_to_fix: "修复 Opengrep 规则标出的代码片段，或记录一条有理由的豁免。"
+
+sast.weak-hash:
+  title: "弱哈希（MD5 或 SHA-1）"
+  why: "MD5 和 SHA-1 已有可行的碰撞攻击，基于它们的签名、完整性校验或标识符可以被伪造；而且它们用于密码时速度太快。"
+  how_to_fix: "完整性和签名请使用 SHA-256 或更强的算法（SHA-3、BLAKE2），密码请使用 Argon2id、scrypt、bcrypt 或 PBKDF2。在 Python 中，不承担安全作用的哈希可以用 `usedforsecurity=False` 声明。"
+
+sast.weak-cipher:
+  title: "弱加密算法（DES、Triple DES 或 RC4）"
+  why: "DES 密钥可被暴力破解，Triple DES 因 64 位分组已被撤销用于加密，RC4 存在会泄露明文的偏差，因此用它们加密的数据并不安全。"
+  how_to_fix: "通过语言的标准库使用 AES-GCM 或 ChaCha20-Poly1305 加密，并对用旧算法加密的已存储数据重新加密。"
+
+sast.ecb-mode:
+  title: "ECB 模式的分组密码"
+  why: "ECB 把相同的明文分组加密成相同的密文分组，数据的结构会暴露出来，而且它不提供完整性。在 Java 中，`Cipher.getInstance(\"AES\")` 默认使用 ECB。"
+  how_to_fix: "使用 AES-GCM 等带认证的模式，每条消息使用唯一的 nonce，并始终写明完整的转换（例如 `AES/GCM/NoPadding`）。"

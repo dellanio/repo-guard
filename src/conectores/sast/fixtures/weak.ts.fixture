@@ -1,0 +1,8 @@
+import { createCipheriv, createHash } from "crypto";
+
+export function legacy(data: Buffer, key: Buffer, iv: Buffer): unknown[] {
+  const h = createHash("sha1").update(data).digest("hex");
+  const c = createCipheriv("des-ede3-cbc", key, iv);
+  const e = createCipheriv("aes-256-ecb", key, null);
+  return [h, c, e];
+}

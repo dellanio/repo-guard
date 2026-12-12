@@ -1,0 +1,10 @@
+using System.Security.Cryptography;
+
+public class Clean
+{
+    public void Modern(byte[] key)
+    {
+        var sha = SHA256.Create();
+        var gcm = new AesGcm(key, 16);
+    }
+}

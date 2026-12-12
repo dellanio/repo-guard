@@ -1,0 +1,15 @@
+package weak
+
+import (
+	"crypto/des"
+	"crypto/md5"
+	"crypto/rc4"
+	"crypto/sha1"
+)
+
+func Legacy(data, key []byte) {
+	_ = md5.Sum(data)
+	_ = sha1.New()
+	_, _ = des.NewCipher(key)
+	_, _ = rc4.NewCipher(key)
+}

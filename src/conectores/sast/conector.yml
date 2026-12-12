@@ -2,16 +2,72 @@ id: sast
 category: security
 stacks: [universal]
 public_only: false
-status: planned
-flavor: rust
-tools: []
+status: active
+flavor: declarative
+tools: [opengrep]
 order: 50
+# Opengrep 2.1.0 com as regras próprias de `rules/` (o pacote de regras livres do Opengrep está arquivado e
+# sem licença clara). Flags fixas:
+# - `--no-rewrite-rule-ids`: o `check_id` é o id do catálogo;
+# - `--disable-nosem`: comentário de supressão no código não esconde achado;
+# - `--x-ignore-semgrepignore-files`: desliga a lista de ignorados padrão que o Opengrep usa quando não há
+#   `.semgrepignore` (`tests/`, `test/`, `vendor/`, `build/`, `dist/`, `node_modules/`...). O
+#   `.semgrepignore` do repositório já é retido na cópia; esta flag é a única forma de varrer essas pastas.
+#   É flag interna (`--x-`): se sumir numa versão nova, o Opengrep sai com erro e o validador fica
+#   `not_verified`, nunca `ok`. O que o Opengrep pula sempre (`*.min.js`) vira `coverage.tool_skipped`.
+run:
+  args: ["scan", "--config", "{config}", "--no-rewrite-rule-ids", "--disable-nosem", "--x-ignore-semgrepignore-files", "--quiet", "--no-progress-bar", "--json", "--output", "{saida}", "{pasta}"]
+  output: opengrep-json
+  exit_codes: [0]
+  files:
+    - "**/*.py"
+    - "**/*.js"
+    - "**/*.mjs"
+    - "**/*.cjs"
+    - "**/*.jsx"
+    - "**/*.ts"
+    - "**/*.tsx"
+    - "**/*.mts"
+    - "**/*.cts"
+    - "**/*.java"
+    - "**/*.kt"
+    - "**/*.kts"
+    - "**/*.go"
+    - "**/*.cs"
+    - "**/*.php"
+    - "**/*.rb"
 rules:
-  - id: sast.*
-    level: from_source
+  - id: sast.weak-hash
+    level: medium
     public_only: false
-    title: "Opengrep finding"
-    why: "Static analysis found a vulnerability pattern in the code."
-    how_to_fix: "Fix the excerpt flagged by the Opengrep rule or record a justified waiver."
-    how_to_verify: "repoguard scan --format json (filter rule `sast.*`)"
-    sources: []
+    title: "Weak hash (MD5 or SHA-1)"
+    why: "MD5 and SHA-1 have practical collision attacks, so a signature, integrity check or identifier built on them can be forged, and they are far too fast for passwords."
+    how_to_fix: "Use SHA-256 or stronger (SHA-3, BLAKE2) for integrity and signatures, and Argon2id, scrypt, bcrypt or PBKDF2 for passwords. In Python, a hash that has no security role can be declared with `usedforsecurity=False`."
+    how_to_verify: "repoguard scan --format json (filter rule `sast.weak-hash`); check the call at the report's file and line"
+    sources:
+      - "https://cwe.mitre.org/data/definitions/327.html"
+      - "https://cwe.mitre.org/data/definitions/328.html"
+      - "https://csrc.nist.gov/pubs/sp/800/131/a/r2/final"
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html"
+  - id: sast.weak-cipher
+    level: high
+    public_only: false
+    title: "Weak cipher (DES, Triple DES or RC4)"
+    why: "DES keys can be brute-forced, Triple DES is withdrawn for encryption because of its 64-bit block, and RC4 has biases that leak plaintext, so data encrypted with them is not protected."
+    how_to_fix: "Encrypt with AES-GCM or ChaCha20-Poly1305 through the language's standard library, and re-encrypt stored data that used the old cipher."
+    how_to_verify: "repoguard scan --format json (filter rule `sast.weak-cipher`); check the call at the report's file and line"
+    sources:
+      - "https://cwe.mitre.org/data/definitions/327.html"
+      - "https://csrc.nist.gov/pubs/sp/800/131/a/r2/final"
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html"
+  - id: sast.ecb-mode
+    level: high
+    public_only: false
+    title: "Block cipher in ECB mode"
+    why: "ECB encrypts equal plaintext blocks to equal ciphertext blocks, so the structure of the data shows through, and it gives no integrity. In Java, `Cipher.getInstance(\"AES\")` uses ECB by default."
+    how_to_fix: "Use an authenticated mode such as AES-GCM with a unique nonce per message, and always name the full transformation (for example `AES/GCM/NoPadding`)."
+    how_to_verify: "repoguard scan --format json (filter rule `sast.ecb-mode`); check the call at the report's file and line"
+    sources:
+      - "https://cwe.mitre.org/data/definitions/327.html"
+      - "https://csrc.nist.gov/pubs/sp/800/131/a/r2/final"
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html"

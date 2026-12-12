@@ -1,0 +1,11 @@
+import java.security.MessageDigest;
+import javax.crypto.Cipher;
+
+public class Weak {
+    public void legacy() throws Exception {
+        MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
+        Cipher aes = Cipher.getInstance("AES");
+        Cipher ecb = Cipher.getInstance("AES/ECB/PKCS5Padding");
+        Cipher rc4 = Cipher.getInstance("RC4");
+    }
+}

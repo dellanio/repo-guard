@@ -84,7 +84,9 @@ No rule text in Rust code. Translations live next to it (see "Translating" below
 - **`declarative`**: no code. The `run` block says how to run the single manifest tool (arguments with
   placeholders only, never text from the repository), the output format and the files it receives. Opengrep
   rules live in `rules/*.yml`, embedded in the binary; each rule id must be a catalog rule of the same
-  connector.
+  connector. Opengrep keeps only the first rule with a given id and drops the others with just a warning,
+  so write one rule per id; a rule that covers several languages needs patterns that parse in all of them
+  (see `src/conectores/sast/rules/weak-crypto.yml`).
 
 ## How to register a new connector
 

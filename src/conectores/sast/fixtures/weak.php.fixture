@@ -1,0 +1,9 @@
+<?php
+
+function legacy($data, $key)
+{
+    $a = md5($data);
+    $b = sha1($data);
+    $c = openssl_encrypt($data, 'des-ecb', $key);
+    return [$a, $b, $c];
+}

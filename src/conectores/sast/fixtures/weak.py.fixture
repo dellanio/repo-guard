@@ -1,0 +1,12 @@
+import hashlib
+
+from Crypto.Cipher import AES, DES
+
+
+def legacy(data, key):
+    a = hashlib.md5(data)
+    b = hashlib.sha1(data).hexdigest()
+    c = hashlib.md5(data, usedforsecurity=False)
+    d = DES.new(key, DES.MODE_CBC)
+    e = AES.new(key, AES.MODE_ECB)
+    return a, b, c, d, e

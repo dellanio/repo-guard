@@ -1,0 +1,12 @@
+using System.Security.Cryptography;
+
+public class Weak
+{
+    public void Legacy()
+    {
+        var md5 = MD5.Create();
+        var tdes = TripleDES.Create();
+        var aes = Aes.Create();
+        aes.Mode = CipherMode.ECB;
+    }
+}
