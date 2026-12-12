@@ -758,3 +758,26 @@ fn arvore_respeita_limite_total() {
     assert!(m.origens.is_empty());
     assert_eq!(m.nao_verificados.len(), 1);
 }
+
+#[test]
+fn config_de_ferramenta_aparece_mesmo_que_o_filtro_recuse() {
+    let r = RepoTeste::novo();
+    r.escrever(".semgrepignore", b"# cfg\n");
+    r.escrever("sub/.gitignore", b"nada.py\n");
+    r.escrever("a.py", b"1");
+    r.escrever("b.go", b"2");
+    r.commit("c");
+    let so_py = |rel: &str| rel.ends_with(".py");
+    let m = materializar_arvore(&escopo_de(&r), &so_py, LIMITE_MATERIALIZACAO_BYTES, None).unwrap();
+    let fora = fora_de(&m);
+    for e in [".semgrepignore", "sub/.gitignore"] {
+        assert!(
+            fora.contains(&(Texto::literal(e), "coverage.tool_config_withheld")),
+            "{e}: {fora:?}"
+        );
+        assert!(!m.pasta.path().join(e).exists(), "{e}");
+    }
+    assert_eq!(fora.len(), 2, "{fora:?}");
+    assert!(m.pasta.path().join("a.py").is_file());
+    assert!(!m.pasta.path().join("b.go").exists());
+}

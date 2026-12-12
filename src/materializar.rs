@@ -416,7 +416,7 @@ fn componente_portavel(c: &str) -> bool {
 }
 
 /// Monta a pasta com a árvore de trabalho (rastreados e não rastreados) no **layout original**:
-/// `<pasta>/<caminho relativo>`. Sem histórico nem notes. Só entram os arquivos para os quais
+/// `<pasta>/<caminho relativo>`. Sem histórico nem notes. Configuração de ferramenta é sempre listada em `fora`, mesmo que o filtro a recuse. Só entram os demais arquivos para os quais
 /// `incluir(rel)` é verdadeiro. Dos incluídos, ficam de fora (em `cobertura.fora`) o que tem nome não
 /// portável (`coverage.path_not_portable`), o que configura ferramenta (`coverage.tool_config_withheld`),
 /// links, ilegíveis e acima de `LIMITE_ARQUIVO_BYTES`. `Origem.relativo_na_pasta` é o próprio `rel`.
@@ -457,15 +457,15 @@ pub fn materializar_arvore(
         if m.venceu() {
             break;
         }
+        if e_config_de_ferramenta(rel) {
+            m.fora(rel, msg::coverage_tool_config_withheld());
+            continue;
+        }
         if !incluir(rel) {
             continue;
         }
         if !nome_portavel(rel) {
             m.fora(rel, msg::coverage_path_not_portable());
-            continue;
-        }
-        if e_config_de_ferramenta(rel) {
-            m.fora(rel, msg::coverage_tool_config_withheld());
             continue;
         }
         let Some(bytes) = escopo.ler(rel) else {
