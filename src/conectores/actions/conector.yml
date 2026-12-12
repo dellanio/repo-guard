@@ -123,5 +123,6 @@ messages:
   actions.actionlint_part: "actionlint checks of the workflows"
   actions.zizmor_missing: "zizmor {version} is not installed in the repo-guard tools folder, so its audits did not run; run `repoguard doctor --install`"
   actions.actionlint_missing: "actionlint {version} is not installed in the repo-guard tools folder, so its checks did not run; run `repoguard doctor --install`"
+  actions.no_file_reached_tool: "no workflow or action of the repository reached the tool; `coverage.excluded` says why each one was left out"
   actions.exit_code_mismatch: "{tool}: exit code {code} does not match the findings in its output"
   actions.zizmor_unexpected_severity: "zizmor: audit {audit} with severity {severity}, which is not High, Medium, Low or Informational"

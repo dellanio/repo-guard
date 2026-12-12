@@ -388,6 +388,11 @@ pub fn agrupar_rotulos(rotulos: impl IntoIterator<Item = String>) -> Vec<(String
 
 /// Nomes-base (sem diferenciar maiúsculas, em qualquer pasta) de arquivos que configuram as ferramentas
 /// externas. Eles nunca chegam às ferramentas: o repositório avaliado não pode esconder achados.
+///
+/// Exceção: um workflow (arquivo em `.github/workflows/`) nunca é configuração, mesmo chamado
+/// `zizmor.yml` ou `actionlint.yml` (nomes comuns de workflow). O zizmor roda com `--no-config` e o
+/// actionlint com `-config-file` explícito, então reter o workflow não protege nada e o tiraria das
+/// auditorias. Os nomes de ignorados (`.gitignore` e afins) valem em qualquer pasta, inclusive ali.
 pub const CONFIGS_DE_FERRAMENTA: &[&str] = &[
     ".gitignore",
     ".semgrepignore",
@@ -398,9 +403,22 @@ pub const CONFIGS_DE_FERRAMENTA: &[&str] = &[
     "actionlint.yml",
 ];
 
-fn e_config_de_ferramenta(rel: &str) -> bool {
+/// Os nomes de `CONFIGS_DE_FERRAMENTA` que, dentro de `.github/workflows/`, são workflows.
+const CONFIGS_QUE_PODEM_SER_WORKFLOW: &[&str] = &[
+    "zizmor.yml",
+    "zizmor.yaml",
+    "actionlint.yaml",
+    "actionlint.yml",
+];
+
+/// `true` se `rel` é um arquivo que configura ferramenta e por isso fica fora da cópia.
+pub fn e_config_de_ferramenta(rel: &str) -> bool {
     let base = rel.rsplit('/').next().unwrap_or("").to_lowercase();
-    CONFIGS_DE_FERRAMENTA.iter().any(|c| *c == base)
+    if !CONFIGS_DE_FERRAMENTA.contains(&base.as_str()) {
+        return false;
+    }
+    !(rel.starts_with(".github/workflows/")
+        && CONFIGS_QUE_PODEM_SER_WORKFLOW.contains(&base.as_str()))
 }
 
 /// `true` se todo componente de `rel` (separado por `/`) é um nome de arquivo válido em qualquer

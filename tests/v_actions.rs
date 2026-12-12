@@ -1247,6 +1247,86 @@ fn sem_tempo_e_parcial() {
     );
 }
 
+/// Workflow com injeção chamado `zizmor.yml` (Ruling 20): as regras próprias criticam o arquivo, ele não
+/// fica retido como configuração e chega às duas ferramentas (as falsas saem com erro, ou seja, rodaram
+/// sobre ele; nunca `actions.no_file_reached_tool`).
+const WF_INJECAO: &str = "on: issues\npermissions: {}\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo \"${{ github.event.issue.title }}\"\n";
+const WF_SEM_PERMISSOES: &str = "on: issues\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo \"${{ github.event.issue.title }}\"\n";
+
+#[test]
+fn workflow_chamado_zizmor_yml_e_auditado() {
+    let (_d, escopo) = pasta(&[
+        (&wf("zizmor.yml"), WF_SEM_PERMISSOES),
+        ("zizmor.yml", "rules: {}\n"),
+    ]);
+    let bin = std::env::current_exe().unwrap();
+    let s = executar_ate(&escopo, Some(&bin), Some(&bin), prazo_folgado()).unwrap();
+    assert!(
+        s.criticas
+            .iter()
+            .any(|c| c.regra == "actions.missing-top-level-permissions"
+                && c.local.arquivo.as_deref() == Some(wf("zizmor.yml").as_str())),
+        "{:?}",
+        s.criticas
+    );
+    let retidos: Vec<String> = s
+        .cobertura
+        .fora
+        .iter()
+        .filter(|i| i.motivo.chave() == "coverage.tool_config_withheld")
+        .map(|i| i.o_que.em(Idioma::En))
+        .collect();
+    assert_eq!(retidos, vec!["zizmor.yml"], "só o da raiz é retido");
+    assert_eq!(
+        chaves_nv(&s),
+        vec![
+            (
+                "engine.exit_code_unexpected",
+                "actionlint checks of the workflows".to_string()
+            ),
+            (
+                "engine.exit_code_unexpected",
+                "zizmor audits of the workflows and actions".to_string()
+            ),
+        ]
+    );
+}
+
+/// Há workflow no escopo, mas nenhum chegou à cópia (aqui, porque não dá para lê-lo): a parte de cada
+/// ferramenta presente é `not_verified` parcial, nunca `ok` calado.
+#[test]
+fn nenhum_workflow_na_copia_e_parcial() {
+    let d = tempfile::tempdir().unwrap();
+    let escopo = Escopo::para_teste(d.path().to_path_buf(), vec![wf("sumiu.yml")], vec![]);
+    let bin = std::env::current_exe().unwrap();
+    let s = executar_ate(&escopo, Some(&bin), Some(&bin), prazo_folgado()).unwrap();
+    assert!(s.criticas.is_empty());
+    assert_eq!(
+        chaves_nv(&s),
+        vec![
+            (
+                "actions.no_file_reached_tool",
+                "actionlint checks of the workflows".to_string()
+            ),
+            (
+                "actions.no_file_reached_tool",
+                "zizmor audits of the workflows and actions".to_string()
+            ),
+        ]
+    );
+    // Só uma action (sem workflow): o actionlint não tem o que checar e não é parcial; o zizmor é.
+    let d = tempfile::tempdir().unwrap();
+    let escopo = Escopo::para_teste(d.path().to_path_buf(), vec!["a/action.yml".into()], vec![]);
+    let s = executar_ate(&escopo, Some(&bin), Some(&bin), prazo_folgado()).unwrap();
+    assert_eq!(
+        chaves_nv(&s),
+        vec![(
+            "actions.no_file_reached_tool",
+            "zizmor audits of the workflows and actions".to_string()
+        )]
+    );
+}
+
 /// O grupo da crítica própria segue o do arquivo (rastreado ou não).
 #[test]
 fn nao_rastreado_tem_grupo_proprio() {
@@ -1324,6 +1404,47 @@ fn config_do_zizmor_nao_desliga_auditoria() {
             "zizmor.yml"
         ]
     );
+}
+
+/// Ruling 20 com as ferramentas de verdade: o workflow `.github/workflows/zizmor.yml` com injeção é
+/// auditado pelo zizmor e pelo actionlint; o `zizmor.yml` da raiz continua retido.
+#[test]
+fn workflow_chamado_zizmor_yml_com_as_ferramentas() {
+    if !com_ferramentas("workflow_chamado_zizmor_yml_com_as_ferramentas") {
+        return;
+    }
+    let (_d, escopo) = pasta(&[
+        (&wf("zizmor.yml"), WF_INJECAO),
+        (&wf("actionlint.yml"), WF_INJECAO),
+        (
+            "zizmor.yml",
+            "rules:\n  template-injection:\n    disable: true\n",
+        ),
+    ]);
+    let s = executar_com_ferramentas(escopo);
+    sem_parciais_de_ferramenta(&s);
+    for arquivo in [wf("zizmor.yml"), wf("actionlint.yml")] {
+        for ferramenta in ["zizmor", "actionlint"] {
+            assert!(
+                s.criticas
+                    .iter()
+                    .any(|c| c.regra == "actions.script-injection"
+                        && c.ferramenta == ferramenta
+                        && c.local.arquivo.as_deref() == Some(arquivo.as_str())
+                        && c.local.linha == Some(7)),
+                "{arquivo} {ferramenta}: {:?}",
+                s.criticas
+            );
+        }
+    }
+    let retidos: Vec<String> = s
+        .cobertura
+        .fora
+        .iter()
+        .filter(|i| i.motivo.chave() == "coverage.tool_config_withheld")
+        .map(|i| i.o_que.em(Idioma::En))
+        .collect();
+    assert_eq!(retidos, vec!["zizmor.yml"]);
 }
 
 /// O comentário de ignorar do zizmor no próprio workflow não esconde o achado (`--no-ignores` marca o

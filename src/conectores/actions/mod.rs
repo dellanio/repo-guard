@@ -9,7 +9,9 @@
 //! Sem uma das ferramentas, ou com ela falhando (código inesperado, saída ilegível, tempo esgotado,
 //! caminho fora da cópia), a parte dela vira um `not_verified` parcial (`actions.zizmor_missing`,
 //! `actions.actionlint_missing` ou o motivo da falha) e os achados das regras próprias continuam saindo.
-//! A parte que falhou não contribui com nenhum achado. Um arquivo que não é YAML válido vira
+//! A parte que falhou não contribui com nenhum achado. Se o escopo tem workflows (ou actions) e nenhum
+//! chegou à cópia de uma ferramenta, a parte dela também vira `not_verified` parcial
+//! (`actions.no_file_reached_tool`), nunca `ok` calado. Um arquivo que não é YAML válido vira
 //! `conferir_a_mao` e um `not_verified` parcial daquele arquivo.
 //!
 //! O mapeamento dos achados das ferramentas para `actions.*` está em `zizmor::mapear` e
@@ -158,19 +160,34 @@ pub fn executar_ate(
         .map(|o| (o.relativo_na_pasta.as_str(), o))
         .collect();
 
+    // O escopo tem workflows ou actions, mas a cópia não tem nenhum (todos ficaram em `cobertura.fora`):
+    // a ferramenta não auditou nada, e isso nunca é `ok` calado.
+    let no_escopo = |quer: &dyn Fn(Option<Tipo>) -> bool| {
+        escopo
+            .rastreados
+            .iter()
+            .chain(escopo.nao_rastreados.iter())
+            .any(|c| quer(workflow::tipo(c)))
+    };
+
     // zizmor: workflows e actions da cópia.
-    if let Some(bin) = zizmor_bin
-        && m.origens
+    if let Some(bin) = zizmor_bin {
+        if m.origens
             .iter()
             .any(|o| workflow::tipo(&o.relativo_na_pasta).is_some())
-    {
-        let r = tempo_restante(prazo).and_then(|t| {
-            let achados = rodar_zizmor(bin, copia, &aux.path().join(ZIZMOR), t)?;
-            criticas_do_zizmor(&achados, copia, &tabela, &gatilhos)
-        });
-        match r {
-            Ok(c) => saida.criticas.extend(c),
-            Err(motivo) => saida.nao_verificados.push(parcial(Parte::Zizmor, motivo)),
+        {
+            let r = tempo_restante(prazo).and_then(|t| {
+                let achados = rodar_zizmor(bin, copia, &aux.path().join(ZIZMOR), t)?;
+                criticas_do_zizmor(&achados, copia, &tabela, &gatilhos)
+            });
+            match r {
+                Ok(c) => saida.criticas.extend(c),
+                Err(motivo) => saida.nao_verificados.push(parcial(Parte::Zizmor, motivo)),
+            }
+        } else if no_escopo(&|t| t.is_some()) {
+            saida
+                .nao_verificados
+                .push(parcial(Parte::Zizmor, msg::actions_no_file_reached_tool()));
         }
     }
 
@@ -181,22 +198,27 @@ pub fn executar_ate(
         .map(|o| o.relativo_na_pasta.as_str())
         .filter(|r| workflow::tipo(r) == Some(Tipo::Workflow))
         .collect();
-    if let Some(bin) = actionlint_bin
-        && !workflows.is_empty()
-    {
-        let r = tempo_restante(prazo).and_then(|t| {
-            let achados =
-                rodar_actionlint(bin, copia, &workflows, &aux.path().join(ACTIONLINT), t)?;
-            resultado_do_actionlint(&achados, copia, &tabela)
-        });
-        match r {
-            Ok((c, conferir)) => {
-                saida.criticas.extend(c);
-                saida.conferir_a_mao.extend(conferir);
+    if let Some(bin) = actionlint_bin {
+        if !workflows.is_empty() {
+            let r = tempo_restante(prazo).and_then(|t| {
+                let achados =
+                    rodar_actionlint(bin, copia, &workflows, &aux.path().join(ACTIONLINT), t)?;
+                resultado_do_actionlint(&achados, copia, &tabela)
+            });
+            match r {
+                Ok((c, conferir)) => {
+                    saida.criticas.extend(c);
+                    saida.conferir_a_mao.extend(conferir);
+                }
+                Err(motivo) => saida
+                    .nao_verificados
+                    .push(parcial(Parte::Actionlint, motivo)),
             }
-            Err(motivo) => saida
-                .nao_verificados
-                .push(parcial(Parte::Actionlint, motivo)),
+        } else if no_escopo(&|t| t == Some(Tipo::Workflow)) {
+            saida.nao_verificados.push(parcial(
+                Parte::Actionlint,
+                msg::actions_no_file_reached_tool(),
+            ));
         }
     }
     Ok(saida)

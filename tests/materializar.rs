@@ -10,8 +10,8 @@ use repoguard::escopo::{Escopo, montar_escopo};
 use repoguard::i18n::msg;
 use repoguard::materializar::{
     CONFIGS_DE_FERRAMENTA, LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, Materializado,
-    caminho_da_ferramenta, limpar_pastas_velhas, materializar, materializar_arvore,
-    materializar_ate, nome_portavel,
+    caminho_da_ferramenta, e_config_de_ferramenta, limpar_pastas_velhas, materializar,
+    materializar_arvore, materializar_ate, nome_portavel,
 };
 use repoguard::modelo::{Grupo, Texto};
 use std::collections::BTreeSet;
@@ -623,6 +623,53 @@ fn configs_de_ferramenta_ficam_de_fora() {
     assert_eq!(fora.len(), esperados.len(), "{fora:?}");
     assert_eq!(m.cobertura.itens_varridos, 1);
     assert!(m.pasta.path().join("app.py").is_file());
+}
+
+/// Ruling 20: um arquivo em `.github/workflows/` é workflow, nunca configuração retida, mesmo chamado
+/// `zizmor.yml` ou `actionlint.yml`. Fora dali esses nomes continuam retidos, e os nomes de ignorados
+/// valem em qualquer pasta, inclusive em `.github/workflows/`.
+#[test]
+fn workflow_com_nome_de_config_chega_as_ferramentas() {
+    let r = RepoTeste::novo();
+    let workflows = [
+        ".github/workflows/zizmor.yml",
+        ".github/workflows/zizmor.yaml",
+        ".github/workflows/actionlint.yml",
+        ".github/workflows/ACTIONLINT.YAML",
+    ];
+    for w in workflows {
+        r.escrever(w, b"on: push\njobs: {}\n");
+    }
+    let retidos = [
+        "zizmor.yml",
+        ".github/zizmor.yml",
+        ".github/actionlint.yaml",
+        "sub/.github/workflows/zizmor.yml",
+        ".github/workflows/.gitignore",
+        ".github/workflows/.safe-anything-ignore",
+    ];
+    for c in retidos {
+        r.escrever(c, b"# cfg\n");
+    }
+    r.commit("c");
+    let m = materializar_arvore(&escopo_de(&r), &tudo, LIMITE_MATERIALIZACAO_BYTES, None).unwrap();
+    for w in workflows {
+        assert!(!e_config_de_ferramenta(w), "{w}");
+        assert!(
+            m.origens.iter().any(|o| o.relativo_na_pasta == w),
+            "{w} precisa chegar à cópia"
+        );
+        assert!(m.pasta.path().join(w).is_file(), "{w}");
+    }
+    let fora = fora_de(&m);
+    for c in retidos {
+        assert!(e_config_de_ferramenta(c), "{c}");
+        assert!(
+            fora.contains(&(Texto::literal(c), "coverage.tool_config_withheld")),
+            "{c}: {fora:?}"
+        );
+    }
+    assert_eq!(fora.len(), retidos.len(), "{fora:?}");
 }
 
 #[test]
