@@ -13,7 +13,8 @@
 //!   pasta acima (workspaces). Senão é `not_verified` parcial, com a instrução do gerenciador. No Python,
 //!   um `requirements*.txt` fixado **na mesma pasta** também vale.
 //! - `requirements*.txt` com algum requisito sem `==` não vai ao OSV-Scanner (daria CVE falso da menor
-//!   versão do intervalo): `not_verified` parcial.
+//!   versão do intervalo): `not_verified` parcial. O que tem maiúscula em `requirements` ou em `.txt` o
+//!   OSV-Scanner não lê: também não vai e é `not_verified` parcial (`dependencies.lockfile_not_read`).
 //! - `gradle/dependency-locks/*.lockfile` (um lock por configuração) o OSV-Scanner não lê.
 
 use crate::i18n::{Msg, msg};

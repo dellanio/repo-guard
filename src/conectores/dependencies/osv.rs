@@ -708,8 +708,8 @@ pub fn varrer_ate(
         nv.validador = ID.to_string();
     }
     saida.nao_verificados.append(&mut m.nao_verificados);
-    let (copiados, fora) = separar_nao_copiados(&conf.levar, &m.origens, m.cobertura.fora);
-    saida.nao_verificados.extend(copiados);
+    let (nao_copiados, fora) = separar_nao_copiados(&conf.levar, &m.origens, m.cobertura.fora);
+    saida.nao_verificados.extend(nao_copiados);
     saida.cobertura.fora.extend(fora);
     if m.origens.is_empty() {
         return Ok(saida);
