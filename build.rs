@@ -7,8 +7,8 @@
 //! Embute as regras de `src/conectores/<id>/rules/*.yml` (de qualquer sabor), conferindo que cada id é
 //! regra do catálogo do mesmo conector, e gera em `catalogo_gerado.rs` as tabelas `REGRAS_EMBUTIDAS` e
 //! `DECLARATIVOS` (um por conector `declarative` ativo).
-//! Embute os textos SPDX de `src/conectores/licenses/spdx/*.texto` (e confere a lista de ids) e gera
-//! `$OUT_DIR/spdx_gerado.rs`.
+//! Embute os textos SPDX de `src/conectores/licenses/spdx/*.texto` (e confere a lista de ids) e a lista de
+//! ids de licença do SPDX (`ids-licencas.lista`), e gera `$OUT_DIR/spdx_gerado.rs`.
 //! Uma declaração inválida, ou um conector que cita ferramenta fora do manifesto, quebra o build, nunca
 //! o scan. O mesmo vale para um catálogo de mensagens inválido.
 
@@ -125,7 +125,38 @@ const IDS_SPDX: &[&str] = &[
     "Zlib",
 ];
 
-/// Gera `TEXTOS_SPDX: &[(&str, &str)]` (id, texto) com `include_str!` de cada `<id>.texto`.
+/// A lista de ids de licença do SPDX (um por linha), gerada de `json/licenses.json` (ver `ORIGEM.md`).
+const LISTA_IDS: &str = "ids-licencas.lista";
+
+/// Cada linha da lista é um id (letras, dígitos, `.`, `-` e `+`), sem repetição, e os 21 ids embutidos
+/// estão nela.
+fn conferir_lista_de_ids(texto: &str) -> Vec<String> {
+    let mut erros = Vec::new();
+    let mut vistos = std::collections::BTreeSet::new();
+    for (n, linha) in texto.lines().enumerate() {
+        let ok = !linha.is_empty()
+            && linha
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'));
+        if !ok || !vistos.insert(linha.to_ascii_lowercase()) {
+            erros.push(format!(
+                "src/conectores/licenses/spdx/{LISTA_IDS}:{}: invalid or repeated id `{linha}`",
+                n + 1
+            ));
+        }
+    }
+    for id in IDS_SPDX {
+        if !vistos.contains(&id.to_ascii_lowercase()) {
+            erros.push(format!(
+                "src/conectores/licenses/spdx/{LISTA_IDS}: embedded id {id} missing from the list"
+            ));
+        }
+    }
+    erros
+}
+
+/// Gera `TEXTOS_SPDX: &[(&str, &str)]` (id, texto) com `include_str!` de cada `<id>.texto`, e
+/// `IDS_LICENCAS_SPDX` com o texto da lista de ids.
 fn gerar_spdx(dir_pacote: &Path) -> Result<String, String> {
     let pasta = dir_pacote.join("src/conectores/licenses/spdx");
     let mut erros = Vec::new();
@@ -136,9 +167,9 @@ fn gerar_spdx(dir_pacote: &Path) -> Result<String, String> {
                 let nome = e.file_name().to_string_lossy().into_owned();
                 if let Some(id) = nome.strip_suffix(".texto") {
                     achados.push(id.to_string());
-                } else if nome != "ORIGEM.md" {
+                } else if nome != "ORIGEM.md" && nome != LISTA_IDS {
                     erros.push(format!(
-                        "src/conectores/licenses/spdx/{nome}: only `.texto` files and ORIGEM.md are accepted"
+                        "src/conectores/licenses/spdx/{nome}: only `.texto` files, {LISTA_IDS} and ORIGEM.md are accepted"
                     ));
                 }
             }
@@ -162,11 +193,23 @@ fn gerar_spdx(dir_pacote: &Path) -> Result<String, String> {
             ));
         }
     }
+    let lista = pasta.join(LISTA_IDS);
+    match std::fs::read_to_string(&lista) {
+        Ok(t) => erros.extend(conferir_lista_de_ids(&t)),
+        Err(e) => erros.push(format!(
+            "src/conectores/licenses/spdx/{LISTA_IDS}: could not read ({e})"
+        )),
+    }
     if !erros.is_empty() {
         return Err(erros.join("\n"));
     }
     let mut s = String::new();
     s.push_str("// Gerado pelo build.rs a partir de src/conectores/licenses/spdx. Não edite.\n\n");
+    let _ = writeln!(
+        s,
+        "pub static IDS_LICENCAS_SPDX: &str = include_str!({});\n",
+        lit(&lista.to_string_lossy())
+    );
     s.push_str("pub static TEXTOS_SPDX: &[(&str, &str)] = &[\n");
     for id in IDS_SPDX {
         let caminho = pasta.join(format!("{id}.texto"));

@@ -18,7 +18,8 @@ include!(concat!(env!("OUT_DIR"), "/spdx_gerado.rs"));
 /// Menor coeficiente que ainda conta como o mesmo texto.
 pub const LIMIAR: f64 = 0.90;
 
-/// Id devolvido para um identificador SPDX válido que não está entre os textos embutidos.
+/// Id devolvido para um identificador SPDX válido que não está entre os textos embutidos (inclusive um
+/// `LicenseRef-*`): reconhecido, mas nunca permissivo.
 pub const OUTRA_LICENCA: &str = "other";
 
 /// Licenças permissivas (§ licenças do desenho): o projeto só é permissivo se todas as suas licenças
@@ -307,7 +308,42 @@ fn id_embutido(id: &str) -> &'static str {
         .unwrap_or(OUTRA_LICENCA)
 }
 
-/// Se todas as linhas não vazias são `SPDX-License-Identifier: <expressão válida>`, os ids delas.
+/// Os ids de licença da lista do SPDX (`spdx/ids-licencas.lista`), em minúsculas e sem o `+` do fim.
+fn ids_da_lista_spdx() -> &'static HashSet<String> {
+    static IDS: OnceLock<HashSet<String>> = OnceLock::new();
+    IDS.get_or_init(|| {
+        IDS_LICENCAS_SPDX
+            .lines()
+            .map(|l| l.trim().trim_end_matches('+').to_ascii_lowercase())
+            .filter(|l| !l.is_empty())
+            .collect()
+    })
+}
+
+/// `LicenseRef-<id>` ou `DocumentRef-<doc>:LicenseRef-<id>`: licença definida fora da lista do SPDX.
+fn e_license_ref(id: &str) -> bool {
+    /// `texto` começa por `prefixo` (sem diferenciar maiúsculas) e tem algo depois.
+    fn com_prefixo<'a>(texto: &'a str, prefixo: &str) -> Option<&'a str> {
+        let resto = texto.get(prefixo.len()..)?;
+        (texto[..prefixo.len()].eq_ignore_ascii_case(prefixo) && !resto.is_empty()).then_some(resto)
+    }
+    let licenca = match id.split_once(':') {
+        Some((doc, resto)) if com_prefixo(doc, "DocumentRef-").is_some() => resto,
+        Some(_) => return false,
+        None => id,
+    };
+    com_prefixo(licenca, "LicenseRef-").is_some_and(|r| !r.contains(':'))
+}
+
+/// Um id de licença de verdade: da lista do SPDX (sem diferenciar maiúsculas, `+` à parte) ou um
+/// `LicenseRef-*`. Qualquer outra palavra (`MyOwnLicense`, `GPLv3`) não é id SPDX.
+pub fn id_de_licenca_spdx(id: &str) -> bool {
+    let sem_mais = id.strip_suffix('+').unwrap_or(id);
+    ids_da_lista_spdx().contains(&sem_mais.to_ascii_lowercase()) || e_license_ref(id)
+}
+
+/// Se todas as linhas não vazias são `SPDX-License-Identifier: <expressão válida>` e cada id da expressão
+/// é um id SPDX de verdade ([`id_de_licenca_spdx`]), os ids delas.
 fn ids_so_de_identificadores(texto: &str) -> Option<Vec<&'static str>> {
     const PREFIXO: &str = "SPDX-License-Identifier:";
     let mut ids = Vec::new();
@@ -317,7 +353,11 @@ fn ids_so_de_identificadores(texto: &str) -> Option<Vec<&'static str>> {
             continue;
         }
         let expr = l.strip_prefix(PREFIXO)?;
-        ids.extend(ids_da_expressao(expr)?.iter().map(|i| id_embutido(i)));
+        let da_linha = ids_da_expressao(expr)?;
+        if !da_linha.iter().all(|i| id_de_licenca_spdx(i)) {
+            return None;
+        }
+        ids.extend(da_linha.iter().map(|i| id_embutido(i)));
     }
     (!ids.is_empty()).then_some(ids)
 }

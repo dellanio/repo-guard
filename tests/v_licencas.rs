@@ -1087,3 +1087,98 @@ fn manifesto_com_lockfile_legivel_na_pasta_ou_acima_nao_e_indisponivel() {
     assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
     assert!(s.nao_verificados[0].o_que.em(Idioma::En).contains("npm"));
 }
+
+// ---- ids SPDX de verdade e grafias de GPL (revisão final, Importante 3) -------------------------
+
+#[test]
+fn spdx_license_identifier_so_vale_com_id_da_lista_spdx() {
+    assert_eq!(reconhecer("SPDX-License-Identifier: MyOwnLicense\n"), None);
+    assert_eq!(
+        reconhecer("SPDX-License-Identifier: MIT OR MyOwnLicense\n"),
+        None
+    );
+    assert_eq!(reconhecer("SPDX-License-Identifier: GPLv3\n"), None);
+    // Sem diferenciar maiúsculas, com `+` e ids fora dos 21 embutidos (inclusive os obsoletos).
+    assert_eq!(reconhecer("SPDX-License-Identifier: mit\n"), Some("MIT"));
+    assert_eq!(
+        reconhecer("SPDX-License-Identifier: GPL-2.0+\n"),
+        Some("other")
+    );
+    assert_eq!(
+        reconhecer("SPDX-License-Identifier: BSD-4-Clause\n"),
+        Some("other")
+    );
+    let s = rodar(&[("LICENSE", "SPDX-License-Identifier: MyOwnLicense\n")]);
+    assert_eq!(de(&s, "licenses.non-spdx").len(), 1, "{:?}", s.criticas);
+}
+
+#[test]
+fn license_ref_e_reconhecida_mas_nao_permissiva() {
+    for texto in [
+        "SPDX-License-Identifier: LicenseRef-Proprietaria\n",
+        "SPDX-License-Identifier: DocumentRef-spdx-tool-1.2:LicenseRef-MIT-Style-2\n",
+        "SPDX-License-Identifier: MIT AND LicenseRef-Extra\n",
+    ] {
+        let (_d, e) = escopo_com(&[("LICENSE", texto)]);
+        let l = licenca_do_projeto(&e);
+        assert!(l.nao_reconhecidos.is_empty(), "{texto}");
+        assert!(l.ids.contains("other"), "{texto}: {:?}", l.ids);
+        assert!(!l.permissiva(), "{texto}");
+        let s = rodar(&[("LICENSE", texto)]);
+        assert!(de(&s, "licenses.non-spdx").is_empty(), "{texto}");
+    }
+    // `LicenseRef-` sem nome não é id.
+    assert_eq!(reconhecer("SPDX-License-Identifier: LicenseRef-\n"), None);
+}
+
+#[test]
+fn grafias_comuns_de_gpl_sao_copyleft_forte_e_lgpl_nao() {
+    for expr in [
+        "GPLv2",
+        "GPLv3",
+        "GPL-2",
+        "GPL-3",
+        "GPL2",
+        "GPL3",
+        "AGPLv3",
+        "gplv3",
+        "agplv3",
+        "GPLv2+",
+        "GPL-3+",
+        "GPL3+",
+        "AGPLv3+",
+        "GPLv2-or-later",
+        "GPL-3-or-later",
+        "gpl2-OR-LATER",
+        "AGPLv3-or-later",
+        "GPL2.0",
+        "GPLv3.0",
+        "(MIT AND GPLv3)",
+    ] {
+        assert_eq!(copyleft_forte(expr), Some(true), "{expr}");
+    }
+    for expr in [
+        "LGPLv3",
+        "LGPL-2",
+        "LGPLv2.1",
+        "LGPLv3+",
+        "lgpl3-or-later",
+        "(MIT OR GPLv3)",
+        "GPLv1",
+    ] {
+        assert_eq!(copyleft_forte(expr), Some(false), "{expr}");
+    }
+}
+
+#[test]
+fn dependencia_gplv3_em_projeto_mit_e_incompativel() {
+    let lock = r#"{"lockfileVersion": 3, "packages": {"": {"name": "app"},
+        "node_modules/velha": {"version": "0.1.0", "license": "GPLv3"},
+        "node_modules/menor": {"version": "0.2.0", "license": "LGPLv3"}}}"#;
+    let s = rodar(&[("LICENSE", MIT), ("package-lock.json", lock)]);
+    let evs: Vec<String> = de(&s, "licenses.incompatible-dependency")
+        .iter()
+        .map(|c| evid(c))
+        .collect();
+    assert_eq!(evs, vec!["velha 0.1.0: GPLv3"], "{:?}", s.criticas);
+}
