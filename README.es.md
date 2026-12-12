@@ -131,12 +131,27 @@ Lee la configuración de nginx, Apache, HAProxy, Caddy y Traefik, `go.mod`, `go.
 | `waivers.expired` | 🟡 | Un waiver con la fecha de vencimiento superada: la excepción terminó y la verificación vuelve a aplicarse. |
 | `waivers.invalid` | 🟡 | Un waiver incompleto o que no corresponde a ningún hallazgo. |
 
-### En la hoja de ruta
+#### `sast`: criptografía débil (Opengrep 2.1.0)
 
-Estos conectores ya están en el catálogo (por eso `repoguard explain` conoce sus reglas), pero todavía no se ejecutan. Mientras tanto, aparecen en el informe como `not_verified` ("todavía no disponible"), nunca como `ok`.
+Ejecuta el Opengrep del manifiesto sobre una copia del árbol de trabajo, con reglas escritas para repo-guard e integradas en el binario (Python, JavaScript/TypeScript, Java, Kotlin, Go, C#, PHP y Ruby). No tiene código propio: es un conector declarativo (consulta la [guía de conectores](docs/connectors.md#the-declarative-flavor)). Carpetas como `tests/` y `vendor/` también se analizan.
 
-<details>
-<summary><b>GitHub Actions</b> (<code>actions</code>, 9 reglas)</summary>
+| Regla | Severidad | Objetivo |
+|---|:---:|---|
+| `sast.weak-hash` | 🟡 | MD5 o SHA-1 mediante una API de hash estándar (Opengrep con reglas propias). |
+| `sast.weak-cipher` | 🟠 | DES, Triple DES o RC4 mediante una API de cifrado estándar. |
+| `sast.ecb-mode` | 🟠 | Cifrado de bloque en modo ECB, incluido `Cipher.getInstance("AES")` en Java. |
+
+#### `patterns`: patrones de riesgo (Safe Anything 1.2.1)
+
+Ejecuta el Safe Anything del manifiesto sobre una copia del árbol de trabajo. Cada hallazgo se convierte en `patterns.<regla de Safe Anything>` (por ejemplo `patterns.code.eval`), y la evidencia es el mensaje del propio Safe Anything en lugar de un fragmento del archivo. Las reglas cuyo problema pertenece a otro conector (secretos, criptografía débil, TLS, GitHub Actions) se descartan, para que nada se informe dos veces.
+
+| Regla | Severidad | Objetivo |
+|---|:---:|---|
+| `patterns.*` | según la fuente | Patrones de riesgo en el código, la configuración o los secretos. |
+
+#### `actions`: workflows de GitHub Actions (zizmor 1.33.1 y actionlint 1.7.12)
+
+Aplica reglas propias y ejecuta zizmor y actionlint, sin red, sobre los workflows del árbol de trabajo. Un workflow que pone una expresión donde se espera un valor (como `runs-on: ${{ matrix.os }}`) pasa a `manual_review`, nunca a `ok`. Si una de las dos herramientas falla, el conector queda `not_verified` parcial y los hallazgos del resto siguen saliendo.
 
 | Regla | Severidad | Objetivo |
 |---|:---:|---|
@@ -150,7 +165,9 @@ Estos conectores ya están en el catálogo (por eso `repoguard explain` conoce s
 | `actions.missing-top-level-permissions` | 🔵 | Workflows sin un bloque `permissions:` en el nivel superior. |
 | `actions.zizmor.*` | según la fuente | Otras auditorías de zizmor en workflows, actions y la configuración de Dependabot (por ejemplo, envenenamiento de caché). |
 
-</details>
+### En la hoja de ruta
+
+Estos conectores ya están en el catálogo (por eso `repoguard explain` conoce sus reglas), pero todavía no se ejecutan. Mientras tanto, aparecen en el informe como `not_verified` ("todavía no disponible"), nunca como `ok`.
 
 <details>
 <summary><b>Configuración del repositorio en GitHub</b> (<code>github</code>, 18 reglas)</summary>
@@ -246,7 +263,7 @@ Estos conectores ya están en el catálogo (por eso `repoguard explain` conoce s
 </details>
 
 <details>
-<summary><b>Licencias, dependencias y análisis estático</b> (<code>licenses</code>, <code>dependencies</code>, <code>sast</code>, <code>patterns</code>)</summary>
+<summary><b>Licencias y dependencias</b> (<code>licenses</code>, <code>dependencies</code>)</summary>
 
 | Regla | Severidad | Objetivo |
 |---|:---:|---|
@@ -258,10 +275,6 @@ Estos conectores ya están en el catálogo (por eso `repoguard explain` conoce s
 | `licenses.asset-without-origin` | 🔵 | Assets sin origen declarado. |
 | `dependencies.cve` | según la fuente | Dependencias con una vulnerabilidad conocida en la base de datos de OSV. |
 | `dependencies.outdated-database` | 🔵 | Una base de datos de vulnerabilidades sin conexión desactualizada. |
-| `sast.weak-hash` | 🟡 | MD5 o SHA-1 mediante una API de hash estándar (Opengrep con reglas propias). |
-| `sast.weak-cipher` | 🟠 | DES, Triple DES o RC4 mediante una API de cifrado estándar. |
-| `sast.ecb-mode` | 🟠 | Cifrado de bloque en modo ECB, incluido `Cipher.getInstance("AES")` en Java. |
-| `patterns.*` | según la fuente | Patrones de riesgo en el código, la configuración o los secretos. |
 
 </details>
 
@@ -327,13 +340,13 @@ repoguard --version
 
 ### Herramientas externas
 
-Algunos conectores necesitan una herramienta externa. Hoy es Gitleaks, que usa `secrets`. Instala lo que falte para tu plataforma:
+Algunos conectores necesitan herramientas externas. Hoy son Gitleaks (`secrets`), Opengrep (`sast` y la parte de código de `secure-defaults`), Safe Anything (`patterns`), zizmor y actionlint (`actions`). Instala lo que falte para tu plataforma (`doctor --install` descarga las cinco):
 
 ```powershell
 repoguard doctor --install
 ```
 
-`doctor --install` descarga por HTTPS solo las herramientas que faltan, comprueba el SHA-256 del manifiesto integrado antes de abrir el paquete y no instala nada si el hash no coincide. No necesita permisos de administrador.
+`doctor --install` descarga por HTTPS solo las herramientas que faltan, comprueba el SHA-256 del manifiesto integrado antes de abrir el paquete y no instala nada si el hash no coincide. No necesita permisos de administrador. Opengrep es la más pesada: unos 160 MB de descarga en Linux y unos 200 MB descomprimida en Windows (a partir de un zip de 44 MB).
 
 | Ajuste | Valor |
 |---|---|
@@ -463,7 +476,7 @@ El idioma cambia solo el texto escrito para personas. Las claves del JSON, los i
 
 ## 🔒 Seguridad y modelo de privacidad
 
-- **Solo lectura:** repo-guard nunca ejecuta código, scripts, hooks ni archivos de compilación del repositorio analizado, y nunca invoca el binario `git`.
+- **Solo lectura:** repo-guard nunca ejecuta código, scripts, hooks ni archivos de compilación del repositorio analizado, y nunca invoca el binario `git` (solo Safe Anything lo invoca, confinado a la copia; consulta las Limitaciones).
 - **Análisis sin conexión:** `scan` no abre conexiones de red. `doctor --install` es el único comando que usa la red, y solo obtiene las URLs del manifiesto integrado.
 - **Descargas verificadas:** solo HTTPS, un tope de 200 MiB, el SHA-256 comprobado antes de extraer y una instalación atómica.
 - **Herramientas aisladas:** las herramientas externas se ejecutan con el entorno vacío, un límite de tiempo de 100 segundos, topes de salida de 64 MiB y una carpeta de trabajo fuera del repositorio analizado.
@@ -486,12 +499,20 @@ Las pruebas que ejecutan el Gitleaks real solo corren con `REPOGUARD_TEST_TOOLS=
 
 ## ⚠️ Limitaciones
 
-- Hoy solo se ejecutan `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions` y `waivers`. Los demás conectores aparecen como `not_verified` ("todavía no disponible").
-- En el código de la aplicación, `secure-defaults` solo ve la configuración de TLS escrita en el propio código. Un valor leído cuando el programa se ejecuta (una variable de entorno, un archivo de configuración) no se revisa.
+- Hoy solo se ejecutan `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions`, `waivers`, `sast`, `patterns` y `actions`. Los demás conectores (consulta la hoja de ruta) aparecen como `not_verified` ("todavía no disponible").
+- En el código de la aplicación, `secure-defaults` solo ve la configuración de TLS escrita en el propio código. Un valor leído cuando el programa se ejecuta (una variable de entorno, un archivo de configuración) no se revisa. Esto incluye una lista de grupos de intercambio de claves leída de una variable de entorno.
 - `secure-defaults` no sigue un `include` relativo a un archivo que no sea a su vez un candidato (por ejemplo `include snippets/tls.inc;` en nginx). Tampoco se sigue un `include` de un archivo fuera del repositorio: se lista en `coverage.excluded` (fuera de la cobertura) y no cambia el veredicto.
 - `secrets` analiza una copia temporal aplanada del alcance, por lo que no se aplican las exclusiones de carpetas por defecto de Gitleaks (como `node_modules/` y `vendor/`). Esto puede añadir hallazgos, nunca ocultarlos. Los archivos de más de 5.000.000 de bytes se omiten y se listan en la cobertura con el motivo.
 - Los stacks detectados que no tienen un conector propio dan como resultado una evaluación parcial.
 - El contenido que existe solo en el historial (binarios grandes, configuración de clientes de la nube) todavía no se evalúa y aparece en `manual_review`.
+- `sast`, `patterns`, `actions` y la parte de código de `secure-defaults` miran solo el árbol de trabajo (archivos rastreados y archivos no rastreados que Git no ignora), no el historial. `secrets` y `forbidden-files` sí miran el historial.
+- Los archivos que configuran las herramientas nunca les llegan: `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `zizmor.yml`/`zizmor.yaml` y `actionlint.yml`/`actionlint.yaml`, en cualquier carpeta. Cada uno aparece en la cobertura como retenido (`coverage.tool_config_withheld`), de modo que un repositorio no puede ocultar hallazgos incluyendo uno de ellos.
+- Opengrep se ejecuta con su lista de ignorados por defecto desactivada, así que `tests/`, `vendor/` y carpetas parecidas se analizan. Opengrep siempre omite los archivos `*.min.js`; aparecen en la cobertura (`coverage.tool_skipped`).
+- Safe Anything no tiene opción para desactivar su comentario de supresión en línea, así que un hallazgo silenciado de ese modo no se informa. `loose-suppressions` señala esos comentarios.
+- Safe Anything ejecuta `git ls-files` por su cuenta, con el `git` que haya en tu `PATH`. repo-guard lo confina a la copia del árbol de trabajo, así que nunca ve otro repositorio ni la configuración de Git del sistema. Los archivos que Safe Anything omite (binarios, imágenes, archivos grandes o vacíos) aparecen en la cobertura: los binarios y las imágenes se agrupan con un recuento, y los archivos que podrían ocultar código (`*.min.js`, los muy grandes o vacíos) se listan uno por uno.
+- zizmor se ejecuta solo sin red, así que sus auditorías en línea quedan fuera.
+- Opengrep y zizmor no publican un archivo de sumas: su integridad proviene del digest SHA-256 fijado, que GitHub muestra para cada archivo de la release. Las firmas Cosign no se verifican.
+- La parte de código de `secure-defaults` necesita Opengrep. Sin él, las comprobaciones de configuración siguen ejecutándose y el informe dice que la parte de código no se verificó.
 - Las traducciones distintas del inglés se hicieron con ayuda de IA y pueden tener errores; un texto que falta sale en inglés (consulta [Idioma del informe](#idioma-del-informe)).
 
 ---

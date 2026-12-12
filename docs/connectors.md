@@ -81,15 +81,87 @@ No rule text in Rust code. Translations live next to it (see "Translating" below
 - **`rust`**: `mod.rs` implements the `Validador` trait with id, applicability, execution, findings and
   coverage. Registration is one line in `todos()`, in `src/conectores/mod.rs`; a test guarantees that every
   active `rust` folder is registered and vice versa.
-- **`declarative`**: no code. The `run` block says how to run the single manifest tool (arguments with
-  placeholders only, never text from the repository), the output format and the files it receives. Opengrep
-  rules live in `rules/*.yml`, embedded in the binary; each rule id must be a catalog rule of the same
-  connector. Opengrep keeps only the first rule with a given id and drops the others with just a warning,
-  so write one rule per id. In a rule that covers several languages, Opengrep parses each `pattern` with
-  the first language of `languages` only and matches the result against files of every language: every
-  `pattern` must be valid in that first language, and syntax that exists only in another language goes in a
-  `pattern-regex` (see `src/conectores/sast/rules/weak-crypto.yml` and
-  `src/conectores/secure-defaults/rules/tls-code.yml`).
+- **`declarative`**: no code. A `run` block runs the single manifest tool and a `rules/` folder holds its
+  rules. See [The declarative flavor](#the-declarative-flavor).
+
+## The declarative flavor
+
+A declarative connector has a `conector.yml` and, when it uses its own rules, a `rules/` folder. There is no
+`mod.rs` and nothing to register: the build finds the connector and the core runs it. Today `sast` is
+declarative, and the code part of `secure-defaults` uses the same engine from Rust.
+
+```yaml
+flavor: declarative
+tools: [opengrep]            # exactly one tool from the manifest
+run:
+  args: ["scan", "--config", "{config}", "--no-rewrite-rule-ids", "--disable-nosem", "--quiet",
+         "--no-progress-bar", "--json", "--output", "{saida}", "{pasta}"]
+  output: opengrep-json
+  exit_codes: [0]
+  files: ["**/*.py", "**/*.go"]
+```
+
+### The `run` fields
+
+| Field | What it is |
+|---|---|
+| `args` | The tool arguments, fixed in the declaration. They hold only literal text and the three placeholders below, never text from the repository. |
+| `output` | The format of the tool output. The only one accepted is `opengrep-json` (the JSON of Opengrep: `results`, `errors` and `paths.scanned`). It is JSON and not SARIF because the SARIF of Opengrep names a file it could not analyze only inside free text, so it cannot give honest coverage. |
+| `exit_codes` | The exit codes that mean "the tool ran". Not empty. Any other code, or a process ended by a signal, makes the validator `not_verified`. |
+| `files` | Globs of the files the tool receives. They are also what counts as scanned: a validator applies only when some file of the scope matches. When none does, it is `skipped` with the message `validator.no_matching_files`. |
+
+### The placeholders
+
+| Placeholder | Replaced by |
+|---|---|
+| `{pasta}` | The folder with the copy of the working tree that the tool scans. |
+| `{saida}` | The file where the tool writes its output. Required in `args`. |
+| `{config}` | The folder with the connector rules. Requires a `rules/` folder with at least one file. |
+
+Any other `{...}` marker breaks the build.
+
+### The `rules/` folder
+
+The files `src/conectores/<id>/rules/*.yml` are Opengrep rules. `build.rs` embeds them in the binary, and
+every run writes them to a temporary folder that becomes `{config}`. Each run uses `--no-rewrite-rule-ids`,
+so the `check_id` that Opengrep prints is the rule `id` as written:
+
+- the `id` of every Opengrep rule must be the id of a **catalog rule of the same connector**; the build
+  fails otherwise, and this holds for any connector that has a `rules/` folder;
+- write **one Opengrep rule per id**: Opengrep keeps the first rule with a repeated id and drops the others
+  with just a warning, and the build refuses a repeated id. In a rule that covers several languages,
+  Opengrep parses each `pattern` with the first language of `languages` only and matches the result
+  against files of every language: every `pattern` must be valid in that first language, and syntax that
+  exists only in another language goes in a `pattern-regex` (see `src/conectores/sast/rules/weak-crypto.yml`
+  and `src/conectores/secure-defaults/rules/tls-code.yml`);
+- the level of a finding comes from the catalog and is fixed per rule, so a rule of a declarative connector
+  cannot use `level: from_source`.
+
+### Coverage
+
+The engine reads the coverage from the tool output, never from the repository:
+
+- a file that matches `files` and appears in `paths.scanned` is scanned;
+- a file that Opengrep reports in `errors` (it could not analyze it) is not counted as scanned and is
+  listed in `coverage.excluded` with the reason;
+- a file the tool received but silently skipped (it is neither in `paths.scanned` nor in `errors`, for
+  example `*.min.js`) is listed in `coverage.excluded` with the code `coverage.tool_skipped`;
+- zero findings with zero scanned files, an empty or unreadable output, an unexpected exit code, an error
+  of the tool outside any file (including in the embedded rules) and a timeout are `not_verified`, never
+  `ok`;
+- a path that is not valid on every platform (such as `aux.py` or a name with `:`) is never given to the
+  tool: it is listed with `coverage.path_not_portable`.
+
+The tool runs on a copy that keeps the original layout, with a clean environment, its own empty home folder
+and a time limit. On a timeout, the whole process tree is ended.
+
+### Files that configure tools never reach them
+
+The repository must not be able to switch a check off, so these files are left out of every copy given to a
+tool: `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `zizmor.yml`, `zizmor.yaml`,
+`actionlint.yml` and `actionlint.yaml`. They are compared by base name, in any folder, ignoring case. Each
+one is listed in `coverage.excluded` with the code `coverage.tool_config_withheld`. The list is
+`CONFIGS_DE_FERRAMENTA`, in `src/materializar.rs`.
 
 ## How to register a new connector
 
