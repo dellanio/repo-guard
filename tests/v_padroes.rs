@@ -558,6 +558,7 @@ fn nao_lidos_e_pulados_viram_item_fora() {
         com("coverage.tool_could_not_analyze"),
         vec!["src/locked.js"]
     );
+    // Individuais (podem esconder código): `*.min.js`, acima do limite e byte zero em extensão de texto.
     let mut pulados = com("coverage.tool_skipped");
     pulados.sort();
     assert_eq!(
@@ -566,8 +567,8 @@ fn nao_lidos_e_pulados_viram_item_fora() {
             "a.min.js",
             "bin.js",
             "grande.js",
-            "img/b.png",
-            "node_modules/x.js"
+            "img/*.png (1 file)",
+            "node_modules/** (1 file)"
         ]
     );
     // `unreadable` por si só não é incompleto: sem `nao_verificados`.
@@ -738,7 +739,7 @@ fn ignore_versionado_nao_esconde() {
     assert_eq!(retidos, vec![".gitignore", ".safe-anything-ignore"]);
     let mut pulados = codigos("coverage.tool_skipped");
     pulados.sort();
-    assert_eq!(pulados, vec!["a.min.js", "node_modules/x.js"]);
+    assert_eq!(pulados, vec!["a.min.js", "node_modules/** (1 file)"]);
     // app.js e dir/segredo.txt foram varridos.
     assert_eq!(s.cobertura.itens_varridos, 2);
     assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
@@ -810,4 +811,80 @@ fn repositorio_git_externo_nao_vaza() {
         sem_teto.arquivos_varridos,
         r.arquivos_varridos
     );
+}
+
+#[test]
+fn pulados_sem_codigo_saem_agrupados_com_contagem() {
+    let d = tempfile::tempdir().unwrap();
+    let mut origens = Vec::new();
+    for i in 0..1000 {
+        let rel = format!("img/f{i}.png");
+        escrever(d.path(), &rel, "x");
+        origens.push(origem(&rel));
+    }
+    for i in 0..3 {
+        let rel = format!("docs/g{i}.png");
+        escrever(d.path(), &rel, "x");
+        origens.push(origem(&rel));
+    }
+    escrever(d.path(), "ok.js", "x\n");
+    origens.push(origem("ok.js"));
+    escrever(d.path(), "a.min.js", "x\n");
+    origens.push(origem("a.min.js"));
+    escrever(d.path(), "grande.js", vec![b'a'; 2_097_153]);
+    origens.push(origem("grande.js"));
+    let s = montar(
+        relatorio(vec![], 1),
+        &origens,
+        d.path(),
+        SaidaValidador::default(),
+    )
+    .unwrap();
+    let pulados: Vec<String> = s
+        .cobertura
+        .fora
+        .iter()
+        .filter(|i| i.motivo.chave() == "coverage.tool_skipped")
+        .map(|i| i.o_que.em(Idioma::En))
+        .collect();
+    // Exatamente 2 grupos (img e docs) e os 2 individuais.
+    assert_eq!(pulados.len(), 4, "{pulados:?}");
+    assert!(
+        pulados.contains(&"img/*.png (1000 files)".to_string()),
+        "{pulados:?}"
+    );
+    assert!(
+        pulados.contains(&"docs/*.png (3 files)".to_string()),
+        "{pulados:?}"
+    );
+    assert!(pulados.contains(&"a.min.js".to_string()));
+    assert!(pulados.contains(&"grande.js".to_string()));
+    // Plural e idiomas.
+    let g = s
+        .cobertura
+        .fora
+        .iter()
+        .find(|i| i.o_que.em(Idioma::En).starts_with("img/"))
+        .unwrap();
+    assert!(g.o_que.em(Idioma::PtBr).contains("1000 arquivos"));
+}
+
+#[test]
+fn lockfile_ate_64_mib_nao_e_pulado() {
+    let mib = 1024 * 1024;
+    assert!(!pulado_pelo_safe_anything("package-lock.json", 3 * mib));
+    assert!(!pulado_pelo_safe_anything("sub/Cargo.lock", 64 * mib));
+    assert!(pulado_pelo_safe_anything("package-lock.json", 64 * mib + 1));
+    // Arquivo que não é lockfile segue o limite de 2 MiB.
+    assert!(pulado_pelo_safe_anything("package.json", 3 * mib));
+    let d = tempfile::tempdir().unwrap();
+    escrever(d.path(), "yarn.lock", vec![b'a'; 3 * mib as usize]);
+    let s = montar(
+        relatorio(vec![], 1),
+        &[origem("yarn.lock")],
+        d.path(),
+        SaidaValidador::default(),
+    )
+    .unwrap();
+    assert!(s.cobertura.fora.is_empty(), "{:?}", s.cobertura.fora);
 }

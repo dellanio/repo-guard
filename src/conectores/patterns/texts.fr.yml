@@ -15,3 +15,6 @@ messages:
   patterns.scan_incomplete: "safe-anything a signalé que l'analyse est incomplète (fichiers suivis qu'il n'a pas pu lister, ou lockfiles trop volumineux ou binaires)"
   patterns.scan_incomplete_what: "exhaustivité de l'analyse de safe-anything"
   patterns.scan_incomplete_fix: "Lancez safe-anything à la main sur le dépôt, lisez les champs `tracked_files_unlisted`, `lockfiles_too_large` et `lockfiles_binary` de sa sortie JSON et corrigez ce qu'ils listent."
+  patterns.skipped_group:
+    one: "{group} ({count} fichier)"
+    other: "{group} ({count} fichiers)"

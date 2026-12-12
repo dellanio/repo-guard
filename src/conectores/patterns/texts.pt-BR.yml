@@ -15,3 +15,6 @@ messages:
   patterns.scan_incomplete: "o safe-anything informou que a varredura está incompleta (arquivos rastreados que ele não conseguiu listar, ou lockfiles grandes demais ou binários)"
   patterns.scan_incomplete_what: "completude da varredura do safe-anything"
   patterns.scan_incomplete_fix: "Rode o safe-anything à mão no repositório, leia os campos `tracked_files_unlisted`, `lockfiles_too_large` e `lockfiles_binary` da saída JSON e corrija o que eles listam."
+  patterns.skipped_group:
+    one: "{group} ({count} arquivo)"
+    other: "{group} ({count} arquivos)"

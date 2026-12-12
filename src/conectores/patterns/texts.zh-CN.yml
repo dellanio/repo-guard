@@ -14,3 +14,5 @@ messages:
   patterns.scan_incomplete: "safe-anything 报告扫描不完整（有无法列出的已跟踪文件，或过大或为二进制的 lockfile）"
   patterns.scan_incomplete_what: "safe-anything 扫描的完整性"
   patterns.scan_incomplete_fix: "请在仓库上手动运行 safe-anything，查看其 JSON 输出中的 `tracked_files_unlisted`、`lockfiles_too_large` 和 `lockfiles_binary` 字段，并修复它们列出的问题。"
+  patterns.skipped_group:
+    other: "{group}（{count} 个文件）"

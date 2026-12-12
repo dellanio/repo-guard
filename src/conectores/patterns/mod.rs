@@ -26,7 +26,8 @@ use crate::ferramentas::executar::{TIMEOUT_FERRAMENTA, pasta_pessoal_isolada, ro
 use crate::ferramentas::{self, Ferramenta};
 use crate::i18n::{Msg, msg};
 use crate::materializar::{
-    LIMITE_MATERIALIZACAO_BYTES, Origem, caminho_da_ferramenta, materializar_arvore,
+    LIMITE_MATERIALIZACAO_BYTES, Origem, agrupar_rotulos, caminho_da_ferramenta,
+    materializar_arvore,
 };
 use crate::modelo::{Critica, Evidencia, ItemFora, NaoVerificado, Nivel, Texto};
 use crate::validador::{Contexto, Estado, SaidaValidador, Validador, esperado};
@@ -269,33 +270,79 @@ pub fn interpretar(codigo: Option<i32>, stdout: &[u8]) -> Result<RelatorioSA, Ms
     })
 }
 
+/// Limite de tamanho de um lockfile (`MAX_LOCK_BYTES`, Tarefa 0, Q7): acima de `MAX_ARQUIVO_SA` e até aqui
+/// o Safe Anything o lê; mais que isso ele vai para `lockfiles_too_large`, que já derruba a completude.
+const MAX_LOCKFILE_SA: u64 = 64 * 1024 * 1024;
+/// Nomes (sem diferenciar maiúsculas) dos lockfiles que ganham o limite maior.
+const LOCKFILES: &[&str] = &[
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "cargo.lock",
+    "gemfile.lock",
+    "poetry.lock",
+    "pipfile.lock",
+    "composer.lock",
+    "go.sum",
+    "packages.lock.json",
+    "gradle.lockfile",
+];
+
+/// Por que o Safe Anything pula um arquivo em silêncio, e como o relatório o lista.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pulo {
+    /// Pode esconder código: listado arquivo a arquivo (`*.min.js`, acima do limite de tamanho, byte zero
+    /// numa extensão de texto).
+    Individual,
+    /// Sem código para analisar (binários, imagens, `.map`, `.jsonl`, `.log`) ou pasta de dependências:
+    /// um item por grupo, com o rótulo e a contagem.
+    Grupo(String),
+}
+
+/// Classifica o pulo de `rel` com `tamanho` bytes e os `inicio` bytes iniciais, ou `None` se o Safe Anything
+/// o lê. Ordem: tamanho, `*.min.js`, pasta da lista, extensão da lista, byte zero.
+pub fn classificar_pulo(rel: &str, tamanho: u64, inicio: &[u8]) -> Option<Pulo> {
+    let partes: Vec<&str> = rel.split('/').collect();
+    let (nome, pastas) = partes.split_last()?;
+    let nome = nome.to_ascii_lowercase();
+    let limite = if LOCKFILES.contains(&nome.as_str()) {
+        MAX_LOCKFILE_SA
+    } else {
+        MAX_ARQUIVO_SA
+    };
+    if tamanho > limite || nome.ends_with(".min.js") {
+        return Some(Pulo::Individual);
+    }
+    let pasta_pulada = pastas
+        .iter()
+        .position(|p| PASTAS_PULADAS.contains(p))
+        .or_else(|| {
+            pastas
+                .windows(2)
+                .position(|w| w[0] == ".claude" && w[1] == "worktrees")
+                .map(|i| i + 1)
+        });
+    if let Some(i) = pasta_pulada {
+        return Some(Pulo::Grupo(format!("{}/**", pastas[..=i].join("/"))));
+    }
+    if let Some((_, ext)) = nome.rsplit_once('.')
+        && EXTENSOES_PULADAS.contains(&ext)
+    {
+        return Some(Pulo::Grupo(match pastas.first() {
+            Some(topo) => format!("{topo}/*.{ext}"),
+            None => format!("*.{ext}"),
+        }));
+    }
+    tem_byte_zero(inicio).then_some(Pulo::Individual)
+}
+
 /// `true` se o Safe Anything pula o arquivo em silêncio por nome ou tamanho (Tarefa 0, Q7): pasta da
 /// lista em qualquer nível (comparada com maiúsculas e minúsculas), `.claude/worktrees`, mais de
-/// 2.097.152 bytes, `*.min.js` e as extensões de `EXTENSOES_PULADAS` (sem diferenciar maiúsculas). O
-/// byte zero nos 8 KB iniciais é outra regra: `tem_byte_zero`.
+/// 2.097.152 bytes (64 MiB para lockfile), `*.min.js` e as extensões de `EXTENSOES_PULADAS` (sem
+/// diferenciar maiúsculas). O byte zero nos 8 KB iniciais é outra regra: `tem_byte_zero`.
 pub fn pulado_pelo_safe_anything(rel: &str, tamanho: u64) -> bool {
-    if tamanho > MAX_ARQUIVO_SA {
-        return true;
-    }
-    let partes: Vec<&str> = rel.split('/').collect();
-    let Some((nome, pastas)) = partes.split_last() else {
-        return false;
-    };
-    if pastas.iter().any(|p| PASTAS_PULADAS.contains(p)) {
-        return true;
-    }
-    if pastas
-        .windows(2)
-        .any(|w| w[0] == ".claude" && w[1] == "worktrees")
-    {
-        return true;
-    }
-    let nome = nome.to_ascii_lowercase();
-    if nome.ends_with(".min.js") {
-        return true;
-    }
-    nome.rsplit_once('.')
-        .is_some_and(|(_, ext)| EXTENSOES_PULADAS.contains(&ext))
+    classificar_pulo(rel, tamanho, &[]).is_some()
 }
 
 /// `true` se os primeiros 8.192 bytes de `inicio` têm um byte zero: o Safe Anything trata o arquivo como
@@ -308,22 +355,16 @@ pub fn tem_byte_zero(inicio: &[u8]) -> bool {
     inicio.contains(&0)
 }
 
-/// O Safe Anything pula o arquivo materializado `rel` (em `pasta`)? Nome e tamanho, depois o byte zero.
-/// Arquivo que não dá para medir ou abrir não conta como pulado (a ferramenta mostra o que não leu em
-/// `unreadable`).
-fn arquivo_pulado(pasta: &Path, rel: &str) -> bool {
+/// Como o Safe Anything pula o arquivo materializado `rel` (em `pasta`), ou `None`. Arquivo que não dá
+/// para medir ou abrir não conta como pulado (a ferramenta mostra o que não leu em `unreadable`).
+fn pulo_do_arquivo(pasta: &Path, rel: &str) -> Option<Pulo> {
     let caminho = rel.split('/').fold(pasta.to_path_buf(), |p, c| p.join(c));
-    let Ok(meta) = std::fs::metadata(&caminho) else {
-        return false;
-    };
-    if pulado_pelo_safe_anything(rel, meta.len()) {
-        return true;
-    }
+    let tamanho = std::fs::metadata(&caminho).ok()?.len();
     let mut inicio = Vec::new();
     std::fs::File::open(&caminho)
         .and_then(|f| f.take(BYTES_BINARIO as u64).read_to_end(&mut inicio))
-        .is_ok()
-        && tem_byte_zero(&inicio)
+        .ok()?;
+    classificar_pulo(rel, tamanho, &inicio)
 }
 
 /// O ambiente da execução, além da lista permitida: pasta pessoal isolada (`aux/home`),
@@ -490,15 +531,25 @@ pub fn montar(
             motivo: msg::coverage_tool_could_not_analyze(),
         });
     }
+    let mut grupos: Vec<String> = Vec::new();
     for o in origens {
-        if !vistos.contains(o.relativo_na_pasta.as_str())
-            && arquivo_pulado(pasta, &o.relativo_na_pasta)
-        {
-            saida.cobertura.fora.push(ItemFora {
+        if vistos.contains(o.relativo_na_pasta.as_str()) {
+            continue;
+        }
+        match pulo_do_arquivo(pasta, &o.relativo_na_pasta) {
+            Some(Pulo::Individual) => saida.cobertura.fora.push(ItemFora {
                 o_que: Texto::literal(o.local.arquivo.clone().unwrap_or_default()),
                 motivo: msg::coverage_tool_skipped(),
-            });
+            }),
+            Some(Pulo::Grupo(rotulo)) => grupos.push(rotulo),
+            None => {}
         }
+    }
+    for (rotulo, n) in agrupar_rotulos(grupos) {
+        saida.cobertura.fora.push(ItemFora {
+            o_que: Texto::Msg(msg::patterns_skipped_group(n, rotulo)),
+            motivo: msg::coverage_tool_skipped(),
+        });
     }
     if rel.incompleto {
         saida.nao_verificados.push(NaoVerificado {

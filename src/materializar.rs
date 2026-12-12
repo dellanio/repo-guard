@@ -375,6 +375,17 @@ pub fn materializar_ate(
     })
 }
 
+/// Conta os rótulos iguais e devolve `(rótulo, contagem)` em ordem alfabética. Serve para listar em
+/// `cobertura.fora` um item por grupo (`img/*.png`) em vez de um por arquivo, quando listar cada um só
+/// enterra as lacunas que importam.
+pub fn agrupar_rotulos(rotulos: impl IntoIterator<Item = String>) -> Vec<(String, u64)> {
+    let mut m: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
+    for r in rotulos {
+        *m.entry(r).or_default() += 1;
+    }
+    m.into_iter().collect()
+}
+
 /// Nomes-base (sem diferenciar maiúsculas, em qualquer pasta) de arquivos que configuram as ferramentas
 /// externas. Eles nunca chegam às ferramentas: o repositório avaliado não pode esconder achados.
 pub const CONFIGS_DE_FERRAMENTA: &[&str] = &[
