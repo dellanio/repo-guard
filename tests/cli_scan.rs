@@ -776,7 +776,7 @@ fn config_por_link_simbolico_sai_3_sem_ler_nem_gravar_o_alvo() {
     assert_eq!(o.status.code(), Some(3));
     let stderr = String::from_utf8_lossy(&o.stderr).to_string();
     assert!(!stderr.contains(VALOR_CFG), "{stderr}");
-    assert!(stderr.contains("link simbólico"), "{stderr}");
+    assert!(stderr.contains("symbolic link"), "{stderr}");
 
     waiver_add(&r, "dependencies", &["--repository-scope"], 10).code(3);
     rg(r.caminho())
