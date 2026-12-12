@@ -318,6 +318,16 @@ doctor.install_folder_not_absolute: "the tools folder `{path}` is not an absolut
 doctor.install_no_platform_packages: "this platform has no packages in the tools manifest"
 doctor.install_downloading: "  {tool}: downloading version {version}"
 doctor.install_tool_failed: "{tool}: {error}"
+doctor.osv_db_folder: "OSV database: {path}"
+doctor.osv_db_folder_invalid: "OSV database: {error}"
+doctor.osv_db_present:
+  one: "  {ecosystem}: downloaded {date} ({count} day old)"
+  other: "  {ecosystem}: downloaded {date} ({count} days old)"
+doctor.osv_db_missing: "  {ecosystem}: missing"
+doctor.run_update_db: "  → run: repoguard doctor --update-db"
+doctor.osv_db_downloading: "  {ecosystem}: downloading the database"
+doctor.osv_db_updated: "  {ecosystem}: updated ({entries} entries, {mib} MiB)"
+doctor.osv_db_failed: "{ecosystem}: {error}"
 
 # ---- waiver ----
 
@@ -394,6 +404,12 @@ tools.unsafe_outside_folder: "entry outside the folder: `{name}`"
 tools.member_missing: "the package does not contain `{member}`"
 tools.companion_missing: "the package does not contain the companion file `{file}`"
 tools.write_failed: "failed to write the binary: {error}"
+
+osv_db.folder_not_absolute: "the OSV database folder `{path}` is not an absolute path; use an absolute path in REPOGUARD_OSV_DB_DIR"
+osv_db.zip_over_limit: "the zip went over the limit of {limit} MiB"
+osv_db.zip_refused: "the downloaded zip was refused, and the previous one was kept: {error}"
+osv_db.zip_empty: "the downloaded zip has no entries, and the previous one was kept"
+osv_db.write_failed: "could not write the database: {error}"
 
 # Declarative engine: running one tool with embedded rules and reading its JSON output.
 engine.temp_folder_failed: "could not prepare the temporary folder for the tool: {error}"

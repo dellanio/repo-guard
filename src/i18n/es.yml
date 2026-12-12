@@ -306,6 +306,16 @@ doctor.install_folder_not_absolute: "la carpeta de herramientas `{path}` no es u
 doctor.install_no_platform_packages: "esta plataforma no tiene paquetes en el manifiesto de herramientas"
 doctor.install_downloading: "  {tool}: descargando la versión {version}"
 doctor.install_tool_failed: "{tool}: {error}"
+doctor.osv_db_folder: "Base de datos de OSV: {path}"
+doctor.osv_db_folder_invalid: "Base de datos de OSV: {error}"
+doctor.osv_db_present:
+  one: "  {ecosystem}: descargada el {date} ({count} día de antigüedad)"
+  other: "  {ecosystem}: descargada el {date} ({count} días de antigüedad)"
+doctor.osv_db_missing: "  {ecosystem}: ausente"
+doctor.run_update_db: "  → ejecute: repoguard doctor --update-db"
+doctor.osv_db_downloading: "  {ecosystem}: descargando la base de datos"
+doctor.osv_db_updated: "  {ecosystem}: actualizada ({entries} entradas, {mib} MiB)"
+doctor.osv_db_failed: "{ecosystem}: {error}"
 
 # ---- waiver ----
 
@@ -382,6 +392,12 @@ tools.unsafe_outside_folder: "entrada fuera de la carpeta: `{name}`"
 tools.member_missing: "el paquete no contiene `{member}`"
 tools.companion_missing: "el paquete no contiene el archivo complementario `{file}`"
 tools.write_failed: "no se pudo escribir el binario: {error}"
+
+osv_db.folder_not_absolute: "la carpeta de la base de datos de OSV `{path}` no es una ruta absoluta; use una ruta absoluta en REPOGUARD_OSV_DB_DIR"
+osv_db.zip_over_limit: "el zip superó el límite de {limit} MiB"
+osv_db.zip_refused: "se rechazó el zip descargado y se conservó el anterior: {error}"
+osv_db.zip_empty: "el zip descargado no tiene entradas y se conservó el anterior"
+osv_db.write_failed: "no se pudo escribir la base de datos: {error}"
 
 # Motor declarativo: ejecutar una herramienta con reglas integradas y leer su salida JSON.
 engine.temp_folder_failed: "no se pudo preparar la carpeta temporal de la herramienta: {error}"

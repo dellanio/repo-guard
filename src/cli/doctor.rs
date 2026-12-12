@@ -1,21 +1,25 @@
 use super::{SAIDA_ERRO, erro, erro_texto};
 use repoguard::config::{caminho_denylist, carregar_config, carregar_denylist};
 use repoguard::escopo::descobrir_raiz;
+use repoguard::ferramentas::base_osv::{
+    ECOSSISTEMAS_OSV, agora_utc, atualizar, ler_registro, pasta_base_osv, zip_disponivel,
+};
 use repoguard::ferramentas::checagem::conectores_por_ferramenta;
-use repoguard::ferramentas::instalar::baixar_https;
+use repoguard::ferramentas::instalar::{baixar_https, baixar_https_para_arquivo};
 use repoguard::ferramentas::{
-    EstadoFerramenta, FERRAMENTAS, estado_em, instalar, pasta_ferramentas, plataforma_atual,
+    EstadoFerramenta, FERRAMENTAS, Plataforma, estado_em, instalar, pasta_ferramentas,
+    plataforma_atual,
 };
 use repoguard::i18n::{Idioma, msg, t};
 use repoguard::modelo::{Perfil, Visibilidade};
 use repoguard::scan::{nome_perfil, nome_visibilidade};
 use repoguard::validador::VALIDADORES_ESPERADOS;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-pub fn cmd_doctor(install: bool, idioma: Idioma) -> ExitCode {
-    if install {
-        return cmd_install(idioma);
+pub fn cmd_doctor(install: bool, update_db: bool, idioma: Idioma) -> ExitCode {
+    if install || update_db {
+        return cmd_install(install, update_db, idioma);
     }
     let caminho = caminho_denylist();
     println!("{}", t(idioma, &msg::doctor_denylist(caminho.display())));
@@ -28,6 +32,7 @@ pub fn cmd_doctor(install: bool, idioma: Idioma) -> ExitCode {
         }
     }
     listar_ferramentas(idioma);
+    listar_base_osv(idioma);
     let raiz = match descobrir_raiz(Path::new(".")) {
         Ok(r) => r,
         Err(e) => return erro(idioma, &e),
@@ -90,23 +95,126 @@ fn listar_ferramentas(idioma: Idioma) {
     }
 }
 
-/// `doctor --install`: instala as ferramentas ausentes (ou em outra versão) desta plataforma, conferindo
-/// o SHA-256 do manifesto. Sai com 3 se alguma falhar. É o único comando que usa a rede.
-fn cmd_install(idioma: Idioma) -> ExitCode {
+/// Lista a pasta da base do OSV e, por ecossistema, a data do download e a idade em dias, ou "missing".
+fn listar_base_osv(idioma: Idioma) {
+    let pasta = match pasta_base_osv() {
+        Ok(p) => p,
+        Err(e) => {
+            println!(
+                "{}",
+                t(idioma, &msg::doctor_osv_db_folder_invalid(t(idioma, &e)))
+            );
+            return;
+        }
+    };
+    println!("{}", t(idioma, &msg::doctor_osv_db_folder(pasta.display())));
+    let reg = ler_registro(&pasta);
+    let agora = agora_utc();
+    let mut faltam = false;
+    for eco in ECOSSISTEMAS_OSV {
+        let linha = match reg.ecossistemas.get(eco) {
+            Some(e) if zip_disponivel(&pasta, &reg, eco) => {
+                let dias = (agora - e.baixado_em).num_days().max(0) as u64;
+                msg::doctor_osv_db_present(dias, e.baixado_em.date_naive(), eco)
+            }
+            _ => {
+                faltam = true;
+                msg::doctor_osv_db_missing(eco)
+            }
+        };
+        println!("{}", t(idioma, &linha));
+    }
+    if faltam {
+        println!("{}", t(idioma, &msg::doctor_run_update_db()));
+    }
+}
+
+/// `doctor --install` e `doctor --update-db`: a única parte do produto que usa a rede.
+///
+/// - `--install`: instala as ferramentas ausentes (ou em outra versão) desta plataforma, conferindo o
+///   SHA-256 do manifesto, e baixa os ecossistemas da base do OSV que faltam. Sai com 3 se uma ferramenta
+///   falhar.
+/// - `--update-db`: baixa de novo os 8 ecossistemas da base do OSV.
+///
+/// Sai com 3 em erro de configuração e com 1 se algum ecossistema da base falhar.
+fn cmd_install(install: bool, update_db: bool, idioma: Idioma) -> ExitCode {
+    // Toda a configuração é conferida antes do primeiro download.
+    let ferramentas = if install {
+        match preparar_ferramentas(idioma) {
+            Ok(x) => Some(x),
+            Err(codigo) => return codigo,
+        }
+    } else {
+        None
+    };
+    let pasta_db = match pasta_base_osv() {
+        Ok(p) => p,
+        Err(e) => return erro(idioma, &e),
+    };
+    let falhas_ferramentas = match ferramentas {
+        Some((pasta, p)) => instalar_ferramentas(&pasta, p, idioma),
+        None => 0,
+    };
+    println!(
+        "{}",
+        t(idioma, &msg::doctor_osv_db_folder(pasta_db.display()))
+    );
+    let reg = ler_registro(&pasta_db);
+    let ecos: Vec<&str> = ECOSSISTEMAS_OSV
+        .into_iter()
+        .filter(|e| update_db || !zip_disponivel(&pasta_db, &reg, e))
+        .collect();
+    let mut falhas_base = 0;
+    for eco in &ecos {
+        println!("{}", t(idioma, &msg::doctor_osv_db_downloading(eco)));
+        // Um ecossistema por vez: a linha de cada um sai assim que ele termina.
+        let r = atualizar(&pasta_db, &[eco], &baixar_https_para_arquivo, agora_utc());
+        for (nome, res) in r {
+            match res {
+                Ok(e) => println!(
+                    "{}",
+                    t(
+                        idioma,
+                        &msg::doctor_osv_db_updated(nome, e.entradas, e.bytes / (1 << 20))
+                    )
+                ),
+                Err(e) => {
+                    erro(idioma, &msg::doctor_osv_db_failed(nome, e.texto(idioma)));
+                    falhas_base += 1;
+                }
+            }
+        }
+    }
+    if falhas_ferramentas > 0 {
+        ExitCode::from(SAIDA_ERRO)
+    } else if falhas_base > 0 {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
+}
+
+/// Confere a pasta das ferramentas e a plataforma. Devolve o código de saída de um erro de configuração.
+fn preparar_ferramentas(idioma: Idioma) -> Result<(PathBuf, Plataforma), ExitCode> {
     let pasta = pasta_ferramentas();
     if !pasta.is_absolute() {
-        return erro(
+        return Err(erro(
             idioma,
             &msg::doctor_install_folder_not_absolute(pasta.display()),
-        );
+        ));
     }
     let Some(p) = plataforma_atual() else {
-        return erro(idioma, &msg::doctor_install_no_platform_packages());
+        return Err(erro(idioma, &msg::doctor_install_no_platform_packages()));
     };
+    Ok((pasta, p))
+}
+
+/// Instala as ferramentas que faltam. Devolve quantas falharam.
+fn instalar_ferramentas(pasta: &Path, p: Plataforma, idioma: Idioma) -> u32 {
     println!("{}", t(idioma, &msg::doctor_tools_folder(pasta.display())));
     let mut falhas = 0;
     for f in FERRAMENTAS {
-        match estado_em(f, p, &pasta) {
+        match estado_em(f, p, pasta) {
             EstadoFerramenta::Instalada(_) => println!(
                 "{}",
                 t(idioma, &msg::doctor_tool_installed(f.nome, "", f.versao))
@@ -135,9 +243,5 @@ fn cmd_install(idioma: Idioma) -> ExitCode {
             }
         }
     }
-    if falhas > 0 {
-        ExitCode::from(SAIDA_ERRO)
-    } else {
-        ExitCode::SUCCESS
-    }
+    falhas
 }

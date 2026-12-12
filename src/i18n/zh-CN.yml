@@ -298,6 +298,15 @@ doctor.install_folder_not_absolute: "工具文件夹 `{path}` 不是绝对路径
 doctor.install_no_platform_packages: "工具清单中没有适用于此平台的包"
 doctor.install_downloading: "  {tool}：正在下载版本 {version}"
 doctor.install_tool_failed: "{tool}：{error}"
+doctor.osv_db_folder: "OSV 数据库：{path}"
+doctor.osv_db_folder_invalid: "OSV 数据库：{error}"
+doctor.osv_db_present:
+  other: "  {ecosystem}：已于 {date} 下载（已过去 {count} 天）"
+doctor.osv_db_missing: "  {ecosystem}：缺失"
+doctor.run_update_db: "  → 请运行：repoguard doctor --update-db"
+doctor.osv_db_downloading: "  {ecosystem}：正在下载数据库"
+doctor.osv_db_updated: "  {ecosystem}：已更新（{entries} 个条目，{mib} MiB）"
+doctor.osv_db_failed: "{ecosystem}：{error}"
 
 # ---- waiver ----
 
@@ -374,6 +383,12 @@ tools.unsafe_outside_folder: "条目位于文件夹之外：`{name}`"
 tools.member_missing: "包中不包含 `{member}`"
 tools.companion_missing: "包中不包含配套文件 `{file}`"
 tools.write_failed: "无法写入二进制文件：{error}"
+
+osv_db.folder_not_absolute: "OSV 数据库文件夹 `{path}` 不是绝对路径；请在 REPOGUARD_OSV_DB_DIR 中使用绝对路径"
+osv_db.zip_over_limit: "zip 超过了 {limit} MiB 的限制"
+osv_db.zip_refused: "已拒绝下载的 zip，并保留了之前的版本：{error}"
+osv_db.zip_empty: "下载的 zip 没有任何条目，并保留了之前的版本"
+osv_db.write_failed: "无法写入数据库：{error}"
 
 # 声明式引擎：使用内置规则运行一个工具并读取其 JSON 输出。
 engine.temp_folder_failed: "无法为工具准备临时文件夹：{error}"

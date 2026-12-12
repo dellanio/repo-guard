@@ -197,20 +197,25 @@ pub fn instalar_em(
     Ok(destino)
 }
 
+/// O cliente HTTPS do `doctor`: só `https://` (também em cada redirecionamento), até 10 redirecionamentos.
+fn agente_https(timeout_global: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .https_only(true)
+        .max_redirects(10)
+        .timeout_connect(Some(Duration::from_secs(30)))
+        .timeout_global(Some(timeout_global))
+        .user_agent(concat!("repoguard/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into()
+}
+
 /// Download real, só para o `doctor --install`: só `https://` (também em cada redirecionamento) e no
 /// máximo `LIMITE_PACOTE_BYTES`.
 pub fn baixar_https(url: &str) -> Result<Vec<u8>, String> {
     if !url.starts_with("https://") {
         return Err(t(Idioma::En, &msg::tools_url_not_https(url)));
     }
-    let agente: ureq::Agent = ureq::Agent::config_builder()
-        .https_only(true)
-        .max_redirects(10)
-        .timeout_connect(Some(Duration::from_secs(30)))
-        .timeout_global(Some(Duration::from_secs(600)))
-        .user_agent(concat!("repoguard/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .into();
+    let agente = agente_https(Duration::from_secs(600));
     let mut resposta = agente.get(url).call().map_err(|e| format!("{url}: {e}"))?;
     resposta
         .body_mut()
@@ -218,6 +223,48 @@ pub fn baixar_https(url: &str) -> Result<Vec<u8>, String> {
         .limit(LIMITE_PACOTE_BYTES)
         .read_to_vec()
         .map_err(|e| format!("{url}: {e}"))
+}
+
+/// Tempo máximo de um download grande (a base do npm passa de 200 MB).
+const TIMEOUT_DOWNLOAD_GRANDE: Duration = Duration::from_secs(3600);
+
+/// Como `baixar_https`, mas grava o corpo em streaming em `destino`, sem guardá-lo na memória, e com o
+/// limite de `limite` bytes. Devolve os bytes gravados. Se falhar ou passar do limite, apaga `destino`.
+pub fn baixar_https_para_arquivo(url: &str, destino: &Path, limite: u64) -> Result<u64, String> {
+    if !url.starts_with("https://") {
+        return Err(t(Idioma::En, &msg::tools_url_not_https(url)));
+    }
+    let agente = agente_https(TIMEOUT_DOWNLOAD_GRANDE);
+    let mut resposta = agente.get(url).call().map_err(|e| format!("{url}: {e}"))?;
+    // O limite do `ureq` é uma segunda trava: `copiar_com_limite` já para no teto.
+    let leitor = resposta
+        .body_mut()
+        .with_config()
+        .limit(limite.saturating_add(1))
+        .reader();
+    copiar_com_limite(leitor, destino, limite).map_err(|e| format!("{url}: {e}"))
+}
+
+/// Copia `leitor` para um arquivo novo em `destino`, parando em `limite` bytes. Devolve os bytes
+/// gravados; em erro, ou se o corpo passar do limite, apaga o arquivo parcial.
+pub fn copiar_com_limite(leitor: impl Read, destino: &Path, limite: u64) -> Result<u64, String> {
+    let resultado = (|| {
+        let arquivo = std::fs::File::create(destino).map_err(|e| e.to_string())?;
+        let mut saida = io::BufWriter::new(arquivo);
+        let n = io::copy(&mut leitor.take(limite.saturating_add(1)), &mut saida)
+            .map_err(|e| e.to_string())?;
+        if n > limite {
+            return Err(format!(
+                "the download went over the limit of {limite} bytes"
+            ));
+        }
+        saida.flush().map_err(|e| e.to_string())?;
+        Ok(n)
+    })();
+    if resultado.is_err() {
+        let _ = std::fs::remove_file(destino);
+    }
+    resultado
 }
 
 // ---------------------------------------------------------------------------------------------------

@@ -10,6 +10,7 @@
 mod comum;
 
 use assert_cmd::Command as CmdTeste;
+use repoguard::ferramentas::base_osv::{ECOSSISTEMAS_OSV, atualizar};
 use repoguard::ferramentas::executar::{
     ErroProcesso, LIMITE_SAIDA_BYTES, VARIAVEIS_PERMITIDAS, pasta_pessoal_isolada, rodar,
     rodar_com_limite, rodar_em,
@@ -1369,15 +1370,45 @@ fn doctor_install_nao_baixa_o_que_ja_esta_instalado() {
     for f in FERRAMENTAS {
         let d = pasta.join(f.nome).join(f.versao);
         std::fs::create_dir_all(&d).unwrap();
-        std::fs::write(d.join(f.pacote(p).unwrap().nome_instalado()), BINARIO_FALSO).unwrap();
+        let pacote = f.pacote(p).unwrap();
+        std::fs::write(d.join(pacote.nome_instalado()), BINARIO_FALSO).unwrap();
+        // Os companheiros (DLLs do Opengrep no Windows) também contam para "instalada".
+        for c in pacote.companheiros {
+            std::fs::write(d.join(c), BINARIO_FALSO).unwrap();
+        }
+    }
+    // A base do OSV também fica sem rede: os 8 zips já estão na pasta, montados aqui.
+    let base = tmp.path().join("osv-db");
+    let zip = {
+        let mut z = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        z.start_file(
+            "GHSA-aaaa-bbbb-cccc.json",
+            zip::write::SimpleFileOptions::default(),
+        )
+        .unwrap();
+        z.write_all(b"{}").unwrap();
+        z.finish().unwrap().into_inner()
+    };
+    let baixar_falso = |_: &str, destino: &Path, _: u64| {
+        std::fs::write(destino, &zip).map_err(|e| e.to_string())?;
+        Ok(zip.len() as u64)
+    };
+    let agora = "2026-12-12T10:00:00Z".parse().unwrap();
+    for (eco, r) in atualizar(&base, &ECOSSISTEMAS_OSV, &baixar_falso, agora) {
+        r.unwrap_or_else(|e| panic!("{eco}: {e}"));
     }
     let dir = pasta.join("gitleaks").join("8.30.1");
     let o = doctor(&pasta, tmp.path())
+        .env("REPOGUARD_OSV_DB_DIR", &base)
         .arg("--install")
         .output()
         .unwrap();
     let out = String::from_utf8_lossy(&o.stdout);
     assert_eq!(o.status.code(), Some(0), "{out}");
+    assert!(
+        !out.contains("downloading"),
+        "nada devia ser baixado: {out}"
+    );
     assert!(out.contains("gitleaks: installed (8.30.1)"), "{out}");
     assert_eq!(
         std::fs::read(dir.join(nome_binario_gitleaks())).unwrap(),

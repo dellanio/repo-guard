@@ -49,11 +49,15 @@ enum Comando {
         #[command(subcommand)]
         acao: AcaoWaiver,
     },
-    /// Show the state of the denylist and the external tools, and the effective profile and visibility.
+    /// Show the state of the denylist, the external tools and the OSV database, and the effective profile and visibility.
     Doctor {
-        /// Download and install the tools missing on this platform, checking the manifest SHA-256.
+        /// Download and install the tools missing on this platform, checking the manifest SHA-256, and download the
+        /// OSV database ecosystems that are missing.
         #[arg(long)]
         install: bool,
+        /// Download the OSV vulnerability database (one zip per ecosystem) used by the dependency scan.
+        #[arg(long = "update-db")]
+        update_db: bool,
     },
 }
 
@@ -129,6 +133,8 @@ fn executar() -> ExitCode {
             AcaoWaiver::Add(a) => cmd_waiver_add(a, idioma),
             AcaoWaiver::List { caminho } => cmd_waiver_list(&caminho, idioma),
         },
-        Comando::Doctor { install } => cli::doctor::cmd_doctor(install, idioma),
+        Comando::Doctor { install, update_db } => {
+            cli::doctor::cmd_doctor(install, update_db, idioma)
+        }
     }
 }
