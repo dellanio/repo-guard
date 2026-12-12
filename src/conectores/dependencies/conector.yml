@@ -23,3 +23,21 @@ rules:
     how_to_fix: "Update to the fixed version or replace the dependency."
     how_to_verify: "repoguard scan --format json (filter rule `dependencies.cve`)"
     sources: []
+
+messages:
+  dependencies.no_dependency_files: "no dependency manifest or lockfile in the scope"
+  dependencies.lockfile_missing: "dependency manifest without a lockfile: the exact versions in use are unknown, so known vulnerabilities cannot be checked"
+  dependencies.lockfile_format_unsupported: "Gradle per-configuration lockfiles (`gradle/dependency-locks`), which OSV-Scanner cannot read"
+  dependencies.requirements_unpinned: "requirements not all pinned with `==`: the exact versions in use are unknown, so known vulnerabilities cannot be checked"
+  dependencies.requirements_unreadable: "could not read the requirements file"
+  dependencies.ecosystem_not_supported: "lockfile of an ecosystem outside the offline vulnerability database: not scanned"
+  dependencies.direct_dependencies_only: "only the direct dependencies with a literal version are read from pom.xml; transitive ones are not scanned"
+  dependencies.fix_lockfile_npm: "Run `npm install` and commit package-lock.json (or the lockfile of pnpm, yarn or bun)."
+  dependencies.fix_lockfile_python: "Lock the dependencies (`uv lock`, `poetry lock`, `pipenv lock` or `pip freeze > requirements.txt`) and commit the lockfile."
+  dependencies.fix_lockfile_gradle: "Turn on Gradle dependency locking, run `gradle dependencies --write-locks` and commit gradle.lockfile."
+  dependencies.fix_lockfile_cargo: "Run `cargo generate-lockfile` and commit Cargo.lock."
+  dependencies.fix_lockfile_ruby: "Run `bundle install` and commit Gemfile.lock."
+  dependencies.fix_lockfile_composer: "Run `composer install` and commit composer.lock."
+  dependencies.fix_lockfile_nuget: "Set `RestorePackagesWithLockFile` to `true`, run `dotnet restore` and commit packages.lock.json."
+  dependencies.fix_requirements_unpinned: "Pin every requirement with `==` (for example with `pip freeze` or `pip-compile`) and commit the file."
+  dependencies.fix_requirements_unreadable: "Check that the file is a regular text file under the size limit and run again."

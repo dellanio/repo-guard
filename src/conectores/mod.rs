@@ -8,6 +8,9 @@
 pub mod declarativo;
 pub mod esquema;
 
+/// Público para os testes de `planejar` (ecossistemas e regra do lockfile) e para o `licenses`.
+pub mod dependencies;
+
 /// Público para os testes das regras próprias e da leitura do zizmor e do actionlint.
 #[path = "actions/mod.rs"]
 pub mod actions;
