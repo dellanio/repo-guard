@@ -4,7 +4,7 @@
 //! que gera `FERRAMENTAS` e quebra o build num manifesto inválido, e pela biblioteca, para que a validação
 //! seja testável. Por isso só usa `std`, `serde` e `serde_yaml_ng`, nunca `crate::`.
 //!
-//! Os valores do manifesto viram nomes de pasta (`<pasta>/<nome>/<versao>/<membro>`) e URL de download,
+//! Os valores do manifesto viram nomes de pasta (`<pasta>/<nome>/<versao>/<nome-base do membro>`) e URL de download,
 //! então a validação é estrita: nada de `..`, barra, caminho absoluto, `http://` ou hash malformado.
 
 use serde::Deserialize;
@@ -17,9 +17,13 @@ pub const PLATAFORMAS: &[(&str, &str)] = &[
     ("linux-arm64", "LinuxArm64"),
 ];
 
-/// Formatos aceitos em `format:`, a variante de `FormatoPacote` e o sufixo que a URL precisa ter.
-pub const FORMATOS: &[(&str, &str, &str)] =
-    &[("tar.gz", "TarGz", ".tar.gz"), ("zip", "Zip", ".zip")];
+/// Formatos aceitos em `format:`, a variante de `FormatoPacote` e o sufixo que a URL precisa ter
+/// (vazio: sem exigência; `binary` é o próprio executável, e a URL não precisa ter sufixo).
+pub const FORMATOS: &[(&str, &str, &str)] = &[
+    ("tar.gz", "TarGz", ".tar.gz"),
+    ("zip", "Zip", ".zip"),
+    ("binary", "Binario", ""),
+];
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -50,6 +54,9 @@ pub struct PacoteDecl {
     pub formato: String,
     #[serde(rename = "member")]
     pub membro: String,
+    /// Arquivos da mesma pasta do membro, extraídos junto (as DLLs do Opengrep no Windows).
+    #[serde(rename = "companions", default)]
+    pub companheiros: Option<Vec<String>>,
 }
 
 /// Lê e valida o manifesto. O erro cita o arquivo e o campo, nunca só "inválido".
@@ -124,7 +131,7 @@ fn validar_pacote(p: &PacoteDecl) -> Result<(), String> {
             p.url
         ));
     }
-    if !p.url.ends_with(sufixo) {
+    if !sufixo.is_empty() && !p.url.ends_with(sufixo) {
         return Err(format!(
             "format`: `{}` does not match the URL `{}` (expected the suffix `{sufixo}`)",
             p.formato, p.url
@@ -141,19 +148,43 @@ fn validar_pacote(p: &PacoteDecl) -> Result<(), String> {
                 .to_string(),
         );
     }
-    if !membro_valido(&p.membro) {
-        return Err(format!(
-            "member`: `{}` must be a file name at the package root (no `/`, `\\`, `:` or `..`)",
-            p.membro
-        ));
+    let binario = p.formato == "binary";
+    let partes: Vec<&str> = p.membro.split('/').collect();
+    if partes.len() > 2
+        || (binario && partes.len() > 1)
+        || !partes.iter().all(|c| nome_arquivo_valido(c))
+    {
+        let regra = if binario {
+            "a file name (no `/`, `\\`, `:` or `..`)"
+        } else {
+            "a file name at the package root, or `folder/file` (one folder; no `\\`, `:` or `..`)"
+        };
+        return Err(format!("member`: `{}` must be {regra}", p.membro));
     }
+    let nome_base = partes.last().copied().unwrap_or_default();
     // No Windows o binário é executado direto (CreateProcess): só `.exe`. Um `.bat` ou `.cmd` passaria
     // pelo `cmd.exe`, que o repo-guard nunca usa.
-    if p.plataforma.starts_with("windows-") && !p.membro.to_ascii_lowercase().ends_with(".exe") {
+    if p.plataforma.starts_with("windows-") && !nome_base.to_ascii_lowercase().ends_with(".exe") {
         return Err(format!(
             "member`: `{}` must end in `.exe` on platform `{}`",
             p.membro, p.plataforma
         ));
+    }
+    if let Some(companheiros) = &p.companheiros {
+        if binario {
+            return Err("companions`: not allowed with `format: binary`".to_string());
+        }
+        let mut vistos = BTreeSet::new();
+        for c in companheiros {
+            if !nome_arquivo_valido(c) {
+                return Err(format!(
+                    "companions`: `{c}` must be a file name (no `/`, `\\`, `:` or `..`)"
+                ));
+            }
+            if c == nome_base || !vistos.insert(c.as_str()) {
+                return Err(format!("companions`: `{c}` is repeated"));
+            }
+        }
     }
     Ok(())
 }
@@ -171,7 +202,7 @@ fn versao_valida(s: &str) -> bool {
         && !s.contains("..")
 }
 
-fn membro_valido(s: &str) -> bool {
+fn nome_arquivo_valido(s: &str) -> bool {
     !s.is_empty()
         && s != "."
         && s != ".."

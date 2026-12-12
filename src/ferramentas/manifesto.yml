@@ -5,12 +5,23 @@
 # - version: the exact version repo-guard uses. Any other installed version counts as missing.
 # - packages: one per platform (windows-x64, linux-x64, linux-arm64), each with
 #   - url: `https://` of the package published by the tool's project;
-#   - sha256: SHA-256 of the package, checked before the archive is opened (check it against the
-#     release's checksum list);
-#   - format: `tar.gz` or `zip` (must match the URL);
-#   - member: name of the binary at the package root; it is the only file extracted (`.exe` on Windows).
+#   - sha256: SHA-256 of the package, checked before the archive is opened (see the source per tool below);
+#   - format: `tar.gz`, `zip` or `binary` (the asset is the executable itself). `tar.gz` and `zip` must
+#     match the URL suffix; `binary` has no suffix rule;
+#   - member: the executable. At the package root (`tool.exe`) or inside one folder (`folder/tool.exe`);
+#     it is installed under its base name. With `format: binary` it is the name the download is saved as
+#     (`.exe` on Windows);
+#   - companions: optional list of files from the same folder as the member, extracted with it and
+#     required to be present (the Opengrep DLLs on Windows). Not allowed with `format: binary`.
+#     Every other entry in the package is ignored (but still checked for unsafe paths).
 #
-# Source of the values: docs/viabilidade-ferramentas.md, section "Plano 2a", item 1.
+# Source of the SHA-256 (the signatures, such as Cosign, are not verified):
+# - gitleaks, actionlint and safe-anything: the checksums file published with the release, which also
+#   matches the `digest` of the GitHub release API;
+# - opengrep and zizmor: the `digest` that the GitHub release API reports for the asset, because these
+#   projects publish no checksums file. The zizmor Windows sum was also checked against the Scoop manifest.
+#
+# Source of the values: docs/viabilidade-ferramentas.md, sections "Plano 2a", item 1, and "Plano 2b-1".
 
 tools:
   - name: gitleaks
@@ -31,3 +42,84 @@ tools:
         sha256: e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
         format: tar.gz
         member: gitleaks
+
+  # SHA-256 source: the GitHub release API `digest` (the project publishes no checksums file).
+  - name: opengrep
+    version: 2.1.0
+    packages:
+      - platform: windows-x64
+        url: https://github.com/opengrep/opengrep/releases/download/v2.1.0/opengrep_windows_x86.zip
+        sha256: de250811f7209619e4fdafff55e5f13cb24a70c9cb0ea86435c2c92393ea04ab
+        format: zip
+        member: opengrep.exe
+        companions: [libstdc++-6.dll, libgcc_s_seh-1.dll, libwinpthread-1.dll, libgmp-10.dll, libpcre2-8-0.dll, libzstd-1.dll]
+      - platform: linux-x64
+        url: https://github.com/opengrep/opengrep/releases/download/v2.1.0/opengrep_linux_x86
+        sha256: d6a68a84c01a3d8ee933f60847decf1b4d0fd7791a26833b32b95922baf28974
+        format: binary
+        member: opengrep
+      - platform: linux-arm64
+        url: https://github.com/opengrep/opengrep/releases/download/v2.1.0/opengrep_linux_aarch64
+        sha256: 3abfc87d66f208efd143a1b408d489af934cea7d9968ab1f37dca001f9886092
+        format: binary
+        member: opengrep
+
+  # SHA-256 source: the checksums file of the release.
+  - name: safe-anything
+    version: 1.2.1
+    packages:
+      - platform: windows-x64
+        url: https://github.com/erkamyaman/safe-anything/releases/download/v1.2.1/safe-anything-v1.2.1-x86_64-pc-windows-msvc.zip
+        sha256: 1c3b70f17e58f3a0dcc472957c892a8e138651010abd924f499092cb3118d7c4
+        format: zip
+        member: safe-anything-v1.2.1-x86_64-pc-windows-msvc/safe-anything.exe
+      - platform: linux-x64
+        url: https://github.com/erkamyaman/safe-anything/releases/download/v1.2.1/safe-anything-v1.2.1-x86_64-unknown-linux-gnu.tar.gz
+        sha256: 06ab9950c8e3d6441f31d01a0f4fa19c7652b4f46f90c12108bf47acfdacbe50
+        format: tar.gz
+        member: safe-anything-v1.2.1-x86_64-unknown-linux-gnu/safe-anything
+      - platform: linux-arm64
+        url: https://github.com/erkamyaman/safe-anything/releases/download/v1.2.1/safe-anything-v1.2.1-aarch64-unknown-linux-gnu.tar.gz
+        sha256: 8833d77ec1aed1bc8d5b5fa7d3823b2616fb4515f93a8adf5b7b2302b4dcd2cc
+        format: tar.gz
+        member: safe-anything-v1.2.1-aarch64-unknown-linux-gnu/safe-anything
+
+  # SHA-256 source: the GitHub release API `digest` (the project publishes no checksums file).
+  - name: zizmor
+    version: 1.33.1
+    packages:
+      - platform: windows-x64
+        url: https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-x86_64-pc-windows-msvc.zip
+        sha256: f02ebeedf651da468b4de19d31f0609050af74e11be41dc46d82e355cf44f68b
+        format: zip
+        member: zizmor.exe
+      - platform: linux-x64
+        url: https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-x86_64-unknown-linux-gnu.tar.gz
+        sha256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
+        format: tar.gz
+        member: zizmor
+      - platform: linux-arm64
+        url: https://github.com/zizmorcore/zizmor/releases/download/v1.33.1/zizmor-aarch64-unknown-linux-gnu.tar.gz
+        sha256: aa487c792a7cbbe86e4f8dccd3b66de33b3b51813c090aaa0842d7ea08a3fc35
+        format: tar.gz
+        member: zizmor
+
+  # SHA-256 source: the checksums file of the release.
+  - name: actionlint
+    version: 1.7.12
+    packages:
+      - platform: windows-x64
+        url: https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_windows_amd64.zip
+        sha256: 6e7241b51e6817ea6a047693d8e6fed13b31819c9a0dd6c5a726e1592d22f6e9
+        format: zip
+        member: actionlint.exe
+      - platform: linux-x64
+        url: https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+        sha256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        format: tar.gz
+        member: actionlint
+      - platform: linux-arm64
+        url: https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_arm64.tar.gz
+        sha256: 325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
+        format: tar.gz
+        member: actionlint

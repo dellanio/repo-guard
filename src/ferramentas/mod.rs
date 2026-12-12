@@ -1,7 +1,7 @@
 //! Ferramentas externas (§4.13 e §4.14 do desenho): o manifesto embutido, a instalação verificada por
 //! SHA-256 (`instalar`) e a execução com ambiente limpo, timeout e saída limitada (`executar`).
 //!
-//! A ferramenta usada é só a do manifesto: `<pasta>/<nome>/<versao>/<membro>`, dentro da pasta do
+//! A ferramenta usada é só a do manifesto: `<pasta>/<nome>/<versao>/<nome-base do membro>`, dentro da pasta do
 //! repo-guard. Outra versão instalada e cópias no `PATH` não contam.
 
 pub mod checagem;
@@ -44,6 +44,8 @@ impl fmt::Display for Plataforma {
 pub enum FormatoPacote {
     TarGz,
     Zip,
+    /// O asset é o próprio executável (sem arquivo compactado).
+    Binario,
 }
 
 /// Pacote de uma ferramenta para uma plataforma.
@@ -55,8 +57,18 @@ pub struct Pacote {
     /// SHA-256 do pacote, em hexadecimal minúsculo; conferido antes de abrir o arquivo.
     pub sha256: &'static str,
     pub formato: FormatoPacote,
-    /// Nome do binário na raiz do pacote; é o único arquivo extraído e o nome do arquivo instalado.
+    /// O executável: nome na raiz do pacote ou `pasta/arquivo` (uma pasta). No formato `Binario` é o nome
+    /// com que o download é gravado. Fica instalado pelo nome-base (`nome_instalado`).
     pub membro: &'static str,
+    /// Arquivos da mesma pasta do membro, extraídos junto e exigidos por `localizar_em`.
+    pub companheiros: &'static [&'static str],
+}
+
+impl Pacote {
+    /// O nome do executável instalado: o nome-base do membro.
+    pub fn nome_instalado(&self) -> &'static str {
+        self.membro.rsplit('/').next().unwrap_or(self.membro)
+    }
 }
 
 /// Uma ferramenta do manifesto.
@@ -115,10 +127,15 @@ pub fn pasta_ferramentas() -> PathBuf {
         .unwrap_or_default()
 }
 
-/// Onde o binário da versão do manifesto fica: `<pasta>/<nome>/<versao>/<membro>`.
+/// Onde o binário da versão do manifesto fica: `<pasta>/<nome>/<versao>/<nome-base do membro>`.
 pub fn caminho_instalado(f: &Ferramenta, p: Plataforma, pasta: &Path) -> Option<PathBuf> {
     let pacote = f.pacote(p)?;
-    Some(pasta.join(f.nome).join(f.versao).join(pacote.membro))
+    Some(
+        pasta
+            .join(f.nome)
+            .join(f.versao)
+            .join(pacote.nome_instalado()),
+    )
 }
 
 /// O binário da ferramenta na versão do manifesto, na pasta do repo-guard e para esta plataforma.
@@ -127,13 +144,25 @@ pub fn localizar(f: &Ferramenta) -> Option<PathBuf> {
 }
 
 /// Como `localizar`, com plataforma e pasta explícitas. Só conta um arquivo comum (não link) em
-/// `<pasta>/<nome>/<versao>/<membro>`, e só se a pasta for absoluta.
+/// `<pasta>/<nome>/<versao>/<nome-base do membro>` com os companheiros ao lado, e só se a pasta for absoluta.
 pub fn localizar_em(f: &Ferramenta, p: Plataforma, pasta: &Path) -> Option<PathBuf> {
     if !pasta.is_absolute() {
         return None;
     }
     let caminho = caminho_instalado(f, p, pasta)?;
-    e_arquivo_comum(&caminho).then_some(caminho)
+    let pacote = f.pacote(p)?;
+    (e_arquivo_comum(&caminho) && companheiros_presentes(&caminho, pacote)).then_some(caminho)
+}
+
+/// Todos os companheiros do pacote estão, como arquivos comuns, ao lado do executável.
+fn companheiros_presentes(executavel: &Path, pacote: &Pacote) -> bool {
+    let Some(dir) = executavel.parent() else {
+        return false;
+    };
+    pacote
+        .companheiros
+        .iter()
+        .all(|c| e_arquivo_comum(&dir.join(c)))
 }
 
 /// `true` se `caminho` é um arquivo comum, sem seguir link simbólico.
@@ -169,7 +198,10 @@ pub fn estado_em(f: &Ferramenta, p: Plataforma, pasta: &Path) -> EstadoFerrament
         .flatten()
         .filter_map(|e| {
             let versao = e.file_name().into_string().ok()?;
-            (versao != f.versao && e_arquivo_comum(&e.path().join(pacote.membro))).then_some(versao)
+            (versao != f.versao
+                && e_arquivo_comum(&e.path().join(pacote.nome_instalado()))
+                && companheiros_presentes(&e.path().join(pacote.nome_instalado()), pacote))
+            .then_some(versao)
         })
         .collect();
     outras.sort();

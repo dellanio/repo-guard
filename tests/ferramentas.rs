@@ -102,12 +102,32 @@ fn ferramenta(
     membro: &str,
     sha_de: &[u8],
 ) -> &'static Ferramenta {
+    ferramenta_com(versao, p, formato, membro, &[], sha_de)
+}
+
+/// Como `ferramenta`, com arquivos companheiros.
+fn ferramenta_com(
+    versao: &str,
+    p: Plataforma,
+    formato: FormatoPacote,
+    membro: &str,
+    companheiros: &[&str],
+    sha_de: &[u8],
+) -> &'static Ferramenta {
+    let companheiros: &'static [&'static str] = Box::leak(
+        companheiros
+            .iter()
+            .map(|c| vaza((*c).to_string()))
+            .collect::<Vec<_>>()
+            .into_boxed_slice(),
+    );
     let pacotes: &'static [Pacote] = Box::leak(Box::new([Pacote {
         plataforma: p,
         url: "https://exemplo.invalid/pacote",
         sha256: vaza(sha256_hex(sha_de)),
         formato,
         membro: vaza(membro.to_string()),
+        companheiros,
     }]));
     Box::leak(Box::new(Ferramenta {
         nome: "falsa",
@@ -571,7 +591,195 @@ fn manifesto_embutido_traz_o_gitleaks_da_tarefa_0() {
         assert_eq!(pac.formato, formato);
         assert_eq!(pac.membro, membro);
     }
-    assert_eq!(FERRAMENTAS.len(), 1, "só o Gitleaks neste plano");
+}
+
+#[test]
+fn manifesto_tem_as_cinco_ferramentas() {
+    let esperado = [
+        ("gitleaks", "8.30.1"),
+        ("opengrep", "2.1.0"),
+        ("safe-anything", "1.2.1"),
+        ("zizmor", "1.33.1"),
+        ("actionlint", "1.7.12"),
+    ];
+    assert_eq!(FERRAMENTAS.len(), esperado.len());
+    for (nome, versao) in esperado {
+        let f = ferramentas::buscar(nome).unwrap_or_else(|| panic!("{nome} fora do manifesto"));
+        assert_eq!(f.versao, versao, "{nome}");
+        for p in [
+            Plataforma::WindowsX64,
+            Plataforma::LinuxX64,
+            Plataforma::LinuxArm64,
+        ] {
+            assert!(f.pacote(p).is_some(), "{nome} sem pacote para {p}");
+        }
+    }
+    // Detalhes que o instalador usa: formato, membro e companheiros de cada plataforma.
+    let og = ferramentas::buscar("opengrep").unwrap();
+    let win = og.pacote(Plataforma::WindowsX64).unwrap();
+    assert_eq!(win.formato, FormatoPacote::Zip);
+    assert_eq!(win.membro, "opengrep.exe");
+    assert_eq!(win.companheiros.len(), 6);
+    assert!(win.companheiros.contains(&"libzstd-1.dll"));
+    for p in [Plataforma::LinuxX64, Plataforma::LinuxArm64] {
+        let l = og.pacote(p).unwrap();
+        assert_eq!(l.formato, FormatoPacote::Binario);
+        assert_eq!(l.membro, "opengrep");
+        assert!(l.companheiros.is_empty());
+    }
+    let sa = ferramentas::buscar("safe-anything").unwrap();
+    let w = sa.pacote(Plataforma::WindowsX64).unwrap();
+    assert_eq!(
+        w.membro,
+        "safe-anything-v1.2.1-x86_64-pc-windows-msvc/safe-anything.exe"
+    );
+    assert_eq!(w.nome_instalado(), "safe-anything.exe");
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Binário solto, membro em pasta e companheiros
+// ---------------------------------------------------------------------------------------------------
+
+#[test]
+fn binario_solto_instala_pelo_nome_do_membro() {
+    let tmp = TempDir::new().unwrap();
+    let pasta = tmp.path().join("tools");
+    let p = Plataforma::LinuxX64;
+    let f = ferramenta("2.0.0", p, FormatoPacote::Binario, "falsa", BINARIO_FALSO);
+    let bin = instalar_em(
+        f,
+        p,
+        &pasta,
+        LIMITE_PACOTE_BYTES,
+        &servir(BINARIO_FALSO.to_vec()),
+    )
+    .unwrap();
+    assert_eq!(bin, pasta.join("falsa").join("2.0.0").join("falsa"));
+    assert_eq!(std::fs::read(&bin).unwrap(), BINARIO_FALSO);
+    assert_eq!(localizar_em(f, p, &pasta), Some(bin.clone()));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let modo = std::fs::metadata(&bin).unwrap().permissions().mode();
+        assert_ne!(modo & 0o111, 0, "binário sem permissão de execução");
+    }
+}
+
+#[test]
+fn membro_em_pasta_instala_pelo_nome_base() {
+    let tmp = TempDir::new().unwrap();
+    let pasta = tmp.path().join("tools");
+    let p = Plataforma::LinuxX64;
+    let pacote = tar_gz(&[
+        ("topo/ferramenta", Tipo::Arquivo(BINARIO_FALSO)),
+        ("topo/README.md", Tipo::Arquivo(b"leia")),
+    ]);
+    let f = ferramenta("1.0.0", p, FormatoPacote::TarGz, "topo/ferramenta", &pacote);
+    let bin = instalar_em(f, p, &pasta, LIMITE_PACOTE_BYTES, &servir(pacote)).unwrap();
+    assert_eq!(bin, pasta.join("falsa").join("1.0.0").join("ferramenta"));
+    assert_eq!(std::fs::read(&bin).unwrap(), BINARIO_FALSO);
+    let nomes: Vec<_> = std::fs::read_dir(bin.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name())
+        .collect();
+    assert_eq!(nomes, vec![OsString::from("ferramenta")]);
+}
+
+fn pacote_com_companheiros() -> Vec<u8> {
+    zip(&[
+        ("f.exe", Tipo::Arquivo(BINARIO_FALSO)),
+        ("a.dll", Tipo::Arquivo(b"dll-a")),
+        ("b.dll", Tipo::Arquivo(b"dll-b")),
+        ("extra.txt", Tipo::Arquivo(b"nao instalar")),
+    ])
+}
+
+#[test]
+fn companheiros_sao_extraidos_juntos() {
+    let tmp = TempDir::new().unwrap();
+    let pasta = tmp.path().join("tools");
+    let p = Plataforma::WindowsX64;
+    let pacote = pacote_com_companheiros();
+    let f = ferramenta_com(
+        "1.0.0",
+        p,
+        FormatoPacote::Zip,
+        "f.exe",
+        &["a.dll", "b.dll"],
+        &pacote,
+    );
+    let bin = instalar_em(f, p, &pasta, LIMITE_PACOTE_BYTES, &servir(pacote)).unwrap();
+    let dir = bin.parent().unwrap();
+    assert_eq!(std::fs::read(dir.join("a.dll")).unwrap(), b"dll-a");
+    assert_eq!(std::fs::read(dir.join("b.dll")).unwrap(), b"dll-b");
+    let mut nomes: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    nomes.sort();
+    assert_eq!(nomes, ["a.dll", "b.dll", "f.exe"], "extra.txt não entra");
+    assert_eq!(localizar_em(f, p, &pasta), Some(bin));
+}
+
+#[test]
+fn companheiro_ausente_no_pacote_e_erro() {
+    let tmp = TempDir::new().unwrap();
+    let pasta = tmp.path().join("tools");
+    let p = Plataforma::WindowsX64;
+    let pacote = zip(&[
+        ("f.exe", Tipo::Arquivo(BINARIO_FALSO)),
+        ("a.dll", Tipo::Arquivo(b"dll-a")),
+    ]);
+    let f = ferramenta_com(
+        "1.0.0",
+        p,
+        FormatoPacote::Zip,
+        "f.exe",
+        &["a.dll", "b.dll"],
+        &pacote,
+    );
+    let e = instalar_em(f, p, &pasta, LIMITE_PACOTE_BYTES, &servir(pacote)).unwrap_err();
+    assert!(
+        matches!(&e, ErroInstalacao::CompanheiroAusente(c) if c == "b.dll"),
+        "{e}"
+    );
+    assert!(nada_gravado(&pasta));
+}
+
+#[test]
+fn entrada_insegura_vale_tambem_para_companheiros() {
+    let tmp = TempDir::new().unwrap();
+    let pasta = tmp.path().join("tools");
+    let p = Plataforma::LinuxX64;
+    let pacote = tar_gz(&[
+        ("f", Tipo::Arquivo(BINARIO_FALSO)),
+        ("a.so", Tipo::Link("/etc/passwd")),
+    ]);
+    let f = ferramenta_com("1.0.0", p, FormatoPacote::TarGz, "f", &["a.so"], &pacote);
+    let e = instalar_em(f, p, &pasta, LIMITE_PACOTE_BYTES, &servir(pacote)).unwrap_err();
+    assert!(matches!(e, ErroInstalacao::PacoteInseguro(_)), "{e}");
+    assert!(nada_gravado(&pasta));
+}
+
+#[test]
+fn localizar_exige_companheiros() {
+    let tmp = TempDir::new().unwrap();
+    let pasta = tmp.path().join("tools");
+    let p = Plataforma::WindowsX64;
+    let pacote = pacote_com_companheiros();
+    let f = ferramenta_com(
+        "1.0.0",
+        p,
+        FormatoPacote::Zip,
+        "f.exe",
+        &["a.dll", "b.dll"],
+        &pacote,
+    );
+    let bin = instalar_em(f, p, &pasta, LIMITE_PACOTE_BYTES, &servir(pacote)).unwrap();
+    assert!(localizar_em(f, p, &pasta).is_some());
+    std::fs::remove_file(bin.parent().unwrap().join("a.dll")).unwrap();
+    assert_eq!(localizar_em(f, p, &pasta), None);
+    assert_eq!(estado_em(f, p, &pasta), EstadoFerramenta::Ausente);
 }
 
 #[test]
@@ -629,7 +837,7 @@ fn manifesto_recusa_valores_perigosos() {
             "sha256",
         ),
         ("member: exemplo\n", "member: ../exemplo\n", "member"),
-        ("member: exemplo\n", "member: bin/exemplo\n", "member"),
+        ("member: exemplo\n", "member: a/b/exemplo\n", "member"),
         ("member: exemplo.exe\n", "member: exemplo.bat\n", "member"),
         ("version: 1.0.0", "version: ../1.0.0", "version"),
         ("name: exemplo", "name: ../exemplo", "name"),
@@ -1007,4 +1215,80 @@ fn instala_gitleaks_real() {
     assert_eq!(s.codigo, Some(0));
     let out = String::from_utf8_lossy(&s.stdout);
     assert!(out.contains("8.30.1"), "{out}");
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Validação do manifesto: binário solto, membro em pasta e companheiros
+// ---------------------------------------------------------------------------------------------------
+
+fn pacote_yaml(formato: &str, url: &str, membro: &str, extra: &str) -> String {
+    format!(
+        "tools:
+  - name: exemplo
+    version: 1.0.0
+    packages:
+      - platform: linux-x64
+        url: {url}
+        sha256: 0000000000000000000000000000000000000000000000000000000000000000
+        format: {formato}
+        member: {membro}
+{extra}"
+    )
+}
+
+#[test]
+fn manifesto_binary_aceita_url_sem_sufixo() {
+    let t = pacote_yaml(
+        "binary",
+        "https://exemplo.invalid/exemplo_linux",
+        "exemplo",
+        "",
+    );
+    manifesto::ler("m.yml", &t).unwrap();
+}
+
+#[test]
+fn manifesto_binary_recusa_membro_com_barra_e_companheiros() {
+    let t = pacote_yaml("binary", "https://exemplo.invalid/x", "pasta/exemplo", "");
+    assert!(manifesto::ler("m.yml", &t).unwrap_err().contains("member"));
+    let t = pacote_yaml(
+        "binary",
+        "https://exemplo.invalid/x",
+        "exemplo",
+        "        companions: [a.so]\n",
+    );
+    assert!(
+        manifesto::ler("m.yml", &t)
+            .unwrap_err()
+            .contains("companions")
+    );
+}
+
+#[test]
+fn manifesto_companheiros_e_membro_em_pasta() {
+    let url = "https://exemplo.invalid/x.tar.gz";
+    // Uma pasta, ok; duas pastas, erro.
+    manifesto::ler("m.yml", &pacote_yaml("tar.gz", url, "topo/exemplo", "")).unwrap();
+    let e = manifesto::ler("m.yml", &pacote_yaml("tar.gz", url, "a/b/exemplo", "")).unwrap_err();
+    assert!(e.contains("member"), "{e}");
+    for ruim in ["../a.so", "pasta/a.so", "..", "a\\b.so"] {
+        let extra = format!("        companions: [\"{}\"]\n", ruim.replace('\\', "\\\\"));
+        let e =
+            manifesto::ler("m.yml", &pacote_yaml("tar.gz", url, "exemplo", &extra)).unwrap_err();
+        assert!(e.contains("companions"), "{ruim}: {e}");
+    }
+    let ok = manifesto::ler(
+        "m.yml",
+        &pacote_yaml(
+            "tar.gz",
+            url,
+            "topo/exemplo",
+            "        companions: [a.so, b.so]\n",
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        ok.ferramentas[0].pacotes[0].companheiros.as_deref(),
+        Some(&["a.so".to_string(), "b.so".to_string()][..])
+    );
 }

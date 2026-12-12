@@ -128,10 +128,16 @@ fn gerar_ferramentas(m: &manifesto::Manifesto) -> String {
             let _ = writeln!(
                 s,
                 "        Pacote {{ plataforma: Plataforma::{plataforma}, url: {}, sha256: {}, \
-                 formato: FormatoPacote::{formato}, membro: {} }},",
+                 formato: FormatoPacote::{formato}, membro: {}, companheiros: &[{}] }},",
                 lit(&p.url),
                 lit(&p.sha256),
                 lit(&p.membro),
+                p.companheiros
+                    .iter()
+                    .flatten()
+                    .map(|c| lit(c))
+                    .collect::<Vec<_>>()
+                    .join(", "),
             );
         }
         s.push_str("    ] },\n");

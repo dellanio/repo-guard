@@ -366,6 +366,7 @@ tools.unsafe_entry_type: "`{name}` 中的条目类型不受支持"
 tools.unsafe_duplicate_member: "`{member}` 出现了多次"
 tools.unsafe_outside_folder: "条目位于文件夹之外：`{name}`"
 tools.member_missing: "包中不包含 `{member}`"
+tools.companion_missing: "包中不包含配套文件 `{file}`"
 tools.write_failed: "无法写入二进制文件：{error}"
 
 # Git 历史记录：gix 错误文本（`{error}`）前后的自有措辞。

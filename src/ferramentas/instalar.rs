@@ -1,5 +1,5 @@
 //! Instalação verificada (§4.13): baixa o pacote, confere o SHA-256 do manifesto **antes** de abri-lo,
-//! extrai só o binário esperado e grava de forma atômica. Se qualquer passo falha, nada fica gravado.
+//! extrai só o executável e os companheiros esperados e grava de forma atômica. Se qualquer passo falha, nada fica gravado.
 //!
 //! A rede só aparece em `baixar_https`, chamado pelo `doctor --install`. Os testes passam um `baixar`
 //! falso a `instalar_em`.
@@ -13,7 +13,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Limite do pacote baixado e do binário extraído: `200 MiB`.
+/// Limite do pacote baixado e de cada arquivo extraído (o executável e cada companheiro): `200 MiB`.
 pub const LIMITE_PACOTE_BYTES: u64 = 200 << 20;
 
 /// Limite de entradas num pacote (contra pacote montado para esgotar memória ou tempo).
@@ -56,6 +56,8 @@ pub enum ErroInstalacao {
     /// Entrada com `..`, caminho absoluto, link, tipo especial ou o membro repetido.
     PacoteInseguro(Msg),
     MembroAusente(String),
+    /// Um arquivo companheiro (DLL) listado no manifesto não está no pacote.
+    CompanheiroAusente(String),
     /// O texto do erro do sistema operacional.
     Gravacao(String),
 }
@@ -95,6 +97,7 @@ impl ErroInstalacao {
             ErroInstalacao::PacoteInvalido(m) => msg::tools_package_unreadable(m),
             ErroInstalacao::PacoteInseguro(_) => unreachable!("tratado em `texto`"),
             ErroInstalacao::MembroAusente(m) => msg::tools_member_missing(m),
+            ErroInstalacao::CompanheiroAusente(c) => msg::tools_companion_missing(c),
             ErroInstalacao::Gravacao(m) => msg::tools_write_failed(m),
         }
     }
@@ -119,7 +122,7 @@ pub fn instalar(
 }
 
 /// Como `instalar`, com a pasta e o limite explícitos. Ordem: confere a pasta, baixa, confere o tamanho,
-/// confere o SHA-256, extrai em memória só o `membro` e só então grava (arquivo temporário na mesma pasta
+/// confere o SHA-256, extrai em memória só o `membro` e os companheiros e só então grava (arquivo temporário na mesma pasta
 /// e renomeação). Devolve o caminho do binário instalado.
 pub fn instalar_em(
     f: &Ferramenta,
@@ -154,12 +157,43 @@ pub fn instalar_em(
         });
     }
 
-    let binario = match pacote.formato {
-        FormatoPacote::TarGz => extrair_tar_gz(&bytes, pacote.membro, limite_bytes)?,
-        FormatoPacote::Zip => extrair_zip(&bytes, pacote.membro, limite_bytes)?,
-    };
     let destino = caminho_instalado(f, p, pasta).expect("pacote da plataforma existe");
-    gravar_atomico(&destino, &binario)?;
+    let dir = destino.parent().expect("destino tem pasta");
+    let arquivos: Vec<(PathBuf, Vec<u8>)> = match pacote.formato {
+        // O asset é o próprio executável: o hash e o limite de tamanho já foram conferidos.
+        FormatoPacote::Binario => vec![(destino.clone(), bytes)],
+        formato => {
+            // Alvos no pacote: o membro (com a pasta, se houver) e os companheiros da mesma pasta.
+            let pasta_do_membro = pacote.membro.rsplit_once('/').map_or("", |(d, _)| d);
+            let mut alvos = vec![pacote.membro.to_string()];
+            for c in pacote.companheiros {
+                alvos.push(if pasta_do_membro.is_empty() {
+                    (*c).to_string()
+                } else {
+                    format!("{pasta_do_membro}/{c}")
+                });
+            }
+            let achados = match formato {
+                FormatoPacote::TarGz => extrair_tar_gz(&bytes, &alvos, limite_bytes)?,
+                _ => extrair_zip(&bytes, &alvos, limite_bytes)?,
+            };
+            let mut nomes = vec![pacote.nome_instalado()];
+            nomes.extend(pacote.companheiros.iter().copied());
+            let mut arquivos = Vec::new();
+            for (i, (achado, nome)) in achados.into_iter().zip(nomes).enumerate() {
+                let Some(dados) = achado else {
+                    return Err(if i == 0 {
+                        ErroInstalacao::MembroAusente(pacote.membro.to_string())
+                    } else {
+                        ErroInstalacao::CompanheiroAusente(nome.to_string())
+                    });
+                };
+                arquivos.push((dir.join(nome), dados));
+            }
+            arquivos
+        }
+    };
+    gravar_atomico(dir, &arquivos)?;
     Ok(destino)
 }
 
@@ -254,7 +288,13 @@ impl<R: Read> Read for LeitorLimitado<'_, R> {
     }
 }
 
-fn extrair_tar_gz(bytes: &[u8], membro: &str, limite: u64) -> Result<Vec<u8>, ErroInstalacao> {
+/// Extrai de um `.tar.gz` os arquivos em `alvos` (caminhos com `/`), na ordem de `alvos`; `None` onde o
+/// pacote não tem o arquivo. Todas as entradas passam pelas verificações de entrada insegura.
+fn extrair_tar_gz(
+    bytes: &[u8],
+    alvos: &[String],
+    limite: u64,
+) -> Result<Vec<Option<Vec<u8>>>, ErroInstalacao> {
     let estourou = Cell::new(false);
     let leitor = LeitorLimitado {
         dentro: flate2::read::GzDecoder::new(bytes),
@@ -272,7 +312,7 @@ fn extrair_tar_gz(bytes: &[u8], membro: &str, limite: u64) -> Result<Vec<u8>, Er
         }
     };
     let mut arquivo = tar::Archive::new(leitor);
-    let mut achado: Option<Vec<u8>> = None;
+    let mut achados: Vec<Option<Vec<u8>>> = vec![None; alvos.len()];
     for (n, entrada) in arquivo.entries().map_err(erro_de_leitura)?.enumerate() {
         if n >= LIMITE_ENTRADAS {
             return Err(inseguro(msg::tools_unsafe_too_many_entries(
@@ -296,11 +336,11 @@ fn extrair_tar_gz(bytes: &[u8], membro: &str, limite: u64) -> Result<Vec<u8>, Er
                 String::from_utf8_lossy(&bruto),
             )));
         }
-        if comps != [membro] {
+        let Some(i) = indice_do_alvo(alvos, &comps) else {
             continue;
-        }
-        if achado.is_some() {
-            return Err(inseguro(msg::tools_unsafe_duplicate_member(membro)));
+        };
+        if achados[i].is_some() {
+            return Err(inseguro(msg::tools_unsafe_duplicate_member(&alvos[i])));
         }
         if entrada.size() > limite {
             return Err(ErroInstalacao::AcimaDoLimite {
@@ -308,7 +348,7 @@ fn extrair_tar_gz(bytes: &[u8], membro: &str, limite: u64) -> Result<Vec<u8>, Er
                 limite,
             });
         }
-        achado = Some(ler_limitado(entrada, limite).map_err(|e| match e {
+        achados[i] = Some(ler_limitado(entrada, limite).map_err(|e| match e {
             ErroInstalacao::PacoteInvalido(_) if estourou.get() => ErroInstalacao::AcimaDoLimite {
                 o_que: ObjetoLimite::PacoteDescomprimido,
                 limite: limite.saturating_mul(FATOR_DESCOMPRIMIDO),
@@ -316,17 +356,28 @@ fn extrair_tar_gz(bytes: &[u8], membro: &str, limite: u64) -> Result<Vec<u8>, Er
             outro => outro,
         })?);
     }
-    achado.ok_or_else(|| ErroInstalacao::MembroAusente(membro.to_string()))
+    Ok(achados)
 }
 
-fn extrair_zip(bytes: &[u8], membro: &str, limite: u64) -> Result<Vec<u8>, ErroInstalacao> {
+/// Qual alvo tem esses componentes (o caminho da entrada, já normalizado e seguro).
+fn indice_do_alvo(alvos: &[String], comps: &[&str]) -> Option<usize> {
+    let nome = comps.join("/");
+    alvos.iter().position(|a| *a == nome)
+}
+
+/// Como `extrair_tar_gz`, para `.zip`.
+fn extrair_zip(
+    bytes: &[u8],
+    alvos: &[String],
+    limite: u64,
+) -> Result<Vec<Option<Vec<u8>>>, ErroInstalacao> {
     let mut z = zip::ZipArchive::new(io::Cursor::new(bytes)).map_err(invalido)?;
     if z.len() > LIMITE_ENTRADAS {
         return Err(inseguro(msg::tools_unsafe_too_many_entries(
             LIMITE_ENTRADAS,
         )));
     }
-    let mut achado: Option<Vec<u8>> = None;
+    let mut achados: Vec<Option<Vec<u8>>> = vec![None; alvos.len()];
     let mut total: u64 = 0;
     for i in 0..z.len() {
         let entrada = z.by_index(i).map_err(invalido)?;
@@ -345,11 +396,14 @@ fn extrair_zip(bytes: &[u8], membro: &str, limite: u64) -> Result<Vec<u8>, ErroI
                 limite: limite.saturating_mul(FATOR_DESCOMPRIMIDO),
             });
         }
-        if entrada.is_dir() || comps != [membro] {
+        if entrada.is_dir() {
             continue;
         }
-        if achado.is_some() {
-            return Err(inseguro(msg::tools_unsafe_duplicate_member(membro)));
+        let Some(i) = indice_do_alvo(alvos, &comps) else {
+            continue;
+        };
+        if achados[i].is_some() {
+            return Err(inseguro(msg::tools_unsafe_duplicate_member(&alvos[i])));
         }
         if entrada.size() > limite {
             return Err(ErroInstalacao::AcimaDoLimite {
@@ -357,25 +411,25 @@ fn extrair_zip(bytes: &[u8], membro: &str, limite: u64) -> Result<Vec<u8>, ErroI
                 limite,
             });
         }
-        achado = Some(ler_limitado(entrada, limite)?);
+        achados[i] = Some(ler_limitado(entrada, limite)?);
     }
-    achado.ok_or_else(|| ErroInstalacao::MembroAusente(membro.to_string()))
+    Ok(achados)
 }
 
 // ---------------------------------------------------------------------------------------------------
 // Gravação atômica
 // ---------------------------------------------------------------------------------------------------
 
-/// Grava `dados` em `destino` por um arquivo temporário na mesma pasta, renomeado no fim (no Unix, com
-/// permissão de execução). Se falhar, apaga o temporário e as pastas que ele mesmo criou.
-fn gravar_atomico(destino: &Path, dados: &[u8]) -> Result<(), ErroInstalacao> {
-    let dir = destino.parent().expect("destino tem pasta");
+/// Grava cada arquivo por um temporário na mesma pasta, renomeado no fim (no Unix, com permissão de
+/// execução). Tudo ou nada: se falhar, apaga os temporários, os arquivos já renomeados e as pastas que ele
+/// mesmo criou.
+fn gravar_atomico(dir: &Path, arquivos: &[(PathBuf, Vec<u8>)]) -> Result<(), ErroInstalacao> {
     let criadas: Vec<PathBuf> = dir
         .ancestors()
         .take_while(|a| !a.exists())
         .map(Path::to_path_buf)
         .collect();
-    let resultado = gravar_temporario_e_renomear(dir, destino, dados);
+    let resultado = gravar_temporarios_e_renomear(dir, arquivos);
     if resultado.is_err() {
         // `remove_dir` só apaga pasta vazia: nada que já existia se perde.
         for pasta in &criadas {
@@ -385,27 +439,39 @@ fn gravar_atomico(destino: &Path, dados: &[u8]) -> Result<(), ErroInstalacao> {
     resultado
 }
 
-fn gravar_temporario_e_renomear(
+fn gravar_temporarios_e_renomear(
     dir: &Path,
-    destino: &Path,
-    dados: &[u8],
+    arquivos: &[(PathBuf, Vec<u8>)],
 ) -> Result<(), ErroInstalacao> {
     let gravacao = |e: io::Error| ErroInstalacao::Gravacao(format!("{}: {e}", dir.display()));
     std::fs::create_dir_all(dir).map_err(gravacao)?;
-    let mut tmp = tempfile::Builder::new()
-        .prefix(".instalando-")
-        .tempfile_in(dir)
-        .map_err(gravacao)?;
-    tmp.write_all(dados).map_err(gravacao)?;
-    tmp.as_file().sync_all().map_err(gravacao)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        tmp.as_file()
-            .set_permissions(std::fs::Permissions::from_mode(0o755))
+    let mut temporarios = Vec::new();
+    for (_, dados) in arquivos {
+        let mut tmp = tempfile::Builder::new()
+            .prefix(".instalando-")
+            .tempfile_in(dir)
             .map_err(gravacao)?;
+        tmp.write_all(dados).map_err(gravacao)?;
+        tmp.as_file().sync_all().map_err(gravacao)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            tmp.as_file()
+                .set_permissions(std::fs::Permissions::from_mode(0o755))
+                .map_err(gravacao)?;
+        }
+        temporarios.push(tmp);
     }
-    // Se a renomeação falhar, o `PersistError` devolve o temporário, que é apagado ao sair de escopo.
-    tmp.persist(destino).map_err(|e| gravacao(e.error))?;
+    let mut prontos: Vec<&Path> = Vec::new();
+    for (tmp, (destino, _)) in temporarios.into_iter().zip(arquivos) {
+        // Se a renomeação falhar, o `PersistError` devolve o temporário, apagado ao sair de escopo.
+        if let Err(e) = tmp.persist(destino) {
+            for feito in prontos {
+                let _ = std::fs::remove_file(feito);
+            }
+            return Err(gravacao(e.error));
+        }
+        prontos.push(destino);
+    }
     Ok(())
 }

@@ -374,6 +374,7 @@ tools.unsafe_entry_type: "tipo de entrada no admitido en `{name}`"
 tools.unsafe_duplicate_member: "`{member}` aparece más de una vez"
 tools.unsafe_outside_folder: "entrada fuera de la carpeta: `{name}`"
 tools.member_missing: "el paquete no contiene `{member}`"
+tools.companion_missing: "el paquete no contiene el archivo complementario `{file}`"
 tools.write_failed: "no se pudo escribir el binario: {error}"
 
 # Historial de Git: nuestra redacción alrededor del texto de error de gix (`{error}`).

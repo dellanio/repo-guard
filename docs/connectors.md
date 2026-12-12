@@ -125,12 +125,15 @@ tools:
 - `platform`: `windows-x64`, `linux-x64` or `linux-arm64`. A platform without a package leaves the connector
   `not_verified` there, with the reason.
 - `url`: `https://`, of the package published by the tool project, ending in `.tar.gz` or `.zip` according to
-  `format`.
+  `format` (no suffix rule for `binary`).
 - `sha256`: the package hash. `doctor --install` checks it before opening the file and installs nothing if it
   does not match. Copy it from the release own checksum list and check it yourself; do not use a hash computed
   over a download you did not verify.
-- `format`: `tar.gz` or `zip`.
-- `member`: the binary name at the package root (with `.exe` on Windows). It is the only file extracted.
+- `format`: `tar.gz`, `zip` or `binary` (the asset is the executable itself).
+- `member`: the executable: its name at the package root, or `folder/name` (one folder). It is installed under
+  its base name (with `.exe` on Windows). With `binary`, it is the name the download is saved as.
+- `companions`: optional list of files from the same folder as the member (for example DLLs), extracted with
+  it and required to be present. Not allowed with `binary`. No other file of the package is extracted.
 
 `build.rs` validates the manifest, and an invalid value breaks the build. Then run
 `repoguard doctor --install` and check the tool with `repoguard doctor`.

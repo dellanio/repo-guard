@@ -386,6 +386,7 @@ tools.unsafe_entry_type: "unsupported entry type in `{name}`"
 tools.unsafe_duplicate_member: "`{member}` appears more than once"
 tools.unsafe_outside_folder: "entry outside the folder: `{name}`"
 tools.member_missing: "the package does not contain `{member}`"
+tools.companion_missing: "the package does not contain the companion file `{file}`"
 tools.write_failed: "failed to write the binary: {error}"
 
 # Git history: our own wording around the gix error text (`{error}`).
