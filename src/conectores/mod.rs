@@ -3,6 +3,9 @@
 //! declarações e gera o catálogo de regras e a lista de validadores esperados. Pastas que começam com
 //! `_` (como `_template`) ficam de fora.
 
+/// Sabor declarativo: o motor que roda uma ferramenta com regras embutidas e lê a saída JSON do
+/// Opengrep. Público para os testes e para conectores `rust` que reaproveitam o motor.
+pub mod declarativo;
 pub mod esquema;
 
 #[path = "forbidden-files/mod.rs"]
@@ -35,14 +38,19 @@ pub(crate) mod gerado {
     include!(concat!(env!("OUT_DIR"), "/catalogo_gerado.rs"));
 }
 
-/// Registro: uma linha por conector `rust` ativo. Um teste confere que toda pasta `rust` ativa está
-/// aqui e vice-versa.
+/// Registro: uma linha por conector `rust` ativo, mais um `ValidadorDeclarativo` por conector
+/// `declarative` ativo (a tabela `DECLARATIVOS` é gerada pelo build). Um teste confere que toda pasta
+/// ativa está aqui e vice-versa.
 pub fn todos() -> Vec<Box<dyn Validador>> {
-    vec![
+    let mut v: Vec<Box<dyn Validador>> = vec![
         Box::new(ArquivosProibidos),
         Box::new(Higiene),
         Box::new(IgnoresSoltos),
         Box::new(PadraoSeguro),
         Box::new(Segredos),
-    ]
+    ];
+    for d in declarativo::DECLARATIVOS {
+        v.push(Box::new(declarativo::ValidadorDeclarativo(d)));
+    }
+    v
 }

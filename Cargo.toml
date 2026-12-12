@@ -42,6 +42,8 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Secur
 libc = "0.2.191"
 
 [build-dependencies]
+# `globset` valida os globs de `run.files` no build (mesma versão da dependência normal).
+globset = "0.4.22"
 serde = { version = "1", features = ["derive"] }
 serde_yaml_ng = "0.10"
 

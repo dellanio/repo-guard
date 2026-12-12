@@ -4,6 +4,9 @@
 //! Lê os catálogos de mensagens `src/i18n/<idioma>.yml` e, em cada pasta de conector, a seção `messages:`
 //! do `conector.yml` e os `texts.<idioma>.yml`; valida contra o inglês e gera `$OUT_DIR/mensagens_gerado.rs`
 //! (uma função por mensagem e as tabelas por idioma) e, em `catalogo_gerado.rs`, as traduções das regras.
+//! Embute as regras de `src/conectores/<id>/rules/*.yml` (de qualquer sabor), conferindo que cada id é
+//! regra do catálogo do mesmo conector, e gera em `catalogo_gerado.rs` as tabelas `REGRAS_EMBUTIDAS` e
+//! `DECLARATIVOS` (um por conector `declarative` ativo).
 //! Uma declaração inválida, ou um conector que cita ferramenta fora do manifesto, quebra o build, nunca
 //! o scan. O mesmo vale para um catálogo de mensagens inválido.
 
@@ -50,6 +53,7 @@ fn main() {
         erros.push(e);
     }
     erros.extend(ferramentas_fora_do_manifesto(&decls, &ferramentas));
+    let embutidas = ler_regras_embutidas(&raiz, &decls, &mut erros);
     if !erros.is_empty() {
         eprintln!("\ninvalid conector.yml:\n{}\n", erros.join("\n"));
         std::process::exit(1);
@@ -74,7 +78,7 @@ fn main() {
     .expect("failed to write mensagens_gerado.rs");
     std::fs::write(
         saida.join("catalogo_gerado.rs"),
-        gerar(&decls, &textos_de_regra),
+        gerar(&decls, &textos_de_regra, &embutidas),
     )
     .expect("failed to write catalogo_gerado.rs");
     std::fs::write(
@@ -144,6 +148,64 @@ fn gerar_ferramentas(m: &manifesto::Manifesto) -> String {
     }
     s.push_str("];\n");
     s
+}
+
+/// Regras embutidas de um conector: `(arquivo, conteúdo)`, ordenadas pelo nome do arquivo.
+type Embutidas = Vec<(String, String)>;
+
+/// Lê `src/conectores/<id>/rules/` de cada conector, de qualquer sabor. Só arquivos `.yml` são aceitos
+/// (outro nome ou uma subpasta quebra o build, para nada ficar de fora calado). Confere os ids com
+/// `esquema::conferir_regras_embutidas`, que também recusa `{config}` sem regras num declarativo.
+fn ler_regras_embutidas(
+    raiz: &Path,
+    decls: &[(String, Declaracao)],
+    erros: &mut Vec<String>,
+) -> BTreeMap<String, Embutidas> {
+    let mut todas = BTreeMap::new();
+    for (arquivo, d) in decls {
+        let pasta = raiz.join(&d.id).join("rules");
+        let mut regras: Embutidas = Vec::new();
+        if pasta.is_dir() {
+            let rotulo = format!("src/conectores/{}/rules", d.id);
+            let entradas = match std::fs::read_dir(&pasta) {
+                Ok(e) => e,
+                Err(e) => {
+                    erros.push(format!("{rotulo}: could not read ({e})"));
+                    continue;
+                }
+            };
+            for entrada in entradas {
+                let entrada = entrada.expect("rules: unreadable entry");
+                let caminho = entrada.path();
+                let nome = entrada.file_name().to_string_lossy().into_owned();
+                if !caminho.is_file() || !nome.ends_with(".yml") {
+                    erros.push(format!(
+                        "{rotulo}/{nome}: only `.yml` rule files are accepted in `rules/`"
+                    ));
+                    continue;
+                }
+                println!("cargo:rerun-if-changed={rotulo}/{nome}");
+                if let Some(t) = ler_arquivo(&caminho, &format!("{rotulo}/{nome}"), erros) {
+                    regras.push((nome, t));
+                }
+            }
+            regras.sort();
+        }
+        if regras.is_empty() && d.execucao.is_none() {
+            continue;
+        }
+        let pares: Vec<(&str, &str)> = regras
+            .iter()
+            .map(|(n, t)| (n.as_str(), t.as_str()))
+            .collect();
+        if let Err(e) = esquema::conferir_regras_embutidas(d, &pares) {
+            erros.push(format!("{arquivo}: {e}"));
+        }
+        if !regras.is_empty() {
+            todas.insert(d.id.clone(), regras);
+        }
+    }
+    todas
 }
 
 /// Lê e valida cada declaração; devolve as válidas e as mensagens de erro (arquivo e campo).
@@ -230,6 +292,7 @@ fn lista(itens: &[String]) -> String {
 fn gerar(
     decls: &[(String, Declaracao)],
     textos_de_regra: &[BTreeMap<String, esquema_i18n::TextoDeRegra>],
+    embutidas: &BTreeMap<String, Embutidas>,
 ) -> String {
     let mut s = String::new();
     s.push_str("// Gerado pelo build.rs a partir de src/conectores/*/conector.yml. Não edite.\n\n");
@@ -313,6 +376,46 @@ fn gerar(
     validadores.sort_by(|a, b| {
         (a.ordem.unwrap_or(u32::MAX), &a.id).cmp(&(b.ordem.unwrap_or(u32::MAX), &b.id))
     });
+    s.push_str(
+        "/// Regras embutidas por conector: `(id do conector, [(arquivo, conteúdo)])`, por id.\n\
+         pub static REGRAS_EMBUTIDAS: &[(&str, &[(&str, &str)])] = &[\n",
+    );
+    for (id, regras) in embutidas {
+        let pares: Vec<String> = regras
+            .iter()
+            .map(|(n, t)| format!("({}, {})", lit(n), lit(t)))
+            .collect();
+        let _ = writeln!(s, "    ({}, &[{}]),", lit(id), pares.join(", "));
+    }
+    s.push_str("];\n\n");
+
+    s.push_str(
+        "/// Conectores `declarative` ativos, por id.\n\
+         pub static DECLARATIVOS: &[crate::conectores::declarativo::Declarativo] = &[\n",
+    );
+    for (_, d) in decls {
+        let (Some(e), Some(Estado::Ativo), true) = (&d.execucao, d.estado, d.e_validador()) else {
+            continue;
+        };
+        let ferramenta = d
+            .ferramentas
+            .as_ref()
+            .and_then(|f| f.first())
+            .expect("declarativo validado: uma ferramenta");
+        let codigos: Vec<String> = e.exit_codes.iter().map(i32::to_string).collect();
+        let _ = writeln!(
+            s,
+            "    crate::conectores::declarativo::Declarativo {{ id: {}, ferramenta: {}, args: {}, \
+             codigos: &[{}], arquivos: {} }},",
+            lit(&d.id),
+            lit(ferramenta),
+            lista(&e.args),
+            codigos.join(", "),
+            lista(&e.files),
+        );
+    }
+    s.push_str("];\n\n");
+
     s.push_str("pub static ESPERADOS: &[crate::validador::Esperado] = &[\n");
     for d in validadores {
         let stack = match d.stack() {

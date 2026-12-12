@@ -36,6 +36,7 @@ coverage.missing_from_worktree: "missing from the working tree"
 coverage.unreadable: "unreadable"
 coverage.tool_config_withheld: "tool configuration file, not given to the scanners (the repository must not be able to hide findings)"
 coverage.path_not_portable: "path name not portable (reserved or invalid on some platforms), not scanned"
+coverage.tool_could_not_analyze: "the tool could not analyze this file (for example, a syntax error)"
 coverage.unreadable_folders:
   one: "{count} folder could not be read"
   other: "{count} folders could not be read"
@@ -75,6 +76,8 @@ validator.rerun_with_more_time: "Run again with a longer time limit or a smaller
 validator.foreign_finding: "finding outside its owner"
 validator.foreign_rule: "internal error: rule {rule} does not belong to {validator}"
 validator.report_foreign_rule: "Report the problem; the validator emitted a rule it does not own."
+validator.tool_missing: "{tool} {version} is not installed in the repo-guard tools folder; run `repoguard doctor --install`"
+validator.no_matching_files: "no file in the scope matches the files this validator covers"
 
 # The scan itself: remarks and the materialized copy of the scope.
 scan.profile_downgraded: "profile downgraded from {from} to {to}"
@@ -390,6 +393,17 @@ tools.unsafe_outside_folder: "entry outside the folder: `{name}`"
 tools.member_missing: "the package does not contain `{member}`"
 tools.companion_missing: "the package does not contain the companion file `{file}`"
 tools.write_failed: "failed to write the binary: {error}"
+
+# Declarative engine: running one tool with embedded rules and reading its JSON output.
+engine.temp_folder_failed: "could not prepare the temporary folder for the tool: {error}"
+engine.run_failed: "the tool did not run to the end: {error}"
+engine.no_exit_code: "the tool ended without an exit code (killed by a signal)"
+engine.exit_code_unexpected: "the tool exited with code {code}, which does not mean it ran"
+engine.output_not_written: "the tool did not write its output file"
+engine.output_unreadable: "could not read the tool output: {error}"
+engine.output_invalid: "the tool output is not valid JSON in the expected format"
+engine.tool_error: "the tool reported an error not tied to a file ({kind})"
+engine.path_outside_copy: "the tool output cites paths outside the files it received ({total})"
 
 # Git history: our own wording around the gix error text (`{error}`).
 history.err_read_notes_refs: "could not read the notes refs: {error}"

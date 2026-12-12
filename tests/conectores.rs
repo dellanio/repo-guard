@@ -38,24 +38,37 @@ fn declaracoes() -> Vec<(String, esquema::Declaracao)> {
     v
 }
 
+/// Validador `declarative` ativo: o build gera uma entrada de `DECLARATIVOS` e `todos()` o registra.
+fn declarativo_ativo(d: &esquema::Declaracao) -> bool {
+    d.e_validador()
+        && d.sabor == Some(esquema::Sabor::Declarativo)
+        && d.estado == Some(esquema::Estado::Ativo)
+}
+
 #[test]
-fn toda_pasta_rust_ativa_esta_registrada_e_vice_versa() {
-    let pastas: BTreeSet<String> = declaracoes()
+fn toda_pasta_ativa_esta_registrada_e_vice_versa() {
+    let declarativos: BTreeSet<String> = declaracoes()
+        .into_iter()
+        .filter(|(_, d)| declarativo_ativo(d))
+        .map(|(_, d)| d.id)
+        .collect();
+    let mut pastas: BTreeSet<String> = declaracoes()
         .into_iter()
         .filter(|(_, d)| d.rust_ativo())
         .map(|(_, d)| d.id)
         .collect();
-    let registrados: BTreeSet<String> = conectores::todos()
-        .iter()
-        .map(|v| v.id().to_string())
-        .collect();
-    assert_eq!(pastas, registrados);
     for id in &pastas {
         assert!(
             pasta_conectores().join(id).join("mod.rs").is_file(),
             "{id} sem mod.rs"
         );
     }
+    pastas.extend(declarativos);
+    let registrados: BTreeSet<String> = conectores::todos()
+        .iter()
+        .map(|v| v.id().to_string())
+        .collect();
+    assert_eq!(pastas, registrados);
 }
 
 #[test]
@@ -180,9 +193,9 @@ fn esquema_rejeita_id_repetido_no_mesmo_conector() {
 }
 
 #[test]
-fn esquema_rejeita_declarativo_neste_plano() {
+fn esquema_rejeita_declarativo_sem_run() {
     let e = erro(&VALIDO.replace("flavor: rust", "flavor: declarative"));
-    assert!(e.contains("flavor"), "{e}");
+    assert!(e.contains("`run`"), "{e}");
     assert!(e.contains("declarative"), "{e}");
 }
 

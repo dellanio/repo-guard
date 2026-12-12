@@ -31,6 +31,7 @@ coverage.missing_from_worktree: "工作树中不存在"
 coverage.unreadable: "无法读取"
 coverage.tool_config_withheld: "工具配置文件，不提供给扫描器（仓库不能借此隐藏发现）"
 coverage.path_not_portable: "路径名不可移植（在某些平台上为保留或无效名称），未扫描"
+coverage.tool_could_not_analyze: "工具无法分析此文件（例如语法错误）"
 coverage.unreadable_folders:
   other: "有 {count} 个文件夹无法读取"
 coverage.unreadable_entries:
@@ -66,6 +67,8 @@ validator.rerun_with_more_time: "请放宽时间限制或缩小范围后重新�
 validator.foreign_finding: "发现项不属于其所有者"
 validator.foreign_rule: "内部错误：规则 {rule} 不属于 {validator}"
 validator.report_foreign_rule: "请报告该问题；校验器输出了不属于它的规则。"
+validator.tool_missing: "{tool} {version} 未安装在 repo-guard 工具文件夹中；请运行 `repoguard doctor --install`"
+validator.no_matching_files: "范围内没有文件匹配此校验器覆盖的文件"
 
 scan.profile_downgraded: "档位已从 {from} 降级为 {to}"
 scan.history_check_timeout: "历史记录检查未完成（已超时）"
@@ -370,6 +373,17 @@ tools.unsafe_outside_folder: "条目位于文件夹之外：`{name}`"
 tools.member_missing: "包中不包含 `{member}`"
 tools.companion_missing: "包中不包含配套文件 `{file}`"
 tools.write_failed: "无法写入二进制文件：{error}"
+
+# 声明式引擎：使用内置规则运行一个工具并读取其 JSON 输出。
+engine.temp_folder_failed: "无法为工具准备临时文件夹：{error}"
+engine.run_failed: "工具未运行完成：{error}"
+engine.no_exit_code: "工具结束时没有退出码（被信号终止）"
+engine.exit_code_unexpected: "工具以代码 {code} 退出，这不表示它已运行"
+engine.output_not_written: "工具没有写入输出文件"
+engine.output_unreadable: "无法读取工具输出：{error}"
+engine.output_invalid: "工具输出不是预期格式的有效 JSON"
+engine.tool_error: "工具报告了一个与文件无关的错误（{kind}）"
+engine.path_outside_copy: "工具输出引用了它所收到文件之外的路径（{total}）"
 
 # Git 历史记录：gix 错误文本（`{error}`）前后的自有措辞。
 history.err_read_notes_refs: "无法读取备注 ref：{error}"

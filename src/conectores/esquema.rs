@@ -2,7 +2,7 @@
 //!
 //! Este arquivo é compilado duas vezes: pelo `build.rs` (via `#[path]`), que gera o catálogo e quebra o
 //! build numa declaração inválida, e pela biblioteca, para que as regras sejam testáveis sem quebrar o
-//! build de propósito. Por isso ele só usa `std`, `serde` e `serde_yaml_ng`, nunca `crate::`.
+//! build de propósito. Por isso ele só usa `std`, `serde`, `serde_yaml_ng` e `globset`, nunca `crate::`.
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -81,7 +81,7 @@ pub enum Estado {
 #[serde(rename_all = "lowercase")]
 pub enum Sabor {
     Rust,
-    /// Sem código; o executor genérico entra no Plano 2b.
+    /// Sem código: o bloco `run:` diz como rodar a única ferramenta, com as regras de `rules/`.
     #[serde(rename = "declarative")]
     Declarativo,
 }
@@ -119,6 +119,9 @@ pub struct Declaracao {
     /// Posição na lista de validadores (relatório e `detect`); sem ela, vai para o fim, por id.
     #[serde(rename = "order")]
     pub ordem: Option<u32>,
+    /// Só no sabor `declarative`: como rodar a ferramenta e ler a saída.
+    #[serde(rename = "run")]
+    pub execucao: Option<Execucao>,
     #[serde(rename = "rules")]
     pub regras: Vec<Regra>,
     /// Mensagens do conector em inglês (chave → texto ou plural). O formato e as chaves são conferidos
@@ -126,6 +129,26 @@ pub struct Declaracao {
     #[serde(rename = "messages")]
     pub mensagens: Option<serde_yaml_ng::Value>,
 }
+
+/// O bloco `run:` de um conector `declarative`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Execucao {
+    /// Argumentos da ferramenta; só os marcadores de `MARCADORES` são trocados, nada vem do repositório.
+    pub args: Vec<String>,
+    /// Formato da saída gravada em `{saida}`; só `FORMATOS_DE_SAIDA`.
+    pub output: String,
+    /// Códigos de saída que significam "rodou"; qualquer outro deixa o validador `not_verified`.
+    pub exit_codes: Vec<i32>,
+    /// Globs do que a ferramenta recebe e do que conta como varrido.
+    pub files: Vec<String>,
+}
+
+/// Marcadores aceitos em `run.args`: a pasta materializada, o arquivo de saída e a pasta de regras.
+pub const MARCADORES: &[&str] = &["{pasta}", "{saida}", "{config}"];
+
+/// Formatos de saída que o motor declarativo sabe ler.
+pub const FORMATOS_DE_SAIDA: &[&str] = &["opengrep-json"];
 
 /// Uma regra declarada num `conector.yml`.
 #[derive(Clone, Debug, Deserialize)]
@@ -242,13 +265,6 @@ fn validar_validador(d: &Declaracao) -> Result<(), String> {
     d.so_publico.ok_or_else(|| ausente("public_only"))?;
     d.estado.ok_or_else(|| ausente("status"))?;
     let sabor = d.sabor.ok_or_else(|| ausente("flavor"))?;
-    if sabor == Sabor::Declarativo {
-        return Err(
-            "field `flavor`: `declarative` is not accepted yet; the generic executor comes in \
-                    Plan 2b. Use `flavor: rust`"
-                .to_string(),
-        );
-    }
     if stacks.len() != 1 {
         return Err(format!(
             "field `stacks`: declare exactly one stack (got {}); use `[universal]` for every \
@@ -270,6 +286,137 @@ fn validar_validador(d: &Declaracao) -> Result<(), String> {
             return Err(format!("field `tools[{i}]`: empty name"));
         }
     }
+    match (sabor, &d.execucao) {
+        (Sabor::Rust, Some(_)) => Err(
+            "field `run`: only a `declarative` connector has `run`; a `rust` connector runs its \
+             tools from `mod.rs`"
+                .to_string(),
+        ),
+        (Sabor::Rust, None) => Ok(()),
+        (Sabor::Declarativo, None) => Err(
+            "field `run`: required on a `declarative` connector (how to run the tool and read its \
+             output)"
+                .to_string(),
+        ),
+        (Sabor::Declarativo, Some(e)) => validar_declarativo(d, e),
+    }
+}
+
+/// O que o build recusa num conector `declarative`, além do esquema comum.
+fn validar_declarativo(d: &Declaracao, e: &Execucao) -> Result<(), String> {
+    let n = d.ferramentas.as_ref().map_or(0, Vec::len);
+    if n != 1 {
+        return Err(format!(
+            "field `tools`: a `declarative` connector runs exactly one tool from the manifest (got {n})"
+        ));
+    }
+    for (i, a) in e.args.iter().enumerate() {
+        for m in marcadores_em(a) {
+            if !MARCADORES.contains(&m) {
+                return Err(format!(
+                    "field `run.args[{i}]`: placeholder `{m}` is unknown; accepted: {}",
+                    MARCADORES.join(", ")
+                ));
+            }
+        }
+    }
+    if !e.args.iter().any(|a| a.contains("{saida}")) {
+        return Err(
+            "field `run.args`: `{saida}` is missing (the file where the tool writes its output)"
+                .to_string(),
+        );
+    }
+    if !FORMATOS_DE_SAIDA.contains(&e.output.as_str()) {
+        return Err(format!(
+            "field `run.output`: `{}` is not accepted; accepted: {}",
+            e.output,
+            FORMATOS_DE_SAIDA.join(", ")
+        ));
+    }
+    if e.exit_codes.is_empty() {
+        return Err(
+            "field `run.exit_codes`: empty; list the exit codes that mean the tool ran".to_string(),
+        );
+    }
+    if e.files.is_empty() {
+        return Err(
+            "field `run.files`: empty; list the globs of the files the tool receives".to_string(),
+        );
+    }
+    for (i, g) in e.files.iter().enumerate() {
+        if let Err(err) = globset::Glob::new(g) {
+            return Err(format!(
+                "field `run.files[{i}]`: invalid glob `{g}` ({err})"
+            ));
+        }
+    }
+    for (i, r) in d.regras.iter().enumerate() {
+        if r.nivel == Nivel::DaOrigem {
+            return Err(format!(
+                "field `rules[{i}].level`: `from_source` does not apply to a `declarative` \
+                 connector: the level of each rule comes from the catalog"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Os trechos `{...}` de um argumento, com as chaves. Uma `{` sem `}` conta como marcador inválido.
+fn marcadores_em(arg: &str) -> Vec<&str> {
+    let mut v = Vec::new();
+    let mut resto = arg;
+    while let Some(i) = resto.find('{') {
+        match resto[i..].find('}') {
+            Some(j) => {
+                v.push(&resto[i..i + j + 1]);
+                resto = &resto[i + j + 1..];
+            }
+            None => {
+                v.push(&resto[i..]);
+                break;
+            }
+        }
+    }
+    v
+}
+
+/// Confere as regras embutidas de um conector (`src/conectores/<id>/rules/*.yml`, como `(arquivo,
+/// conteúdo)`): cada `rules[].id` do Opengrep precisa ser o id exato de uma regra do catálogo do mesmo
+/// conector. `{config}` em `run.args` exige pelo menos um arquivo. Vale para qualquer sabor.
+pub fn conferir_regras_embutidas(d: &Declaracao, arquivos: &[(&str, &str)]) -> Result<(), String> {
+    let pede_config = d
+        .execucao
+        .as_ref()
+        .is_some_and(|e| e.args.iter().any(|a| a.contains("{config}")));
+    if pede_config && arquivos.is_empty() {
+        return Err(format!(
+            "field `run.args`: `{{config}}` needs at least one rule file in `src/conectores/{}/rules/`",
+            d.id
+        ));
+    }
+    for (nome, texto) in arquivos {
+        let onde = format!("rules/{nome}");
+        let valor: serde_yaml_ng::Value =
+            serde_yaml_ng::from_str(texto).map_err(|e| format!("{onde}: {e}"))?;
+        let regras = valor
+            .get("rules")
+            .and_then(serde_yaml_ng::Value::as_sequence)
+            .filter(|r| !r.is_empty())
+            .ok_or_else(|| format!("{onde}: field `rules`: expected a non-empty list of rules"))?;
+        for (i, r) in regras.iter().enumerate() {
+            let id = r
+                .get("id")
+                .and_then(serde_yaml_ng::Value::as_str)
+                .ok_or_else(|| format!("{onde}: field `rules[{i}].id`: required and missing"))?;
+            if !d.regras.iter().any(|x| x.id == id) {
+                return Err(format!(
+                    "{onde}: field `rules[{i}].id`: `{id}` is not a rule of connector `{}`; each \
+                     embedded rule id must be a catalog rule of the same connector",
+                    d.id
+                ));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -286,6 +433,7 @@ fn validar_nucleo(d: &Declaracao) -> Result<(), String> {
         ("flavor", d.sabor.is_some()),
         ("tools", d.ferramentas.is_some()),
         ("order", d.ordem.is_some()),
+        ("run", d.execucao.is_some()),
     ];
     if let Some((campo, _)) = proibidos.iter().find(|(_, presente)| *presente) {
         return Err(format!(

@@ -21,7 +21,7 @@ checklist, is in [`docs/connectors.md`](../../../docs/connectors.md). This file 
 The build validates each `conector.yml` (`src/conectores/esquema.rs`) and fails, naming the file and the
 field, on: an unknown field, an invalid level or category, an id different from the folder name, a rule
 that does not start with the connector id, a repeated rule id, a source that does not start with
-`https://`, and `flavor: declarative` (only accepted in a future version).
+`https://`, and a `declarative` connector with an invalid `run` block.
 
 ## Translating
 

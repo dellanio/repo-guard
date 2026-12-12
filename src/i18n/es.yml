@@ -32,6 +32,7 @@ coverage.missing_from_worktree: "ausente del árbol de trabajo"
 coverage.unreadable: "ilegible"
 coverage.tool_config_withheld: "archivo de configuración de herramienta, no entregado a los escáneres (el repositorio no puede ocultar hallazgos)"
 coverage.path_not_portable: "nombre de ruta no portable (reservado o inválido en alguna plataforma), no analizado"
+coverage.tool_could_not_analyze: "la herramienta no pudo analizar este archivo (por ejemplo, un error de sintaxis)"
 coverage.unreadable_folders:
   one: "No se pudo leer {count} carpeta"
   other: "No se pudieron leer {count} carpetas"
@@ -69,6 +70,8 @@ validator.rerun_with_more_time: "Ejecute de nuevo con un límite de tiempo mayor
 validator.foreign_finding: "hallazgo fuera de su propietario"
 validator.foreign_rule: "error interno: la regla {rule} no pertenece a {validator}"
 validator.report_foreign_rule: "Informe el problema; el validador emitió una regla que no le pertenece."
+validator.tool_missing: "{tool} {version} no está instalado en la carpeta de herramientas de repo-guard; ejecute `repoguard doctor --install`"
+validator.no_matching_files: "ningún archivo del alcance coincide con los archivos que cubre este validador"
 
 scan.profile_downgraded: "perfil reducido de {from} a {to}"
 scan.history_check_timeout: "verificación del historial sin terminar (tiempo agotado)"
@@ -378,6 +381,17 @@ tools.unsafe_outside_folder: "entrada fuera de la carpeta: `{name}`"
 tools.member_missing: "el paquete no contiene `{member}`"
 tools.companion_missing: "el paquete no contiene el archivo complementario `{file}`"
 tools.write_failed: "no se pudo escribir el binario: {error}"
+
+# Motor declarativo: ejecutar una herramienta con reglas integradas y leer su salida JSON.
+engine.temp_folder_failed: "no se pudo preparar la carpeta temporal de la herramienta: {error}"
+engine.run_failed: "la herramienta no se ejecutó hasta el final: {error}"
+engine.no_exit_code: "la herramienta terminó sin código de salida (terminada por una señal)"
+engine.exit_code_unexpected: "la herramienta salió con el código {code}, que no significa que se haya ejecutado"
+engine.output_not_written: "la herramienta no escribió su archivo de salida"
+engine.output_unreadable: "no se pudo leer la salida de la herramienta: {error}"
+engine.output_invalid: "la salida de la herramienta no es un JSON válido en el formato esperado"
+engine.tool_error: "la herramienta informó un error que no corresponde a un archivo ({kind})"
+engine.path_outside_copy: "la salida de la herramienta cita rutas fuera de los archivos que recibió ({total})"
 
 # Historial de Git: nuestra redacción alrededor del texto de error de gix (`{error}`).
 history.err_read_notes_refs: "no se pudieron leer las refs de notas: {error}"

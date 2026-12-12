@@ -51,7 +51,8 @@ An unknown field is an error: the schema rejects any key that is not on this lis
 | `stacks` | Required on a `validator`, with **exactly one** entry: `universal`, `python`, `node`, `typescript`, `jvm`, `kotlin`, `android`, `rust`, `go`, `containers`, `iac`, `github-actions`, `firebase`, `shell` or `web-frontend`. Use `[universal]` to run on every project. |
 | `public_only` | `true` when the connector only runs on a public repository. Required on a `validator`. |
 | `status` | `active` or `planned`. `planned` shows up in the report as `not_verified` ("not available yet"), so nothing disappears silently. Required on a `validator`. |
-| `flavor` | `rust` (has a `mod.rs`). `declarative` (no code, only the declaration and a tool from the manifest) is left for a future version: today the build rejects it. Required on a `validator`. |
+| `flavor` | `rust` (has a `mod.rs`) or `declarative` (no code: the `run` block runs one tool from the manifest). Required on a `validator`. |
+| `run` | Only on a `declarative` connector, where it is required: `args` (with the placeholders `{pasta}`, `{saida}` and `{config}`; `{saida}` is required), `output` (`opengrep-json`), `exit_codes` (not empty) and `files` (globs). |
 | `tools` | Names of tools from the manifest (`src/ferramentas/manifesto.yml`) that the connector uses, such as `[gitleaks]`. Empty when the connector only uses its own code. `scan` uses this list to warn up front which tools are missing. |
 | `order` | A number that fixes the connector position in the report and in `detect`. Without it, the connector goes last, by id. |
 | `rules` | The connector rule list (below). |
@@ -80,9 +81,10 @@ No rule text in Rust code. Translations live next to it (see "Translating" below
 - **`rust`**: `mod.rs` implements the `Validador` trait with id, applicability, execution, findings and
   coverage. Registration is one line in `todos()`, in `src/conectores/mod.rs`; a test guarantees that every
   active `rust` folder is registered and vice versa.
-- **`declarative`** (in a future version): no code. The declaration says which manifest tool to run, the
-  arguments (placeholders only, never text from the repository), the output format and the map of levels and
-  rules. There is no executor yet, so the build rejects the value today.
+- **`declarative`**: no code. The `run` block says how to run the single manifest tool (arguments with
+  placeholders only, never text from the repository), the output format and the files it receives. Opengrep
+  rules live in `rules/*.yml`, embedded in the binary; each rule id must be a catalog rule of the same
+  connector.
 
 ## How to register a new connector
 

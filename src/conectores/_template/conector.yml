@@ -9,7 +9,7 @@ category: security          # security | publication | administrative (weighs on
 stacks: [universal]         # one stack: universal, android, github-actions, python, node...
 public_only: false          # true: only runs on a public repository
 status: active              # active | planned (planned shows up as "not available yet")
-flavor: rust                # rust (mod.rs); declarative only in a future version
+flavor: rust                # rust (mod.rs) | declarative (no code: a `run:` block, see docs/connectors.md)
 tools: []                   # names from the external tools manifest
 order: 1000                 # position in the report and in `detect`; without it, goes last, by id
 rules:
