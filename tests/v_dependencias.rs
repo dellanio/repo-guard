@@ -339,6 +339,65 @@ fn requirements_com_nome_composto_e_em_subpasta() {
     );
 }
 
+/// Revisão final, Importante 1: o OSV-Scanner só lê um requirements cujo nome tem `requirements` e
+/// `.txt` em minúsculas (conferido com a 2.7.1). O que ele não lê não vai e é `not_verified`, e não trava
+/// o `pyproject.toml` ao lado.
+#[test]
+fn requirements_com_maiuscula_no_nome_nao_vai_e_e_nao_verificado() {
+    let fixado = "django==1.2\n";
+    let nomes = [
+        "Requirements.txt",
+        "requirements.TXT",
+        "REQUIREMENTS.txt",
+        "app/Requirements-dev.txt",
+        "requirements_dev.txt",
+        "xrequirementsy.txt",
+    ];
+    let mut todos: Vec<&str> = nomes.to_vec();
+    todos.push("pyproject.toml");
+    let conteudos: Vec<(&str, &str)> = nomes.iter().map(|n| (*n, fixado)).collect();
+    let p = plano_com(&todos, &conteudos);
+    assert_eq!(
+        levados(&p),
+        vec![
+            ("requirements_dev.txt".to_string(), "PyPI"),
+            ("xrequirementsy.txt".to_string(), "PyPI"),
+        ]
+    );
+    for n in [
+        "Requirements.txt",
+        "requirements.TXT",
+        "REQUIREMENTS.txt",
+        "app/Requirements-dev.txt",
+    ] {
+        assert!(
+            nvs(&p).contains(&(n.to_string(), "dependencies.lockfile_not_read")),
+            "{n}: {:?}",
+            nvs(&p)
+        );
+    }
+    // O `pyproject.toml` da raiz continua travado pelos requirements que vão.
+    assert!(
+        !nvs(&p).iter().any(|(c, _)| c == "pyproject.toml"),
+        "{:?}",
+        nvs(&p)
+    );
+    // Só com o `Requirements.txt` ao lado, o `pyproject.toml` fica sem lockfile.
+    let p = plano_com(
+        &["Requirements.txt", "pyproject.toml"],
+        &[("Requirements.txt", fixado)],
+    );
+    assert!(levados(&p).is_empty());
+    assert!(
+        nvs(&p).contains(&(
+            "pyproject.toml".to_string(),
+            "dependencies.lockfile_missing"
+        )),
+        "{:?}",
+        nvs(&p)
+    );
+}
+
 #[test]
 fn requirements_ilegivel_nao_verificado_e_nao_vai() {
     let p = plano(&["requirements.txt"]);
@@ -775,8 +834,10 @@ mod osv {
             .into_bytes()
     }
 
+    /// As linhas `Scanned` trazem a pasta absoluta (com `\\` no Windows); a de extração, sem a raiz.
     fn stderr(nome: &str, pasta: &Path) -> Vec<u8> {
         gravado(&format!("stderr-{nome}.txt"))
+            .replace("Scanned {pasta}", &format!("Scanned {}", pasta.display()))
             .replace("{pasta}", &sem_raiz(pasta))
             .into_bytes()
     }
@@ -1158,8 +1219,10 @@ mod osv {
         }
     }
 
+    /// Revisão final, Importante 1: lockfile levado sem resultado, sem linha `Scanned` e sem erro de
+    /// extração a ferramenta nunca leu: `not_verified` parcial, não `coverage.tool_skipped`.
     #[test]
-    fn lockfile_levado_e_nao_lido_vira_tool_skipped() {
+    fn lockfile_levado_sem_linha_scanned_e_nao_verificado() {
         let pasta = tempfile::tempdir().unwrap();
         let rel = interpretar(
             Some(1),
@@ -1182,10 +1245,7 @@ mod osv {
             .iter()
             .map(|f| (f.o_que.em(Idioma::En), f.motivo.chave()))
             .collect();
-        assert_eq!(
-            fora,
-            vec![("requirements.txt".to_string(), "coverage.tool_skipped")]
-        );
+        assert!(fora.is_empty(), "{fora:?}");
         let nv: Vec<(String, &str)> = s
             .nao_verificados
             .iter()
@@ -1193,10 +1253,16 @@ mod osv {
             .collect();
         assert_eq!(
             nv,
-            vec![(
-                "sub/package-lock.json".to_string(),
-                "dependencies.lockfile_unreadable"
-            )]
+            vec![
+                (
+                    "sub/package-lock.json".to_string(),
+                    "dependencies.lockfile_unreadable"
+                ),
+                (
+                    "requirements.txt".to_string(),
+                    "dependencies.lockfile_not_read"
+                ),
+            ]
         );
         assert_eq!(regras(&s.criticas), vec!["dependencies.cve"]);
         let c = &s.criticas[0];
@@ -1204,6 +1270,113 @@ mod osv {
         assert_eq!(c.local.arquivo.as_deref(), Some("Cargo.lock"));
         assert_eq!(c.local.linha, None);
         assert_eq!(c.ferramenta, "osv-scanner");
+    }
+
+    /// Gravado da 2.7.1: `Cargo.lock` lido, `sub/package-lock.json` sem pacote (`found 0 packages`) e um
+    /// `Requirements.txt` que a ferramenta recebeu e ignorou sem dizer nada.
+    #[test]
+    fn scanned_com_zero_pacotes_e_tool_skipped_e_sem_scanned_e_nao_lido() {
+        let (_p, r) = rodar("nao-lido-e-vazio", 1);
+        assert_eq!(r.lidos, conjunto(&["Cargo.lock"]));
+        assert_eq!(
+            r.extraidos,
+            conjunto(&["Cargo.lock", "sub/package-lock.json"])
+        );
+        assert!(
+            r.erros_desconhecidos.is_empty(),
+            "{:?}",
+            r.erros_desconhecidos
+        );
+        let levar = vec![
+            ("Cargo.lock".to_string(), "crates.io"),
+            ("Requirements.txt".to_string(), "PyPI"),
+            ("sub/package-lock.json".to_string(), "npm"),
+        ];
+        let origens: Vec<Origem> = levar.iter().map(|(c, _)| origem(c)).collect();
+        let s = montar(r, &levar, &origens, SaidaValidador::default()).unwrap();
+        assert_eq!(s.cobertura.itens_varridos, 1);
+        let fora: Vec<(String, &str)> = s
+            .cobertura
+            .fora
+            .iter()
+            .map(|f| (f.o_que.em(Idioma::En), f.motivo.chave()))
+            .collect();
+        assert_eq!(
+            fora,
+            vec![("sub/package-lock.json".to_string(), "coverage.tool_skipped")]
+        );
+        assert_eq!(
+            motivos_nv(&s),
+            vec![(
+                "Requirements.txt".to_string(),
+                "dependencies.lockfile_not_read"
+            )]
+        );
+        assert_eq!(
+            s.nao_verificados[0].como_resolver.chave(),
+            "dependencies.fix_lockfile_not_read"
+        );
+    }
+
+    /// Revisão final, Importante 4: com código 1, linha de erro que não casa com nenhum padrão conhecido
+    /// vira `not_verified` parcial (`dependencies.tool_reported_errors`), nunca some.
+    #[test]
+    fn codigo_1_com_linha_de_erro_desconhecida_e_nao_verificado() {
+        let pasta = tempfile::tempdir().unwrap();
+        let mut err = stderr("cargo-vulneravel", pasta.path());
+        err.extend_from_slice(b"failed to do something new: boom\nsecond odd line\n");
+        let r = interpretar(
+            Some(1),
+            Some(&json("cargo-vulneravel", pasta.path())),
+            &err,
+            pasta.path(),
+        )
+        .unwrap();
+        assert_eq!(
+            r.erros_desconhecidos,
+            vec![
+                "failed to do something new: boom".to_string(),
+                "second odd line".to_string()
+            ]
+        );
+        let levar = vec![("Cargo.lock".to_string(), "crates.io")];
+        let s = montar(
+            r,
+            &levar,
+            &[origem("Cargo.lock")],
+            SaidaValidador::default(),
+        )
+        .unwrap();
+        assert_eq!(regras(&s.criticas), vec!["dependencies.cve"]);
+        assert_eq!(s.nao_verificados.len(), 1, "{:?}", motivos_nv(&s));
+        let n = &s.nao_verificados[0];
+        assert_eq!(n.validador, "dependencies");
+        assert_eq!(n.motivo.chave(), "dependencies.tool_reported_errors");
+        assert_eq!(n.motivo.contagem(), Some(2));
+        assert_eq!(
+            n.como_resolver.chave(),
+            "dependencies.fix_tool_reported_errors"
+        );
+        assert_eq!(n.o_que.em(Idioma::En), "failed to do something new: boom");
+    }
+
+    /// As saídas reais gravadas com código 1 só têm linhas informativas ou de erro reconhecido.
+    #[test]
+    fn saidas_gravadas_com_codigo_1_nao_tem_erro_desconhecido() {
+        for nome in [
+            "cargo-vulneravel",
+            "lockfile-ilegivel",
+            "misto-sem-base-rubygems",
+            "npm-lodash",
+            "nao-lido-e-vazio",
+        ] {
+            let (_p, r) = rodar(nome, 1);
+            assert!(
+                r.erros_desconhecidos.is_empty(),
+                "{nome}: {:?}",
+                r.erros_desconhecidos
+            );
+        }
     }
 
     /// Lockfile lido de ecossistema cuja base falhou na hora não conta como varrido.
@@ -1607,6 +1780,42 @@ mod osv {
                 "web/package-lock.json".to_string(),
                 "dependencies.lockfile_too_large"
             )]
+        );
+        assert_eq!(s.cobertura.itens_varridos, 1);
+    }
+    /// Revisão final, Importante 1, com a ferramenta: `Requirements.txt` nem vai (o OSV-Scanner o
+    /// ignoraria calado) e é `dependencies.lockfile_not_read`; um `package-lock.json` sem pacotes tem a
+    /// linha `Scanned ... found 0 packages` e fica em `coverage.tool_skipped`.
+    #[test]
+    fn requirements_com_maiuscula_e_lockfile_vazio_real() {
+        let Some((bin, base)) = com_ferramentas("requirements_com_maiuscula_e_lockfile_vazio_real")
+        else {
+            return;
+        };
+        let vazio = "{\"name\": \"x\", \"lockfileVersion\": 3, \"requires\": true, \"packages\": {\"\": {\"name\": \"x\"}}}\n";
+        let (_d, e) = repo(&[
+            ("Cargo.lock", CARGO_LOCK),
+            ("Requirements.txt", "django==1.2\n"),
+            ("sub/package-lock.json", vazio),
+        ]);
+        let s = varrer(&e, &bin, &base);
+        assert_eq!(cves(&s).len(), 1, "{:?}", cves(&s));
+        assert_eq!(
+            motivos_nv(&s),
+            vec![(
+                "Requirements.txt".to_string(),
+                "dependencies.lockfile_not_read"
+            )]
+        );
+        let fora: Vec<(String, &str)> = s
+            .cobertura
+            .fora
+            .iter()
+            .map(|f| (f.o_que.em(Idioma::En), f.motivo.chave()))
+            .collect();
+        assert_eq!(
+            fora,
+            vec![("sub/package-lock.json".to_string(), "coverage.tool_skipped")]
         );
         assert_eq!(s.cobertura.itens_varridos, 1);
     }

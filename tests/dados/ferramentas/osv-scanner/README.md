@@ -29,6 +29,7 @@ osv-scanner scan source --offline --no-call-analysis=all --recursive --no-ignore
 | `npm-sem-base` (*) | `package-lock.json` v3 com `lodash 4.17.15` | sem `npm` | 127 (JSON com `results: []`) |
 | `npm-lodash` (*) | o mesmo `package-lock.json` | com `npm` | 1 (cinco grupos) |
 | `nenhum-pacote` (*) | só um `README.md` | — | 128, sem JSON (só o stderr) |
+| `nao-lido-e-vazio` | o `Cargo.lock` acima, `sub/package-lock.json` v3 sem pacote e um `Requirements.txt` fixado, que a ferramenta ignora sem aviso (só a linha `Scanned` dos outros dois) | completa | 1 |
 | `config-invalida` | o `Cargo.lock` e o `Gemfile.lock` acima, com `--config` apontando para um TOML quebrado | completa | 127, sem JSON (só o stderr) |
 
 (*) Execuções da pesquisa da Tarefa 0 (`docs/superpowers/plans/2026-12-12-plano-2b2-fatos-ferramentas.md`,

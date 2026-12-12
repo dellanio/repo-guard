@@ -169,10 +169,18 @@ fn manifesto_de(base: &str) -> Option<&'static Manifesto> {
     })
 }
 
-/// `requirements.txt`, `requirements-dev.txt`, `dev-requirements.txt`...: nome com `requirements` e `.txt`.
+/// `requirements.txt`, `requirements-dev.txt`, `dev-requirements.txt`...: nome com `requirements` e `.txt`,
+/// sem diferenciar maiúsculas. É arquivo de dependência; se o OSV-Scanner o lê, ver
+/// [`osv_le_requirements`].
 fn e_requirements(base: &str) -> bool {
     let l = base.to_ascii_lowercase();
     l.ends_with(".txt") && l.contains("requirements")
+}
+
+/// O OSV-Scanner 2.7.1 só extrai o requirements cujo nome tem `requirements` e termina em `.txt`, os dois
+/// em minúsculas (conferido: `Requirements.txt` e `requirements.TXT` são ignorados sem aviso).
+fn osv_le_requirements(base: &str) -> bool {
+    base.ends_with(".txt") && base.contains("requirements")
 }
 
 /// O rótulo do ecossistema de um arquivo que a regra do lockfile trata como lockfile (qualquer item de
@@ -449,6 +457,12 @@ pub fn planejar(arquivos: &[String], ler: &dyn Fn(&str) -> Option<Vec<u8>>) -> P
                     motivo: msg::dependencies_ecosystem_not_supported(),
                 }),
             }
+        } else if e_requirements(base) && !osv_le_requirements(base) {
+            plano.nao_verificados.push(nao_verificado(
+                caminho,
+                msg::dependencies_lockfile_not_read(),
+                msg::dependencies_fix_lockfile_not_read(),
+            ));
         } else if e_requirements(base) {
             let mut visitados = BTreeSet::new();
             match avaliar_requirements(caminho, &existentes, ler, &mut visitados, 0) {

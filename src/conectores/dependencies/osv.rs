@@ -15,7 +15,9 @@
 //!
 //! O OSV-Scanner só avisa no stderr de base ausente ou corrompida (`could not load db for <Eco> ecosystem`) e
 //! de lockfile que não leu (`Error during extraction: (extracting as <plugin>) <arquivo>: could not
-//! extract`); o JSON não marca nenhum dos dois. Por isso o stderr é lido linha a linha.
+//! extract`); o JSON não marca nenhum dos dois. Por isso o stderr é lido linha a linha. A linha `Scanned
+//! <arquivo> file and found N packages` prova que um lockfile foi extraído (mesmo com 0 pacotes): o que foi
+//! levado e não tem resultado, essa linha nem erro de extração, a ferramenta nunca leu.
 
 use super::ecossistemas::{Plano, planejar};
 use crate::escopo::Escopo;
@@ -123,6 +125,11 @@ pub struct RelatorioOsv {
     pub bases_ausentes: BTreeSet<String>,
     /// Lockfiles que a ferramenta não conseguiu ler (`Error during extraction ... could not extract`).
     pub ilegiveis: BTreeSet<String>,
+    /// Lockfiles que a ferramenta extraiu (`Scanned <arquivo> file and found N packages`), mesmo com 0
+    /// pacotes.
+    pub extraidos: BTreeSet<String>,
+    /// Com código 1: as linhas do stderr que não são informativas nem erro reconhecido, na ordem.
+    pub erros_desconhecidos: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -179,6 +186,8 @@ struct VulnOsv {
 /// Uma linha do stderr.
 enum LinhaStderr {
     Informativa,
+    /// `Scanned <arquivo> file and found N packages`: o caminho como a ferramenta o escreveu.
+    Extraido(String),
     BaseAusente(String),
     /// O caminho como a ferramenta o escreveu.
     Ilegivel(String),
@@ -193,6 +202,13 @@ fn ecossistema_da_linha(resto: &str) -> Option<String> {
 
 fn classificar(linha: &str) -> LinhaStderr {
     let l = linha.trim();
+    if let Some((arquivo, _)) = l
+        .strip_prefix("Scanned ")
+        .and_then(|r| r.rsplit_once(" file and found "))
+        && !arquivo.is_empty()
+    {
+        return LinhaStderr::Extraido(arquivo.to_string());
+    }
     if l.is_empty() || LINHAS_INFORMATIVAS.iter().any(|p| l.starts_with(p)) {
         return LinhaStderr::Informativa;
     }
@@ -281,6 +297,9 @@ fn evidencia(p: &InfoPacote, g: &GrupoOsv, vulns: &[VulnOsv]) -> String {
 ///   de 0, 1 e 127: `Err`;
 /// - `127` só passa se houver alguma linha de base ausente ou de extração e **toda** linha que não é
 ///   informativa for uma dessas; senão `Err` (`dependencies.tool_error`);
+/// - `1` tem precedência sobre os erros que a ferramenta registra: cada linha que não é informativa nem
+///   erro reconhecido vai para `erros_desconhecidos` (e vira `not_verified` parcial em [`montar`]);
+/// - as linhas `Scanned <arquivo> file and found N packages` dão `extraidos`;
 /// - JSON ausente, vazio ou ilegível, ou nota de grupo inesperada: `Err`;
 /// - caminho (do JSON ou do stderr) que não volta para dentro de `pasta`: `Err`.
 pub fn interpretar(
@@ -315,7 +334,18 @@ pub fn interpretar(
                     None => sem_origem += 1,
                 }
             }
-            LinhaStderr::Erro => outros_erros += 1,
+            LinhaStderr::Extraido(arquivo) => {
+                // Caminho que não volta à pasta só deixa de provar a extração: falha fechado.
+                if let Some(r) = relativo_a_pasta(pasta, &arquivo) {
+                    rel.extraidos.insert(r);
+                }
+            }
+            LinhaStderr::Erro => {
+                outros_erros += 1;
+                if codigo == 1 {
+                    rel.erros_desconhecidos.push(texto_curto(linha.trim(), 200));
+                }
+            }
         }
     }
     if codigo == 127 && (outros_erros > 0 || reconhecidas == 0) {
@@ -436,8 +466,10 @@ pub fn conferir_base(
 /// - base que não carregou na hora vira `dependencies.database_missing`; lockfile ilegível vira
 ///   `dependencies.lockfile_unreadable`;
 /// - `itens_varridos` conta os lockfiles levados que aparecem em `results[].source.path`, fora os de
-///   ecossistema cuja base não carregou; lockfile levado que não aparece e não teve erro de extração vai
-///   para `coverage.excluded` com `coverage.tool_skipped`;
+///   ecossistema cuja base não carregou. Lockfile levado que não aparece nos resultados nem teve erro de
+///   extração: com linha `Scanned` (lido, 0 pacotes) vai para `coverage.excluded` com
+///   `coverage.tool_skipped`; sem ela a ferramenta nunca o leu (`dependencies.lockfile_not_read`);
+/// - linhas de erro desconhecidas com código 1 viram um `dependencies.tool_reported_errors`;
 /// - caminho que não volta a uma origem é `Err`.
 pub fn montar(
     rel: RelatorioOsv,
@@ -504,12 +536,29 @@ pub fn montar(
             if !falhou {
                 varridos += 1;
             }
-        } else if !rel.ilegiveis.contains(c) {
+        } else if rel.ilegiveis.contains(c) {
+            // Já saiu acima como `dependencies.lockfile_unreadable`.
+        } else if rel.extraidos.contains(c) {
             saida.cobertura.fora.push(ItemFora {
                 o_que: Texto::literal(arquivo_original(c)),
                 motivo: msg::coverage_tool_skipped(),
             });
+        } else {
+            saida.nao_verificados.push(NaoVerificado {
+                validador: ID.to_string(),
+                o_que: Texto::literal(arquivo_original(c)),
+                motivo: msg::dependencies_lockfile_not_read(),
+                como_resolver: msg::dependencies_fix_lockfile_not_read(),
+            });
         }
+    }
+    if let Some(primeira) = rel.erros_desconhecidos.first() {
+        saida.nao_verificados.push(NaoVerificado {
+            validador: ID.to_string(),
+            o_que: Texto::literal(primeira),
+            motivo: msg::dependencies_tool_reported_errors(rel.erros_desconhecidos.len() as u64),
+            como_resolver: msg::dependencies_fix_tool_reported_errors(),
+        });
     }
     saida.cobertura.itens_varridos = varridos;
     Ok(saida)
