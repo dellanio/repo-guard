@@ -18,6 +18,10 @@ use crate::modelo::Nivel;
 use serde::Deserialize;
 use serde_json::Value;
 
+/// A anotação do `excessive-permissions` de workflow ou job sem bloco `permissions:` (zizmor 1.33.1,
+/// gravada na Tarefa 0). O problema é da regra própria `actions.missing-top-level-permissions`.
+pub const PERMISSOES_PADRAO: &str = "default permissions used due to no permissions: block";
+
 /// Tamanho máximo do id da auditoria e da descrição levados ao relatório, em caracteres.
 const MAX_IDENT: usize = 80;
 const MAX_DESCRICAO: usize = 300;
@@ -44,6 +48,9 @@ pub struct AchadoZizmor {
     /// O gatilho que a anotação do local `Primary` cita (`pull_request_target`, `workflow_run`), se cita.
     /// Só desempata `dangerous-triggers` num workflow que tem os dois gatilhos.
     pub gatilho: Option<String>,
+    /// A anotação do local `Primary`, primeira linha e curta. Separa as variantes de
+    /// `excessive-permissions`.
+    pub anotacao: String,
     /// `desc` da auditoria (evidência), primeira linha e curta.
     pub descricao: String,
 }
@@ -184,11 +191,8 @@ pub fn interpretar(codigo: Option<i32>, stdout: &[u8]) -> Result<Vec<AchadoZizmo
             .and_then(Value::as_str)
             .ok_or_else(msg::engine_output_invalid)?
             .to_string();
-        let gatilho = primario
-            .symbolic
-            .annotation
-            .as_deref()
-            .and_then(gatilho_da_anotacao);
+        let anotacao = texto_seguro(primario.symbolic.annotation.as_deref().unwrap_or(""));
+        let gatilho = gatilho_da_anotacao(&anotacao);
         achados.push(AchadoZizmor {
             descricao: texto_seguro(b.desc.as_deref().unwrap_or("")),
             ident,
@@ -196,6 +200,7 @@ pub fn interpretar(codigo: Option<i32>, stdout: &[u8]) -> Result<Vec<AchadoZizmo
             caminho,
             linha: primario.concrete.location.start_point.row.saturating_add(1),
             gatilho,
+            anotacao,
         });
     }
     Ok(achados)
@@ -207,12 +212,14 @@ pub fn interpretar(codigo: Option<i32>, stdout: &[u8]) -> Result<Vec<AchadoZizmo
 /// |---|---|
 /// | `template-injection` | `actions.script-injection` |
 /// | `dangerous-triggers` | `actions.unsafe-pull-request-target` ou `actions.unsafe-workflow-run`, pelo gatilho do workflow (`gatilhos`); com os dois, ou nenhum, pela anotação; sem decidir, `actions.zizmor.dangerous-triggers` |
-/// | `excessive-permissions` | `actions.broad-permissions` |
+/// | `excessive-permissions` sem bloco `permissions:` (anotação `PERMISSOES_PADRAO`) | descartado (`actions.missing-top-level-permissions` é a dona; Ruling 19) |
+/// | demais `excessive-permissions` | `actions.broad-permissions` |
 /// | `unpinned-uses`, `artipacked`, `self-hosted-runner` | descartados |
 /// | as demais | `actions.zizmor.<ident>` |
 pub fn mapear(a: &AchadoZizmor, gatilhos: &Gatilhos) -> Option<String> {
     let regra = match a.ident.as_str() {
         "template-injection" => SCRIPT_INJECTION,
+        "excessive-permissions" if a.anotacao == PERMISSOES_PADRAO => return None,
         "excessive-permissions" => BROAD_PERMISSIONS,
         "unpinned-uses" | "artipacked" | "self-hosted-runner" => return None,
         "dangerous-triggers" => {

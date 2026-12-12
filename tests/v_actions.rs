@@ -448,6 +448,33 @@ fn write_all_em_qualquer_nivel() {
     );
 }
 
+/// Com âncora e alias, o parser expande o alias e a chave aparece mais vezes no mapa que no texto: os
+/// valores dessa chave ficam sem linha, em vez de ganhar a linha de outra ocorrência.
+#[test]
+fn alias_nao_desloca_a_linha() {
+    let texto = "on: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps: &passos\n      - uses: actions/checkout@v4\n  b:\n    runs-on: ubuntu-latest\n    steps: *passos\n  c:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/setup-node@v4\n";
+    let (c, _) = workflow::regras_proprias(&wf("x.yml"), texto);
+    let unpinned: Vec<Option<u32>> = c
+        .iter()
+        .filter(|c| c.regra == "actions.unpinned-action")
+        .map(|c| c.local.linha)
+        .collect();
+    assert_eq!(unpinned.len(), 3, "{c:?}");
+    assert!(
+        unpinned.iter().all(Option::is_none),
+        "sem a guarda, o alias do job `b` levaria a linha 14 do `setup-node`: {unpinned:?}"
+    );
+    // A chave sem alias (`runs-on`, três no mapa e três no texto) continua com linha.
+    let sem_alias = texto.replace("steps: *passos", "steps: []");
+    let (c, _) = workflow::regras_proprias(&wf("x.yml"), &sem_alias);
+    let linhas: Vec<Option<u32>> = c
+        .iter()
+        .filter(|c| c.regra == "actions.unpinned-action")
+        .map(|c| c.local.linha)
+        .collect();
+    assert_eq!(linhas, vec![Some(7), Some(14)]);
+}
+
 // ---------------------------------------------------------------------------------------------------
 // zizmor: parser e mapeamento (sempre)
 // ---------------------------------------------------------------------------------------------------
@@ -498,6 +525,11 @@ fn interpreta_zizmor_real() {
                 Some("workflow_run")
             ),
         ]
+    );
+    assert_eq!(
+        r[1].anotacao,
+        zizmor::PERMISSOES_PADRAO,
+        "o `excessive-permissions` gravado é o de permissões padrão"
     );
     assert_eq!(
         r[3].descricao, "code injection via template expansion",
@@ -580,6 +612,7 @@ fn achado_z(ident: &str, severidade: Nivel, gatilho: Option<&str>) -> AchadoZizm
         caminho: ".github/workflows/a.yml".into(),
         linha: 4,
         gatilho: gatilho.map(String::from),
+        anotacao: String::new(),
         descricao: format!("desc de {ident}"),
     }
 }
@@ -602,6 +635,22 @@ fn mapeamento_do_zizmor() {
     );
     assert_eq!(
         m("excessive-permissions", &nenhum, None).as_deref(),
+        Some("actions.broad-permissions")
+    );
+    // `excessive-permissions` por falta de bloco `permissions:` é da `actions.missing-top-level-permissions`
+    // (Ruling 19); o de permissões amplas explícitas continua `actions.broad-permissions`.
+    let com_anotacao = |anotacao: &str| {
+        let mut a = achado_z("excessive-permissions", Nivel::Medio, None);
+        a.anotacao = anotacao.into();
+        zizmor::mapear(&a, &nenhum)
+    };
+    assert_eq!(
+        zizmor::PERMISSOES_PADRAO,
+        "default permissions used due to no permissions: block"
+    );
+    assert_eq!(com_anotacao(zizmor::PERMISSOES_PADRAO), None);
+    assert_eq!(
+        com_anotacao("uses write-all permissions").as_deref(),
         Some("actions.broad-permissions")
     );
     for descartado in ["unpinned-uses", "artipacked", "self-hosted-runner"] {
@@ -774,7 +823,6 @@ fn zizmor_real_mapeado_para_os_arquivos() {
         assert_eq!(
             resumo,
             vec![
-                ("actions.broad-permissions".into(), wf("inj.yml"), 5),
                 ("actions.script-injection".into(), wf("inj.yml"), 9),
                 (
                     "actions.unsafe-pull-request-target".into(),
@@ -783,7 +831,8 @@ fn zizmor_real_mapeado_para_os_arquivos() {
                 ),
                 ("actions.unsafe-workflow-run".into(), wf("wr.yml"), 3),
             ],
-            "artipacked e unpinned-uses são das regras próprias"
+            "artipacked e unpinned-uses são das regras próprias; o `excessive-permissions` de \
+             permissões padrão (inj.yml:5) é da `actions.missing-top-level-permissions`"
         );
     }
     // Caminho que não volta à cópia: a parte do zizmor não vale.
@@ -893,6 +942,69 @@ fn actionlint_mapeado_para_os_arquivos() {
     achados[0].caminho = "/fora/x.yml".into();
     let e = resultado_do_actionlint(&achados, &copia, &tab).unwrap_err();
     assert_eq!(e.chave(), "engine.path_outside_copy");
+}
+
+fn achado_expressao(linha: u32, propriedade: &str) -> AchadoActionlint {
+    AchadoActionlint {
+        tipo: "expression".into(),
+        mensagem: format!(
+            "\"{propriedade}\" is potentially untrusted. avoid using it directly in inline scripts"
+        ),
+        caminho: ".github/workflows/inj.yml".into(),
+        linha: Some(linha),
+    }
+}
+
+/// O texto de `deduplicacao_com_as_ferramentas`: injeção em `run:` de uma linha (7), em bloco `|` (8,
+/// expressão na 10), em bloco dobrado `>-` (11, expressão na 13), num bloco que só cita a propriedade
+/// fora de expressão (15) e de novo em uma linha, logo depois desse bloco (17).
+const QUATRO_RUNS: &str = "on: issues\npermissions: {}\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo \"${{ github.event.issue.title }}\"\n      - run: |\n          echo oi\n          echo \"${{ github.event.issue.body }}\"\n      - run: >-\n          echo\n          \"${{ github.event.comment.body }}\"\n      - name: x\n        run: |\n          echo github.event.pull_request.title\n      - run: echo \"${{ github.event.pull_request.title }}\"\n";
+
+/// A injeção do actionlint num bloco `run:` vai para a linha da expressão (a que o zizmor aponta); sem
+/// achar a expressão com a propriedade dentro do bloco, fica a linha do actionlint.
+#[test]
+fn linha_da_expressao_no_bloco() {
+    let l = |linha: u32, prop: &str| {
+        actionlint::linha_da_expressao(QUATRO_RUNS, linha, &achado_expressao(linha, prop).mensagem)
+    };
+    assert_eq!(l(7, "github.event.issue.title"), 7, "uma linha: a mesma");
+    assert_eq!(l(8, "github.event.issue.body"), 10, "bloco `|`");
+    assert_eq!(l(11, "github.event.comment.body"), 13, "bloco `>-`");
+    // Só a propriedade, sem `${{`, no bloco; e a expressão da linha 17 está fora do bloco.
+    assert_eq!(l(15, "github.event.pull_request.title"), 15);
+    // Propriedade que o bloco não tem, mensagem sem aspas, linha fora do arquivo.
+    assert_eq!(l(8, "github.head_ref"), 8);
+    assert_eq!(
+        actionlint::linha_da_expressao(QUATRO_RUNS, 8, "sem aspas is potentially untrusted"),
+        8
+    );
+    assert_eq!(l(99, "github.event.issue.body"), 99);
+    // Com `\r\n`, o mesmo.
+    let crlf = QUATRO_RUNS.replace('\n', "\r\n");
+    assert_eq!(
+        actionlint::linha_da_expressao(
+            &crlf,
+            11,
+            &achado_expressao(11, "github.event.comment.body").mensagem
+        ),
+        13
+    );
+}
+
+/// `resultado_do_actionlint` lê o workflow materializado na cópia para achar a linha da expressão.
+#[test]
+fn actionlint_no_bloco_usa_a_linha_da_expressao() {
+    let (_d, copia, origens) = copia_com(&[".github/workflows/inj.yml"]);
+    escrever(&copia, ".github/workflows/inj.yml", QUATRO_RUNS);
+    let tab = tabela(&origens);
+    let achados = vec![
+        achado_expressao(7, "github.event.issue.title"),
+        achado_expressao(8, "github.event.issue.body"),
+        achado_expressao(11, "github.event.comment.body"),
+    ];
+    let (c, _) = resultado_do_actionlint(&achados, &copia, &tab).unwrap();
+    let linhas: Vec<Option<u32>> = c.iter().map(|c| c.local.linha).collect();
+    assert_eq!(linhas, vec![Some(7), Some(10), Some(13)]);
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -1307,36 +1419,101 @@ fn fixtures_com_as_ferramentas() {
     );
 }
 
-/// A mesma injeção vista pelo zizmor e pelo actionlint sai uma vez do executor quando os dois apontam a
-/// mesma linha (`run:` de uma linha). Num bloco `run: |`, o zizmor aponta a linha da expressão e o
-/// actionlint a linha do `run:`, e saem duas críticas (limitação registrada no relatório da tarefa).
+/// A mesma injeção vista pelo zizmor e pelo actionlint sai uma vez do executor, em `run:` de uma linha, em
+/// bloco `|` e em bloco dobrado `>-`: o actionlint aponta a linha do `run:`, e o repo-guard leva a crítica
+/// dele para a linha da expressão, a mesma do zizmor.
 #[test]
 fn deduplicacao_com_as_ferramentas() {
     if !com_ferramentas("deduplicacao_com_as_ferramentas") {
         return;
     }
-    let texto = "on: issues\npermissions: {}\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo \"${{ github.event.issue.title }}\"\n      - run: |\n          echo oi\n          echo \"${{ github.event.issue.body }}\"\n";
-    let (_d, escopo) = pasta(&[(&wf("inj.yml"), texto)]);
+    // As duas ferramentas acham as quatro injeções do texto (antes da deduplicação).
+    let (_d, escopo) = pasta(&[(&wf("inj.yml"), QUATRO_RUNS)]);
+    let s = executar_com_ferramentas(escopo);
+    sem_parciais_de_ferramenta(&s);
+    let mut cruas: Vec<(u32, String)> = s
+        .criticas
+        .iter()
+        .filter(|c| c.regra == "actions.script-injection")
+        .map(|c| (c.local.linha.unwrap(), c.ferramenta.clone()))
+        .collect();
+    cruas.sort();
+    let mut esperado: Vec<(u32, String)> = [7, 10, 13, 17]
+        .into_iter()
+        .flat_map(|l| [(l, "actionlint".to_string()), (l, "zizmor".to_string())])
+        .collect();
+    esperado.sort();
+    assert_eq!(cruas, esperado);
+
+    let (_d2, escopo) = pasta(&[(&wf("inj.yml"), QUATRO_RUNS)]);
     let r = executar_todos(
         vec![Box::new(Actions)],
         Arc::new(contexto(escopo)),
         Duration::from_secs(120),
     );
     let a = r.iter().find(|x| x.id == "actions").unwrap();
-    let mut linhas: Vec<(u32, String)> = a
+    let mut linhas: Vec<u32> = a
         .criticas
         .iter()
         .filter(|c| c.regra == "actions.script-injection")
-        .map(|c| (c.local.linha.unwrap(), c.ferramenta.clone()))
+        .map(|c| c.local.linha.unwrap())
         .collect();
     linhas.sort();
+    assert_eq!(linhas, vec![7, 10, 13, 17], "uma crítica por injeção");
+}
+
+/// Sem bloco `permissions:`, o zizmor acusa `excessive-permissions` com a anotação de permissões padrão;
+/// esse problema é só da `actions.missing-top-level-permissions`. Com `write-all` explícito no job, o
+/// `excessive-permissions` do zizmor (anotação `uses write-all permissions`) vira
+/// `actions.broad-permissions`.
+#[test]
+fn permissoes_padrao_e_explicitas_com_o_zizmor() {
+    if !com_ferramentas("permissoes_padrao_e_explicitas_com_o_zizmor") {
+        return;
+    }
+    let sem_bloco =
+        "on: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo oi\n";
+    let (_d, escopo) = pasta(&[(&wf("p.yml"), sem_bloco)]);
+    let s = executar_com_ferramentas(escopo);
+    sem_parciais_de_ferramenta(&s);
     assert_eq!(
-        linhas,
-        vec![
-            (7, "zizmor".to_string()),
-            (8, "actionlint".to_string()),
-            (10, "zizmor".to_string()),
-        ]
+        regras_e_linhas(&s.criticas),
+        vec![par("actions.missing-top-level-permissions", 1)],
+        "{:?}",
+        s.criticas
+    );
+
+    // O zizmor 1.33.1 acusa `write-all` no job (no topo do workflow, não).
+    let write_all = "on: push\npermissions: {}\njobs:\n  b:\n    runs-on: ubuntu-latest\n    permissions: write-all\n    steps:\n      - run: echo oi\n";
+    let (_d2, escopo) = pasta(&[(&wf("p.yml"), write_all)]);
+    let s = executar_com_ferramentas(escopo);
+    sem_parciais_de_ferramenta(&s);
+    let da_ferramenta: Vec<(String, u32, String)> = s
+        .criticas
+        .iter()
+        .map(|c| {
+            (
+                c.regra.clone(),
+                c.local.linha.unwrap_or(0),
+                c.ferramenta.clone(),
+            )
+        })
+        .filter(|(_, _, f)| f == "zizmor")
+        .collect();
+    assert_eq!(
+        da_ferramenta,
+        vec![(
+            "actions.broad-permissions".to_string(),
+            6,
+            "zizmor".to_string()
+        )],
+        "{:?}",
+        s.criticas
+    );
+    assert!(
+        s.criticas
+            .iter()
+            .all(|c| c.regra != "actions.missing-top-level-permissions")
     );
 }
 

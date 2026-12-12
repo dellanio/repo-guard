@@ -5,7 +5,7 @@
 //! vai direto ao processo, sem shell. Códigos de saída: 0 sem problema (`[]`), 1 com problema; os demais
 //! são falha. `filepath` vem relativo à pasta de trabalho, com `/` ou `\`.
 
-use super::workflow::SCRIPT_INJECTION;
+use super::workflow::{SCRIPT_INJECTION, coluna_da_chave};
 use super::zizmor::texto_seguro;
 use crate::i18n::{Msg, msg};
 use serde::Deserialize;
@@ -96,4 +96,49 @@ pub fn mapear(a: &AchadoActionlint) -> Destino {
         "syntax-check" => Destino::ConferirAMao,
         _ => Destino::Descartado,
     }
+}
+
+/// A propriedade não confiável que a mensagem cita, entre as primeiras aspas
+/// (`"github.event.issue.title" is potentially untrusted...`).
+fn propriedade(mensagem: &str) -> Option<&str> {
+    let resto = mensagem.split_once('"')?.1;
+    let p = resto.split_once('"')?.0;
+    (!p.is_empty()).then_some(p)
+}
+
+/// A linha da expressão de uma injeção que o actionlint apontou em `linha` (a do `run:`).
+///
+/// Num bloco `run: |` ou `run: >-`, o actionlint aponta a linha da chave e o zizmor a linha da expressão;
+/// para os dois virarem uma crítica só, a linha é a primeira, da chave até o fim do bloco (linhas mais
+/// recuadas que a chave), que tem `${{` e a propriedade citada na mensagem. Sem achar, fica `linha`.
+pub fn linha_da_expressao(texto: &str, linha: u32, mensagem: &str) -> u32 {
+    let Some(prop) = propriedade(mensagem) else {
+        return linha;
+    };
+    let linhas: Vec<&str> = texto.lines().collect();
+    let Some(inicio) = (linha as usize)
+        .checked_sub(1)
+        .filter(|i| *i < linhas.len())
+    else {
+        return linha;
+    };
+    let tem = |l: &str| l.contains("${{") && l.contains(prop);
+    if tem(linhas[inicio]) {
+        return linha;
+    }
+    let (col, _) = coluna_da_chave(linhas[inicio]);
+    for (i, l) in linhas.iter().enumerate().skip(inicio + 1) {
+        let l = l.trim_end_matches('\r');
+        if l.trim().is_empty() {
+            continue;
+        }
+        let recuo = l.len() - l.trim_start_matches(' ').len();
+        if recuo <= col {
+            break;
+        }
+        if tem(l) {
+            return i as u32 + 1;
+        }
+    }
+    linha
 }

@@ -3,8 +3,8 @@
 //!
 //! O YAML é lido com `serde_yaml_ng`; a linha de cada valor é a da k-ésima ocorrência da chave no texto
 //! (`linhas_das_chaves`), contada na mesma ordem em que o mapa é percorrido. Conteúdo de bloco literal
-//! (`run: |`) não conta como chave. Com âncoras e aliases a contagem pode se desalinhar; a linha fica a
-//! da ocorrência de mesmo índice, ou vazia se não houver.
+//! (`run: |`) não conta como chave. Se as contagens de uma chave no mapa e no texto diferem (alias, estilo
+//! fluxo), os valores dessa chave ficam sem linha.
 //!
 //! Regras:
 //! - `unpinned-action`: `uses:` que não é `./…`, `docker://…@sha256:<64 hex>` nem
@@ -384,48 +384,61 @@ pub fn hospedado(rotulo: &str) -> bool {
 
 /// A linha (a partir de 1) da chave de cada valor de mapa de `raiz`, pela k-ésima ocorrência da chave no
 /// texto. A chave do mapa vira o valor apontado (`*const Value`), estável enquanto `raiz` não muda.
+///
+/// Se o número de ocorrências de uma chave no mapa difere do número no texto (alias que o parser expande,
+/// mapa em estilo fluxo `{uses: x}` que a leitura das linhas não vê), nenhum valor dessa chave ganha
+/// linha: melhor sem linha que com a linha de outro.
 fn linhas_dos_valores(raiz: &Mapping, texto: &str) -> HashMap<*const Value, u32> {
     let tabela = linhas_das_chaves(texto);
-    let mut contagem: HashMap<String, usize> = HashMap::new();
+    let mut ordem: Vec<(&str, *const Value)> = Vec::new();
+    visitar_mapa(raiz, &mut ordem);
+    let mut total: HashMap<&str, usize> = HashMap::new();
+    for (nome, _) in &ordem {
+        *total.entry(nome).or_default() += 1;
+    }
+    let mut contagem: HashMap<&str, usize> = HashMap::new();
     let mut saida = HashMap::new();
-    visitar_mapa(raiz, &tabela, &mut contagem, &mut saida);
+    for (nome, v) in ordem {
+        let i = contagem.entry(nome).or_default();
+        if let Some(ls) = tabela.get(nome)
+            && ls.len() == total[nome]
+        {
+            saida.insert(v, ls[*i]);
+        }
+        *i += 1;
+    }
     saida
 }
 
-fn visitar_mapa(
-    m: &Mapping,
-    tabela: &HashMap<String, Vec<u32>>,
-    contagem: &mut HashMap<String, usize>,
-    saida: &mut HashMap<*const Value, u32>,
-) {
+/// Os valores de mapa com chave de texto, na ordem do documento.
+fn visitar_mapa<'a>(m: &'a Mapping, ordem: &mut Vec<(&'a str, *const Value)>) {
     for (k, v) in m {
         if let Value::String(nome) = k {
-            let i = contagem.entry(nome.clone()).or_default();
-            if let Some(l) = tabela.get(nome).and_then(|ls| ls.get(*i)) {
-                saida.insert(v as *const Value, *l);
-            }
-            *i += 1;
+            ordem.push((nome.as_str(), v as *const Value));
         }
-        visitar(v, tabela, contagem, saida);
+        visitar(v, ordem);
     }
 }
 
-fn visitar(
-    v: &Value,
-    tabela: &HashMap<String, Vec<u32>>,
-    contagem: &mut HashMap<String, usize>,
-    saida: &mut HashMap<*const Value, u32>,
-) {
+fn visitar<'a>(v: &'a Value, ordem: &mut Vec<(&'a str, *const Value)>) {
     match v {
-        Value::Mapping(m) => visitar_mapa(m, tabela, contagem, saida),
+        Value::Mapping(m) => visitar_mapa(m, ordem),
         Value::Sequence(s) => {
             for x in s {
-                visitar(x, tabela, contagem, saida);
+                visitar(x, ordem);
             }
         }
-        Value::Tagged(t) => visitar(&t.value, tabela, contagem, saida),
+        Value::Tagged(t) => visitar(&t.value, ordem),
         _ => {}
     }
+}
+
+/// A coluna da chave numa linha de YAML em estilo bloco (o recuo mais os `- ` de item de lista), e o resto
+/// da linha a partir dela.
+pub(crate) fn coluna_da_chave(linha: &str) -> (usize, &str) {
+    let linha = linha.trim_end_matches('\r');
+    let recuo = linha.len() - linha.trim_start_matches(' ').len();
+    sem_tracos(linha[recuo..].trim_end(), recuo)
 }
 
 /// As linhas (a partir de 1) de cada chave de mapa em estilo bloco, na ordem do texto. Pula comentários e

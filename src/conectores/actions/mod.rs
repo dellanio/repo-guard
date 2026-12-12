@@ -410,8 +410,19 @@ pub fn criticas_do_zizmor(
     Ok(criticas)
 }
 
-/// As críticas e os itens de `conferir_a_mao` dos problemas do actionlint (`actionlint::mapear`). Caminho
-/// que não volta a um arquivo da cópia é `Err`.
+/// A linha da expressão (`actionlint::linha_da_expressao`) no workflow materializado; sem conseguir ler
+/// o arquivo, a linha que o actionlint apontou.
+fn na_expressao(copia: &Path, rel: &str, linha: u32, a: &actionlint::AchadoActionlint) -> u32 {
+    let caminho = rel.split('/').fold(copia.to_path_buf(), |p, c| p.join(c));
+    match std::fs::read(&caminho) {
+        Ok(b) => actionlint::linha_da_expressao(&String::from_utf8_lossy(&b), linha, &a.mensagem),
+        Err(_) => linha,
+    }
+}
+
+/// As críticas e os itens de `conferir_a_mao` dos problemas do actionlint (`actionlint::mapear`). A
+/// injeção num bloco `run:` vai para a linha da expressão, a mesma que o zizmor aponta. Caminho que não
+/// volta a um arquivo da cópia é `Err`.
 pub fn resultado_do_actionlint(
     achados: &[actionlint::AchadoActionlint],
     copia: &Path,
@@ -428,7 +439,9 @@ pub fn resultado_do_actionlint(
         match actionlint::mapear(a) {
             actionlint::Destino::Regra(regra) => {
                 let mut local = o.local.clone();
-                local.linha = a.linha;
+                local.linha = a
+                    .linha
+                    .map(|l| na_expressao(copia, &o.relativo_na_pasta, l, a));
                 criticas.push(Critica {
                     regra: regra.to_string(),
                     nivel_origem: None,
