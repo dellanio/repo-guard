@@ -493,6 +493,18 @@ fn auxiliar_escreve_saida() {
                 json_str(&absoluto_b)
             )
         }
+        // O ambiente: pasta pessoal isolada e o teto do Git na pasta pai da cópia.
+        Some("confere-ambiente") => {
+            let var = |k: &str| std::env::var_os(k).unwrap_or_else(|| panic!("{k} ausente"));
+            assert_eq!(var("GIT_CONFIG_NOSYSTEM"), "1");
+            assert_eq!(
+                PathBuf::from(var("GIT_CEILING_DIRECTORIES")),
+                std::path::absolute(pasta.parent().unwrap()).unwrap()
+            );
+            let home = PathBuf::from(var(if cfg!(windows) { "USERPROFILE" } else { "HOME" }));
+            assert!(home.ends_with("home") && home.is_dir(), "{home:?}");
+            achados
+        }
         Some("confere-config") => {
             let config = valor("config").expect("config=");
             let lido =
@@ -637,6 +649,14 @@ fn nao_lido_vira_item_fora() {
 #[test]
 fn config_recebe_as_regras_embutidas() {
     let s = rodar("confere-config", prazo_folgado()).unwrap();
+    assert_eq!(s.criticas.len(), 1);
+}
+
+/// m3: o Opengrep roda com a pasta pessoal isolada e com `GIT_CEILING_DIRECTORIES` e
+/// `GIT_CONFIG_NOSYSTEM`, como o Safe Anything (o auxiliar falha se faltar algum).
+#[test]
+fn motor_isola_a_pasta_pessoal_e_o_git() {
+    let s = rodar("confere-ambiente", prazo_folgado()).unwrap();
     assert_eq!(s.criticas.len(), 1);
 }
 

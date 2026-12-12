@@ -4,9 +4,10 @@
 //! Isolamento (§4.14 e restrições do Plano 2a):
 //! - o Gitleaks só vê a pasta materializada (`materializar`), nunca a raiz do repositório nem um `.git`;
 //!   a raiz dessa pasta nunca tem `.gitleaks.toml` nem `.gitleaksignore`;
-//! - roda com ambiente limpo (`ferramentas::executar::rodar`), então `GITLEAKS_CONFIG` e
-//!   `GITLEAKS_CONFIG_TOML` não chegam a ele, e com a pasta atual numa pasta temporária vazia (o Gitleaks
-//!   carrega `./.gitleaksignore` da pasta atual, e no Windows a pasta atual entra na busca de DLLs);
+//! - roda com ambiente limpo (`ferramentas::executar::rodar_em`), então `GITLEAKS_CONFIG` e
+//!   `GITLEAKS_CONFIG_TOML` não chegam a ele, com a pasta pessoal isolada (`pasta_pessoal_isolada`, como
+//!   toda execução de scanner) e com a pasta atual numa pasta temporária vazia (o Gitleaks carrega
+//!   `./.gitleaksignore` da pasta atual, e no Windows a pasta atual entra na busca de DLLs);
 //! - recebe um arquivo de ignore vazio e `--ignore-gitleaks-allow` (os comentários de supressão inline
 //!   do Gitleaks não valem);
 //! - `--redact` e uma struct de leitura sem `Secret`, `Match` nem `Fragment`: o valor nunca entra numa
@@ -16,7 +17,9 @@
 //! ou relatório que não concorde com o código é falha (o núcleo transforma em `nao_verificado`).
 
 use crate::escopo::Escopo;
-use crate::ferramentas::executar::{LIMITE_SAIDA_BYTES, TIMEOUT_FERRAMENTA, rodar};
+use crate::ferramentas::executar::{
+    LIMITE_SAIDA_BYTES, TIMEOUT_FERRAMENTA, pasta_pessoal_isolada, rodar_em,
+};
 use crate::ferramentas::{self, Ferramenta};
 use crate::i18n::{Idioma, Msg, msg, t};
 use crate::materializar::{
@@ -121,7 +124,8 @@ pub fn varrer_ate(
         return Ok(saida);
     }
 
-    // Pasta auxiliar irmã da materializada: pasta atual vazia, relatório e ignore vazio.
+    // Pasta auxiliar irmã da materializada: pasta atual vazia, pasta pessoal isolada, relatório e ignore
+    // vazio.
     let aux = tempfile::Builder::new()
         .prefix(".repoguard-gitleaks-")
         .tempdir()
@@ -131,6 +135,7 @@ pub fn varrer_ate(
     let relatorio = aux.path().join("relatorio.json");
     let ignore = aux.path().join("vazio.gitleaksignore");
     std::fs::write(&ignore, b"").map_err(msg::secrets_temp_folder_failed)?;
+    let ambiente = pasta_pessoal_isolada(aux.path()).map_err(msg::secrets_temp_folder_failed)?;
 
     let args: Vec<OsString> = vec![
         "dir".into(),
@@ -153,8 +158,8 @@ pub fn varrer_ate(
     if resta < MINIMO_FERRAMENTA {
         return Err(esgotado());
     }
-    let s =
-        rodar(bin, &args, &cwd, resta.min(TIMEOUT_FERRAMENTA)).map_err(msg::secrets_run_failed)?;
+    let s = rodar_em(bin, &args, &cwd, resta.min(TIMEOUT_FERRAMENTA), &ambiente)
+        .map_err(msg::secrets_run_failed)?;
     let bytes = ler_relatorio(&relatorio)?;
     let achados = interpretar_relatorio(s.codigo, bytes.as_deref()).map_err(|e| {
         if depuracao() {

@@ -32,7 +32,7 @@ use crate::conectores::actions::workflow;
 use crate::conectores::declarativo::{DECLARATIVOS, ORCAMENTO, conjunto_de_arquivos};
 use crate::conectores::padrao_seguro;
 use crate::escopo::Escopo;
-use crate::ferramentas::executar::{TIMEOUT_FERRAMENTA, pasta_pessoal_isolada, rodar_em};
+use crate::ferramentas::executar::{TIMEOUT_FERRAMENTA, ambiente_isolado_com_git, rodar_em};
 use crate::ferramentas::{self, Ferramenta};
 use crate::i18n::{Msg, msg};
 use crate::materializar::{
@@ -411,19 +411,7 @@ pub fn ambiente_da_execucao(
     aux: &Path,
     copia: &Path,
 ) -> std::io::Result<Vec<(&'static str, OsString)>> {
-    let mut ambiente = pasta_pessoal_isolada(aux)?;
-    let pai = copia.parent().ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "a cópia não tem pasta pai",
-        )
-    })?;
-    ambiente.push((
-        "GIT_CEILING_DIRECTORIES",
-        std::path::absolute(pai)?.into_os_string(),
-    ));
-    ambiente.push(("GIT_CONFIG_NOSYSTEM", "1".into()));
-    Ok(ambiente)
+    ambiente_isolado_com_git(aux, copia)
 }
 
 /// Roda o Safe Anything `bin` sobre `copia`, com a pasta atual `aux/cwd` (vazia) e o ambiente de

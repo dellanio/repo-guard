@@ -157,6 +157,28 @@ pub fn pasta_pessoal_isolada(aux: &Path) -> std::io::Result<Vec<(&'static str, O
         .collect())
 }
 
+/// `pasta_pessoal_isolada(aux)` mais o teto do Git para uma ferramenta que pode chamar o `git` do `PATH`
+/// sobre `copia`: `GIT_CEILING_DIRECTORIES` com a pasta pai da cópia (o `git` nunca sobe até um
+/// repositório ao redor dela) e `GIT_CONFIG_NOSYSTEM=1` (não lê a configuração do sistema).
+pub fn ambiente_isolado_com_git(
+    aux: &Path,
+    copia: &Path,
+) -> std::io::Result<Vec<(&'static str, OsString)>> {
+    let mut ambiente = pasta_pessoal_isolada(aux)?;
+    let pai = copia.parent().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "a cópia não tem pasta pai",
+        )
+    })?;
+    ambiente.push((
+        "GIT_CEILING_DIRECTORIES",
+        std::path::absolute(pai)?.into_os_string(),
+    ));
+    ambiente.push(("GIT_CONFIG_NOSYSTEM", "1".into()));
+    Ok(ambiente)
+}
+
 fn rodar_interno(
     bin: &Path,
     args: &[OsString],

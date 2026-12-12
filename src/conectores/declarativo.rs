@@ -5,7 +5,8 @@
 //!
 //! Cada execução:
 //! - cria uma pasta auxiliar nova (`.repoguard-run-`), com as regras (`{config}`), o arquivo de saída
-//!   (`{saida}`), uma pasta atual vazia e a pasta pessoal isolada;
+//!   (`{saida}`), uma pasta atual vazia e a pasta pessoal isolada (com `GIT_CEILING_DIRECTORIES` na pasta
+//!   pai da cópia e `GIT_CONFIG_NOSYSTEM=1`, como no Safe Anything);
 //! - materializa só os arquivos do escopo que casam com `files`, no layout original (`{pasta}`), sem os
 //!   arquivos que configuram ferramentas;
 //! - troca os marcadores, roda com ambiente limpo e lê `{saida}` com o limite de `LIMITE_SAIDA_BYTES`;
@@ -23,7 +24,7 @@
 
 use crate::escopo::Escopo;
 use crate::ferramentas::executar::{
-    LIMITE_SAIDA_BYTES, TIMEOUT_FERRAMENTA, pasta_pessoal_isolada, rodar_em,
+    LIMITE_SAIDA_BYTES, TIMEOUT_FERRAMENTA, ambiente_isolado_com_git, rodar_em,
 };
 use crate::ferramentas::{self, Ferramenta};
 use crate::i18n::{Msg, msg};
@@ -123,8 +124,6 @@ pub fn rodar_motor(
     for (nome, conteudo) in r.regras {
         std::fs::write(config.join(nome), conteudo).map_err(msg::engine_temp_folder_failed)?;
     }
-    let ambiente = pasta_pessoal_isolada(aux.path()).map_err(msg::engine_temp_folder_failed)?;
-
     let mut m = materializar_arvore(
         escopo,
         &|rel| r.arquivos.is_match(rel),
@@ -149,6 +148,10 @@ pub fn rodar_motor(
     }
 
     let pasta = m.pasta.path();
+    // Pasta pessoal isolada e o teto do Git, como no Safe Anything: o Opengrep sabe consultar o `git`
+    // num projeto Git, e assim nunca acha um repositório ao redor da cópia.
+    let ambiente =
+        ambiente_isolado_com_git(aux.path(), pasta).map_err(msg::engine_temp_folder_failed)?;
     let marcadores: [(&str, &Path); 3] = [
         ("{pasta}", pasta),
         ("{saida}", &saida_arq),
