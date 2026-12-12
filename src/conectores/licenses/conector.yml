@@ -2,7 +2,7 @@ id: licenses
 category: publication
 stacks: [universal]
 public_only: false
-status: planned
+status: active
 flavor: rust
 tools: []
 order: 90
@@ -55,3 +55,8 @@ rules:
     how_to_fix: "Document the asset's origin and license or replace it."
     how_to_verify: "repoguard scan --format json (filter rule `licenses.asset-without-origin`)"
     sources: []
+messages:
+  licenses.no_license_file: "no license file (LICENSE, LICENCE, COPYING or UNLICENSE) at the repository root"
+  licenses.text_not_recognized: "the text does not match any embedded SPDX license text"
+  licenses.license_file_unreadable: "the license file could not be read, so it was not checked"
+  licenses.fix_license_file_unreadable: "Make sure the license file is a regular text file (not a symbolic link) below the size limit, and run again."

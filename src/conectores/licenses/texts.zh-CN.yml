@@ -29,3 +29,9 @@ licenses.asset-without-origin:
   title: "资源没有声明来源"
   why: "不知道字体、图标或图片来自何处，就无法确认其许可证。"
   how_to_fix: "记录该资源的来源和许可证，或将其替换。"
+
+messages:
+  licenses.no_license_file: "仓库根目录没有许可证文件（LICENSE、LICENCE、COPYING 或 UNLICENSE）"
+  licenses.text_not_recognized: "该文本与任何内置的 SPDX 许可证文本都不匹配"
+  licenses.license_file_unreadable: "无法读取该许可证文件，因此未对其进行检查"
+  licenses.fix_license_file_unreadable: "请确认许可证文件是普通文本文件（不是符号链接）且未超过大小限制，然后重新运行。"

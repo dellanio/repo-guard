@@ -7,6 +7,8 @@
 //! Embute as regras de `src/conectores/<id>/rules/*.yml` (de qualquer sabor), conferindo que cada id é
 //! regra do catálogo do mesmo conector, e gera em `catalogo_gerado.rs` as tabelas `REGRAS_EMBUTIDAS` e
 //! `DECLARATIVOS` (um por conector `declarative` ativo).
+//! Embute os textos SPDX de `src/conectores/licenses/spdx/*.texto` (e confere a lista de ids) e gera
+//! `$OUT_DIR/spdx_gerado.rs`.
 //! Uma declaração inválida, ou um conector que cita ferramenta fora do manifesto, quebra o build, nunca
 //! o scan. O mesmo vale para um catálogo de mensagens inválido.
 
@@ -36,6 +38,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/ferramentas/manifesto.yml");
     println!("cargo:rerun-if-changed=src/ferramentas/manifesto.rs");
     println!("cargo:rerun-if-changed=src/i18n");
+    println!("cargo:rerun-if-changed=src/conectores/licenses/spdx");
 
     let arquivo_manifesto = "src/ferramentas/manifesto.yml";
     let texto_manifesto = std::fs::read_to_string(dir_pacote.join(arquivo_manifesto))
@@ -86,6 +89,96 @@ fn main() {
         gerar_ferramentas(&ferramentas),
     )
     .expect("failed to write ferramentas_gerado.rs");
+    match gerar_spdx(&dir_pacote) {
+        Ok(codigo) => std::fs::write(saida.join("spdx_gerado.rs"), codigo)
+            .expect("failed to write spdx_gerado.rs"),
+        Err(e) => {
+            eprintln!("\ninvalid SPDX texts:\n{e}\n");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Os ids SPDX cujo texto oficial é embutido (a lista do desenho). Um arquivo a mais ou a menos em
+/// `src/conectores/licenses/spdx/` quebra o build.
+const IDS_SPDX: &[&str] = &[
+    "0BSD",
+    "AGPL-3.0-only",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC-BY-4.0",
+    "CC-BY-SA-4.0",
+    "CC0-1.0",
+    "EPL-2.0",
+    "GPL-2.0-only",
+    "GPL-3.0-only",
+    "ISC",
+    "LGPL-2.1-only",
+    "LGPL-3.0-only",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "OFL-1.1",
+    "Unlicense",
+    "Zlib",
+];
+
+/// Gera `TEXTOS_SPDX: &[(&str, &str)]` (id, texto) com `include_str!` de cada `<id>.texto`.
+fn gerar_spdx(dir_pacote: &Path) -> Result<String, String> {
+    let pasta = dir_pacote.join("src/conectores/licenses/spdx");
+    let mut erros = Vec::new();
+    let mut achados: Vec<String> = Vec::new();
+    match std::fs::read_dir(&pasta) {
+        Ok(entradas) => {
+            for e in entradas.flatten() {
+                let nome = e.file_name().to_string_lossy().into_owned();
+                if let Some(id) = nome.strip_suffix(".texto") {
+                    achados.push(id.to_string());
+                } else if nome != "ORIGEM.md" {
+                    erros.push(format!(
+                        "src/conectores/licenses/spdx/{nome}: only `.texto` files and ORIGEM.md are accepted"
+                    ));
+                }
+            }
+        }
+        Err(e) => erros.push(format!(
+            "src/conectores/licenses/spdx: could not read ({e})"
+        )),
+    }
+    achados.sort();
+    for id in IDS_SPDX {
+        if !achados.iter().any(|a| a == id) {
+            erros.push(format!(
+                "src/conectores/licenses/spdx/{id}.texto: missing embedded SPDX text"
+            ));
+        }
+    }
+    for a in &achados {
+        if !IDS_SPDX.contains(&a.as_str()) {
+            erros.push(format!(
+                "src/conectores/licenses/spdx/{a}.texto: id not in IDS_SPDX (build.rs)"
+            ));
+        }
+    }
+    if !erros.is_empty() {
+        return Err(erros.join("\n"));
+    }
+    let mut s = String::new();
+    s.push_str("// Gerado pelo build.rs a partir de src/conectores/licenses/spdx. Não edite.\n\n");
+    s.push_str("pub static TEXTOS_SPDX: &[(&str, &str)] = &[\n");
+    for id in IDS_SPDX {
+        let caminho = pasta.join(format!("{id}.texto"));
+        let _ = writeln!(
+            s,
+            "    ({}, include_str!({})),",
+            lit(id),
+            lit(&caminho.to_string_lossy())
+        );
+    }
+    s.push_str("];\n");
+    Ok(s)
 }
 
 /// Toda ferramenta citada num `conector.yml` precisa estar no manifesto (nome exato).

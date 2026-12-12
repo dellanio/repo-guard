@@ -30,3 +30,9 @@ licenses.asset-without-origin:
   title: "Asset sin origen declarado"
   why: "Sin saber de dónde viene una fuente, un ícono o una imagen, no se puede confirmar la licencia."
   how_to_fix: "Documente el origen y la licencia del asset o reemplácelo."
+
+messages:
+  licenses.no_license_file: "ningún archivo de licencia (LICENSE, LICENCE, COPYING o UNLICENSE) en la raíz del repositorio"
+  licenses.text_not_recognized: "el texto no coincide con ningún texto de licencia SPDX incorporado"
+  licenses.license_file_unreadable: "no se pudo leer el archivo de licencia, por lo que no se comprobó"
+  licenses.fix_license_file_unreadable: "Compruebe que el archivo de licencia es un archivo de texto normal (no un enlace simbólico), por debajo del límite de tamaño, y ejecute de nuevo."

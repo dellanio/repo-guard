@@ -11,6 +11,9 @@ pub mod esquema;
 /// Público para os testes de `planejar` (ecossistemas e regra do lockfile) e para o `licenses`.
 pub mod dependencies;
 
+/// Público para os testes do reconhecimento da licença do projeto.
+pub mod licenses;
+
 /// Público para os testes das regras próprias e da leitura do zizmor e do actionlint.
 #[path = "actions/mod.rs"]
 pub mod actions;
@@ -39,6 +42,7 @@ pub use arquivos_proibidos::ArquivosProibidos;
 pub use dependencies::Dependencias;
 pub use higiene::Higiene;
 pub use ignores_soltos::IgnoresSoltos;
+pub use licenses::Licenses;
 pub use padrao_seguro::PadraoSeguro;
 pub use padroes::Padroes;
 pub use segredos::Segredos;
@@ -60,6 +64,7 @@ pub fn todos() -> Vec<Box<dyn Validador>> {
         Box::new(Dependencias),
         Box::new(Higiene),
         Box::new(IgnoresSoltos),
+        Box::new(Licenses),
         Box::new(PadraoSeguro),
         Box::new(Padroes),
         Box::new(Segredos),

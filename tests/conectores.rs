@@ -95,7 +95,8 @@ fn ctx_publico() -> Arc<Contexto> {
 
 #[test]
 fn planejado_aparece_como_nao_verificado_ainda_nao_disponivel() {
-    assert_eq!(esperado("licenses").unwrap().estado, Estado::Planejado);
+    assert_eq!(esperado("authors").unwrap().estado, Estado::Planejado);
+    assert_eq!(esperado("licenses").unwrap().estado, Estado::Ativo);
     assert_eq!(esperado("dependencies").unwrap().estado, Estado::Ativo);
     assert_eq!(esperado("patterns").unwrap().estado, Estado::Ativo);
     assert_eq!(esperado("secrets").unwrap().estado, Estado::Ativo);
