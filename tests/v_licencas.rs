@@ -984,3 +984,45 @@ fn licenca_e_dependencia_aninhadas_demais_no_validador() {
         "licenses.unparsed_dependency_license"
     );
 }
+
+/// Revisão final, Crítico 2 (lado do `licenses`): `package-lock.json` e `composer.lock` grandes demais
+/// para ler, ou ilegíveis, deixam as licenças das dependências indisponíveis, nunca `ok`.
+#[test]
+fn lockfile_grande_demais_ou_ilegivel_deixa_licencas_indisponiveis() {
+    let grande = format!(
+        "{{\"lockfileVersion\": 3, \"packages\": {{}}, \"x\": \"{}\"}}",
+        "a".repeat(6_000_000)
+    );
+    for nome in ["package-lock.json", "composer.lock"] {
+        let s = rodar(&[("LICENSE", MIT), (nome, &grande)]);
+        assert_eq!(
+            s.nao_verificados.len(),
+            1,
+            "{nome}: {:?}",
+            s.nao_verificados
+        );
+        assert_eq!(
+            s.nao_verificados[0].motivo.chave(),
+            "licenses.dependency_licenses_unavailable"
+        );
+    }
+    let d = TempDir::new().unwrap();
+    fs::write(d.path().join("LICENSE"), MIT).unwrap();
+    let e = Escopo::para_teste(
+        d.path().to_path_buf(),
+        v(&["LICENSE", "composer.lock"]),
+        vec![],
+    );
+    let s = Licenses
+        .executar(&contexto(e, Visibilidade::Publica))
+        .unwrap();
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+    assert!(
+        s.nao_verificados[0]
+            .o_que
+            .em(Idioma::En)
+            .contains("Packagist"),
+        "{:?}",
+        s.nao_verificados[0].o_que
+    );
+}

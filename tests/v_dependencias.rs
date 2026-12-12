@@ -1252,6 +1252,56 @@ mod osv {
         assert_eq!(r.unwrap_err().chave(), "validator.tool_missing");
     }
 
+    /// Revisão final, Crítico 2: lockfile levado que a materialização deixou de fora (acima de 5.000.000
+    /// bytes, ilegível) é `not_verified` parcial, nunca só uma entrada de cobertura. Aqui nenhum lockfile
+    /// chega à cópia, então a ferramenta nem roda.
+    #[test]
+    fn lockfile_nao_copiado_e_nao_verificado() {
+        let d = tempfile::tempdir().unwrap();
+        let grande = format!(
+            "{{\"lockfileVersion\": 3, \"packages\": {{}}, \"x\": \"{}\"}}",
+            "a".repeat(5_100_000)
+        );
+        std::fs::create_dir_all(d.path().join("web")).unwrap();
+        std::fs::write(d.path().join("web/package-lock.json"), grande).unwrap();
+        // `Cargo.lock` listado, mas ausente no disco: ilegível.
+        let e = Escopo::para_teste(
+            d.path().to_path_buf(),
+            vec!["Cargo.lock".into(), "web/package-lock.json".into()],
+            vec![],
+        );
+        let b = base_de_teste(agora(), &[("crates.io", 1), ("npm", 1)], &[]);
+        let bin = d.path().join("osv-scanner-que-nao-existe");
+        let s = varrer_ate(
+            &e,
+            Some(&bin),
+            b.path(),
+            Perfil::Padrao,
+            agora(),
+            Instant::now() + Duration::from_secs(60),
+        )
+        .unwrap_or_else(|e| panic!("{}", e.chave()));
+        assert_eq!(
+            motivos_nv(&s),
+            vec![
+                ("Cargo.lock".to_string(), "dependencies.lockfile_not_copied"),
+                (
+                    "web/package-lock.json".to_string(),
+                    "dependencies.lockfile_too_large"
+                ),
+            ]
+        );
+        for n in &s.nao_verificados {
+            assert_eq!(n.validador, "dependencies");
+            assert_eq!(
+                n.como_resolver.chave(),
+                "dependencies.fix_lockfile_not_copied"
+            );
+        }
+        assert!(s.cobertura.fora.is_empty(), "{:?}", s.cobertura.fora);
+        assert_eq!(s.cobertura.itens_varridos, 0);
+    }
+
     // ---- Com a ferramenta de verdade (REPOGUARD_TEST_TOOLS=1) --------------------------------------
 
     fn com_ferramentas(teste: &str) -> Option<(PathBuf, PathBuf)> {
@@ -1526,6 +1576,36 @@ mod osv {
             vec![(
                 "web/package-lock.json".to_string(),
                 "dependencies.lockfile_unreadable"
+            )]
+        );
+        assert_eq!(s.cobertura.itens_varridos, 1);
+    }
+    /// Revisão final, Crítico 2, de ponta a ponta: um `Cargo.lock` limpo e um `package-lock.json` com
+    /// `lodash` vulnerável, com 5,1 MB. O `dependencies` não pode sair `ok`: o lockfile grande vira
+    /// `dependencies.lockfile_too_large`.
+    #[test]
+    fn lockfile_grande_ao_lado_de_um_limpo_nao_sai_ok() {
+        let Some((bin, base)) = com_ferramentas("lockfile_grande_ao_lado_de_um_limpo_nao_sai_ok")
+        else {
+            return;
+        };
+        let limpo = "version = 3\n\n[[package]]\nname = \"demo\"\nversion = \"0.1.0\"\n";
+        let grande = PACKAGE_LOCK.replacen(
+            "\"requires\": true,",
+            &format!(
+                "\"requires\": true,\n  \"x\": \"{}\",",
+                "a".repeat(5_100_000)
+            ),
+            1,
+        );
+        let (_d, e) = repo(&[("Cargo.lock", limpo), ("web/package-lock.json", &grande)]);
+        let s = varrer(&e, &bin, &base);
+        assert!(cves(&s).is_empty(), "{:?}", cves(&s));
+        assert_eq!(
+            motivos_nv(&s),
+            vec![(
+                "web/package-lock.json".to_string(),
+                "dependencies.lockfile_too_large"
             )]
         );
         assert_eq!(s.cobertura.itens_varridos, 1);

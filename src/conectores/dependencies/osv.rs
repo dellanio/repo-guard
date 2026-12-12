@@ -6,7 +6,8 @@
 //!    a idade da base: mais de 7 dias é a crítica `dependencies.outdated-database`; no perfil `producao`, mais
 //!    de 30 dias deixa o validador inteiro `not_verified`;
 //! 3. materializa só esses lockfiles, no layout original. Os `osv-scanner.toml` (e os `.gitignore`) ficam
-//!    retidos e listados em `coverage.excluded`: o repositório avaliado não esconde CVE com eles;
+//!    retidos e listados em `coverage.excluded`: o repositório avaliado não esconde CVE com eles. Um lockfile
+//!    que não chega à cópia (grande demais, link, ilegível) é `not_verified` parcial, nunca só cobertura;
 //! 4. roda o OSV-Scanner com flags fixas (`--offline`, `--no-call-analysis=all`, `--no-ignore`,
 //!    `--all-packages` e um `--config` vazio), ambiente limpo, pasta pessoal isolada, o teto do Git e
 //!    `OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY` apontando para a base;
@@ -514,6 +515,47 @@ pub fn montar(
     Ok(saida)
 }
 
+/// Os lockfiles levados que a materialização deixou de fora (acima de `LIMITE_ARQUIVO_BYTES`, link
+/// simbólico, ilegível, nome não portável, ou depois do limite total ou do prazo) viram `not_verified`
+/// parcial: são a entrada inteira da ferramenta, e uma entrada de cobertura deixaria o validador `ok`
+/// sem que as dependências deles fossem checadas. Devolve esses `not_verified` e o resto de `fora`
+/// (configurações retidas), que fica na cobertura.
+fn separar_nao_copiados(
+    levar: &[(String, &'static str)],
+    origens: &[Origem],
+    fora: Vec<ItemFora>,
+) -> (Vec<NaoVerificado>, Vec<ItemFora>) {
+    let copiados: HashSet<&str> = origens
+        .iter()
+        .map(|o| o.relativo_na_pasta.as_str())
+        .collect();
+    let mut motivos: HashMap<String, &'static str> = HashMap::new();
+    let mut resto = Vec::new();
+    for f in fora {
+        match &f.o_que {
+            Texto::Literal(c) if levar.iter().any(|(l, _)| l == c) => {
+                motivos.insert(c.clone(), f.motivo.chave());
+            }
+            _ => resto.push(f),
+        }
+    }
+    let nao_copiados = levar
+        .iter()
+        .filter(|(c, _)| !copiados.contains(c.as_str()))
+        .map(|(c, _)| NaoVerificado {
+            validador: ID.to_string(),
+            o_que: Texto::literal(c),
+            motivo: if motivos.get(c) == Some(&"coverage.too_large") {
+                msg::dependencies_lockfile_too_large()
+            } else {
+                msg::dependencies_lockfile_not_copied()
+            },
+            como_resolver: msg::dependencies_fix_lockfile_not_copied(),
+        })
+        .collect();
+    (nao_copiados, resto)
+}
+
 /// Lê o `--output-file`. Ausente: `None` (a ferramenta não o escreveu).
 fn ler_saida(caminho: &Path) -> Result<Option<Vec<u8>>, Msg> {
     match std::fs::metadata(caminho) {
@@ -617,7 +659,9 @@ pub fn varrer_ate(
         nv.validador = ID.to_string();
     }
     saida.nao_verificados.append(&mut m.nao_verificados);
-    saida.cobertura.fora.append(&mut m.cobertura.fora);
+    let (copiados, fora) = separar_nao_copiados(&conf.levar, &m.origens, m.cobertura.fora);
+    saida.nao_verificados.extend(copiados);
+    saida.cobertura.fora.extend(fora);
     if m.origens.is_empty() {
         return Ok(saida);
     }

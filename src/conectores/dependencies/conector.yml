@@ -62,3 +62,12 @@ messages:
   dependencies.no_lockfile_read: "osv-scanner read no package from the lockfiles it received (exit code 128)"
   dependencies.unexpected_severity: "osv-scanner: a vulnerability group has max_severity `{severity}`, which is not a number from 0 to 10"
   dependencies.tool_error: "osv-scanner exited with code 127 and reported an error other than a missing database or an unreadable lockfile"
+  dependencies.lockfile_too_large: "the lockfile is over 5,000,000 bytes, the per-file limit of the copy given to OSV-Scanner, so its dependencies were not checked"
+  dependencies.lockfile_not_copied: "the lockfile is a symbolic link, could not be read or has a name that is not portable, so it was not given to OSV-Scanner and its dependencies were not checked"
+  dependencies.fix_lockfile_not_copied: "Keep the lockfile as a regular file of at most 5,000,000 bytes with a portable name, or check its dependencies with your package manager's audit tool (for example `npm audit`)."
+  dependencies.lockfile_not_read: "OSV-Scanner did not read this file as a lockfile (for example, a requirements file whose name has uppercase letters), so its dependencies were not checked"
+  dependencies.fix_lockfile_not_read: "Give the file a name OSV-Scanner reads (a requirements file needs `requirements` and `.txt` in lowercase), or check its dependencies with your package manager's audit tool."
+  dependencies.tool_reported_errors:
+    one: "osv-scanner exited with code 1 and wrote {count} error line that repo-guard does not recognize, so part of the scan may be missing"
+    other: "osv-scanner exited with code 1 and wrote {count} error lines that repo-guard does not recognize, so part of the scan may be missing"
+  dependencies.fix_tool_reported_errors: "Run OSV-Scanner by hand on the lockfiles to see the error, fix its cause and run again."

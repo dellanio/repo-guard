@@ -41,3 +41,11 @@ messages:
   dependencies.no_lockfile_read: "osv-scanner 没有从收到的 lockfile 中读到任何包（退出码 128）"
   dependencies.unexpected_severity: "osv-scanner：某个漏洞组的 max_severity 为 `{severity}`，不是 0 到 10 之间的数字"
   dependencies.tool_error: "osv-scanner 以退出码 127 结束，并报告了既不是数据库缺失也不是 lockfile 无法读取的错误"
+  dependencies.lockfile_too_large: "该 lockfile 超过 5,000,000 字节，即交给 OSV-Scanner 的副本的单文件上限，因此其依赖没有被检查"
+  dependencies.lockfile_not_copied: "该 lockfile 是符号链接、无法读取或文件名不可移植，因此没有交给 OSV-Scanner，其依赖没有被检查"
+  dependencies.fix_lockfile_not_copied: "让 lockfile 保持为不超过 5,000,000 字节、文件名可移植的普通文件，或用包管理器自带的审计工具（例如 `npm audit`）检查其依赖。"
+  dependencies.lockfile_not_read: "OSV-Scanner 没有把这个文件当作 lockfile 读取（例如文件名含大写字母的 requirements 文件），因此其依赖没有被检查"
+  dependencies.fix_lockfile_not_read: "给文件起一个 OSV-Scanner 会读取的名字（requirements 文件的名字需要包含小写的 `requirements` 和 `.txt`），或用包管理器自带的审计工具检查其依赖。"
+  dependencies.tool_reported_errors:
+    other: "osv-scanner 以退出码 1 结束，并写出了 {count} 行 repo-guard 无法识别的错误，因此部分扫描可能缺失"
+  dependencies.fix_tool_reported_errors: "手动对这些 lockfile 运行 OSV-Scanner 查看错误，修复原因后重新运行。"

@@ -44,3 +44,12 @@ messages:
   dependencies.no_lockfile_read: "osv-scanner no leyó ningún paquete de los lockfiles que recibió (código de salida 128)"
   dependencies.unexpected_severity: "osv-scanner: un grupo de vulnerabilidades tiene max_severity `{severity}`, que no es un número de 0 a 10"
   dependencies.tool_error: "osv-scanner terminó con el código 127 e informó un error que no es una base de datos ausente ni un lockfile ilegible"
+  dependencies.lockfile_too_large: "el lockfile supera los 5.000.000 bytes, el límite por archivo de la copia que recibe OSV-Scanner, así que sus dependencias no se comprobaron"
+  dependencies.lockfile_not_copied: "el lockfile es un enlace simbólico, no se pudo leer o tiene un nombre que no es portable, así que no se entregó a OSV-Scanner y sus dependencias no se comprobaron"
+  dependencies.fix_lockfile_not_copied: "Mantén el lockfile como archivo normal de 5.000.000 bytes como máximo y con un nombre portable, o comprueba sus dependencias con la herramienta de auditoría de tu gestor de paquetes (por ejemplo `npm audit`)."
+  dependencies.lockfile_not_read: "OSV-Scanner no leyó este archivo como lockfile (por ejemplo, un archivo de requirements con mayúsculas en el nombre), así que sus dependencias no se comprobaron"
+  dependencies.fix_lockfile_not_read: "Pon al archivo un nombre que OSV-Scanner lea (un archivo de requirements necesita `requirements` y `.txt` en minúsculas), o comprueba sus dependencias con la herramienta de auditoría de tu gestor de paquetes."
+  dependencies.tool_reported_errors:
+    one: "osv-scanner terminó con el código 1 y escribió {count} línea de error que repo-guard no reconoce, así que puede faltar parte del análisis"
+    other: "osv-scanner terminó con el código 1 y escribió {count} líneas de error que repo-guard no reconoce, así que puede faltar parte del análisis"
+  dependencies.fix_tool_reported_errors: "Ejecuta OSV-Scanner a mano sobre los lockfiles para ver el error, corrige la causa y vuelve a ejecutar."
