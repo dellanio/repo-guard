@@ -38,7 +38,7 @@ messages:
   licenses.fix_license_file_unreadable: "Vérifiez que le fichier de licence est un fichier texte ordinaire (pas un lien symbolique), sous la limite de taille, puis relancez."
   licenses.lockfile_unreadable: "le lockfile n'est pas un JSON valide ou n'a pas les champs attendus"
   licenses.lockfile_version_unsupported: "le lockfile n'a pas de champ de licence (package-lock.json avec lockfileVersion 1 ou sans version)"
-  licenses.dependency_licenses_what: "licences des dépendances des lockfiles de {ecosystems}"
+  licenses.dependency_licenses_what: "licences des dépendances de {ecosystems} (lockfiles, et manifestes sans lockfile)"
   licenses.dependency_licenses_unavailable: "les licences de ces dépendances ne peuvent pas être lues, donc la vérification des licences incompatibles (copyleft fort dans un projet permissif) ne les a pas couvertes : seuls package-lock.json (lockfileVersion 2 ou 3) et composer.lock portent cette donnée"
   licenses.fix_dependency_licenses_unavailable: "Vérifiez les licences de ces dépendances avec les outils de votre gestionnaire de paquets avant de publier ; pour npm, régénérez package-lock.json avec npm 7 ou plus récent (lockfileVersion 3)."
   licenses.unparsed_dependency_license:

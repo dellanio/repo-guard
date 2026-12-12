@@ -1026,3 +1026,64 @@ fn lockfile_grande_demais_ou_ilegivel_deixa_licencas_indisponiveis() {
         s.nao_verificados[0].o_que
     );
 }
+
+/// Revisão final, Importante 2 (Ruling L): em público, num projeto permissivo, manifesto de dependência
+/// sem lockfile que o `licenses` leia deixa as licenças daquele ecossistema indisponíveis.
+#[test]
+fn manifesto_sem_lockfile_deixa_licencas_indisponiveis() {
+    let pacote = r#"{"name": "app", "dependencies": {"left-pad": "^1.3.0"}}"#;
+    let cargo = "[package]\nname = \"x\"\nversion = \"0.1.0\"\n\n[dependencies]\nserde = \"1\"\n";
+    let arquivos = [
+        ("LICENSE", MIT),
+        ("package.json", pacote),
+        ("Cargo.toml", cargo),
+    ];
+    let s = rodar_em(&arquivos, Visibilidade::Publica);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+    let n = &s.nao_verificados[0];
+    assert_eq!(n.motivo.chave(), "licenses.dependency_licenses_unavailable");
+    let o = n.o_que.em(Idioma::En);
+    for eco in ["npm", "crates.io"] {
+        assert!(o.contains(eco), "{o}");
+    }
+    // Em privado o licenses não olha dependências.
+    let p = rodar_em(&arquivos, Visibilidade::Privada);
+    assert!(p.nao_verificados.is_empty(), "{:?}", p.nao_verificados);
+    // Catálogo de versões do Gradle sozinho: Maven.
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        ("gradle/libs.versions.toml", "[versions]\n"),
+    ]);
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+    assert!(s.nao_verificados[0].o_que.em(Idioma::En).contains("Maven"));
+}
+
+#[test]
+fn manifesto_com_lockfile_legivel_na_pasta_ou_acima_nao_e_indisponivel() {
+    let pacote = r#"{"name": "app", "dependencies": {"left-pad": "^1.3.0"}}"#;
+    let lock = fixture("composer-lock");
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        ("package.json", pacote),
+        ("packages/web/package.json", pacote),
+        (
+            "package-lock.json",
+            "{\"lockfileVersion\": 3, \"packages\": {}}",
+        ),
+        ("php/composer.json", "{}"),
+        ("php/composer.lock", &lock),
+    ]);
+    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+    // Lockfile só numa subpasta não cobre o manifesto de cima.
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        ("package.json", pacote),
+        (
+            "web/package-lock.json",
+            "{\"lockfileVersion\": 3, \"packages\": {}}",
+        ),
+    ]);
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+    assert!(s.nao_verificados[0].o_que.em(Idioma::En).contains("npm"));
+}

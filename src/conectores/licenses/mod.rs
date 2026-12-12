@@ -4,8 +4,8 @@
 //!   licença que não é um texto SPDX);
 //! - `licenses.incompatible-dependency`: licenças das dependências de produção lidas do
 //!   `package-lock.json` (v2/v3) e do `composer.lock` (`dependencias`, `expressao`), só em modo público e
-//!   só num projeto permissivo. Os lockfiles dos demais ecossistemas (e o `package-lock.json` v1) deixam
-//!   um `not_verified` parcial;
+//!   só num projeto permissivo. Os lockfiles dos demais ecossistemas (e o `package-lock.json` v1), e os
+//!   manifestos de dependência sem lockfile do gerenciador, deixam um `not_verified` parcial;
 //! - `licenses.cc-by-sa-without-attribution` (`trechos`, só em modo público);
 //! - `licenses.assets-without-notice` (só em modo público) e `licenses.asset-without-origin` (`assets`).
 pub mod assets;
@@ -21,7 +21,7 @@ pub use spdx::{
     reconhecer_todos, textos_embutidos,
 };
 
-use crate::conectores::dependencies::ecossistemas::rotulo_de_lockfile;
+use crate::conectores::dependencies::ecossistemas::{manifestos_sem_lockfile, rotulo_de_lockfile};
 use crate::escopo::Escopo;
 use crate::i18n::{Msg, msg};
 use crate::modelo::{
@@ -83,10 +83,17 @@ struct Dependencias {
 
 /// Lê as licenças dos `npm-shrinkwrap.json`/`package-lock.json` (v2/v3) e `composer.lock` e aponta as
 /// dependências de produção em que toda alternativa tem copyleft forte. Os demais lockfiles (e os
-/// ilegíveis) ficam como indisponíveis. Na mesma pasta o npm dá precedência ao `npm-shrinkwrap.json`:
+/// ilegíveis) ficam como indisponíveis, e também o ecossistema de cada manifesto de dependência sem
+/// lockfile do gerenciador na pasta dele ou acima (`package.json` sem lockfile, `Cargo.toml` sem
+/// `Cargo.lock`): sem lockfile não há licença de dependência para ler. Na mesma pasta o npm dá precedência ao `npm-shrinkwrap.json`:
 /// o `package-lock.json` ao lado dele não é lido.
 fn dependencias(escopo: &Escopo, arquivos: &[String]) -> Dependencias {
     let mut d = Dependencias::default();
+    d.indisponiveis.extend(
+        manifestos_sem_lockfile(arquivos)
+            .into_iter()
+            .map(|(_, rotulo)| rotulo),
+    );
     for arq in arquivos {
         let base = nome_base(arq);
         let Some(rotulo) = rotulo_de_lockfile(arq) else {

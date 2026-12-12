@@ -408,6 +408,71 @@ fn trava_manifesto(l: &Lockfile) -> bool {
     }
 }
 
+/// A trava que um arquivo dá, só pelo nome: `(pasta, gerenciador)`. Um lockfile que trava manifesto
+/// trava a própria pasta; um lock por configuração do Gradle trava o módulo (o pai de `gradle/`): para a
+/// spec o formato trava, mesmo sem o OSV-Scanner lê-lo.
+fn trava_por_nome(caminho: &str) -> Option<(&str, Gerenciador)> {
+    if let Some(p) = pasta_de_locks_gradle(caminho) {
+        let modulo = p
+            .strip_suffix(DEPENDENCY_LOCKS)
+            .unwrap_or("")
+            .trim_end_matches('/');
+        return Some((modulo, Gerenciador::Gradle));
+    }
+    lockfile_de(nome_base(caminho))
+        .filter(|l| trava_manifesto(l))
+        .map(|l| (pasta(caminho), l.gerenciador))
+}
+
+/// O manifesto em `caminho` tem lockfile do mesmo gerenciador na pasta dele ou numa acima (workspaces),
+/// ou, no Python, um requirements que trava em `pastas_requirements` na mesma pasta.
+fn travado(
+    caminho: &str,
+    gerenciador: Gerenciador,
+    travas: &BTreeSet<(&str, Gerenciador)>,
+    pastas_requirements: &BTreeSet<&str>,
+) -> bool {
+    com_ancestrais(pasta(caminho))
+        .into_iter()
+        .any(|d| travas.contains(&(d, gerenciador)))
+        || (gerenciador == Gerenciador::Python && pastas_requirements.contains(pasta(caminho)))
+}
+
+/// O rótulo do ecossistema de um gerenciador, o mesmo de [`rotulo_de_lockfile`] para os lockfiles dele.
+fn rotulo_do_gerenciador(g: Gerenciador) -> String {
+    LOCKFILES
+        .iter()
+        .find(|l| l.gerenciador == g)
+        .and_then(|l| l.base)
+        .map_or_else(|| format!("{g:?}"), str::to_string)
+}
+
+/// Para o `licenses`: os manifestos (de [`MANIFESTOS`] e o catálogo de versões do Gradle) sem lockfile do
+/// mesmo gerenciador na pasta deles ou acima, com o rótulo do ecossistema, na ordem da lista. Só pelos
+/// nomes: qualquer `requirements*.txt` na mesma pasta trava um manifesto Python (o `licenses` não lê as
+/// licenças de nenhum dos dois), e o catálogo do Gradle vale com um lock do Gradle em qualquer pasta.
+pub fn manifestos_sem_lockfile(arquivos: &[String]) -> Vec<(String, String)> {
+    let travas: BTreeSet<(&str, Gerenciador)> =
+        arquivos.iter().filter_map(|c| trava_por_nome(c)).collect();
+    let pastas_requirements: BTreeSet<&str> = arquivos
+        .iter()
+        .filter(|c| e_requirements(nome_base(c)))
+        .map(|c| pasta(c))
+        .collect();
+    let gradle_travado = travas.iter().any(|(_, g)| *g == Gerenciador::Gradle);
+    let mut v = Vec::new();
+    for c in arquivos {
+        if let Some(m) = manifesto_de(nome_base(c)) {
+            if !travado(c, m.gerenciador, &travas, &pastas_requirements) {
+                v.push((c.clone(), rotulo_do_gerenciador(m.gerenciador)));
+            }
+        } else if e_libs_versions(c) && !gradle_travado {
+            v.push((c.clone(), rotulo_do_gerenciador(Gerenciador::Gradle)));
+        }
+    }
+    v
+}
+
 /// Planeja a varredura a partir dos arquivos da árvore de trabalho (relativos à raiz, com `/`). `ler`
 /// devolve o conteúdo de um arquivo, e só é chamado para `requirements*.txt`.
 pub fn planejar(arquivos: &[String], ler: &dyn Fn(&str) -> Option<Vec<u8>>) -> Plano {
@@ -425,23 +490,17 @@ pub fn planejar(arquivos: &[String], ler: &dyn Fn(&str) -> Option<Vec<u8>>) -> P
     for caminho in arquivos {
         let caminho = caminho.as_str();
         let base = nome_base(caminho);
+        if let Some(t) = trava_por_nome(caminho) {
+            travas.insert(t);
+        }
         if let Some(p) = pasta_de_locks_gradle(caminho) {
             pastas_locks_gradle.insert(p);
-            // Para a spec o formato trava o módulo (o pai de `gradle/`), mesmo sem o OSV-Scanner lê-lo.
-            let modulo = p
-                .strip_suffix(DEPENDENCY_LOCKS)
-                .unwrap_or("")
-                .trim_end_matches('/');
-            travas.insert((modulo, Gerenciador::Gradle));
             gradle_lockfile_em_algum_lugar = true;
         } else if let Some(l) = lockfile_de(base) {
             match l.base {
                 Some(eco) => {
                     plano.levar.push((caminho.to_string(), eco));
                     plano.ecossistemas.insert(eco);
-                    if trava_manifesto(l) {
-                        travas.insert((pasta(caminho), l.gerenciador));
-                    }
                     if l.nome == "gradle.lockfile" {
                         gradle_lockfile_em_algum_lugar = true;
                     }
@@ -493,11 +552,7 @@ pub fn planejar(arquivos: &[String], ler: &dyn Fn(&str) -> Option<Vec<u8>>) -> P
     }
 
     for (caminho, gerenciador) in manifestos {
-        let travado = com_ancestrais(pasta(caminho))
-            .into_iter()
-            .any(|d| travas.contains(&(d, gerenciador)))
-            || (gerenciador == Gerenciador::Python && pastas_requirements.contains(pasta(caminho)));
-        if !travado {
+        if !travado(caminho, gerenciador, &travas, &pastas_requirements) {
             plano.nao_verificados.push(nao_verificado(
                 caminho,
                 msg::dependencies_lockfile_missing(),
