@@ -95,7 +95,7 @@ Ejecuta el Gitleaks del manifiesto sobre una copia temporal del alcance (árbol,
 
 #### `secure-defaults`: regresiones respecto a los valores seguros por defecto
 
-Lee la configuración de nginx, Apache, HAProxy, Caddy y Traefik, `go.mod`, `go.work` y `//go:debug`, y `Cargo.toml`. Con Opengrep, también lee el código de la aplicación en Go, Python, JavaScript/TypeScript, Java/Kotlin y C# (verificación de certificado desactivada, versiones antiguas de TLS, listas fijas de grupos de intercambio de claves); sin Opengrep, esa revisión del código aparece como no verificada. Sin configuración se aplica el valor por defecto del runtime y no se reporta nada.
+Lee la configuración de nginx, Apache, HAProxy, Caddy y Traefik, `go.mod`, `go.work` y `//go:debug`, y `Cargo.toml`. Con Opengrep, también lee el código de la aplicación en Go, Python, JavaScript/TypeScript, Java/Kotlin y C# (verificación de certificado desactivada, versiones antiguas de TLS, listas fijas de grupos de intercambio de claves); sin Opengrep, esa revisión del código aparece como no verificada. En el código de la aplicación, la evidencia de un hallazgo es el mensaje de la propia regla, nunca la línea de código. Sin configuración se aplica el valor por defecto del runtime y no se reporta nada.
 
 | Regla | Severidad | Objetivo |
 |---|:---:|---|
@@ -133,7 +133,7 @@ Lee la configuración de nginx, Apache, HAProxy, Caddy y Traefik, `go.mod`, `go.
 
 #### `sast`: criptografía débil (Opengrep 2.1.0)
 
-Ejecuta el Opengrep del manifiesto sobre una copia del árbol de trabajo, con reglas escritas para repo-guard e integradas en el binario (Python, JavaScript/TypeScript, Java, Kotlin, Go, C#, PHP y Ruby). No tiene código propio: es un conector declarativo (consulta la [guía de conectores](docs/connectors.md#the-declarative-flavor), en inglés). Carpetas como `tests/` y `vendor/` también se analizan.
+Ejecuta el Opengrep del manifiesto sobre una copia del árbol de trabajo, con reglas escritas para repo-guard e integradas en el binario (Python, JavaScript/TypeScript, Java, Kotlin, Go, C#, PHP y Ruby). No tiene código propio: es un conector declarativo (consulta la [guía de conectores](docs/connectors.md#the-declarative-flavor), en inglés). Carpetas como `tests/` y `vendor/` también se analizan. La evidencia de un hallazgo es el mensaje de la propia regla, nunca la línea de código, así que el informe no lleva valores del archivo.
 
 | Regla | Severidad | Objetivo |
 |---|:---:|---|
@@ -143,11 +143,11 @@ Ejecuta el Opengrep del manifiesto sobre una copia del árbol de trabajo, con re
 
 #### `patterns`: patrones de riesgo (Safe Anything 1.2.1)
 
-Ejecuta el Safe Anything del manifiesto sobre una copia del árbol de trabajo. Cada hallazgo se convierte en `patterns.<regla de Safe Anything>` (por ejemplo `patterns.code.eval`), y la evidencia es el mensaje del propio Safe Anything en lugar de un fragmento del archivo. Las reglas cuyo problema pertenece a otro conector (secretos, criptografía débil, TLS, GitHub Actions) se descartan, para que nada se informe dos veces.
+Ejecuta el Safe Anything del manifiesto sobre una copia del árbol de trabajo. Cada hallazgo se convierte en `patterns.<regla de Safe Anything>` (por ejemplo `patterns.code.eval`), y la evidencia es el mensaje del propio Safe Anything en lugar de un fragmento del archivo. Un hallazgo cuyo problema pertenece a otro conector (secretos, criptografía débil, TLS, GitHub Actions) solo se descarta cuando ese conector también examina el archivo, para que nada se informe dos veces y nada se descarte en un archivo que el dueño nunca examina: TLS sin verificación en PHP o Rust, o una versión antigua de TLS en un `site.conf`, sigue saliendo como `patterns.*`.
 
 | Regla | Severidad | Objetivo |
 |---|:---:|---|
-| `patterns.*` | según la fuente | Patrones de riesgo en el código, la configuración o los secretos. |
+| `patterns.*` | según la fuente | Patrones de riesgo en el código o la configuración. |
 
 #### `actions`: workflows de GitHub Actions (zizmor 1.33.1 y actionlint 1.7.12)
 
@@ -476,7 +476,7 @@ El idioma cambia solo el texto escrito para personas. Las claves del JSON, los i
 
 ## 🔒 Seguridad y modelo de privacidad
 
-- **Solo lectura:** repo-guard nunca ejecuta código, scripts, hooks ni archivos de compilación del repositorio analizado, y nunca invoca el binario `git` (solo Safe Anything lo invoca, confinado a la copia; consulta las Limitaciones).
+- **Solo lectura:** repo-guard nunca ejecuta código, scripts, hooks ni archivos de compilación del repositorio analizado, y nunca invoca el binario `git` (solo Safe Anything lo invoca, y Opengrep puede invocarlo, ambos confinados a la copia; consulta las Limitaciones).
 - **Análisis sin conexión:** `scan` no abre conexiones de red. `doctor --install` es el único comando que usa la red, y solo obtiene las URLs del manifiesto integrado.
 - **Descargas verificadas:** solo HTTPS, un tope de 200 MiB, el SHA-256 comprobado antes de extraer y una instalación atómica.
 - **Herramientas aisladas:** las herramientas externas se ejecutan con el entorno vacío, un límite de tiempo de 100 segundos, topes de salida de 64 MiB y una carpeta de trabajo fuera del repositorio analizado.
@@ -506,13 +506,15 @@ Las pruebas que ejecutan las herramientas reales (Gitleaks, Opengrep, Safe Anyth
 - Los stacks detectados que no tienen un conector propio dan como resultado una evaluación parcial.
 - El contenido que existe solo en el historial (binarios grandes, configuración de clientes de la nube) todavía no se evalúa y aparece en `manual_review`.
 - `sast`, `patterns`, `actions` y la parte de código de `secure-defaults` miran solo el árbol de trabajo (archivos rastreados y archivos no rastreados que Git no ignora), no el historial. `secrets` y `forbidden-files` sí miran el historial.
-- Los archivos que configuran las herramientas nunca les llegan: `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `zizmor.yml`/`zizmor.yaml` y `actionlint.yml`/`actionlint.yaml`, en cualquier carpeta. Cada uno aparece en la cobertura como retenido (`coverage.tool_config_withheld`), de modo que un repositorio no puede ocultar hallazgos incluyendo uno de ellos.
+- Los archivos que configuran las herramientas nunca les llegan: `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `zizmor.yml`/`zizmor.yaml` y `actionlint.yml`/`actionlint.yaml`, en cualquier carpeta. Un workflow en `.github/workflows/` es la excepción: nunca se retiene, aunque se llame `zizmor.yml` o `actionlint.yml`, porque zizmor y actionlint se ejecutan con su propia configuración desactivada y siguen auditando ese archivo. Cada archivo retenido aparece en la cobertura (`coverage.tool_config_withheld`), de modo que un repositorio no puede ocultar hallazgos incluyendo uno de ellos.
 - Opengrep se ejecuta con su lista de ignorados por defecto desactivada, así que `tests/`, `vendor/` y carpetas parecidas se analizan. Opengrep siempre omite los archivos `*.min.js`; aparecen en la cobertura (`coverage.tool_skipped`).
 - Safe Anything no tiene opción para desactivar su comentario de supresión en línea, así que un hallazgo silenciado de ese modo no se informa. `loose-suppressions` señala esos comentarios.
-- Safe Anything ejecuta `git ls-files` por su cuenta, con el `git` que haya en tu `PATH`. repo-guard lo confina a la copia del árbol de trabajo, así que nunca ve otro repositorio ni la configuración de Git del sistema. Los archivos que Safe Anything omite aparecen en la cobertura. Las carpetas omitidas (como las de dependencias) y los archivos omitidos por extensión (imágenes, fuentes, archivos comprimidos, ejecutables y bibliotecas, `.map`, `.jsonl`, `.log`) se agrupan con un recuento. Los archivos que podrían ocultar código (`*.min.js`, archivos por encima del límite de tamaño y archivos con un byte NUL en los primeros 8 KB) se listan uno por uno. Los archivos vacíos no se listan.
+- Safe Anything ejecuta `git ls-files` por su cuenta, con el `git` que haya en tu `PATH`. repo-guard lo confina a la copia del árbol de trabajo, así que nunca ve otro repositorio ni la configuración de Git del sistema. Opengrep se ejecuta con el mismo confinamiento, por si invoca `git`. Los archivos que Safe Anything omite aparecen en la cobertura. Las carpetas omitidas (como las de dependencias) y los archivos omitidos por extensión (imágenes, fuentes, audio y vídeo, archivos comprimidos, ejecutables y bibliotecas, `.map`, `.jsonl`, `.log`) se agrupan con un recuento. Los archivos que podrían ocultar código (`*.min.js`, archivos por encima del límite de tamaño y archivos con un byte NUL en los primeros 8 KB) se listan uno por uno. Los archivos vacíos no se listan.
 - zizmor se ejecuta solo sin red, así que sus auditorías en línea quedan fuera.
 - Opengrep y zizmor no publican un archivo de sumas: su integridad proviene del digest SHA-256 fijado, que GitHub muestra para cada archivo de la release. Las firmas Cosign no se verifican.
 - La parte de código de `secure-defaults` necesita Opengrep. Sin él, las comprobaciones de configuración siguen ejecutándose y el informe dice que la parte de código no se verificó.
+- En Windows, cada herramienta se ejecuta en un Job Object que termina todo su árbol de procesos. Un proceso nieto que la herramienta cree en los microsegundos antes de quedar asociada al Job puede escapar de él.
+- En Unix, cada herramienta se ejecuta en su propio grupo de procesos, así que Ctrl+C en repo-guard no llega a los procesos de la herramienta: siguen ejecutándose hasta terminar por sí solos.
 - Las traducciones distintas del inglés se hicieron con ayuda de IA y pueden tener errores; un texto que falta sale en inglés (consulta [Idioma del informe](#idioma-del-informe)).
 
 ---

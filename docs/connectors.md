@@ -112,7 +112,7 @@ ignore file, so folders such as `tests/` and `vendor/` are scanned too.
 | `args` | The tool arguments, fixed in the declaration. They hold only literal text and the three placeholders below, never text from the repository. |
 | `output` | The format of the tool output. The only one accepted is `opengrep-json` (the JSON of Opengrep: `results`, `errors` and `paths.scanned`). It is JSON and not SARIF because the SARIF of Opengrep names a file it could not analyze only inside free text, so it cannot give honest coverage. |
 | `exit_codes` | The exit codes that mean "the tool ran". Not empty. Any other code, or a process ended by a signal, makes the validator `not_verified`. |
-| `files` | Globs of the files the tool receives. They are also what counts as scanned: a validator applies only when some file of the scope matches. When none does, it is `skipped` with the message `validator.no_matching_files`. |
+| `files` | Globs of the files the tool receives. A validator applies only when some file of the scope matches; when none does, it is `skipped` with the message `validator.no_matching_files`. Matching `files` does not make a file scanned: only a file the tool received that comes back in `paths.scanned`, and not in `errors`, counts as scanned (see [Coverage](#coverage)). |
 
 ### The placeholders
 
@@ -139,13 +139,16 @@ so the `check_id` that Opengrep prints is the rule `id` as written:
   exists only in another language goes in a `pattern-regex` (see `src/conectores/sast/rules/weak-crypto.yml`
   and `src/conectores/secure-defaults/rules/tls-code.yml`);
 - the level of a finding comes from the catalog and is fixed per rule, so a rule of a declarative connector
-  cannot use `level: from_source`.
+  cannot use `level: from_source`;
+- the `message` of a rule is the evidence of its findings, because the report never shows the matched code
+  (`extra.lines` is never read). Write it as static text, with no metavariable such as `$X`, which Opengrep
+  would replace with code from the repository; a test checks every embedded rule.
 
 ### Coverage
 
 The engine reads the coverage from the tool output, never from the repository:
 
-- a file that matches `files` and appears in `paths.scanned` is scanned;
+- a file the tool received (it matches `files` and was copied) that appears in `paths.scanned` is scanned;
 - a file that Opengrep reports in `errors` (it could not analyze it) is not counted as scanned and is
   listed in `coverage.excluded` with the reason;
 - a file the tool received but silently skipped (it is neither in `paths.scanned` nor in `errors`, for
@@ -156,15 +159,19 @@ The engine reads the coverage from the tool output, never from the repository:
 - a path that is not valid on every platform (such as `aux.py` or a name with `:`) is never given to the
   tool: it is listed with `coverage.path_not_portable`.
 
-The tool runs on a copy that keeps the original layout, with a clean environment, its own empty home folder
-and a time limit. On a timeout, the whole process tree is ended.
+The tool runs on a copy that keeps the original layout, with a clean environment, its own empty home folder,
+`GIT_CEILING_DIRECTORIES` set to the folder above the copy and `GIT_CONFIG_NOSYSTEM=1` (a `git` the tool calls
+never finds a repository around the copy nor the system Git configuration), and a time limit. On a timeout, the whole process tree is ended.
 
 ### Files that configure tools never reach them
 
 The repository must not be able to switch a check off, so these files are left out of every copy given to a
 tool: `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `zizmor.yml`, `zizmor.yaml`,
-`actionlint.yml` and `actionlint.yaml`. They are compared by base name, in any folder, ignoring case. Each
-one is listed in `coverage.excluded` with the code `coverage.tool_config_withheld`. The list is
+`actionlint.yml` and `actionlint.yaml`. They are compared by base name, in any folder, ignoring case. One
+exception: a file under `.github/workflows/` is a workflow, never tool configuration, even when it is named
+`zizmor.yml`, `zizmor.yaml`, `actionlint.yml` or `actionlint.yaml` (zizmor runs with `--no-config` and
+actionlint with an explicit `-config-file`, so neither reads it as configuration). Each withheld file is
+listed in `coverage.excluded` with the code `coverage.tool_config_withheld`. The list is
 `CONFIGS_DE_FERRAMENTA`, in `src/materializar.rs`.
 
 ## How to register a new connector

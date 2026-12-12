@@ -95,7 +95,7 @@ Runs the manifest's Gitleaks on a temporary copy of the scope (tree, history and
 
 #### `secure-defaults`: regressions from secure defaults
 
-Reads nginx, Apache, HAProxy, Caddy and Traefik configuration, `go.mod`, `go.work` and `//go:debug`, and `Cargo.toml`. With Opengrep, it also reads application code in Go, Python, JavaScript/TypeScript, Java/Kotlin and C# (certificate verification turned off, old TLS versions, fixed key-exchange group lists); without Opengrep, that code check is listed as not verified. No configuration means the runtime default applies, and nothing is reported.
+Reads nginx, Apache, HAProxy, Caddy and Traefik configuration, `go.mod`, `go.work` and `//go:debug`, and `Cargo.toml`. With Opengrep, it also reads application code in Go, Python, JavaScript/TypeScript, Java/Kotlin and C# (certificate verification turned off, old TLS versions, fixed key-exchange group lists); without Opengrep, that code check is listed as not verified. In application code, the evidence of a finding is the rule's own message, never the line of code. No configuration means the runtime default applies, and nothing is reported.
 
 | Rule | Severity | Objective |
 |---|:---:|---|
@@ -133,7 +133,7 @@ Reads nginx, Apache, HAProxy, Caddy and Traefik configuration, `go.mod`, `go.wor
 
 #### `sast`: weak cryptography (Opengrep 2.1.0)
 
-Runs the manifest's Opengrep on a copy of the working tree, with rules written for repo-guard and embedded in the binary (Python, JavaScript/TypeScript, Java, Kotlin, Go, C#, PHP and Ruby). It has no code of its own: it is a declarative connector (see the [connector guide](docs/connectors.md#the-declarative-flavor), in English). Folders such as `tests/` and `vendor/` are scanned too.
+Runs the manifest's Opengrep on a copy of the working tree, with rules written for repo-guard and embedded in the binary (Python, JavaScript/TypeScript, Java, Kotlin, Go, C#, PHP and Ruby). It has no code of its own: it is a declarative connector (see the [connector guide](docs/connectors.md#the-declarative-flavor), in English). Folders such as `tests/` and `vendor/` are scanned too. The evidence of a finding is the rule's own message, never the line of code, so the report does not carry values from the file.
 
 | Rule | Severity | Objective |
 |---|:---:|---|
@@ -143,11 +143,11 @@ Runs the manifest's Opengrep on a copy of the working tree, with rules written f
 
 #### `patterns`: risky patterns (Safe Anything 1.2.1)
 
-Runs the manifest's Safe Anything on a copy of the working tree. Each finding becomes `patterns.<Safe Anything rule>` (for example `patterns.code.eval`), and the evidence is Safe Anything's own message instead of a snippet of the file. Rules whose problem another connector owns (secrets, weak cryptography, TLS, GitHub Actions) are dropped, so nothing is reported twice.
+Runs the manifest's Safe Anything on a copy of the working tree. Each finding becomes `patterns.<Safe Anything rule>` (for example `patterns.code.eval`), and the evidence is Safe Anything's own message instead of a snippet of the file. A finding whose problem another connector owns (secrets, weak cryptography, TLS, GitHub Actions) is dropped only when that connector also examines the file, so nothing is reported twice and nothing is dropped from a file the owner never examines: TLS verification turned off in PHP or Rust, or an old TLS version in a `site.conf`, still comes out as `patterns.*`.
 
 | Rule | Severity | Objective |
 |---|:---:|---|
-| `patterns.*` | from the source | Risky patterns in code, configuration or secrets. |
+| `patterns.*` | from the source | Risky patterns in code or configuration. |
 
 #### `actions`: GitHub Actions workflows (zizmor 1.33.1 and actionlint 1.7.12)
 
@@ -476,7 +476,7 @@ The language changes only the text written for people. JSON keys, rule ids, enum
 
 ## 🔒 Security & Privacy Model
 
-- **Read only:** repo-guard never runs code, scripts, hooks or build files from the scanned repository, and never calls the `git` binary (only Safe Anything does, confined to the copy; see Limitations).
+- **Read only:** repo-guard never runs code, scripts, hooks or build files from the scanned repository, and never calls the `git` binary (only Safe Anything does, and Opengrep may, both confined to the copy; see Limitations).
 - **Offline scan:** `scan` makes no network connections. `doctor --install` is the only command that uses the network, and it only fetches the URLs in the built-in manifest.
 - **Verified downloads:** HTTPS only, a 200 MiB cap, the SHA-256 checked before extraction, and an atomic install.
 - **Isolated tools:** external tools run with a cleared environment, a 100-second time limit, 64 MiB output caps, and a working folder outside the scanned repository.
@@ -506,13 +506,15 @@ The tests that run the real tools (Gitleaks, Opengrep, Safe Anything, zizmor and
 - Detected stacks without their own connector come out as a partial evaluation.
 - Content that exists only in history (large binaries, cloud client config) is not evaluated yet and shows up in `manual_review`.
 - `sast`, `patterns`, `actions` and the code part of `secure-defaults` look only at the working tree (tracked files, and untracked files that Git does not ignore), not at history. `secrets` and `forbidden-files` do look at history.
-- The files that configure the tools never reach them: `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `zizmor.yml`/`zizmor.yaml` and `actionlint.yml`/`actionlint.yaml`, in any folder. Each one is listed in the coverage as withheld (`coverage.tool_config_withheld`), so a repository cannot hide findings by shipping one of them.
+- The files that configure the tools never reach them: `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `zizmor.yml`/`zizmor.yaml` and `actionlint.yml`/`actionlint.yaml`, in any folder. A workflow under `.github/workflows/` is the exception: it is never withheld, even when it is named `zizmor.yml` or `actionlint.yml`, because zizmor and actionlint run with their own configuration switched off and still audit it. Each withheld file is listed in the coverage (`coverage.tool_config_withheld`), so a repository cannot hide findings by shipping one of them.
 - Opengrep runs with its default ignore list turned off, so `tests/`, `vendor/` and similar folders are scanned. Opengrep always skips `*.min.js` files; they are listed in the coverage (`coverage.tool_skipped`).
 - Safe Anything has no option to switch off its inline suppression comment, so a finding silenced that way is not reported. `loose-suppressions` points those comments out.
-- Safe Anything runs `git ls-files` itself, with the `git` found on your `PATH`. repo-guard confines it to the copy of the working tree, so it never sees another repository or the system Git configuration. The files Safe Anything skips are listed in the coverage. Skipped folders (such as dependency folders) and files skipped by extension (images, fonts, archives, executables and libraries, `.map`, `.jsonl`, `.log`) are grouped with a count. The files that could hide code (`*.min.js`, files over the size limit and files with a NUL byte in their first 8 KB) are listed one by one. Empty files are not listed.
+- Safe Anything runs `git ls-files` itself, with the `git` found on your `PATH`. repo-guard confines it to the copy of the working tree, so it never sees another repository or the system Git configuration. Opengrep runs with the same confinement, in case it calls `git`. The files Safe Anything skips are listed in the coverage. Skipped folders (such as dependency folders) and files skipped by extension (images, fonts, audio and video, archives, executables and libraries, `.map`, `.jsonl`, `.log`) are grouped with a count. The files that could hide code (`*.min.js`, files over the size limit and files with a NUL byte in their first 8 KB) are listed one by one. Empty files are not listed.
 - zizmor runs offline only, so its online audits are left out.
 - Opengrep and zizmor publish no checksums file: their integrity comes from the pinned SHA-256 digest that GitHub shows for each release asset. Cosign signatures are not verified.
 - The code part of `secure-defaults` needs Opengrep. Without it, the configuration checks still run and the report says the code part was not verified.
+- On Windows, each tool runs in a Job Object that ends its whole process tree. A grandchild process that the tool starts in the microseconds before it is assigned to the Job can escape it.
+- On Unix, each tool runs in its own process group, so Ctrl+C on repo-guard does not reach the tool's processes: they keep running until they finish on their own.
 - Translations other than English were made with AI help and may have mistakes; a missing text comes out in English (see [Report language](#report-language)).
 
 ---

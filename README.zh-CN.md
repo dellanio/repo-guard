@@ -95,7 +95,7 @@
 
 #### `secure-defaults`：安全默认值的退化
 
-读取 nginx、Apache、HAProxy、Caddy 和 Traefik 的配置，`go.mod`、`go.work` 和 `//go:debug`，以及 `Cargo.toml`。安装 Opengrep 后，还会读取 Go、Python、JavaScript/TypeScript、Java/Kotlin 和 C# 的应用代码（关闭证书验证、旧版 TLS、固定的密钥交换组列表）；没有 Opengrep 时，这项代码检查会列为未验证。没有配置意味着采用运行时默认值，此时不会报告任何内容。
+读取 nginx、Apache、HAProxy、Caddy 和 Traefik 的配置，`go.mod`、`go.work` 和 `//go:debug`，以及 `Cargo.toml`。安装 Opengrep 后，还会读取 Go、Python、JavaScript/TypeScript、Java/Kotlin 和 C# 的应用代码（关闭证书验证、旧版 TLS、固定的密钥交换组列表）；没有 Opengrep 时，这项代码检查会列为未验证。在应用代码中，发现的证据是规则本身的消息，绝不是那一行代码。没有配置意味着采用运行时默认值，此时不会报告任何内容。
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
@@ -133,7 +133,7 @@
 
 #### `sast`：弱加密（Opengrep 2.1.0）
 
-用清单中的 Opengrep 扫描工作树的副本，规则是为 repo-guard 编写并内置在二进制文件中的（Python、JavaScript/TypeScript、Java、Kotlin、Go、C#、PHP 和 Ruby）。它没有自己的代码，是一个声明式连接器（见[连接器指南](docs/connectors.md#the-declarative-flavor)，英文）。`tests/` 和 `vendor/` 等文件夹同样会被扫描。
+用清单中的 Opengrep 扫描工作树的副本，规则是为 repo-guard 编写并内置在二进制文件中的（Python、JavaScript/TypeScript、Java、Kotlin、Go、C#、PHP 和 Ruby）。它没有自己的代码，是一个声明式连接器（见[连接器指南](docs/connectors.md#the-declarative-flavor)，英文）。`tests/` 和 `vendor/` 等文件夹同样会被扫描。发现的证据是规则本身的消息，绝不是那一行代码，因此报告不会带出文件中的值。
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
@@ -143,11 +143,11 @@
 
 #### `patterns`：风险模式（Safe Anything 1.2.1）
 
-用清单中的 Safe Anything 扫描工作树的副本。每个发现都会变成 `patterns.<Safe Anything 规则>`（例如 `patterns.code.eval`），证据是 Safe Anything 自己的消息，而不是文件中的片段。问题归属于其他连接器的规则（密钥、弱加密、TLS、GitHub Actions）会被丢弃，因此同一个问题不会被报告两次。
+用清单中的 Safe Anything 扫描工作树的副本。每个发现都会变成 `patterns.<Safe Anything 规则>`（例如 `patterns.code.eval`），证据是 Safe Anything 自己的消息，而不是文件中的片段。问题归属于其他连接器（密钥、弱加密、TLS、GitHub Actions）的发现，只有在该连接器也检查这个文件时才会被丢弃，因此同一个问题不会被报告两次，归属连接器从不检查的文件中的发现也不会被丢弃：PHP 或 Rust 中关闭的 TLS 验证，或 `site.conf` 中的旧版 TLS，仍会作为 `patterns.*` 报告。
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
-| `patterns.*` | 取决于来源 | 代码、配置或密钥中的风险模式。 |
+| `patterns.*` | 取决于来源 | 代码或配置中的风险模式。 |
 
 #### `actions`：GitHub Actions 工作流（zizmor 1.33.1 和 actionlint 1.7.12）
 
@@ -476,7 +476,7 @@ language: pt-BR   # en（默认）、pt-BR、es、fr 或 zh-CN
 
 ## 🔒 安全与隐私模型
 
-- **只读：** repo-guard 从不运行被扫描仓库中的代码、脚本、钩子或构建文件，也从不调用 `git` 二进制文件（只有 Safe Anything 会调用，且被限制在副本内；见限制）。
+- **只读：** repo-guard 从不运行被扫描仓库中的代码、脚本、钩子或构建文件，也从不调用 `git` 二进制文件（只有 Safe Anything 会调用，Opengrep 也可能调用，两者都被限制在副本内；见限制）。
 - **离线扫描：** `scan` 不建立任何网络连接。`doctor --install` 是唯一使用网络的命令，并且只获取内置清单中的 URL。
 - **经过验证的下载：** 仅限 HTTPS，上限 200 MiB，解压前校验 SHA-256，并以原子方式安装。
 - **隔离的工具：** 外部工具在清空的环境中运行，时间限制为 100 秒，输出上限为 64 MiB，工作目录位于被扫描仓库之外。
@@ -506,13 +506,15 @@ cargo test --locked
 - 检测到但没有专属连接器的技术栈，评估结果为部分评估。
 - 仅存在于历史中的内容（大型二进制文件、云客户端配置）暂不评估，会显示在 `manual_review` 中。
 - `sast`、`patterns`、`actions` 以及 `secure-defaults` 的代码部分只查看工作树（已跟踪的文件，以及 Git 没有忽略的未跟踪文件），不查看历史。`secrets` 和 `forbidden-files` 会查看历史。
-- 用于配置工具的文件不会交给这些工具：`.gitignore`、`.semgrepignore`、`.safe-anything-ignore`、`zizmor.yml`/`zizmor.yaml` 和 `actionlint.yml`/`actionlint.yaml`，任何文件夹中的都一样。每个文件都会在覆盖范围中列为已扣留（`coverage.tool_config_withheld`），因此仓库无法靠附带其中之一来隐藏发现。
+- 用于配置工具的文件不会交给这些工具：`.gitignore`、`.semgrepignore`、`.safe-anything-ignore`、`zizmor.yml`/`zizmor.yaml` 和 `actionlint.yml`/`actionlint.yaml`，任何文件夹中的都一样。`.github/workflows/` 下的工作流是例外：即使名为 `zizmor.yml` 或 `actionlint.yml` 也从不扣留，因为 zizmor 和 actionlint 运行时已关闭自身配置，仍会审计这个文件。每个被扣留的文件都会列在覆盖范围中（`coverage.tool_config_withheld`），因此仓库无法靠附带其中之一来隐藏发现。
 - Opengrep 运行时关闭了默认的忽略列表，因此 `tests/`、`vendor/` 等文件夹也会被扫描。Opengrep 始终跳过 `*.min.js` 文件，它们会列在覆盖范围中（`coverage.tool_skipped`）。
 - Safe Anything 没有关闭行内抑制注释的选项，因此以这种方式被静默的发现不会被报告。`loose-suppressions` 会指出这些注释。
-- Safe Anything 会自己运行 `git ls-files`，使用你 `PATH` 中的 `git`。repo-guard 把它限制在工作树副本内，因此它看不到其他仓库，也看不到系统的 Git 配置。Safe Anything 跳过的文件会列在覆盖范围中。被跳过的文件夹（如依赖文件夹）和按扩展名跳过的文件（图片、字体、压缩包、可执行文件和库、`.map`、`.jsonl`、`.log`）按数量归并。可能藏有代码的文件（`*.min.js`、超过大小限制的文件，以及前 8 KB 中含有 NUL 字节的文件）则逐个列出。空文件不会列出。
+- Safe Anything 会自己运行 `git ls-files`，使用你 `PATH` 中的 `git`。repo-guard 把它限制在工作树副本内，因此它看不到其他仓库，也看不到系统的 Git 配置。Opengrep 也以同样的限制运行，以防它调用 `git`。Safe Anything 跳过的文件会列在覆盖范围中。被跳过的文件夹（如依赖文件夹）和按扩展名跳过的文件（图片、字体、音频和视频、压缩包、可执行文件和库、`.map`、`.jsonl`、`.log`）按数量归并。可能藏有代码的文件（`*.min.js`、超过大小限制的文件，以及前 8 KB 中含有 NUL 字节的文件）则逐个列出。空文件不会列出。
 - zizmor 只离线运行，因此它的在线审计不在检查之列。
 - Opengrep 和 zizmor 不发布校验和文件：它们的完整性依赖固定的 SHA-256 摘要，该摘要由 GitHub 为每个发布文件显示。Cosign 签名不会被校验。
 - `secure-defaults` 的代码部分需要 Opengrep。没有它时，配置检查仍会运行，报告会说明代码部分未被验证。
+- 在 Windows 上，每个工具都在一个 Job Object 中运行，它会结束该工具的整个进程树。工具在被关联到 Job 之前的几微秒内启动的孙进程可能逃脱。
+- 在 Unix 上，每个工具都在自己的进程组中运行，因此对 repo-guard 按 Ctrl+C 不会传到工具的进程：它们会继续运行，直到自行结束。
 - 英语以外的翻译在 AI 协助下完成，可能有错误；缺少的文本会以英语输出（参见[报告语言](#报告语言)）。
 
 ---
