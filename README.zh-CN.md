@@ -167,7 +167,7 @@
 
 #### `dependencies`：已知漏洞（OSV-Scanner 2.7.1）
 
-在只包含锁文件的副本上，以 `--offline` 运行清单中的 OSV-Scanner，对照 OSV 漏洞数据库的本地副本（8 个生态：npm、PyPI、Go、Packagist、Maven、RubyGems、crates.io 和 NuGet，约 312 MB，参见[漏洞数据库](#漏洞数据库)）。扫描期间不会产生任何网络流量。发现的级别取自其漏洞组的 OSV 评分（9.0 及以上为严重，7.0 到 8.9 为高，4.0 到 6.9 为中，低于 4.0 或没有评分为低），恶意软件包（任何 `MAL-*` 通告）一律为严重。有清单但没有锁文件、锁文件无法读取、以及缺少数据库的生态，都会显示为 `not_verified` 并附带修复方法，绝不会是 `ok`。数据库的时效按仓库所用生态中最旧的一个计算：超过 7 天会增加一条低级别发现，使用 `production` 配置时超过 30 天会让该连接器变为 `not_verified`。
+在只包含锁文件的副本上，以 `--offline` 运行清单中的 OSV-Scanner，对照 OSV 漏洞数据库的本地副本（8 个生态：npm、PyPI、Go、Packagist、Maven、RubyGems、crates.io 和 NuGet，约 312 MB，参见[漏洞数据库](#漏洞数据库)）。扫描期间不会产生任何网络流量。发现的级别取自其漏洞组的 OSV 评分（9.0 及以上为严重，7.0 到 8.9 为高，4.0 到 6.9 为中，低于 4.0 或没有评分为低），恶意软件包（任何 `MAL-*` 通告）一律为严重。有清单但没有锁文件、锁文件无法读取或 OSV-Scanner 没有读取、以及缺少数据库的生态，都会显示为 `not_verified` 并附带修复方法，绝不会是 `ok`。数据库的时效按仓库所用生态中最旧的一个计算：超过 7 天会增加一条低级别发现，使用 `production` 配置时超过 30 天会让该连接器变为 `not_verified`。
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
@@ -539,12 +539,13 @@ cargo test --locked
 - OSV 服务器没有为其数据库 zip 发布签名或校验和。`doctor` 只检查每个 zip 能否打开、每个条目能否通过 CRC32，因此只能发现损坏的下载，发现不了篡改。
 - 只扫描数据库所含 8 个生态的锁文件。其他生态（Conan、Pub、Hex 等）的锁文件会在覆盖范围中列为未扫描。
 - 在所在文件夹或上级文件夹中没有锁文件的清单（`package.json`、`pyproject.toml`、`Cargo.toml`、`Gemfile`、`composer.json`、`build.gradle`、`*.csproj`，或只有 `gradle/libs.versions.toml`）会显示为 `not_verified` 并附带说明。它绝不会是 `ok`，也绝不会按版本范围的最低版本去猜。
-- requirements 文件只有在每个依赖都用 `==` 固定时才会被扫描。带有 `-r` 或 `-c` 引用时，只有被引用的仓库内文件也全部固定，才算固定（引用链上限为深度 32 和 1000 个文件）。否则该文件不会发送给 OSV-Scanner，并显示为未验证。
+- requirements 文件只有在每个依赖都用 `==` 固定时才会被扫描。带有 `-r` 或 `-c` 引用时，只有被引用的仓库内文件也全部固定，才算固定（引用链上限为深度 32 和 1000 个文件）。否则该文件不会发送给 OSV-Scanner，并显示为未验证。OSV-Scanner 只读取文件名中 `requirements` 和 `.txt` 都是小写的 requirements 文件，因此像 `Requirements.txt` 这样的文件也不会发送，并显示为未验证。
+- repo-guard 无法交给 OSV-Scanner 的锁文件（超过 5,000,000 字节、符号链接、无法读取或文件名不可移植），以及 OSV-Scanner 收到但没有读取的锁文件，都会显示为未验证，绝不会是 `ok`。OSV-Scanner 读取后没有找到任何包的锁文件会列在覆盖范围中。当 OSV-Scanner 以退出码 1 结束并写出 repo-guard 无法识别的错误行时，该连接器同样会部分未验证。
 - 从 `pom.xml` 中只读取带字面版本号的直接依赖，该文件会列在覆盖范围中。
 - `gradle/dependency-locks/` 中的 Gradle 锁文件不会被 OSV-Scanner 读取：该模块会显示为“格式不受支持”。`gradle.lockfile` 和 `buildscript-gradle.lockfile` 会被发送。
 - OSV-Scanner 还会把信息性通告（例如 RustSec 的 “unmaintained” 通告）作为 `dependencies.cve` 报告，没有评分时级别为低。对本仓库的扫描会显示一条（chrono 0.4.45，RUSTSEC-2026-0543）。恶意软件包（任何 `MAL-*` 通告）显示为严重。
-- 项目许可证的识别方式是：把许可证文件与内置于二进制文件中的 21 个 SPDX 文本比对（词二元组 Dice 系数至少 0.90），或者文件中只有 `SPDX-License-Identifier` 行。这 21 个之外的有效 SPDX 标识符会被识别，但按非宽松许可处理。文本来自 `spdx/license-list-data` v3.29.0。
-- 依赖的许可证只从 `package-lock.json` 和 `npm-shrinkwrap.json`（lockfileVersion 2 或 3；在其所在文件夹中以 shrinkwrap 为准）以及 `composer.lock` 读取。其他所有生态（包括已固定的 requirements 和 Gradle 锁文件）只会给出一条“依赖许可证不可用”的未验证项，且仅限公开扫描。只有项目许可证被识别且为宽松许可时才会执行该检查。开发依赖不在检查范围内，LGPL 不会被标记。
+- 项目许可证的识别方式是：把许可证文件与内置于二进制文件中的 21 个 SPDX 文本比对（词二元组 Dice 系数至少 0.90），或者文件中只有 `SPDX-License-Identifier` 行，且其中每个标识符都在 SPDX 许可证列表中（已内置，共 740 个标识符）或是 `LicenseRef-*` 标识符；其他任何标识符都会给出 `licenses.non-spdx`。这 21 个之外的有效 SPDX 标识符或 `LicenseRef-*` 标识符会被识别，但按非宽松许可处理。括号嵌套超过 64 层的表达式不会被识别。文本和标识符列表来自 `spdx/license-list-data` v3.29.0。
+- 依赖的许可证只从 `package-lock.json` 和 `npm-shrinkwrap.json`（lockfileVersion 2 或 3；在其所在文件夹中以 shrinkwrap 为准）以及 `composer.lock` 读取。其他所有生态（包括已固定的 requirements 和 Gradle 锁文件），以及所在文件夹或上级文件夹中没有其包管理器锁文件的依赖清单（例如没有 `package-lock.json` 的 `package.json`，或没有 `Cargo.lock` 的 `Cargo.toml`），合起来只会给出一条“依赖许可证不可用”的未验证项，且仅限公开扫描。只有项目许可证被识别且为宽松许可时才会执行该检查。开发依赖不在检查范围内，LGPL 不会被标记。GPL 常见的非 SPDX 写法（`GPLv2`、`GPLv3`、`GPL-2`、`GPL-3`、`GPL2`、`GPL3` 和 `AGPLv3`，也包括带 `+` 或 `-or-later` 的写法）按强 copyleft 处理。括号嵌套超过 64 层的依赖许可证按无法解析处理。
 - CC-BY-SA 署名检查（规则 `licenses.cc-by-sa-without-attribution`）和第三方资源检查都是启发式的。CC-BY-SA 扫描会在覆盖范围中列出超过 1 MiB 的文本文件和无法读取的文件。
 - 英语以外的翻译在 AI 协助下完成，可能有错误；缺少的文本会以英语输出（参见[报告语言](#报告语言)）。
 

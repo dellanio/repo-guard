@@ -1,13 +1,16 @@
 # Viabilidade das ferramentas e das bibliotecas
 
-Data da verificação: 2026-12-10. Plataformas consideradas: `windows-x64`, `linux-x64`, `linux-arm64`.
+Data da verificação: 2026-12-10 (o Trivy saiu da v1 em 2026-12-12, ver "Decisão: o Trivy sai da v1"). Plataformas
+consideradas: `windows-x64`, `linux-x64`, `linux-arm64`.
 
 ## Resumo da decisão
 
-- Os sete scanners têm asset oficial nativo nas três plataformas. Não há lacuna de binário.
+- Os seis scanners da v1 (Opengrep, zizmor, actionlint, OSV-Scanner, Gitleaks e Safe Anything) têm asset oficial
+  nativo nas três plataformas. Não há lacuna de binário. O Trivy, avaliado aqui como sétimo, foi descartado em
+  2026-12-12 (seção "Decisão: o Trivy sai da v1"); a avaliação dele fica como registro.
 - As lacunas são de verificação de integridade (Opengrep e zizmor não publicam arquivo de checksums) e de
-  supressão inline (Safe Anything e Trivy não têm opção confirmada para desligá-la). Cada uma tem a limitação
-  documentada na seção "Lacunas e limitações".
+  supressão inline (o Safe Anything não tem opção para desligá-la). Cada uma tem a limitação documentada na seção
+  "Lacunas e limitações".
 - O `gix` 0.91.0 cobre todos os itens exigidos (seção "Bibliotecas Rust"). Nenhuma capacidade ficou
   "não confirmada" nele.
 - `serde_yaml_ng` 0.10.0 segue como escolha, com ressalva de manutenção lenta; `serde_norway` é a reserva.
@@ -144,12 +147,13 @@ JSON; Off = modo offline; Sup = dá para desligar a supressão inline.
 ## Lacunas e limitações
 
 Não há lacuna de plataforma: nenhum scanner precisa de substituto para `windows-x64`, `linux-x64` ou `linux-arm64`.
+A lacuna "Trivy sem opção confirmada para desligar `trivy:ignore`" deixou de existir com o descarte do Trivy em
+2026-12-12.
 
 | Lacuna | Substituta ou limitação documentada |
 | --- | --- |
 | Opengrep e zizmor sem arquivo de checksums | Opengrep: verificar a assinatura Cosign (`.sig` e `.cert`) do asset. zizmor: fixar no manifesto de scanners o SHA-256 conferido manualmente na adoção da versão (o digest exibido pelo GitHub serve de conferência cruzada). Limitação: a verificação depende de o manifesto do repo-guard guardar a soma. |
 | Safe Anything sem opção para desligar `safe-anything:ignore` | Limitação documentada: o relatório pode omitir achados suprimidos por comentário. Mitigação: sem a opção, o repo-guard não pode afirmar "cobertura sem supressões" para essa ferramenta; os achados dela devem ser marcados como "sujeitos a supressão inline". Também não há equivalente a `--no-ignores`. |
-| Trivy sem opção confirmada para desligar `trivy:ignore` | Limitação documentada, de alcance restrito: a supressão inline só vale para achados de configuração (IaC). Mitigação: restringir o uso do Trivy a vulnerabilidades e segredos (`--scanners vuln,secret`), onde não há supressão inline, e deixar `--ignorefile` apontando para um arquivo vazio para neutralizar `.trivyignore`. A neutralização do `.trivyignore.yaml` e a ausência de uma flag para o inline devem ser reconfirmadas na etapa de instalação dos scanners. |
 | actionlint e OSV-Scanner sem supressão inline | Sem lacuna: não existe mecanismo inline. Para OSV-Scanner, controlar o arquivo de configuração (`--config`); para actionlint, não herdar `-ignore` nem configuração do repositório auditado. |
 | Modo offline de actionlint e Gitleaks não documentado | Sem rede por desenho; confirmar com teste em ambiente sem rede na etapa de instalação dos scanners (critério de aceite do manifesto). |
 | Arquitetura do asset Windows do Opengrep (`windows_x86`) | Tratado como x86-64 pelo nome e pelo workflow; confirmar com `--version` e `file`/`dumpbin` na adoção. |
@@ -232,7 +236,7 @@ padrão seguro, `doctor --install`). Onde um valor do plano divergia da fonte, v
 - Armadilha do `.gitleaksignore`: além de `--gitleaks-ignore-path`, o código sempre carrega
   `<caminho varrido>/.gitleaksignore` (e `./.gitleaksignore`, pelo padrão `.`). Não há flag para desligar isso.
   Achados cujo fingerprint esteja no arquivo do repositório auditado somem do relatório. Limitação a documentar,
-  como a do Trivy e do Safe Anything (seção "Lacunas e limitações").
+  como a do Safe Anything (seção "Lacunas e limitações").
 - O `dir` **não respeita `.gitignore`** e percorre a árvore inteira com `filepath.WalkDir`, inclusive `.git/`
   (só filtra pela lista de permissões da configuração; o padrão embutido ignora imagens, binários comuns, `go.sum`
   etc.). Links simbólicos são pulados, salvo `--follow-symlinks`. Para varrer só os arquivos rastreados, a
