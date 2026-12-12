@@ -595,13 +595,14 @@ fn manifesto_embutido_traz_o_gitleaks_da_tarefa_0() {
 }
 
 #[test]
-fn manifesto_tem_as_cinco_ferramentas() {
+fn manifesto_tem_as_seis_ferramentas() {
     let esperado = [
         ("gitleaks", "8.30.1"),
         ("opengrep", "2.1.0"),
         ("safe-anything", "1.2.1"),
         ("zizmor", "1.33.1"),
         ("actionlint", "1.7.12"),
+        ("osv-scanner", "2.7.1"),
     ];
     assert_eq!(FERRAMENTAS.len(), esperado.len());
     for (nome, versao) in esperado {
@@ -635,6 +636,45 @@ fn manifesto_tem_as_cinco_ferramentas() {
         "safe-anything-v1.2.1-x86_64-pc-windows-msvc/safe-anything.exe"
     );
     assert_eq!(w.nome_instalado(), "safe-anything.exe");
+}
+
+#[test]
+fn manifesto_tem_osv_scanner() {
+    let f = ferramentas::buscar("osv-scanner").expect("osv-scanner fora do manifesto");
+    assert_eq!(f.versao, "2.7.1");
+    let esperado = [
+        (
+            Plataforma::WindowsX64,
+            "osv-scanner_windows_amd64.exe",
+            "osv-scanner.exe",
+            "7121dcf420aefbbf89a7f0050c4d3094e079ff93afd334dfc96f16b02ec85800",
+        ),
+        (
+            Plataforma::LinuxX64,
+            "osv-scanner_linux_amd64",
+            "osv-scanner",
+            "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8",
+        ),
+        (
+            Plataforma::LinuxArm64,
+            "osv-scanner_linux_arm64",
+            "osv-scanner",
+            "983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81",
+        ),
+    ];
+    for (plataforma, asset, membro, sha) in esperado {
+        let p = f
+            .pacote(plataforma)
+            .unwrap_or_else(|| panic!("sem pacote para {plataforma}"));
+        assert_eq!(
+            p.url,
+            format!("https://github.com/google/osv-scanner/releases/download/v2.7.1/{asset}")
+        );
+        assert_eq!(p.sha256, sha, "{plataforma}");
+        assert_eq!(p.formato, FormatoPacote::Binario, "{plataforma}");
+        assert_eq!(p.membro, membro, "{plataforma}");
+        assert!(p.companheiros.is_empty(), "{plataforma}");
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -1324,9 +1364,14 @@ fn doctor_install_nao_baixa_o_que_ja_esta_instalado() {
     // Sem rede: com tudo instalado na versão do manifesto, o --install não chama o download.
     let tmp = TempDir::new().unwrap();
     let pasta = tmp.path().join("tools");
+    // Toda ferramenta do manifesto instalada (falsa): nenhuma deve ser baixada.
+    let p = plataforma_atual().expect("plataforma suportada");
+    for f in FERRAMENTAS {
+        let d = pasta.join(f.nome).join(f.versao);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join(f.pacote(p).unwrap().nome_instalado()), BINARIO_FALSO).unwrap();
+    }
     let dir = pasta.join("gitleaks").join("8.30.1");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join(nome_binario_gitleaks()), BINARIO_FALSO).unwrap();
     let o = doctor(&pasta, tmp.path())
         .arg("--install")
         .output()

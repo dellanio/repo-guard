@@ -4,7 +4,7 @@ stacks: [universal]
 public_only: false
 status: planned
 flavor: rust
-tools: []
+tools: [osv-scanner]
 order: 40
 rules:
   - id: dependencies.outdated-database

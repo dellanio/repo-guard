@@ -16,8 +16,8 @@
 #     Every other entry in the package is ignored (but still checked for unsafe paths).
 #
 # Source of the SHA-256 (the signatures, such as Cosign, are not verified):
-# - gitleaks, actionlint and safe-anything: the checksums file published with the release, which also
-#   matches the `digest` of the GitHub release API;
+# - gitleaks, actionlint, safe-anything and osv-scanner: the checksums file published with the release
+#   (`osv-scanner_SHA256SUMS` for osv-scanner), which also matches the `digest` of the GitHub release API;
 # - opengrep and zizmor: the `digest` that the GitHub release API reports for the asset, because these
 #   projects publish no checksums file. The zizmor Windows sum was also checked against the Scoop manifest.
 #
@@ -123,3 +123,23 @@ tools:
         sha256: 325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
         format: tar.gz
         member: actionlint
+
+  # SHA-256 source: the checksums file of the release (`osv-scanner_SHA256SUMS`); it matches the API `digest`.
+  - name: osv-scanner
+    version: 2.7.1
+    packages:
+      - platform: windows-x64
+        url: https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_windows_amd64.exe
+        sha256: 7121dcf420aefbbf89a7f0050c4d3094e079ff93afd334dfc96f16b02ec85800
+        format: binary
+        member: osv-scanner.exe
+      - platform: linux-x64
+        url: https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64
+        sha256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+        format: binary
+        member: osv-scanner
+      - platform: linux-arm64
+        url: https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_arm64
+        sha256: 983d22fbad9724514e3fcc6acc83b5fa64c5ffa6b0d9f510028f22c1b223ff81
+        format: binary
+        member: osv-scanner
