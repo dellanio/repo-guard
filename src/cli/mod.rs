@@ -47,6 +47,12 @@ pub fn erro_texto(idioma: Idioma, texto: &str) -> ExitCode {
     ExitCode::from(SAIDA_ERRO)
 }
 
+/// Mostra o erro sem encerrar: para quem conta as falhas e decide o código de saída no fim (o
+/// `doctor`, que segue para a próxima ferramenta ou base).
+pub fn mostrar_erro(idioma: Idioma, m: &Msg) {
+    eprintln!("{}", t(idioma, &msg::cli_error(t(idioma, m))));
+}
+
 pub fn visibilidade_da_flag(publico: bool, privado: bool) -> Option<Visibilidade> {
     if publico {
         Some(Visibilidade::Publica)

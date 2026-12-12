@@ -1,4 +1,4 @@
-use super::{SAIDA_ERRO, erro, erro_texto};
+use super::{SAIDA_ERRO, erro, erro_texto, mostrar_erro};
 use repoguard::config::{caminho_denylist, carregar_config, carregar_denylist};
 use repoguard::escopo::descobrir_raiz;
 use repoguard::ferramentas::base_osv::{
@@ -179,7 +179,7 @@ fn cmd_install(install: bool, update_db: bool, idioma: Idioma) -> ExitCode {
                     )
                 ),
                 Err(e) => {
-                    erro(idioma, &msg::doctor_osv_db_failed(nome, e.texto(idioma)));
+                    mostrar_erro(idioma, &msg::doctor_osv_db_failed(nome, e.texto(idioma)));
                     falhas_base += 1;
                 }
             }
@@ -233,7 +233,7 @@ fn instalar_ferramentas(pasta: &Path, p: Plataforma, idioma: Idioma) -> u32 {
                         t(idioma, &msg::doctor_tool_installed(f.nome, "", f.versao))
                     ),
                     Err(e) => {
-                        erro(
+                        mostrar_erro(
                             idioma,
                             &msg::doctor_install_tool_failed(e.texto(idioma), f.nome),
                         );
