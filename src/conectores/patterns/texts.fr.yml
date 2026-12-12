@@ -3,7 +3,7 @@
 
 patterns.*:
   title: "Constat de Safe Anything"
-  why: "Le scanner a trouvé un motif risqué dans le code, la configuration ou un secret."
+  why: "Le scanner a trouvé un motif risqué dans le code ou la configuration."
   how_to_fix: "Suivez la description du constat et corrigez-le, ou consignez un waiver justifié."
 
 messages:

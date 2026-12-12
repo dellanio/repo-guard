@@ -3,7 +3,7 @@
 
 patterns.*:
   title: "Achado do Safe Anything"
-  why: "O scanner encontrou um padrão de risco em código, configuração ou segredo."
+  why: "O scanner encontrou um padrão de risco em código ou configuração."
   how_to_fix: "Siga a descrição do achado e corrija ou registre um waiver justificado."
 
 messages:

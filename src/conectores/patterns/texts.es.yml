@@ -3,7 +3,7 @@
 
 patterns.*:
   title: "Hallazgo de Safe Anything"
-  why: "El escáner encontró un patrón de riesgo en el código, la configuración o un secreto."
+  why: "El escáner encontró un patrón de riesgo en el código o la configuración."
   how_to_fix: "Siga la descripción del hallazgo y corríjalo o registre un waiver justificado."
 
 messages:

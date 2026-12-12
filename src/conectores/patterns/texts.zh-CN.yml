@@ -2,7 +2,7 @@
 # （见 docs/connectors.md 的“Translating”一节）。
 patterns.*:
   title: "Safe Anything 发现项"
-  why: "扫描器在代码、配置或密钥中发现了有风险的模式。"
+  why: "扫描器在代码或配置中发现了有风险的模式。"
   how_to_fix: "按发现项的描述进行修复，或记录一条有理由的豁免。"
 
 messages:

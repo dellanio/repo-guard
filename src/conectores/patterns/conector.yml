@@ -7,15 +7,15 @@ flavor: rust
 tools: [safe-anything]
 order: 30
 # Safe Anything 1.2.1 sobre a cópia da árvore de trabalho (`--offline --include-tests --fail-on never --json`).
-# Regras com dono ativo em outro conector (segredos, criptografia fraca, TLS, GitHub Actions) são
-# descartadas: `dono_externo` em `mod.rs`. Limitação: o Safe Anything não tem flag para desligar a
+# Achados de regras com dono ativo em outro conector (segredos, criptografia fraca, TLS, GitHub Actions)
+# são descartados só quando o dono cobre o arquivo: `descartada` e `dono_cobre` em `mod.rs`. Limitação: o Safe Anything não tem flag para desligar a
 # supressão inline no código; essa supressão vale.
 rules:
   - id: patterns.*
     level: from_source
     public_only: false
     title: "Safe Anything finding"
-    why: "The scanner found a risky pattern in code, configuration or a secret."
+    why: "The scanner found a risky pattern in code or configuration."
     how_to_fix: "Follow the finding's description and fix it or record a justified waiver."
     how_to_verify: "repoguard scan --format json (filter rule `patterns.*`)"
     sources:

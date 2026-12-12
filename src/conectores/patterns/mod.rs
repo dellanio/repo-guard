@@ -15,12 +15,22 @@
 //!
 //! Limitação: o Safe Anything não tem flag para desligar a supressão inline no código; ela vale.
 //!
-//! Dono único: regra cujo problema tem dono **ativo** em outro conector é descartada (`dono_externo`):
-//! `secret.*` (secrets), `code.weak-hash` e `code.weak-cipher` (sast), `code.tls-verify-off` e
-//! `config.weak-tls-version` (secure-defaults), `config.gha-*` da tabela (actions). Regra cujo dono ainda
-//! é `planned` continua saindo como `patterns.*`, para nada sumir enquanto o dono não existe.
+//! Dono único: o achado de uma regra cujo problema tem dono **ativo** em outro conector é descartado
+//! (`descartada`) só quando o dono cobre aquele arquivo (Ruling 21):
+//! - `secret.*`: `secrets`, em qualquer arquivo;
+//! - `code.weak-hash` e `code.weak-cipher`: `sast`, nos arquivos de `run.files` dele (lidos de
+//!   `DECLARATIVOS`);
+//! - `code.tls-verify-off`: `secure-defaults`, no código que a parte com o Opengrep confere;
+//! - `config.weak-tls-version`: `secure-defaults`, nos arquivos que os leitores de configuração leem;
+//! - `config.gha-*` da tabela: `actions`, nos workflows e actions.
+//!
+//! Fora disso (PHP com `CURLOPT_SSL_VERIFYPEER`, um `site.conf` com TLS antigo) o achado sai como
+//! `patterns.<regra>`: um problema que nenhum outro conector vai relatar nunca some calado. Regra cujo
+//! dono ainda é `planned` também continua saindo como `patterns.*`.
 
-use crate::conectores::declarativo::ORCAMENTO;
+use crate::conectores::actions::workflow;
+use crate::conectores::declarativo::{DECLARATIVOS, ORCAMENTO, conjunto_de_arquivos};
+use crate::conectores::padrao_seguro;
 use crate::escopo::Escopo;
 use crate::ferramentas::executar::{TIMEOUT_FERRAMENTA, pasta_pessoal_isolada, rodar_em};
 use crate::ferramentas::{self, Ferramenta};
@@ -31,12 +41,14 @@ use crate::materializar::{
 };
 use crate::modelo::{Critica, Evidencia, ItemFora, NaoVerificado, Nivel, Texto};
 use crate::validador::{Contexto, Estado, SaidaValidador, Validador, esperado};
+use globset::GlobSet;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::Path;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 const ID: &str = "patterns";
@@ -121,11 +133,36 @@ pub fn dono_externo(regra_sa: &str) -> Option<&'static str> {
     }
 }
 
-/// `true` se a regra tem dono em outro conector **ativo** (o achado sai pelo dono, não por aqui).
-pub fn descartada(regra_sa: &str) -> bool {
+/// Os arquivos que o `sast` recebe: os globs de `run.files` do `conector.yml` dele, como o build os gerou
+/// em `DECLARATIVOS`. Sem o `sast` declarativo, nenhum (e nada é descartado em nome dele).
+static ARQUIVOS_DO_SAST: LazyLock<GlobSet> = LazyLock::new(|| {
+    DECLARATIVOS
+        .iter()
+        .find(|d| d.id == "sast")
+        .map_or_else(GlobSet::empty, |d| conjunto_de_arquivos(d.arquivos))
+});
+
+/// `true` se o dono da regra (`dono_externo`) examina `caminho` (relativo, com `/`).
+pub fn dono_cobre(regra_sa: &str, caminho: &str) -> bool {
+    match dono_externo(regra_sa) {
+        Some("secrets") => true,
+        Some("sast") => ARQUIVOS_DO_SAST.is_match(caminho),
+        Some("secure-defaults") if regra_sa == "code.tls-verify-off" => {
+            padrao_seguro::codigo_conferido(caminho)
+        }
+        Some("secure-defaults") => padrao_seguro::configuracao_lida(caminho),
+        Some("actions") => workflow::tipo(caminho).is_some(),
+        _ => false,
+    }
+}
+
+/// `true` se o achado da regra em `caminho` sai pelo dono, não por aqui: o dono está **ativo** e cobre
+/// o arquivo (`dono_cobre`). Senão o achado sai como `patterns.<regra>`.
+pub fn descartada(regra_sa: &str, caminho: &str) -> bool {
     dono_externo(regra_sa)
         .and_then(esperado)
         .is_some_and(|e| e.estado == Estado::Ativo)
+        && dono_cobre(regra_sa, caminho)
 }
 
 /// Um achado do Safe Anything, sem o trecho do código (`snippet`) nem o resto: só o que o repo-guard usa.
@@ -491,12 +528,12 @@ pub fn montar(
 
     let mut criticas = Vec::new();
     for a in &rel.achados {
-        if descartada(&a.regra) {
-            continue;
-        }
         let Some(o) = achar(&a.caminho) else {
             continue;
         };
+        if descartada(&a.regra, &o.relativo_na_pasta) {
+            continue;
+        }
         let mut local = o.local.clone();
         local.linha = a.linha.filter(|l| *l > 0);
         let evidencia = if a.mensagem.is_empty() {

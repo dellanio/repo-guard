@@ -386,6 +386,13 @@ fn go_ignorado(caminho: &str) -> bool {
         .any(|p| matches!(p, "vendor" | "testdata" | "node_modules"))
 }
 
+/// `true` se algum leitor de configuração deste módulo lê `caminho` (nginx, Apache, HAProxy, Caddy,
+/// Traefik, `go.mod`, `go.work`, fonte Go e `Cargo.toml`). O `patterns` usa para saber se o
+/// `secure-defaults` cobre o arquivo de um achado do Safe Anything.
+pub(crate) fn configuracao_lida(caminho: &str) -> bool {
+    !tipos_do_caminho(caminho).is_empty()
+}
+
 fn tipos_do_caminho(caminho: &str) -> Vec<Tipo> {
     let mut v: Vec<Tipo> = GLOBS
         .iter()
@@ -417,6 +424,12 @@ fn tem_go_work_acima(go_mod: &str, arquivos: &HashSet<&str>) -> bool {
 }
 
 static CODIGO: LazyLock<GlobSet> = LazyLock::new(|| conjunto(&ARQUIVOS_DE_CODIGO));
+
+/// `true` se `caminho` é código que a parte com o Opengrep confere (o filtro dela). O `patterns` usa para
+/// saber se o `secure-defaults` cobre o arquivo de um achado do Safe Anything.
+pub(crate) fn codigo_conferido(caminho: &str) -> bool {
+    CODIGO.is_match(caminho)
+}
 
 /// Algum arquivo do escopo é código que a parte com o Opengrep confere?
 fn tem_codigo(escopo: &Escopo) -> bool {

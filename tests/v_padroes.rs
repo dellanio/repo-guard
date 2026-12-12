@@ -11,7 +11,7 @@ mod comum;
 use comum::RepoTeste;
 use repoguard::catalogo::{self, NivelRegra};
 use repoguard::conectores::padroes::{
-    AchadoSA, Padroes, RelatorioSA, ambiente_da_execucao, descartada, dono_externo,
+    AchadoSA, Padroes, RelatorioSA, ambiente_da_execucao, descartada, dono_cobre, dono_externo,
     executar_safe_anything, interpretar, montar, pulado_pelo_safe_anything, tem_byte_zero,
 };
 use repoguard::config::ConfigProjeto;
@@ -311,7 +311,18 @@ fn todo_dono_externo_esta_ativo() {
         let ativo = VALIDADORES_ESPERADOS
             .iter()
             .any(|e| e.id == dono && e.estado == Estado::Ativo);
-        assert_eq!(descartada(regra), ativo, "{regra}");
+        assert_eq!(descartada(regra, coberto(regra)), ativo, "{regra}");
+    }
+}
+
+/// Um arquivo que o dono da regra examina.
+fn coberto(regra: &str) -> &'static str {
+    match regra {
+        r if r.starts_with("secret.") => "qualquer/arquivo.txt",
+        "code.weak-hash" | "code.weak-cipher" => "py/hash.py",
+        "code.tls-verify-off" => "go/tls.go",
+        "config.weak-tls-version" => "deploy/nginx.conf",
+        _ => ".github/workflows/ci.yml",
     }
 }
 
@@ -328,15 +339,121 @@ fn descarta_so_com_dono_ativo() {
         "config.gha-unpinned-action",
         "config.gha-write-all",
     ] {
-        assert!(descartada(regra), "{regra}: dono ativo, descarta");
+        assert!(
+            descartada(regra, coberto(regra)),
+            "{regra}: dono ativo, descarta"
+        );
     }
     for regra in [
         "code.eval",
         "mobile.android-debuggable",
         "config.gha-outra-coisa",
     ] {
-        assert!(!descartada(regra), "{regra}: sem dono, mantém");
+        assert!(!descartada(regra, "src/a.py"), "{regra}: sem dono, mantém");
     }
+}
+
+/// Ruling 21: só se descarta onde o dono cobre o arquivo; fora disso o achado sai como `patterns.*`.
+#[test]
+fn descarta_so_onde_o_dono_cobre() {
+    // (regra, arquivo, descarta?)
+    for (regra, caminho, descarta) in [
+        // `secrets` cobre todo arquivo.
+        ("secret.aws-access-key", "js/secret.txt", true),
+        ("secret.hardcoded-password", "config/app.ini", true),
+        // `sast`: os globs de `run.files`.
+        ("code.weak-hash", "py/hash.py", true),
+        ("code.weak-hash", "hash.py", true),
+        ("code.weak-cipher", "src/Crypto.cs", true),
+        ("code.weak-hash", "lib/a.php", true),
+        ("code.weak-hash", "lib/a.rb", true),
+        ("code.weak-hash", "src/hash.rs", false),
+        ("code.weak-hash", "scripts/hash.sh", false),
+        ("code.weak-cipher", "src/cifra.c", false),
+        // `secure-defaults`, parte de código: Go, Python, JS/TS, Java/Kotlin e C#.
+        ("code.tls-verify-off", "go/tls.go", true),
+        ("code.tls-verify-off", "app/client.py", true),
+        ("code.tls-verify-off", "web/a.ts", true),
+        ("code.tls-verify-off", "lib/curl.php", false),
+        ("code.tls-verify-off", "src/client.rs", false),
+        ("code.tls-verify-off", "a.rb", false),
+        // `secure-defaults`, leitores de configuração.
+        ("config.weak-tls-version", "nginx.conf", true),
+        (
+            "config.weak-tls-version",
+            "etc/nginx/conf.d/site.conf",
+            true,
+        ),
+        ("config.weak-tls-version", "haproxy.cfg", true),
+        ("config.weak-tls-version", "site.conf", false),
+        ("config.weak-tls-version", "default.conf", false),
+        ("config.weak-tls-version", "deploy/site.conf", false),
+        ("config.weak-tls-version", "app/settings.py", false),
+        // `actions`: workflows e actions.
+        (
+            "config.gha-script-injection",
+            ".github/workflows/ci.yml",
+            true,
+        ),
+        ("config.gha-write-all", "a/action.yml", true),
+        ("config.gha-pull-request-target", "docs/exemplo.yml", false),
+        (
+            "config.gha-unpinned-action",
+            ".github/workflows/sub/x.yml",
+            false,
+        ),
+        // Sem dono.
+        ("code.eval", "js/ev.js", false),
+    ] {
+        assert_eq!(descartada(regra, caminho), descarta, "{regra} em {caminho}");
+        assert_eq!(dono_cobre(regra, caminho), descarta, "{regra} em {caminho}");
+    }
+}
+
+/// Os casos reais do revisor, de ponta a ponta por `montar`: PHP `CURLOPT_SSL_VERIFYPEER`, Rust
+/// `danger_accept_invalid_certs` e `site.conf` continuam saindo; o hash fraco em `.py` e a injeção no
+/// workflow continuam com o dono.
+#[test]
+fn achado_fora_da_cobertura_do_dono_sai_como_patterns() {
+    let achado = |regra: &str, caminho: &str| AchadoSA {
+        regra: regra.into(),
+        nivel: Nivel::Alto,
+        caminho: caminho.into(),
+        linha: Some(1),
+        mensagem: "m".into(),
+    };
+    let r = RelatorioSA {
+        achados: vec![
+            achado("code.tls-verify-off", "php/curl.php"),
+            achado("code.tls-verify-off", "rs/client.rs"),
+            achado("config.weak-tls-version", "site.conf"),
+            achado("code.weak-hash", "py/hash.py"),
+            achado("config.gha-script-injection", ".github/workflows/inj.yml"),
+        ],
+        arquivos_varridos: 5,
+        nao_lidos: vec![],
+        incompleto: false,
+    };
+    let d = tempfile::tempdir().unwrap();
+    let origens: Vec<Origem> = r.achados.iter().map(|a| origem(&a.caminho)).collect();
+    for o in &origens {
+        escrever(d.path(), &o.relativo_na_pasta, "x\n");
+    }
+    let s = montar(r, &origens, d.path(), SaidaValidador::default()).unwrap();
+    let mut saem: Vec<(&str, &str)> = s
+        .criticas
+        .iter()
+        .map(|c| (c.regra.as_str(), c.local.arquivo.as_deref().unwrap()))
+        .collect();
+    saem.sort();
+    assert_eq!(
+        saem,
+        vec![
+            ("patterns.code.tls-verify-off", "php/curl.php"),
+            ("patterns.code.tls-verify-off", "rs/client.rs"),
+            ("patterns.config.weak-tls-version", "site.conf"),
+        ]
+    );
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -886,4 +1003,69 @@ fn lockfile_ate_64_mib_nao_e_pulado() {
     )
     .unwrap();
     assert!(s.cobertura.fora.is_empty(), "{:?}", s.cobertura.fora);
+}
+
+/// Ruling 21 com o Safe Anything de verdade: TLS sem verificação em PHP e em Rust e protocolo antigo num
+/// `site.conf` não têm dono que cubra o arquivo e saem como `patterns.*`; o hash fraco em `.py` continua
+/// com o `sast`. Os trechos de risco são montados em tempo de execução (o repo-guard se varre).
+#[test]
+fn fora_da_cobertura_do_dono_com_a_ferramenta() {
+    if !com_ferramentas("fora_da_cobertura_do_dono_com_a_ferramenta") {
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let arquivos = [
+        (
+            "php/curl.php",
+            format!(
+                "<?php\ncurl_setopt($ch, CURLOPT_SSL_{}, false);\n",
+                "VERIFYPEER"
+            ),
+        ),
+        (
+            "rs/client.rs",
+            format!(
+                "fn c() {{ let c = reqwest::Client::builder().danger_accept_invalid_{}(true); }}\n",
+                "certs"
+            ),
+        ),
+        (
+            "site.conf",
+            format!("server {{\n  ssl_protocols {} TLSv1.1;\n}}\n", "TLSv1"),
+        ),
+        (
+            "py/hash.py",
+            format!("import hashlib\nh = hashlib.{}(b'x').hexdigest()\n", "md5"),
+        ),
+    ];
+    for (rel, c) in &arquivos {
+        escrever(d.path(), rel, c);
+    }
+    let ctx = contexto(&d, arquivos.iter().map(|(r, _)| r.to_string()).collect());
+    let s = Padroes
+        .executar(&ctx)
+        .expect("o Safe Anything precisa rodar");
+    let mut saem: Vec<(&str, &str)> = s
+        .criticas
+        .iter()
+        .map(|c| (c.regra.as_str(), c.local.arquivo.as_deref().unwrap_or("")))
+        .collect();
+    saem.sort();
+    saem.dedup();
+    assert!(
+        saem.contains(&("patterns.code.tls-verify-off", "php/curl.php")),
+        "{saem:?}"
+    );
+    assert!(
+        saem.contains(&("patterns.code.tls-verify-off", "rs/client.rs")),
+        "{saem:?}"
+    );
+    assert!(
+        saem.contains(&("patterns.config.weak-tls-version", "site.conf")),
+        "{saem:?}"
+    );
+    assert!(
+        !saem.iter().any(|(_, a)| *a == "py/hash.py"),
+        "o hash fraco em .py é do sast: {saem:?}"
+    );
 }
