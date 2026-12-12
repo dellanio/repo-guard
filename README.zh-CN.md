@@ -40,7 +40,7 @@
 **repo-guard**（`repoguard`）是一个单文件命令行程序，它对仓库运行一组检查，并回答一个问题：**这个仓库可以发布吗？**
 
 1. **检查 Git 保存的一切内容：** 当前工作树、历史中的每一次提交以及 Git Notes。
-2. **运行原生检查和固定版本的外部扫描器**（目前是 Gitleaks），每个都相互隔离、离线运行并有时间限制。
+2. **运行原生检查和固定版本的外部扫描器**（Gitleaks、Opengrep、Safe Anything、zizmor、actionlint 和 OSV-Scanner），每个都相互隔离、离线运行并有时间限制。
 3. **应用策略：** 配置档（`poc`、`standard`、`production`）、仓库可见性（公开或私有）以及有时限的例外（waiver）。
 4. **给出结论和退出码**，供 CI 使用，并提供文本、JSON 或 Markdown 格式的报告。
 
@@ -52,7 +52,7 @@
 
 - 📦 **单一二进制文件，使用 Rust 编写：** 无需运行时、无需安装程序、无需管理员权限。可在 Windows x64、Linux x64 和 Linux ARM64 上运行。
 - 🛡️ **从不执行被扫描的仓库：** 不运行构建脚本，不触发钩子，也不调用 `git` 二进制文件。Git 通过 [gix](https://github.com/GitoxideLabs/gitoxide) 在进程内读取。
-- 🔌 **100% 离线扫描：** `scan` 从不访问网络。只有 `doctor --install` 会下载内容。
+- 🔌 **100% 离线扫描：** `scan` 从不访问网络。只有 `doctor`（`--install` 和 `--update-db`）会下载内容。
 - 🔐 **经过验证的外部工具：** 内置清单为每个平台固定了每个工具的版本、URL 和 SHA-256。在打开安装包之前先校验哈希，不匹配则不安装任何内容。
 - 🙈 **密钥不会离开扫描器：** Gitleaks 以 `--redact` 运行，报告中显示 `[REDACTED:gitleaks:<rule>]` 而不是原始值。
 - 🚫 **被扫描的仓库无法关闭检查：** 其 `.gitleaks.toml`、`.gitleaksignore` 以及行内的 Gitleaks 抑制注释都会被忽略。只有带有作者、原因和到期日期（最长 90 天）的 waiver 才有效。
@@ -165,6 +165,28 @@
 | `actions.missing-top-level-permissions` | 🔵 | 工作流顶层没有 `permissions:` 块。 |
 | `actions.zizmor.*` | 取决于来源 | zizmor 对工作流、action 和 Dependabot 配置的其他审计（例如缓存投毒）。 |
 
+#### `dependencies`：已知漏洞（OSV-Scanner 2.7.1）
+
+在只包含锁文件的副本上，以 `--offline` 运行清单中的 OSV-Scanner，对照 OSV 漏洞数据库的本地副本（8 个生态：npm、PyPI、Go、Packagist、Maven、RubyGems、crates.io 和 NuGet，约 312 MB，参见[漏洞数据库](#漏洞数据库)）。扫描期间不会产生任何网络流量。发现的级别取自其漏洞组的 OSV 评分（9.0 及以上为严重，7.0 到 8.9 为高，4.0 到 6.9 为中，低于 4.0 或没有评分为低），恶意软件包（任何 `MAL-*` 通告）一律为严重。有清单但没有锁文件、锁文件无法读取、以及缺少数据库的生态，都会显示为 `not_verified` 并附带修复方法，绝不会是 `ok`。数据库的时效按仓库所用生态中最旧的一个计算：超过 7 天会增加一条低级别发现，使用 `production` 配置时超过 30 天会让该连接器变为 `not_verified`。
+
+| 规则 | 严重级别 | 目标 |
+|---|:---:|---|
+| `dependencies.cve` | 取决于来源 | 依赖在 OSV 数据库中存在已知漏洞。 |
+| `dependencies.outdated-database` | 🔵 | 超过 7 天的离线漏洞数据库。 |
+
+#### `licenses`：许可证（无需外部工具）
+
+用 Rust 读取仓库，不使用外部工具，也不联网。它把许可证文件与内置于二进制文件中的 SPDX 文本比对，以识别项目许可证。在公开扫描中，它还会检查依赖的许可证、没有署名的 CC-BY-SA 内容（规则 `licenses.cc-by-sa-without-attribution`）和第三方资源。
+
+| 规则 | 严重级别 | 目标 |
+|---|:---:|---|
+| `licenses.missing-license` | 🟠 | 没有许可证，任何人都无权合法使用代码或为其贡献。 |
+| `licenses.incompatible-dependency` | 🟠 🌐 | 宽松许可的项目中使用了强 copyleft 依赖（GPL、AGPL）。 |
+| `licenses.cc-by-sa-without-attribution` | 🟡 🌐 | 使用了 CC-BY-SA 内容但没有署名。 |
+| `licenses.assets-without-notice` | 🟡 🌐 | 第三方字体、图标、音频或模型没有 `NOTICE`。 |
+| `licenses.non-spdx` | 🟡 | 许可证不是可识别的 SPDX 标识符。 |
+| `licenses.asset-without-origin` | 🔵 | 资源没有声明来源。 |
+
 ### 路线图
 
 这些连接器已在目录中（因此 `repoguard explain` 认识它们的规则），但尚未运行。在运行之前，它们在报告中显示为 `not_verified`（“尚不可用”），绝不会显示为 `ok`。
@@ -262,22 +284,6 @@
 
 </details>
 
-<details>
-<summary><b>许可证与依赖</b>（<code>licenses</code>、<code>dependencies</code>）</summary>
-
-| 规则 | 严重级别 | 目标 |
-|---|:---:|---|
-| `licenses.missing-license` | 🟠 | 没有许可证，任何人都无权合法使用代码或为其贡献。 |
-| `licenses.incompatible-dependency` | 🟠 🌐 | 宽松许可的项目中使用了强 copyleft 依赖（GPL、AGPL）。 |
-| `licenses.cc-by-sa-without-attribution` | 🟡 🌐 | 使用了 CC-BY-SA 内容但没有署名。 |
-| `licenses.assets-without-notice` | 🟡 🌐 | 第三方字体、图标、音频或模型没有 `NOTICE`。 |
-| `licenses.non-spdx` | 🟡 | 许可证不是可识别的 SPDX 标识符。 |
-| `licenses.asset-without-origin` | 🔵 | 资源没有声明来源。 |
-| `dependencies.cve` | 取决于来源 | 依赖在 OSV 数据库中存在已知漏洞。 |
-| `dependencies.outdated-database` | 🔵 | 离线漏洞数据库已过时。 |
-
-</details>
-
 ---
 
 ## 🏗️ 架构与数据流
@@ -340,13 +346,13 @@ repoguard --version
 
 ### 外部工具
 
-部分连接器需要外部工具。目前有 Gitleaks（`secrets`）、Opengrep（`sast`，以及 `secure-defaults` 的代码部分）、Safe Anything（`patterns`），以及 zizmor 和 actionlint（`actions`）。为你的平台安装缺失的工具（`doctor --install` 会下载这五个）：
+部分连接器需要外部工具。目前有 Gitleaks（`secrets`）、Opengrep（`sast`，以及 `secure-defaults` 的代码部分）、Safe Anything（`patterns`）、zizmor 和 actionlint（`actions`），以及 OSV-Scanner（`dependencies`，单个约 59 MB 的二进制文件）。为你的平台安装缺失的工具（`doctor --install` 会下载这六个）：
 
 ```powershell
 repoguard doctor --install
 ```
 
-`doctor --install` 只通过 HTTPS 下载缺失的工具，在打开安装包之前根据内置清单校验 SHA-256，哈希不匹配则不安装任何内容。它不需要管理员权限。Opengrep 最大：在 Linux 上下载约 160 MB，在 Windows 上解压后约 200 MB（压缩包 zip 约 44 MB）。
+`doctor --install` 只通过 HTTPS 下载缺失的工具，在打开安装包之前根据内置清单校验 SHA-256，哈希不匹配则不安装任何内容。它不需要管理员权限。Opengrep 最大：在 Linux 上下载约 160 MB，在 Windows 上解压后约 200 MB（压缩包 zip 约 44 MB）。它还会获取缺失的 OSV 漏洞数据库（见下文）。
 
 | 设置 | 值 |
 |---|---|
@@ -361,6 +367,18 @@ repoguard doctor --install
 Missing 1 tool: gitleaks (secrets)
 → run: repoguard doctor --install
 ```
+
+### 漏洞数据库
+
+`dependencies` 读取 OSV 数据库的本地副本：每个生态一个 zip（npm、PyPI、Go、Packagist、Maven、RubyGems、crates.io 和 NuGet），合计约 312 MB。`doctor --install` 会获取缺失的 zip，`repoguard doctor --update-db` 会更新全部。`doctor` 会显示数据库的时效。数据库超过 7 天时 `scan` 会给出警告；使用 `--profile production` 时，超过 30 天该连接器为 `not_verified`。
+
+| 设置 | 值 |
+|---|---|
+| Windows 上的数据库目录 | `%LOCALAPPDATA%\repoguard\osv-db` |
+| Linux 上的数据库目录 | `~/.local/share/repoguard/osv-db` |
+| `REPOGUARD_OSV_DB_DIR` | 更改数据库目录。仅限绝对路径，原因与 `REPOGUARD_TOOLS_DIR` 相同。 |
+
+仓库用到、但没有数据库的生态会显示为 `not_verified`，修复方法是 `repoguard doctor --update-db`，绝不会是 `ok`。
 
 ---
 
@@ -394,6 +412,9 @@ repoguard waiver add --rule hygiene.missing-security-md --repository-scope --rea
 
 # 显示已安装和缺失的工具、黑名单，以及生效的配置档和可见性
 repoguard doctor
+
+# 下载或更新 OSV 漏洞数据库（8 个生态，约 312 MB）
+repoguard doctor --update-db
 ```
 
 ### `scan` 选项
@@ -477,8 +498,8 @@ language: pt-BR   # en（默认）、pt-BR、es、fr 或 zh-CN
 ## 🔒 安全与隐私模型
 
 - **只读：** repo-guard 从不运行被扫描仓库中的代码、脚本、钩子或构建文件，也从不调用 `git` 二进制文件（只有 Safe Anything 会调用，Opengrep 也可能调用，两者都被限制在副本内；见限制）。
-- **离线扫描：** `scan` 不建立任何网络连接。`doctor --install` 是唯一使用网络的命令，并且只获取内置清单中的 URL。
-- **经过验证的下载：** 仅限 HTTPS，上限 200 MiB，解压前校验 SHA-256，并以原子方式安装。
+- **离线扫描：** `scan` 不建立任何网络连接。`doctor` 是唯一使用网络的命令（`--install` 和 `--update-db`），并且只获取内置清单中的 URL，以及 `osv-vulnerabilities.storage.googleapis.com` 上的 OSV 数据库 zip。
+- **经过验证的下载：** 仅限 HTTPS，工具的上限为 200 MiB，解压前校验 SHA-256，并以原子方式安装。OSV 数据库的 zip 没有公布校验和（参见下文“限制”）。
 - **隔离的工具：** 外部工具在清空的环境中运行，时间限制为 100 秒，输出上限为 64 MiB，工作目录位于被扫描仓库之外。
 - **已脱敏的密钥：** 密钥值在 repo-guard 读取结果之前就已由 Gitleaks 脱敏。任何报告格式都不会显示绝对路径。
 - **无遥测：** 不会向任何地方发送数据。私有黑名单保存在你的机器上（Windows 上为 `%LOCALAPPDATA%\repoguard\owner-denylist.yml`，Linux 上为 `~/.config/repoguard/owner-denylist.yml`，或通过 `REPOGUARD_DENYLIST` 指定）。
@@ -493,20 +514,20 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-运行真实工具（Gitleaks、Opengrep、Safe Anything、zizmor 和 actionlint）的测试只有在执行 `repoguard doctor --install` 之后、并设置 `REPOGUARD_TEST_TOOLS=1` 时才会运行。CI 在 Windows 和 Linux 上运行相同的步骤，然后用 repo-guard 自身扫描本仓库，并把报告发布到运行摘要中。参见 [CONTRIBUTING](CONTRIBUTING.md)。
+运行真实工具（Gitleaks、Opengrep、Safe Anything、zizmor、actionlint 和 OSV-Scanner）的测试只有在执行 `repoguard doctor --install`（它也会获取 OSV 数据库）之后、并设置 `REPOGUARD_TEST_TOOLS=1` 时才会运行。CI 在 Windows 和 Linux 上运行相同的步骤，然后用 repo-guard 自身扫描本仓库，并把报告发布到运行摘要中。参见 [CONTRIBUTING](CONTRIBUTING.md)。
 
 ---
 
 ## ⚠️ 限制
 
-- 目前只有 `secrets`、`forbidden-files`、`secure-defaults`、`hygiene`、`loose-suppressions`、`waivers`、`sast`、`patterns` 和 `actions` 会运行。其他连接器（见路线图）显示为 `not_verified`（“尚不可用”）。
+- 目前只有 `secrets`、`forbidden-files`、`secure-defaults`、`hygiene`、`loose-suppressions`、`waivers`、`sast`、`patterns`、`actions`、`dependencies` 和 `licenses` 会运行。其他连接器（见路线图）显示为 `not_verified`（“尚不可用”）。
 - 在应用代码中，`secure-defaults` 只能看到写在代码里的 TLS 设置。程序运行时才读取的值（环境变量、配置文件）不会被检查。这包括从环境变量读取的密钥交换组列表。
 - `secure-defaults` 不会跟随对本身不是候选文件的相对 `include`（例如 nginx 中的 `include snippets/tls.inc;`）。对仓库之外文件的 `include` 同样不会被跟随：它会列在 `coverage.excluded`（覆盖范围之外）下，不影响结论。
 - `secrets` 扫描的是范围的扁平化临时副本，因此 Gitleaks 默认的文件夹排除规则（如 `node_modules/` 和 `vendor/`）不会生效。这可能增加发现，但绝不会隐藏发现。超过 5,000,000 字节的文件会被跳过，并连同原因列在覆盖范围中。
 - 检测到但没有专属连接器的技术栈，评估结果为部分评估。
 - 仅存在于历史中的内容（大型二进制文件、云客户端配置）暂不评估，会显示在 `manual_review` 中。
 - `sast`、`patterns`、`actions` 以及 `secure-defaults` 的代码部分只查看工作树（已跟踪的文件，以及 Git 没有忽略的未跟踪文件），不查看历史。`secrets` 和 `forbidden-files` 会查看历史。
-- 用于配置工具的文件不会交给这些工具：`.gitignore`、`.semgrepignore`、`.safe-anything-ignore`、`zizmor.yml`/`zizmor.yaml` 和 `actionlint.yml`/`actionlint.yaml`，任何文件夹中的都一样。`.github/workflows/` 下的工作流是例外：即使名为 `zizmor.yml` 或 `actionlint.yml` 也从不扣留，因为 zizmor 和 actionlint 运行时已关闭自身配置，仍会审计这个文件。每个被扣留的文件都会列在覆盖范围中（`coverage.tool_config_withheld`），因此仓库无法靠附带其中之一来隐藏发现。
+- 用于配置工具的文件不会交给这些工具：`.gitignore`、`.semgrepignore`、`.safe-anything-ignore`、`osv-scanner.toml`、`zizmor.yml`/`zizmor.yaml` 和 `actionlint.yml`/`actionlint.yaml`，任何文件夹中的都一样。`.github/workflows/` 下的工作流是例外：即使名为 `zizmor.yml` 或 `actionlint.yml` 也从不扣留，因为 zizmor 和 actionlint 运行时已关闭自身配置，仍会审计这个文件。每个被扣留的文件都会列在覆盖范围中（`coverage.tool_config_withheld`），因此仓库无法靠附带其中之一来隐藏发现。
 - Opengrep 运行时关闭了默认的忽略列表，因此 `tests/`、`vendor/` 等文件夹也会被扫描。Opengrep 始终跳过 `*.min.js` 文件，它们会列在覆盖范围中（`coverage.tool_skipped`）。
 - Safe Anything 没有关闭行内抑制注释的选项，因此以这种方式被静默的发现不会被报告。`loose-suppressions` 会指出这些注释。
 - Safe Anything 会自己运行 `git ls-files`，使用你 `PATH` 中的 `git`。repo-guard 把它限制在工作树副本内，因此它看不到其他仓库，也看不到系统的 Git 配置。Opengrep 也以同样的限制运行，以防它调用 `git`。Safe Anything 跳过的文件会列在覆盖范围中。被跳过的文件夹（如依赖文件夹）和按扩展名跳过的文件（图片、字体、音频和视频、压缩包、可执行文件和库、`.map`、`.jsonl`、`.log`）按数量归并。可能藏有代码的文件（`*.min.js`、超过大小限制的文件，以及前 8 KB 中含有 NUL 字节的文件）则逐个列出。空文件不会列出。
@@ -515,6 +536,16 @@ cargo test --locked
 - `secure-defaults` 的代码部分需要 Opengrep。没有它时，配置检查仍会运行，报告会说明代码部分未被验证。
 - 在 Windows 上，每个工具都在一个 Job Object 中运行，它会结束该工具的整个进程树。工具在被关联到 Job 之前的几微秒内启动的孙进程可能逃脱。
 - 在 Unix 上，每个工具都在自己的进程组中运行，因此对 repo-guard 按 Ctrl+C 不会传到工具的进程：它们会继续运行，直到自行结束。
+- OSV 服务器没有为其数据库 zip 发布签名或校验和。`doctor` 只检查每个 zip 能否打开、每个条目能否通过 CRC32，因此只能发现损坏的下载，发现不了篡改。
+- 只扫描数据库所含 8 个生态的锁文件。其他生态（Conan、Pub、Hex 等）的锁文件会在覆盖范围中列为未扫描。
+- 在所在文件夹或上级文件夹中没有锁文件的清单（`package.json`、`pyproject.toml`、`Cargo.toml`、`Gemfile`、`composer.json`、`build.gradle`、`*.csproj`，或只有 `gradle/libs.versions.toml`）会显示为 `not_verified` 并附带说明。它绝不会是 `ok`，也绝不会按版本范围的最低版本去猜。
+- requirements 文件只有在每个依赖都用 `==` 固定时才会被扫描。带有 `-r` 或 `-c` 引用时，只有被引用的仓库内文件也全部固定，才算固定（引用链上限为深度 32 和 1000 个文件）。否则该文件不会发送给 OSV-Scanner，并显示为未验证。
+- 从 `pom.xml` 中只读取带字面版本号的直接依赖，该文件会列在覆盖范围中。
+- `gradle/dependency-locks/` 中的 Gradle 锁文件不会被 OSV-Scanner 读取：该模块会显示为“格式不受支持”。`gradle.lockfile` 和 `buildscript-gradle.lockfile` 会被发送。
+- OSV-Scanner 还会把信息性通告（例如 RustSec 的 “unmaintained” 通告）作为 `dependencies.cve` 报告，没有评分时级别为低。对本仓库的扫描会显示一条（chrono 0.4.45，RUSTSEC-2026-0543）。恶意软件包（任何 `MAL-*` 通告）显示为严重。
+- 项目许可证的识别方式是：把许可证文件与内置于二进制文件中的 21 个 SPDX 文本比对（词二元组 Dice 系数至少 0.90），或者文件中只有 `SPDX-License-Identifier` 行。这 21 个之外的有效 SPDX 标识符会被识别，但按非宽松许可处理。文本来自 `spdx/license-list-data` v3.29.0。
+- 依赖的许可证只从 `package-lock.json` 和 `npm-shrinkwrap.json`（lockfileVersion 2 或 3；在其所在文件夹中以 shrinkwrap 为准）以及 `composer.lock` 读取。其他所有生态（包括已固定的 requirements 和 Gradle 锁文件）只会给出一条“依赖许可证不可用”的未验证项，且仅限公开扫描。只有项目许可证被识别且为宽松许可时才会执行该检查。开发依赖不在检查范围内，LGPL 不会被标记。
+- CC-BY-SA 署名检查（规则 `licenses.cc-by-sa-without-attribution`）和第三方资源检查都是启发式的。CC-BY-SA 扫描会在覆盖范围中列出超过 1 MiB 的文本文件和无法读取的文件。
 - 英语以外的翻译在 AI 协助下完成，可能有错误；缺少的文本会以英语输出（参见[报告语言](#报告语言)）。
 
 ---
@@ -527,4 +558,4 @@ cargo test --locked
 
 ## 📄 许可证
 
-本项目采用 **Apache License 2.0**（暂定）授权。详情请参见 [LICENSE](LICENSE) 文件。
+本项目采用 **Apache License 2.0**（暂定）授权。详情请参见 [LICENSE](LICENSE) 文件。[NOTICE](NOTICE) 文件注明了内置于二进制文件中的 SPDX License List 文本的出处（`spdx/license-list-data` v3.29.0）；该仓库没有声明明确的许可证，因此这是一种礼节性的署名。

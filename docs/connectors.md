@@ -80,7 +80,8 @@ No rule text in Rust code. Translations live next to it (see "Translating" below
 
 - **`rust`**: `mod.rs` implements the `Validador` trait with id, applicability, execution, findings and
   coverage. Registration is one line in `todos()`, in `src/conectores/mod.rs`; a test guarantees that every
-  active `rust` folder is registered and vice versa.
+  active `rust` folder is registered and vice versa. A `rust` connector can also use a manifest tool (`dependencies`
+  runs OSV-Scanner) or none at all (`licenses` reads the repository itself).
 - **`declarative`**: no code. A `run` block runs the single manifest tool and a `rules/` folder holds its
   rules. See [The declarative flavor](#the-declarative-flavor).
 
@@ -166,8 +167,8 @@ never finds a repository around the copy nor the system Git configuration), and 
 ### Files that configure tools never reach them
 
 The repository must not be able to switch a check off, so these files are left out of every copy given to a
-tool: `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `zizmor.yml`, `zizmor.yaml`,
-`actionlint.yml` and `actionlint.yaml`. They are compared by base name, in any folder, ignoring case. One
+tool: `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `osv-scanner.toml`, `zizmor.yml`,
+`zizmor.yaml`, `actionlint.yml` and `actionlint.yaml`. They are compared by base name, in any folder, ignoring case. One
 exception: a file under `.github/workflows/` is a workflow, never tool configuration, even when it is named
 `zizmor.yml`, `zizmor.yaml`, `actionlint.yml` or `actionlint.yaml` (zizmor runs with `--no-config` and
 actionlint with an explicit `-config-file`, so neither reads it as configuration). Each withheld file is
@@ -193,7 +194,8 @@ When a test needs a value that looks like a secret, build it at run time (join p
 
 `repoguard` only uses a tool listed in `src/ferramentas/manifesto.yml`, at the exact manifest version. A copy
 on the `PATH` is ignored, and another installed version counts as missing. `doctor --install` downloads only
-the packages from the manifest, and it is the only command that uses the network.
+the packages from the manifest. `doctor` is the only command that uses the network: `--install` also fetches the
+OSV databases that are missing, and `--update-db` refreshes all of them.
 
 To add a tool, edit only that file:
 
@@ -261,6 +263,13 @@ them:
 ```
 REPOGUARD_TOOLS_DIR=/absolute/path/to/tools cargo run -- doctor --install
 REPOGUARD_TOOLS_DIR=/absolute/path/to/tools REPOGUARD_TEST_TOOLS=1 cargo test --locked
+```
+
+The tests that run the real OSV-Scanner (in `tests/v_dependencias.rs`) also read the vulnerability database, which
+`doctor --install` or `doctor --update-db` puts in the OSV database folder (`REPOGUARD_OSV_DB_DIR` changes it):
+
+```
+REPOGUARD_TOOLS_DIR=/absolute/path/to/tools REPOGUARD_OSV_DB_DIR=/absolute/path/to/osv-db REPOGUARD_TEST_TOOLS=1 cargo test --locked
 ```
 
 The `instala_gitleaks_real` test (in `tests/ferramentas.rs`) really downloads Gitleaks and is therefore

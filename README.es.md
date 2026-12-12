@@ -40,7 +40,7 @@ Cada uno de estos casos requiere una herramienta distinta, una configuración di
 **repo-guard** (`repoguard`) es un único binario de línea de comandos que ejecuta un conjunto de verificaciones sobre un repositorio y responde una sola pregunta: **¿se puede publicar?**
 
 1. **Inspecciona todo lo que Git guarda:** el árbol actual, cada commit del historial y las Git Notes.
-2. **Ejecuta verificaciones nativas y escáneres externos con versión fija** (hoy, Gitleaks), cada uno aislado, sin conexión y con límite de tiempo.
+2. **Ejecuta verificaciones nativas y escáneres externos con versión fija** (Gitleaks, Opengrep, Safe Anything, zizmor, actionlint y OSV-Scanner), cada uno aislado, sin conexión y con límite de tiempo.
 3. **Aplica una política:** un perfil (`poc`, `standard`, `production`), la visibilidad del repositorio (público o privado) y excepciones con plazo (waivers).
 4. **Entrega un veredicto y un código de salida** que CI puede usar, además de un informe en texto, JSON o Markdown.
 
@@ -52,7 +52,7 @@ Cada uno de estos casos requiere una herramienta distinta, una configuración di
 
 - 📦 **Binario único, escrito en Rust:** sin runtime, sin instalador, sin permisos de administrador. Funciona en Windows x64, Linux x64 y Linux ARM64.
 - 🛡️ **Nunca ejecuta el repositorio analizado:** sin scripts de compilación, sin hooks, sin el binario `git`. Git se lee dentro del proceso con [gix](https://github.com/GitoxideLabs/gitoxide).
-- 🔌 **Análisis 100% sin conexión:** `scan` nunca toca la red. Solo `doctor --install` descarga algo.
+- 🔌 **Análisis 100% sin conexión:** `scan` nunca toca la red. Solo `doctor` (`--install` y `--update-db`) descarga algo.
 - 🔐 **Herramientas externas verificadas:** un manifiesto integrado fija la versión, la URL y el SHA-256 de cada herramienta por plataforma. El hash se comprueba antes de abrir el paquete; si no coincide, no se instala nada.
 - 🙈 **Los secretos nunca salen del escáner:** Gitleaks se ejecuta con `--redact` y el informe muestra `[REDACTED:gitleaks:<rule>]` en lugar del valor.
 - 🚫 **El repositorio analizado no puede desactivar verificaciones:** se ignoran su `.gitleaks.toml`, su `.gitleaksignore` y las supresiones de Gitleaks en línea. Solo cuentan los waivers con autor, motivo y fecha de vencimiento (90 días como máximo).
@@ -165,6 +165,28 @@ Aplica reglas propias y ejecuta zizmor y actionlint, sin red, sobre los workflow
 | `actions.missing-top-level-permissions` | 🔵 | Workflows sin un bloque `permissions:` en el nivel superior. |
 | `actions.zizmor.*` | según la fuente | Otras auditorías de zizmor en workflows, actions y la configuración de Dependabot (por ejemplo, envenenamiento de caché). |
 
+#### `dependencies`: vulnerabilidades conocidas (OSV-Scanner 2.7.1)
+
+Ejecuta el OSV-Scanner del manifiesto con `--offline` sobre una copia que contiene solo los lockfiles, contra una copia local de la base de datos de vulnerabilidades de OSV (8 ecosistemas: npm, PyPI, Go, Packagist, Maven, RubyGems, crates.io y NuGet; unos 312 MB, consulta [Base de datos de vulnerabilidades](#base-de-datos-de-vulnerabilidades)). Nada sale por la red durante el análisis. El nivel de un hallazgo sale de la puntuación OSV de su grupo de vulnerabilidades (9,0 o más es crítico, de 7,0 a 8,9 alto, de 4,0 a 6,9 medio, menos de 4,0 o sin puntuación bajo), y un paquete malicioso (cualquier aviso `MAL-*`) es siempre crítico. Un manifiesto sin lockfile, un lockfile ilegible y un ecosistema sin base de datos salen como `not_verified` con la corrección, nunca como `ok`. La antigüedad de la base de datos es la del ecosistema más antiguo entre los que usa el repositorio: más de 7 días añade un hallazgo bajo, y con el perfil `production` más de 30 días deja el conector en `not_verified`.
+
+| Regla | Severidad | Objetivo |
+|---|:---:|---|
+| `dependencies.cve` | según la fuente | Una dependencia con una vulnerabilidad conocida en la base de datos de OSV. |
+| `dependencies.outdated-database` | 🔵 | Una base de datos de vulnerabilidades sin conexión con más de 7 días. |
+
+#### `licenses`: licencias (sin herramienta externa)
+
+Lee el repositorio en Rust, sin herramienta externa y sin red. Reconoce la licencia del proyecto comparando el archivo de licencia con textos SPDX integrados en el binario. En análisis públicos también revisa las licencias de las dependencias, los fragmentos CC-BY-SA sin autor ni fuente y los assets de terceros.
+
+| Regla | Severidad | Objetivo |
+|---|:---:|---|
+| `licenses.missing-license` | 🟠 | Sin licencia, de modo que nadie puede usar el código ni contribuir a él legalmente. |
+| `licenses.incompatible-dependency` | 🟠 🌐 | Dependencias con copyleft fuerte (GPL, AGPL) en un proyecto permisivo. |
+| `licenses.cc-by-sa-without-attribution` | 🟡 🌐 | Fragmentos CC-BY-SA sin atribución. |
+| `licenses.assets-without-notice` | 🟡 🌐 | Fuentes, íconos, audio o modelos de terceros sin un `NOTICE`. |
+| `licenses.non-spdx` | 🟡 | Una licencia que no es un identificador SPDX reconocido. |
+| `licenses.asset-without-origin` | 🔵 | Assets sin origen declarado. |
+
 ### En la hoja de ruta
 
 Estos conectores ya están en el catálogo (por eso `repoguard explain` conoce sus reglas), pero todavía no se ejecutan. Mientras tanto, aparecen en el informe como `not_verified` ("todavía no disponible"), nunca como `ok`.
@@ -262,22 +284,6 @@ Estos conectores ya están en el catálogo (por eso `repoguard explain` conoce s
 
 </details>
 
-<details>
-<summary><b>Licencias y dependencias</b> (<code>licenses</code>, <code>dependencies</code>)</summary>
-
-| Regla | Severidad | Objetivo |
-|---|:---:|---|
-| `licenses.missing-license` | 🟠 | Sin licencia, de modo que nadie puede usar el código ni contribuir a él legalmente. |
-| `licenses.incompatible-dependency` | 🟠 🌐 | Dependencias con copyleft fuerte (GPL, AGPL) en un proyecto permisivo. |
-| `licenses.cc-by-sa-without-attribution` | 🟡 🌐 | Fragmentos CC-BY-SA sin atribución. |
-| `licenses.assets-without-notice` | 🟡 🌐 | Fuentes, íconos, audio o modelos de terceros sin un `NOTICE`. |
-| `licenses.non-spdx` | 🟡 | Una licencia que no es un identificador SPDX reconocido. |
-| `licenses.asset-without-origin` | 🔵 | Assets sin origen declarado. |
-| `dependencies.cve` | según la fuente | Dependencias con una vulnerabilidad conocida en la base de datos de OSV. |
-| `dependencies.outdated-database` | 🔵 | Una base de datos de vulnerabilidades sin conexión desactualizada. |
-
-</details>
-
 ---
 
 ## 🏗️ Arquitectura y flujo de datos
@@ -340,13 +346,13 @@ repoguard --version
 
 ### Herramientas externas
 
-Algunos conectores necesitan herramientas externas. Hoy son Gitleaks (`secrets`), Opengrep (`sast` y la parte de código de `secure-defaults`), Safe Anything (`patterns`), zizmor y actionlint (`actions`). Instala lo que falte para tu plataforma (`doctor --install` descarga las cinco):
+Algunos conectores necesitan herramientas externas. Hoy son Gitleaks (`secrets`), Opengrep (`sast` y la parte de código de `secure-defaults`), Safe Anything (`patterns`), zizmor y actionlint (`actions`), y OSV-Scanner (`dependencies`, un único binario de unos 59 MB). Instala lo que falte para tu plataforma (`doctor --install` descarga las seis):
 
 ```powershell
 repoguard doctor --install
 ```
 
-`doctor --install` descarga por HTTPS solo las herramientas que faltan, comprueba el SHA-256 del manifiesto integrado antes de abrir el paquete y no instala nada si el hash no coincide. No necesita permisos de administrador. Opengrep es la más pesada: unos 160 MB de descarga en Linux y unos 200 MB descomprimida en Windows (a partir de un zip de 44 MB).
+`doctor --install` descarga por HTTPS solo las herramientas que faltan, comprueba el SHA-256 del manifiesto integrado antes de abrir el paquete y no instala nada si el hash no coincide. No necesita permisos de administrador. Opengrep es la más pesada: unos 160 MB de descarga en Linux y unos 200 MB descomprimida en Windows (a partir de un zip de 44 MB). También obtiene las bases de datos de vulnerabilidades de OSV que falten (consulta más abajo).
 
 | Ajuste | Valor |
 |---|---|
@@ -361,6 +367,18 @@ Si falta una herramienta, `scan` avisa por stderr y continúa. Los conectores af
 Missing 1 tool: gitleaks (secrets)
 → run: repoguard doctor --install
 ```
+
+### Base de datos de vulnerabilidades
+
+`dependencies` lee una copia local de la base de datos de OSV: un zip por ecosistema (npm, PyPI, Go, Packagist, Maven, RubyGems, crates.io y NuGet), unos 312 MB en total. `doctor --install` descarga los zips que falten y `repoguard doctor --update-db` actualiza todos. `doctor` muestra la antigüedad de la base de datos. `scan` avisa cuando tiene más de 7 días, y con `--profile production` el conector queda en `not_verified` cuando tiene más de 30 días.
+
+| Ajuste | Valor |
+|---|---|
+| Carpeta de la base de datos en Windows | `%LOCALAPPDATA%\repoguard\osv-db` |
+| Carpeta de la base de datos en Linux | `~/.local/share/repoguard/osv-db` |
+| `REPOGUARD_OSV_DB_DIR` | Cambia la carpeta de la base de datos. Solo rutas absolutas, por la misma razón que `REPOGUARD_TOOLS_DIR`. |
+
+Un ecosistema que el repositorio usa y que no tiene base de datos sale como `not_verified`, con `repoguard doctor --update-db` como corrección, nunca como `ok`.
 
 ---
 
@@ -394,6 +412,9 @@ repoguard waiver add --rule hygiene.missing-security-md --repository-scope --rea
 
 # Muestra las herramientas instaladas y ausentes, la lista de bloqueo, y el perfil y la visibilidad efectivos
 repoguard doctor
+
+# Descarga o actualiza la base de datos de vulnerabilidades de OSV (8 ecosistemas, unos 312 MB)
+repoguard doctor --update-db
 ```
 
 ### Opciones de `scan`
@@ -477,8 +498,8 @@ El idioma cambia solo el texto escrito para personas. Las claves del JSON, los i
 ## 🔒 Seguridad y modelo de privacidad
 
 - **Solo lectura:** repo-guard nunca ejecuta código, scripts, hooks ni archivos de compilación del repositorio analizado, y nunca invoca el binario `git` (solo Safe Anything lo invoca, y Opengrep puede invocarlo, ambos confinados a la copia; consulta las Limitaciones).
-- **Análisis sin conexión:** `scan` no abre conexiones de red. `doctor --install` es el único comando que usa la red, y solo obtiene las URLs del manifiesto integrado.
-- **Descargas verificadas:** solo HTTPS, un tope de 200 MiB, el SHA-256 comprobado antes de extraer y una instalación atómica.
+- **Análisis sin conexión:** `scan` no abre conexiones de red. `doctor` es el único comando que usa la red (`--install` y `--update-db`), y solo obtiene las URLs del manifiesto integrado y los zips de la base de datos de OSV desde `osv-vulnerabilities.storage.googleapis.com`.
+- **Descargas verificadas:** solo HTTPS, un tope de 200 MiB para las herramientas, el SHA-256 comprobado antes de extraer y una instalación atómica. Los zips de la base de datos de OSV no tienen checksum publicado (consulta Limitaciones).
 - **Herramientas aisladas:** las herramientas externas se ejecutan con el entorno vacío, un límite de tiempo de 100 segundos, topes de salida de 64 MiB y una carpeta de trabajo fuera del repositorio analizado.
 - **Secretos ocultos:** Gitleaks oculta los valores de los secretos antes de que repo-guard lea el resultado. Ningún formato de informe muestra rutas absolutas.
 - **Sin telemetría:** no se envía nada a ninguna parte. La lista de bloqueo privada se queda en tu máquina (`%LOCALAPPDATA%\repoguard\owner-denylist.yml` en Windows, `~/.config/repoguard/owner-denylist.yml` en Linux, o `REPOGUARD_DENYLIST`).
@@ -493,20 +514,20 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-Las pruebas que ejecutan las herramientas reales (Gitleaks, Opengrep, Safe Anything, zizmor y actionlint) solo corren con `REPOGUARD_TEST_TOOLS=1`, después de `repoguard doctor --install`. CI ejecuta los mismos pasos en Windows y Linux, luego analiza este repositorio con el propio repo-guard y publica el informe en el resumen de la ejecución. Consulta [CONTRIBUTING](CONTRIBUTING.md).
+Las pruebas que ejecutan las herramientas reales (Gitleaks, Opengrep, Safe Anything, zizmor, actionlint y OSV-Scanner) solo corren con `REPOGUARD_TEST_TOOLS=1`, después de `repoguard doctor --install` (que también descarga la base de datos de OSV). CI ejecuta los mismos pasos en Windows y Linux, luego analiza este repositorio con el propio repo-guard y publica el informe en el resumen de la ejecución. Consulta [CONTRIBUTING](CONTRIBUTING.md).
 
 ---
 
 ## ⚠️ Limitaciones
 
-- Hoy solo se ejecutan `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions`, `waivers`, `sast`, `patterns` y `actions`. Los demás conectores (consulta la hoja de ruta) aparecen como `not_verified` ("todavía no disponible").
+- Hoy solo se ejecutan `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions`, `waivers`, `sast`, `patterns`, `actions`, `dependencies` y `licenses`. Los demás conectores (consulta la hoja de ruta) aparecen como `not_verified` ("todavía no disponible").
 - En el código de la aplicación, `secure-defaults` solo ve la configuración de TLS escrita en el propio código. Un valor leído cuando el programa se ejecuta (una variable de entorno, un archivo de configuración) no se revisa. Esto incluye una lista de grupos de intercambio de claves leída de una variable de entorno.
 - `secure-defaults` no sigue un `include` relativo a un archivo que no sea a su vez un candidato (por ejemplo `include snippets/tls.inc;` en nginx). Tampoco se sigue un `include` de un archivo fuera del repositorio: se lista en `coverage.excluded` (fuera de la cobertura) y no cambia el veredicto.
 - `secrets` analiza una copia temporal aplanada del alcance, por lo que no se aplican las exclusiones de carpetas por defecto de Gitleaks (como `node_modules/` y `vendor/`). Esto puede añadir hallazgos, nunca ocultarlos. Los archivos de más de 5.000.000 de bytes se omiten y se listan en la cobertura con el motivo.
 - Los stacks detectados que no tienen un conector propio dan como resultado una evaluación parcial.
 - El contenido que existe solo en el historial (binarios grandes, configuración de clientes de la nube) todavía no se evalúa y aparece en `manual_review`.
 - `sast`, `patterns`, `actions` y la parte de código de `secure-defaults` miran solo el árbol de trabajo (archivos rastreados y archivos no rastreados que Git no ignora), no el historial. `secrets` y `forbidden-files` sí miran el historial.
-- Los archivos que configuran las herramientas nunca les llegan: `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `zizmor.yml`/`zizmor.yaml` y `actionlint.yml`/`actionlint.yaml`, en cualquier carpeta. Un workflow en `.github/workflows/` es la excepción: nunca se retiene, aunque se llame `zizmor.yml` o `actionlint.yml`, porque zizmor y actionlint se ejecutan con su propia configuración desactivada y siguen auditando ese archivo. Cada archivo retenido aparece en la cobertura (`coverage.tool_config_withheld`), de modo que un repositorio no puede ocultar hallazgos incluyendo uno de ellos.
+- Los archivos que configuran las herramientas nunca les llegan: `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `osv-scanner.toml`, `zizmor.yml`/`zizmor.yaml` y `actionlint.yml`/`actionlint.yaml`, en cualquier carpeta. Un workflow en `.github/workflows/` es la excepción: nunca se retiene, aunque se llame `zizmor.yml` o `actionlint.yml`, porque zizmor y actionlint se ejecutan con su propia configuración desactivada y siguen auditando ese archivo. Cada archivo retenido aparece en la cobertura (`coverage.tool_config_withheld`), de modo que un repositorio no puede ocultar hallazgos incluyendo uno de ellos.
 - Opengrep se ejecuta con su lista de ignorados por defecto desactivada, así que `tests/`, `vendor/` y carpetas parecidas se analizan. Opengrep siempre omite los archivos `*.min.js`; aparecen en la cobertura (`coverage.tool_skipped`).
 - Safe Anything no tiene opción para desactivar su comentario de supresión en línea, así que un hallazgo silenciado de ese modo no se informa. `loose-suppressions` señala esos comentarios.
 - Safe Anything ejecuta `git ls-files` por su cuenta, con el `git` que haya en tu `PATH`. repo-guard lo confina a la copia del árbol de trabajo, así que nunca ve otro repositorio ni la configuración de Git del sistema. Opengrep se ejecuta con el mismo confinamiento, por si invoca `git`. Los archivos que Safe Anything omite aparecen en la cobertura. Las carpetas omitidas (como las de dependencias) y los archivos omitidos por extensión (imágenes, fuentes, audio y vídeo, archivos comprimidos, ejecutables y bibliotecas, `.map`, `.jsonl`, `.log`) se agrupan con un recuento. Los archivos que podrían ocultar código (`*.min.js`, archivos por encima del límite de tamaño y archivos con un byte NUL en los primeros 8 KB) se listan uno por uno. Los archivos vacíos no se listan.
@@ -515,6 +536,16 @@ Las pruebas que ejecutan las herramientas reales (Gitleaks, Opengrep, Safe Anyth
 - La parte de código de `secure-defaults` necesita Opengrep. Sin él, las comprobaciones de configuración siguen ejecutándose y el informe dice que la parte de código no se verificó.
 - En Windows, cada herramienta se ejecuta en un Job Object que termina todo su árbol de procesos. Un proceso nieto que la herramienta cree en los microsegundos antes de quedar asociada al Job puede escapar de él.
 - En Unix, cada herramienta se ejecuta en su propio grupo de procesos, así que Ctrl+C en repo-guard no llega a los procesos de la herramienta: siguen ejecutándose hasta terminar por sí solos.
+- El servidor de OSV no publica firma ni checksum de los zips de su base de datos. `doctor` solo comprueba que cada zip se abre y que todas las entradas pasan el CRC32: eso detecta una descarga dañada, no una manipulación.
+- Solo se analizan los lockfiles de los 8 ecosistemas de la base de datos. Los lockfiles de otros ecosistemas (Conan, Pub, Hex y otros) aparecen en la cobertura como no analizados.
+- Un manifiesto sin lockfile en su carpeta o en una carpeta superior (`package.json`, `pyproject.toml`, `Cargo.toml`, `Gemfile`, `composer.json`, `build.gradle`, `*.csproj`, o solo `gradle/libs.versions.toml`) sale como `not_verified` con una instrucción. Nunca es `ok`, ni una suposición con la versión más baja de un rango.
+- Un archivo de requirements solo se analiza si todos los requisitos están fijados con `==`. Con inclusiones `-r` o `-c`, solo cuenta como fijado si todos los archivos incluidos del repositorio también lo están (las cadenas de inclusión se limitan a profundidad 32 y 1000 archivos). Si no, el archivo no se envía a OSV-Scanner y sale como no verificado.
+- De `pom.xml` solo se leen las dependencias directas con versión literal, y el archivo aparece en la cobertura.
+- Los lockfiles de Gradle en `gradle/dependency-locks/` no los lee OSV-Scanner: el módulo sale como "formato no soportado". `gradle.lockfile` y `buildscript-gradle.lockfile` sí se envían.
+- OSV-Scanner también informa avisos informativos, como los "unmaintained" de RustSec, como `dependencies.cve`, con nivel bajo cuando no traen puntuación. El análisis de este repositorio muestra uno (chrono 0.4.45, RUSTSEC-2026-0543). Un paquete malicioso (cualquier aviso `MAL-*`) sale como crítico.
+- La licencia del proyecto se reconoce comparando el archivo de licencia con 21 textos SPDX integrados en el binario (coeficiente de Dice sobre bigramas de palabras de al menos 0,90), o cuando el archivo solo tiene líneas `SPDX-License-Identifier`. Un id SPDX válido fuera de esos 21 se reconoce, pero se trata como no permisivo. Los textos vienen de `spdx/license-list-data` v3.29.0.
+- Las licencias de las dependencias solo se leen de `package-lock.json` y `npm-shrinkwrap.json` (lockfileVersion 2 o 3; el shrinkwrap manda en su carpeta) y de `composer.lock`. Cualquier otro ecosistema, incluidos los requirements fijados y los lockfiles de Gradle, genera un único elemento no verificado "licencias de las dependencias no disponibles", solo en análisis públicos. La comprobación solo corre cuando la licencia del proyecto se reconoce y es permisiva. Las dependencias de desarrollo quedan fuera, y la LGPL no se señala.
+- La comprobación de atribución de CC-BY-SA (autor y fuente) y la de assets de terceros son heurísticas. El análisis de CC-BY-SA lista en la cobertura los archivos de texto de más de 1 MiB y los que no puede leer.
 - Las traducciones distintas del inglés se hicieron con ayuda de IA y pueden tener errores; un texto que falta sale en inglés (consulta [Idioma del informe](#idioma-del-informe)).
 
 ---
@@ -527,4 +558,4 @@ Cada conector es una carpeta con un `conector.yml` (reglas, severidad, explicaci
 
 ## 📄 Licencia
 
-Este proyecto está licenciado bajo la **Apache License 2.0** (provisional). Consulta el archivo [LICENSE](LICENSE) para más detalles.
+Este proyecto está licenciado bajo la **Apache License 2.0** (provisional). Consulta el archivo [LICENSE](LICENSE) para más detalles. El archivo [NOTICE](NOTICE) da crédito a los textos de la SPDX License List integrados en el binario (`spdx/license-list-data` v3.29.0); ese repositorio no declara una licencia explícita, así que el crédito es una cortesía.

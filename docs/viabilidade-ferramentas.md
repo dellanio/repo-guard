@@ -85,6 +85,9 @@ pelo projeto.
 
 ### Trivy
 
+> **Descartado em 2026-12-12 (Plano 2b-2).** O `licenses` lê os lockfiles em Rust e não usa o Trivy; ele sai da
+> v1. Veja a seção "Plano 2b-2". O texto abaixo fica como registro da verificação de 2026-12-10.
+
 - Versão verificada: v0.77.0 (2026-12-01). Licença Apache-2.0.
 - Assets: `trivy_0.77.0_windows-64bit.zip`, `trivy_0.77.0_Linux-64bit.tar.gz`, `trivy_0.77.0_Linux-ARM64.tar.gz`.
 - Checksums: sim, `trivy_0.77.0_checksums.txt`, com assinatura Sigstore (`.sigstore.json`) por asset.
@@ -135,7 +138,7 @@ JSON; Off = modo offline; Sup = dá para desligar a supressão inline.
 | actionlint 1.7.12 | S | S | S | S | `-format '{{json .}}'` | não documentado | n/a (não existe inline) |
 | OSV-Scanner 2.7.1 | S | S | S | S (+ atestação) | `--format json` | `--offline-vulnerabilities` | n/a (só arquivo de config) |
 | Gitleaks 8.30.1 | S | S | S | S | `--report-format json` | sem rede por desenho (inferido) | `--ignore-gitleaks-allow` |
-| Trivy 0.77.0 | S | S | S | S (+ Sigstore) | `--format json` | `--offline-scan` e afins | não confirmado |
+| Trivy 0.77.0 (descartado, ver Plano 2b-2) | S | S | S | S (+ Sigstore) | `--format json` | `--offline-scan` e afins | não confirmado |
 | Safe Anything 1.2.1 | S | S | S | S | `--json` | `--offline` | sem opção |
 
 ## Lacunas e limitações
@@ -634,3 +637,54 @@ Observações para as tarefas:
 - Opengrep: não executado sem rede.
 - Safe Anything: não testado dentro de um repositório Git nem com `git` ausente do `PATH`.
 - A árvore de teste era pequena; os tempos do Opengrep (70 s para 4.000 arquivos Python) vêm de uma máquina e não valem como limite.
+
+## Plano 2b-2
+
+Data da verificação: 2026-12-12, no Windows 11 x64. Esta seção resume os fatos do OSV-Scanner 2.7.1 e do Trivy 0.77.0
+que decidiram o desenho dos conectores `dependencies` e `licenses`. O detalhe, com as saídas gravadas, está em
+`docs/superpowers/plans/2026-12-12-plano-2b2-fatos-ferramentas.md`.
+
+### Decisão: o Trivy sai da v1 (Dellanio, 2026-12-12)
+
+Rodando offline numa cópia, o Trivy só acha licença de dependência em `package-lock.json` v2/v3 e `composer.lock`. Nos
+demais ecossistemas (Go, Maven, Gradle, pip, NuGet) ele lê caches da máquina (`GOPATH`, `~/.m2`, `~/.gradle`,
+site-packages, `~/.nuget`), então o resultado depende do computador e não do repositório. Ele também lê `trivy.yaml` e
+`.trivyignore` do diretório de trabalho (que pode reclassificar licenças) e, sem flags, manda telemetria anônima. O
+repo-guard lê os dois lockfiles direto em Rust e embute os textos SPDX. Resultado: o `licenses` não tem ferramenta
+externa, e a lacuna "Trivy sem opção confirmada para desligar `trivy:ignore`" deixa de existir. Os scanners da v1 passam a
+ser seis (Opengrep, zizmor, actionlint, OSV-Scanner, Gitleaks e Safe Anything). Trivy para contêineres e IaC continua
+no roadmap posterior à v1.
+
+### OSV-Scanner 2.7.1
+
+- **Versão:** v2.7.1 (2026-11-09), a mais recente estável. Checksums em `osv-scanner_SHA256SUMS`. Binário solto de cerca
+  de 59 MB (Windows x64).
+- **Offline:** existe `--offline` (liga `--offline-vulnerabilities` e `--no-resolve`). Só `--offline-vulnerabilities`
+  não basta: a resolução transitiva de `pom.xml` e `requirements.txt` vai ao deps.dev. `--no-call-analysis=all` é
+  obrigatório, senão ele roda `go`/govulncheck. Com a rede bloqueada por proxy falso, nenhuma conexão foi vista.
+- **Base local:** `<pasta>/osv-scalibr/<Ecossistema>/all.zip`, com o nome do ecossistema sensível a maiúsculas. Os 8
+  ecossistemas do repo-guard somam cerca de 312 MB (o npm é o maior, ~224 MB, porque traz os `MAL-*`).
+  URL: `https://osv-vulnerabilities.storage.googleapis.com/<Ecossistema>/all.zip`.
+- **Integridade:** o servidor não assina os zips. Offline, o OSV-Scanner só exige um zip válido, e ignora em silêncio o
+  JSON de dentro que não faz parse. A conferência do repo-guard (abrir o zip e ler todas as entradas, com o CRC32)
+  pega download corrompido, não adulteração.
+- **Base ausente não interrompe:** o ecossistema é pulado, o erro sai só no stderr e o JSON não marca a falta. O código
+  de saída é 1 se houve achado em outro ecossistema, senão 127. O repo-guard confere antes que há zip para cada
+  ecossistema presente e lê o stderr (`could not load db for <Eco> ecosystem`).
+- **Pacotes maliciosos:** `MAL-*` não tem `severity`, e `max_severity` sai `""`. O repo-guard trata todo `MAL-*` como
+  crítico, e não como baixo.
+- **Avisos informativos:** advisories como o "unmaintained" do RustSec também saem, sem nota, e viram `dependencies.cve`
+  de nível baixo (a auto-varredura do repo-guard mostra um: chrono 0.4.45, RUSTSEC-2026-0543).
+- **Gradle:** `gradle.lockfile` e `buildscript-gradle.lockfile` são lidos. Os lockfiles por configuração de
+  `gradle/dependency-locks/` não são, e o módulo sai como "formato não suportado". `pom.xml` só dá as dependências
+  diretas com versão literal.
+- **Configuração do alvo:** `osv-scanner.toml` do repositório é retido (`coverage.tool_config_withheld`), e o repo-guard
+  passa uma configuração vazia, para a árvore avaliada não esconder CVE com `[[IgnoredVulns]]`.
+
+### Licenças sem ferramenta
+
+- **Textos SPDX:** 21 textos de `spdx/license-list-data` v3.29.0, embutidos no binário. O repositório não declara licença
+  explícita; o crédito vai no `NOTICE` do projeto, como cortesia.
+- **Licença do projeto:** reconhecida por coeficiente de Dice sobre bigramas de palavras, com limiar 0,90.
+- **Licenças das dependências:** só `package-lock.json` / `npm-shrinkwrap.json` (v2/v3) e `composer.lock` trazem o campo.
+  Os demais ecossistemas ficam `not_verified` parcial (só em modo público).
