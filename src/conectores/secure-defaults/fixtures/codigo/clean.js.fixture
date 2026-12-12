@@ -7,3 +7,7 @@ const modern = tls.createSecureContext({ minVersion: 'TLSv1.2' });
 const hybrid = tls.createSecureContext({ ecdhCurve: 'X25519MLKEM768:X25519' });
 const lower = tls.createSecureContext({ ecdhCurve: 'x25519mlkem768:x25519' });
 const auto = tls.createSecureContext({ ecdhCurve: 'auto' });
+const note = 'never use rejectUnauthorized: false outside local tests';
+/*
+ * rejectUnauthorized: false would turn verification off.
+ */

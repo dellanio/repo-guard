@@ -15,7 +15,16 @@
 #   do Python, a atribuição a `process.env.NODE_TLS_REJECT_UNAUTHORIZED`);
 # - o que só existe na sintaxe de outra linguagem (literal composto do Go, objeto do JavaScript, classe e
 #   lambda do Java, do Kotlin e do C#) é `pattern-regex`, sempre com o nome literal da API no começo.
-# Os ramos de `pattern-regex` de uma linha descartam a linha que começa com comentário (`//`, `/*`, `*`).
+# Cada ramo de `pattern-regex` descarta a linha em que um marcador de comentário (`//`, `/*` ou `*` seguido
+# de espaço) vem antes do nome da API (`// InsecureSkipVerify: true`). O `pattern-not-regex` do Opengrep
+# descarta um achado quando um dos dois trechos contém o outro (conferido no 2.1.0: um trecho que só se
+# sobrepõe em parte não descarta). Por isso o filtro vai do marcador até o fim da linha e exige o nome da
+# API: um filtro de qualquer linha de comentário caberia dentro de um achado de várias linhas e esconderia
+# um corpo vazio com só um comentário (`checkServerTrusted(...) {` + `// trust all` + `}`), e o `*` só
+# conta seguido de espaço, para não esconder a linha de Go que começa com `*cfg = ...`. Um achado
+# dentro de um literal de string também não conta (`pattern-not-inside: '"..."'`, analisado como Python,
+# que casa a string de qualquer linguagem, inclusive a crase do Go e do JavaScript); um comentário no fim
+# de uma linha de código ainda casa.
 #
 # Desempenho: todo ramo tem um nome literal (`InsecureSkipVerify`, `rejectUnauthorized`, `CERT_NONE`,
 # `getInstance`...), para o filtro de literais do Opengrep pular os arquivos sem nenhum deles. Nada de
@@ -52,21 +61,39 @@ rules:
       - patterns:
           - pattern-either:
               # Go: tls.Config{InsecureSkipVerify: true}, cfg.InsecureSkipVerify = true
-              - pattern-regex: '\bInsecureSkipVerify\s*[:=]\s*true\b'
+              - patterns:
+                  - pattern-regex: '\bInsecureSkipVerify\s*[:=]\s*true\b'
+                  - pattern-not-regex: '(?m)^[ \t]*(//|/\*|\*(?=[ \t]|$))[^\n]*?\bInsecureSkipVerify\b[^\n]*$'
               # Node: { rejectUnauthorized: false }
-              - pattern-regex: '\brejectUnauthorized[''"]?\s*[:=]\s*false\b'
-              # Java/Kotlin: X509TrustManager whose checkServerTrusted has an empty body
-              - pattern-regex: '\bcheckServerTrusted\s*\([^)]*\)[^{;]*\{(\s|//[^\n]*)*\}'
+              - patterns:
+                  - pattern-regex: '\brejectUnauthorized[''"]?\s*[:=]\s*false\b'
+                  - pattern-not-regex: '(?m)^[ \t]*(//|/\*|\*(?=[ \t]|$))[^\n]*?\brejectUnauthorized\b[^\n]*$'
+              # Java/Kotlin: X509TrustManager whose checkServerTrusted has an empty body (or only comments)
+              - patterns:
+                  - pattern-regex: '\bcheckServerTrusted\s*\([^)]*\)[^{;]*\{(\s|//[^\n]*|/\*([^*]|\*(?!/))*\*/)*\}'
+                  - pattern-not-regex: '(?m)^[ \t]*(//|/\*|\*(?=[ \t]|$))[^\n]*?\bcheckServerTrusted\b[^\n]*$'
               # Java: HostnameVerifier.verify(String, SSLSession) { return true; }
-              - pattern-regex: '\bboolean\s+verify\s*\([^)]*\bSSLSession\b[^)]*\)\s*\{\s*return\s+true\s*;\s*\}'
+              - patterns:
+                  - pattern-regex: '\bboolean\s+verify\s*\([^)]*\bSSLSession\b[^)]*\)\s*\{\s*return\s+true\s*;\s*\}'
+                  - pattern-not-regex: '(?m)^[ \t]*(//|/\*|\*(?=[ \t]|$))[^\n]*?\bboolean\s+verify\b[^\n]*$'
               # Kotlin: fun verify(hostname: String?, session: SSLSession?) = true / { return true }
-              - pattern-regex: '\bfun\s+verify\s*\([^)]*\bSSLSession\b[^)]*\)\s*(:\s*Boolean\s*)?(=\s*true\b|\{\s*return\s+true\s*\})'
-              # Java/Kotlin lambdas: HostnameVerifier { _, _ -> true }, setHostnameVerifier((h, s) -> true)
-              - pattern-regex: '\bHostnameVerifier\s*\{\s*\w+\s*,\s*\w+\s*->\s*true\s*\}'
-              - pattern-regex: '\bset(Default)?HostnameVerifier\s*(\(\s*\(?\s*\w+\s*,\s*\w+\s*\)?\s*->\s*true\s*\)|\{\s*\w+\s*,\s*\w+\s*->\s*true\s*\})'
+              - patterns:
+                  - pattern-regex: '\bfun\s+verify\s*\([^)]*\bSSLSession\b[^)]*\)\s*(:\s*Boolean\s*)?(=\s*true\b|\{\s*return\s+true\s*\})'
+                  - pattern-not-regex: '(?m)^[ \t]*(//|/\*|\*(?=[ \t]|$))[^\n]*?\bfun\s+verify\b[^\n]*$'
+              # Kotlin: HostnameVerifier { _, _ -> true }
+              - patterns:
+                  - pattern-regex: '\bHostnameVerifier\s*\{\s*\w+\s*,\s*\w+\s*->\s*true\s*\}'
+                  - pattern-not-regex: '(?m)^[ \t]*(//|/\*|\*(?=[ \t]|$))[^\n]*?\bHostnameVerifier\b[^\n]*$'
+              # Java/Kotlin: setHostnameVerifier((h, s) -> true), setDefaultHostnameVerifier { _, _ -> true }
+              - patterns:
+                  - pattern-regex: '\bset(Default)?HostnameVerifier\s*(\(\s*\(?\s*\w+\s*,\s*\w+\s*\)?\s*->\s*true\s*\)|\{\s*\w+\s*,\s*\w+\s*->\s*true\s*\})'
+                  - pattern-not-regex: '(?m)^[ \t]*(//|/\*|\*(?=[ \t]|$))[^\n]*?\bset(Default)?HostnameVerifier\b[^\n]*$'
               # C#: handler.ServerCertificateCustomValidationCallback = (m, c, ch, e) => true
-              - pattern-regex: '\bServerCertificate(Custom)?ValidationCallback\s*\+?=\s*(\([^)]*\)|\w+)\s*=>\s*(true\b|\{\s*return\s+true\s*;\s*\})'
-          - pattern-not-regex: '(?m)^[ \t]*(//|/\*|\*).*$'
+              - patterns:
+                  - pattern-regex: '\bServerCertificate(Custom)?ValidationCallback\s*\+?=\s*(\([^)]*\)|\w+)\s*=>\s*(true\b|\{\s*return\s+true\s*;\s*\})'
+                  - pattern-not-regex: '(?m)^[ \t]*(//|/\*|\*(?=[ \t]|$))[^\n]*?\bServerCertificate(Custom)?ValidationCallback\b[^\n]*$'
+          # A match inside a string literal is not a finding.
+          - pattern-not-inside: '"..."'
 
   - id: secure-defaults.legacy-tls-protocol
     languages: [python, go, javascript, typescript, java, kotlin, csharp]
@@ -96,10 +123,15 @@ rules:
       - patterns:
           - pattern-either:
               # Go: MinVersion: tls.VersionTLS10
-              - pattern-regex: '\bMinVersion\s*[:=]\s*tls\.Version(SSL30|TLS10|TLS11)\b'
+              - patterns:
+                  - pattern-regex: '\bMinVersion\s*[:=]\s*tls\.Version(SSL30|TLS10|TLS11)\b'
+                  - pattern-not-regex: '(?m)^[ \t]*(//|/\*|\*(?=[ \t]|$))[^\n]*?\bMinVersion\b[^\n]*$'
               # Node: { minVersion: 'TLSv1' }
-              - pattern-regex: '\bminVersion[''"]?\s*[:=]\s*[''"](SSLv3|TLSv1|TLSv1\.1)[''"]'
-          - pattern-not-regex: '(?m)^[ \t]*(//|/\*|\*).*$'
+              - patterns:
+                  - pattern-regex: '\bminVersion[''"]?\s*[:=]\s*[''"](SSLv3|TLSv1|TLSv1\.1)[''"]'
+                  - pattern-not-regex: '(?m)^[ \t]*(//|/\*|\*(?=[ \t]|$))[^\n]*?\bminVersion\b[^\n]*$'
+          # A match inside a string literal is not a finding.
+          - pattern-not-inside: '"..."'
 
   - id: secure-defaults.fixed-key-exchange-groups
     languages: [python, go, javascript, typescript, java, kotlin, csharp]
@@ -113,17 +145,24 @@ rules:
         - https://csrc.nist.gov/pubs/fips/203/final
     patterns:
       - pattern-either:
-          # Go: CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256} (may span lines)
-          - pattern-regex: '\bCurvePreferences\s*[:=]\s*\[\]tls\.CurveID\s*\{[^}]*\}'
+          # Go: CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256} (may span lines; empty is the default)
           - patterns:
-              - pattern-either:
-                  # Node: { ecdhCurve: 'X25519:P-256' } ('auto' is the default)
-                  - pattern-regex: '\becdhCurve[''"]?\s*[:=]\s*[''"][^''"\n]*[''"]'
-                  # Java: params.setNamedGroups(new String[]{"x25519"})
-                  - pattern-regex: '\bsetNamedGroups\s*\(\s*new\s+String\s*\[\s*\]\s*\{[^}]*\}\s*\)'
-                  # Kotlin: params.setNamedGroups(arrayOf("x25519"))
-                  - pattern-regex: '\bsetNamedGroups\s*\(\s*arrayOf\s*\([^)]*\)\s*\)'
+              - pattern-regex: '\bCurvePreferences\s*[:=]\s*\[\]tls\.CurveID\s*\{\s*[^}\s][^}]*\}'
+              - pattern-not-regex: '(?m)^[ \t]*(//|/\*|\*(?=[ \t]|$))[^\n]*?\bCurvePreferences\b[^\n]*$'
+          # Node: { ecdhCurve: 'X25519:P-256' } ('auto' is the default)
+          - patterns:
+              - pattern-regex: '\becdhCurve[''"]?\s*[:=]\s*[''"][^''"\n]*[''"]'
               - pattern-not-regex: '(?i)\becdhCurve[''"]?\s*[:=]\s*[''"]auto[''"]'
-              - pattern-not-regex: '(?m)^[ \t]*(//|/\*|\*).*$'
+              - pattern-not-regex: '(?m)^[ \t]*(//|/\*|\*(?=[ \t]|$))[^\n]*?\becdhCurve\b[^\n]*$'
+          # Java: params.setNamedGroups(new String[]{"x25519"})
+          - patterns:
+              - pattern-regex: '\bsetNamedGroups\s*\(\s*new\s+String\s*\[\s*\]\s*\{[^}]*\}\s*\)'
+              - pattern-not-regex: '(?m)^[ \t]*(//|/\*|\*(?=[ \t]|$))[^\n]*?\bsetNamedGroups\b[^\n]*$'
+          # Kotlin: params.setNamedGroups(arrayOf("x25519"))
+          - patterns:
+              - pattern-regex: '\bsetNamedGroups\s*\(\s*arrayOf\s*\([^)]*\)\s*\)'
+              - pattern-not-regex: '(?m)^[ \t]*(//|/\*|\*(?=[ \t]|$))[^\n]*?\bsetNamedGroups\b[^\n]*$'
+      # A match inside a string literal is not a finding.
+      - pattern-not-inside: '"..."'
       # A list with an ML-KEM hybrid group (X25519MLKEM768, SecP256r1MLKEM768...), in any case, is clean.
       - pattern-not-regex: '(?i)mlkem'

@@ -12,5 +12,9 @@ func configs() []*tls.Config {
 			tls.X25519,
 			tls.SecP256r1MLKEM768,
 		}},
+		{CurvePreferences: []tls.CurveID{}},
+		// InsecureSkipVerify: true is only mentioned in this comment.
 	}
 }
+
+var message = "InsecureSkipVerify: true is never set here"

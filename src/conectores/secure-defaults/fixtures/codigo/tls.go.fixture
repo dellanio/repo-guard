@@ -13,3 +13,7 @@ func configs() []*tls.Config {
 		}},
 	}
 }
+
+func reset(cfg *tls.Config) {
+	*cfg = tls.Config{InsecureSkipVerify: true}
+}

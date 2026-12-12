@@ -15,3 +15,11 @@ val legacy: SSLContext = SSLContext.getInstance("TLSv1.1")
 fun configure(params: javax.net.ssl.SSLParameters) {
     params.setNamedGroups(arrayOf("x25519", "secp256r1"))
 }
+
+class TrustAllToo : X509TrustManager {
+    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {}
+    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+        /* accept every certificate */
+    }
+    override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
+}

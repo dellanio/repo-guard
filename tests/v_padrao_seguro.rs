@@ -52,10 +52,12 @@ fn rodar(arquivos: &[(&str, &str)]) -> SaidaValidador {
     rodar_bytes(&brutos)
 }
 
+/// Só os leitores de configuração, sem o Opengrep, mesmo que ele esteja instalado: o resultado não depende
+/// da máquina, e só os testes com `REPOGUARD_TEST_TOOLS=1` rodam a ferramenta de verdade.
 fn rodar_bytes(arquivos: &[(&str, &[u8])]) -> SaidaValidador {
     let dir = TempDir::new().unwrap();
     let ctx = contexto(&dir, arquivos);
-    PadraoSeguro.executar(&ctx).unwrap()
+    PadraoSeguro.executar_com(&ctx, None).unwrap()
 }
 
 fn de<'a>(s: &'a SaidaValidador, regra: &str) -> Vec<&'a repoguard::modelo::Critica> {
@@ -308,7 +310,7 @@ fn include_dentro_da_raiz_nao_vai_para_conferir() {
     let raiz = dir.path().to_string_lossy().replace('\\', "/");
     let conf = format!("include {raiz}/conf.d/a.conf;\n");
     let ctx = contexto(&dir, &[("nginx.conf", conf.as_bytes())]);
-    let s = PadraoSeguro.executar(&ctx).unwrap();
+    let s = PadraoSeguro.executar_com(&ctx, None).unwrap();
     assert!(s.conferir_a_mao.is_empty(), "{:?}", s.conferir_a_mao);
     assert!(s.cobertura.fora.is_empty(), "{:?}", s.cobertura.fora);
 }
@@ -631,8 +633,8 @@ fn go_debug_diretiva_e_medio() {
         "/* licença\n   texto */\n//go:debug tls3des=1\npackage main\n",
     )]);
     assert_eq!(de(&b, GODEBUG).len(), 1, "{:?}", b.criticas);
-    // `vendor/` não conta (o `go.mod` está aí para haver configuração: um `.go` sozinho é só código, e
-    // sem o Opengrep o validador inteiro ficaria `not_verified`)
+    // `vendor/` não conta. O `go.mod` está aí para haver configuração: um `.go` de `vendor/` sozinho é só
+    // código, e sem o Opengrep (que estes testes não usam) o validador inteiro fica `not_verified`.
     sem_criticas(&rodar(&[
         ("go.mod", "module m\n"),
         ("vendor/x/main.go", "//go:debug tlsmlkem=0\npackage main\n"),
@@ -768,7 +770,7 @@ fn candidato_ilegivel_vira_item_fora() {
     let mut ctx = contexto(&dir, &[("go.mod", b"module m\n")]);
     // listado, mas ausente do disco
     ctx.escopo.rastreados.push("nginx.conf".to_string());
-    let s = PadraoSeguro.executar(&ctx).unwrap();
+    let s = PadraoSeguro.executar_com(&ctx, None).unwrap();
     assert_eq!(s.cobertura.itens_varridos, 1);
     assert_eq!(s.cobertura.fora.len(), 1);
     assert_eq!(s.cobertura.fora[0].o_que.em(Idioma::En), "nginx.conf");
@@ -779,7 +781,7 @@ fn arquivo_grande_demais_e_ilegivel() {
     let dir = TempDir::new().unwrap();
     let grande = vec![b'#'; 5 * 1024 * 1024 + 1];
     let ctx = contexto(&dir, &[("nginx.conf", &grande)]);
-    let s = PadraoSeguro.executar(&ctx).unwrap();
+    let s = PadraoSeguro.executar_com(&ctx, None).unwrap();
     assert_eq!(s.cobertura.itens_varridos, 0);
     assert_eq!(s.cobertura.fora.len(), 1);
 }
@@ -1150,10 +1152,17 @@ fn achados_de_codigo() {
     }
     let esperado: BTreeMap<&str, BTreeSet<(String, u32)>> = BTreeMap::from([
         // InsecureSkipVerify: true (não a linha 5, que é comentário), MinVersion TLS10, duas listas
-        // sem híbrido (a segunda em várias linhas, na linha em que começa)
+        // sem híbrido (a segunda em várias linhas, na linha em que começa) e `*cfg = tls.Config{...}`, cuja
+        // linha começa com `*` sem ser comentário
         (
             "tls.go",
-            conjunto(&[(TLS_OFF, 8), (ANTIGO, 9), (GRUPOS, 10), (GRUPOS, 11)]),
+            conjunto(&[
+                (TLS_OFF, 8),
+                (ANTIGO, 9),
+                (GRUPOS, 10),
+                (GRUPOS, 11),
+                (TLS_OFF, 18),
+            ]),
         ),
         // verify=False, _create_unverified_context(), verify_mode = CERT_NONE, PROTOCOL_TLSv1_1,
         // cert_reqs=CERT_NONE
@@ -1174,15 +1183,29 @@ fn achados_de_codigo() {
         ),
         // rejectUnauthorized: false e minVersion 'TLSv1.1' na mesma linha
         ("tls.ts", conjunto(&[(TLS_OFF, 3), (ANTIGO, 3)])),
-        // checkServerTrusted vazio, HostnameVerifier que devolve true, "TLSv1", setNamedGroups
+        // checkServerTrusted vazio, HostnameVerifier que devolve true, "TLSv1", setNamedGroups e um
+        // checkServerTrusted cujo corpo é só um comentário `//`
         (
             "Tls.java",
-            conjunto(&[(TLS_OFF, 11), (TLS_OFF, 16), (ANTIGO, 20), (GRUPOS, 21)]),
+            conjunto(&[
+                (TLS_OFF, 11),
+                (TLS_OFF, 16),
+                (ANTIGO, 20),
+                (GRUPOS, 21),
+                (TLS_OFF, 26),
+            ]),
         ),
         // checkServerTrusted vazio, HostnameVerifier { _, _ -> true }, "TLSv1.1", setNamedGroups(arrayOf)
+        // e um checkServerTrusted cujo corpo é só um comentário `/* */`
         (
             "Tls.kt",
-            conjunto(&[(TLS_OFF, 8), (TLS_OFF, 12), (ANTIGO, 13), (GRUPOS, 16)]),
+            conjunto(&[
+                (TLS_OFF, 8),
+                (TLS_OFF, 12),
+                (ANTIGO, 13),
+                (GRUPOS, 16),
+                (TLS_OFF, 21),
+            ]),
         ),
         // ServerCertificateCustomValidationCallback = (...) => true
         ("Tls.cs", conjunto(&[(TLS_OFF, 8)])),
