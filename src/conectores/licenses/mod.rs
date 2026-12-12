@@ -1,35 +1,144 @@
-//! Conector `licenses` (§4.4 do desenho), sem ferramenta externa. Esta parte: a licença do projeto,
-//! reconhecida por comparação com os textos SPDX embutidos (`spdx`), com `licenses.missing-license`
-//! (nenhum arquivo de licença na raiz) e `licenses.non-spdx` (arquivo de licença que não é um texto
-//! SPDX). As demais regras do catálogo entram nas próximas tarefas.
+//! Conector `licenses` (§4.4 do desenho), sem ferramenta externa:
+//! - a licença do projeto, reconhecida por comparação com os textos SPDX embutidos (`spdx`), com
+//!   `licenses.missing-license` (nenhum arquivo de licença na raiz) e `licenses.non-spdx` (arquivo de
+//!   licença que não é um texto SPDX);
+//! - `licenses.incompatible-dependency`: licenças das dependências de produção lidas do
+//!   `package-lock.json` (v2/v3) e do `composer.lock` (`dependencias`, `expressao`), só em modo público e
+//!   só num projeto permissivo. Os lockfiles dos demais ecossistemas (e o `package-lock.json` v1) deixam
+//!   um `not_verified` parcial;
+//! - `licenses.cc-by-sa-without-attribution` (`trechos`, só em modo público);
+//! - `licenses.assets-without-notice` (só em modo público) e `licenses.asset-without-origin` (`assets`).
+pub mod assets;
+pub mod dependencias;
+pub mod expressao;
 pub mod spdx;
+pub mod trechos;
 
+pub use dependencias::{licencas_composer, licencas_npm};
+pub use expressao::copyleft_forte;
 pub use spdx::{
     LicencaProjeto, arquivos_de_licenca, licenca_do_projeto, pontuacoes, reconhecer,
     reconhecer_todos, textos_embutidos,
 };
 
+use crate::conectores::dependencies::ecossistemas::LOCKFILES;
+use crate::escopo::Escopo;
 use crate::i18n::{Msg, msg};
-use crate::modelo::{Cobertura, Critica, Evidencia, Grupo, Local, NaoVerificado, Texto};
+use crate::modelo::{
+    Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Texto, Visibilidade,
+};
 use crate::validador::{Contexto, SaidaValidador, Validador};
+use std::collections::BTreeSet;
 
 const ID: &str = "licenses";
 
 pub struct Licenses;
 
-fn critica(regra: &str, grupo: Grupo, arquivo: Option<&str>, ev: Msg) -> Critica {
+fn critica_em(
+    regra: &str,
+    grupo: Grupo,
+    arquivo: Option<&str>,
+    linha: Option<u32>,
+    evidencia: Evidencia,
+) -> Critica {
     Critica {
         regra: format!("licenses.{regra}"),
         nivel_origem: None,
         local: Local {
             grupo,
             arquivo: arquivo.map(str::to_string),
-            linha: None,
+            linha,
             commit: None,
         },
-        evidencia: Evidencia::msg(ev),
+        evidencia,
         ferramenta: "repo-guard".to_string(),
     }
+}
+
+fn critica(regra: &str, grupo: Grupo, arquivo: Option<&str>, ev: Msg) -> Critica {
+    critica_em(regra, grupo, arquivo, None, Evidencia::msg(ev))
+}
+
+fn grupo_de(escopo: &Escopo, arquivo: &str) -> Grupo {
+    if escopo.rastreados.iter().any(|r| r == arquivo) {
+        Grupo::Rastreado
+    } else {
+        Grupo::NaoRastreado
+    }
+}
+
+fn nome_base(caminho: &str) -> &str {
+    caminho.rsplit('/').next().unwrap_or(caminho)
+}
+
+/// Os ecossistemas dos lockfiles cujas licenças de dependência o repo-guard não lê, e o que ele leu e
+/// achou de incompatível.
+#[derive(Default)]
+struct Dependencias {
+    criticas: Vec<Critica>,
+    fora: Vec<ItemFora>,
+    indisponiveis: BTreeSet<String>,
+    lidos: u64,
+}
+
+/// O nome do ecossistema de um lockfile para a lista do `not_verified`.
+fn rotulo(l: &crate::conectores::dependencies::ecossistemas::Lockfile) -> String {
+    l.base
+        .map_or_else(|| format!("{:?}", l.gerenciador), str::to_string)
+}
+
+/// Lê as licenças dos `package-lock.json` (v2/v3) e `composer.lock` e aponta as dependências de produção
+/// em que toda alternativa tem copyleft forte. Os demais lockfiles ficam como indisponíveis.
+fn dependencias(escopo: &Escopo, arquivos: &[String]) -> Dependencias {
+    let mut d = Dependencias::default();
+    for arq in arquivos {
+        let Some(lock) = LOCKFILES.iter().find(|l| l.nome == nome_base(arq)) else {
+            continue;
+        };
+        let lidas = match lock.nome {
+            "package-lock.json" => escopo.ler(arq).map(|b| licencas_npm(&b)),
+            "composer.lock" => escopo.ler(arq).map(|b| licencas_composer(&b)),
+            _ => None,
+        };
+        let pacotes = match (lock.nome, lidas) {
+            ("package-lock.json" | "composer.lock", Some(Ok(p))) => p,
+            _ => {
+                d.indisponiveis.insert(rotulo(lock));
+                continue;
+            }
+        };
+        d.lidos += 1;
+        let grupo = grupo_de(escopo, arq);
+        let mut vistos = BTreeSet::new();
+        let mut sem_leitura = 0u64;
+        for (nome, versao, expressao) in pacotes {
+            if !vistos.insert((nome.clone(), versao.clone(), expressao.clone())) {
+                continue;
+            }
+            match copyleft_forte(&expressao) {
+                Some(true) => d.criticas.push(critica_em(
+                    "incompatible-dependency",
+                    grupo,
+                    Some(arq),
+                    None,
+                    Evidencia::texto(format!("{nome} {versao}: {expressao}")),
+                )),
+                Some(false) => {}
+                None => sem_leitura += 1,
+            }
+        }
+        if sem_leitura > 0 {
+            d.fora.push(ItemFora {
+                o_que: Texto::literal(arq),
+                motivo: msg::licenses_unparsed_dependency_license(sem_leitura),
+            });
+        }
+    }
+    d
+}
+
+fn pasta_para_mostrar(pasta: &str) -> &str {
+    if pasta.is_empty() { "." } else { pasta }
 }
 
 impl Validador for Licenses {
@@ -43,7 +152,18 @@ impl Validador for Licenses {
 
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
         let l = licenca_do_projeto(&ctx.escopo);
+        let publica = ctx.visibilidade == Visibilidade::Publica;
+        let mut arquivos: Vec<String> = ctx
+            .escopo
+            .rastreados
+            .iter()
+            .chain(&ctx.escopo.nao_rastreados)
+            .cloned()
+            .collect();
+        arquivos.sort();
+        arquivos.dedup();
         let mut saida = SaidaValidador::default();
+        let mut varridos = l.lidos.len() as u64;
         if l.lidos.is_empty() && l.ilegiveis.is_empty() {
             saida.criticas.push(critica(
                 "missing-license",
@@ -53,14 +173,9 @@ impl Validador for Licenses {
             ));
         }
         for arq in &l.nao_reconhecidos {
-            let grupo = if ctx.escopo.rastreados.contains(arq) {
-                Grupo::Rastreado
-            } else {
-                Grupo::NaoRastreado
-            };
             saida.criticas.push(critica(
                 "non-spdx",
-                grupo,
+                grupo_de(&ctx.escopo, arq),
                 Some(arq),
                 msg::licenses_text_not_recognized(),
             ));
@@ -73,10 +188,68 @@ impl Validador for Licenses {
                 como_resolver: msg::licenses_fix_license_file_unreadable(),
             });
         }
-        saida.cobertura = Cobertura {
-            itens_varridos: l.lidos.len() as u64,
-            fora: Vec::new(),
-        };
+
+        if publica && l.permissiva() {
+            let d = dependencias(&ctx.escopo, &arquivos);
+            varridos += d.lidos;
+            saida.criticas.extend(d.criticas);
+            saida.cobertura.fora.extend(d.fora);
+            if !d.indisponiveis.is_empty() {
+                let lista: Vec<String> = d.indisponiveis.into_iter().collect();
+                saida.nao_verificados.push(NaoVerificado {
+                    validador: ID.to_string(),
+                    o_que: Texto::Msg(msg::licenses_dependency_licenses_what(lista.join(", "))),
+                    motivo: msg::licenses_dependency_licenses_unavailable(),
+                    como_resolver: msg::licenses_fix_dependency_licenses_unavailable(),
+                });
+            }
+        }
+
+        if publica {
+            let t = trechos::varrer(&ctx.escopo, &arquivos, &arquivos_de_licenca(&arquivos));
+            varridos += t.lidos.len() as u64;
+            for a in t.achados {
+                saida.criticas.push(critica_em(
+                    "cc-by-sa-without-attribution",
+                    grupo_de(&ctx.escopo, &a.arquivo),
+                    Some(&a.arquivo),
+                    Some(a.linha),
+                    Evidencia::texto(a.marcador),
+                ));
+            }
+        }
+
+        let a = assets::analisar(&ctx.escopo, &arquivos);
+        varridos += a.avaliados;
+        if publica && !a.tem_aviso {
+            for (pasta, p) in &a.pastas {
+                saida.criticas.push(critica_em(
+                    "assets-without-notice",
+                    grupo_de(&ctx.escopo, &p.primeiro),
+                    Some(&p.primeiro),
+                    None,
+                    Evidencia::msg(msg::licenses_assets_without_notice_in(
+                        p.total,
+                        pasta_para_mostrar(pasta),
+                    )),
+                ));
+            }
+        }
+        for pasta in &a.sem_origem {
+            let p = &a.pastas[pasta];
+            saida.criticas.push(critica_em(
+                "asset-without-origin",
+                grupo_de(&ctx.escopo, &p.primeiro_exige),
+                Some(&p.primeiro_exige),
+                None,
+                Evidencia::msg(msg::licenses_assets_without_origin_in(
+                    p.exigem_origem,
+                    pasta_para_mostrar(pasta),
+                )),
+            ));
+        }
+
+        saida.cobertura.itens_varridos = varridos;
         Ok(saida)
     }
 }

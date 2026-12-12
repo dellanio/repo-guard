@@ -36,3 +36,17 @@ messages:
   licenses.text_not_recognized: "o texto não corresponde a nenhum texto de licença SPDX embutido"
   licenses.license_file_unreadable: "não foi possível ler o arquivo de licença, então ele não foi checado"
   licenses.fix_license_file_unreadable: "Confira se o arquivo de licença é um arquivo de texto comum (não um link simbólico), abaixo do limite de tamanho, e rode de novo."
+  licenses.lockfile_unreadable: "o lockfile não é um JSON válido ou não tem os campos esperados"
+  licenses.lockfile_version_unsupported: "o lockfile não tem o campo de licença (package-lock.json com lockfileVersion 1 ou sem a versão)"
+  licenses.dependency_licenses_what: "licenças das dependências dos lockfiles de {ecosystems}"
+  licenses.dependency_licenses_unavailable: "não dá para ler as licenças dessas dependências, então a checagem de licenças incompatíveis (copyleft forte num projeto permissivo) não as cobriu: só o package-lock.json (lockfileVersion 2 ou 3) e o composer.lock trazem esse dado"
+  licenses.fix_dependency_licenses_unavailable: "Confira as licenças dessas dependências com as ferramentas do seu gerenciador de pacotes antes de publicar; no npm, gere o package-lock.json de novo com o npm 7 ou mais novo (lockfileVersion 3)."
+  licenses.unparsed_dependency_license:
+    one: "{count} licença de dependência está ausente ou não é uma expressão SPDX válida, então não foi checada"
+    other: "{count} licenças de dependências estão ausentes ou não são expressões SPDX válidas, então não foram checadas"
+  licenses.assets_without_notice_in:
+    one: "{count} arquivo de asset em `{folder}`, e nenhum arquivo NOTICE ou THIRD_PARTY_NOTICES na raiz do repositório"
+    other: "{count} arquivos de asset em `{folder}`, e nenhum arquivo NOTICE ou THIRD_PARTY_NOTICES na raiz do repositório"
+  licenses.assets_without_origin_in:
+    one: "{count} arquivo de fonte ou ícone em `{folder}` sem arquivo de licença, README ou créditos ao lado, e nenhum aviso na raiz cita a pasta"
+    other: "{count} arquivos de fonte ou ícone em `{folder}` sem arquivo de licença, README ou créditos ao lado, e nenhum aviso na raiz cita a pasta"

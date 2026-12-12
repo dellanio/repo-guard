@@ -1,0 +1,15 @@
+{
+  "_readme": ["This file locks the dependencies"],
+  "content-hash": "00000000000000000000000000000000",
+  "packages": [
+    { "name": "vendor/gpl-pkg", "version": "v1.0.0", "license": ["GPL-3.0-or-later"] },
+    { "name": "vendor/dual-pkg", "version": "2.0.0", "license": ["MIT", "GPL-3.0-only"] },
+    { "name": "vendor/mit-pkg", "version": "3.0.0", "license": ["MIT"] },
+    { "name": "vendor/both-gpl", "version": "4.0.0", "license": ["GPL-2.0-only", "AGPL-3.0-only"] },
+    { "name": "vendor/unknown-pkg", "version": "5.0.0" }
+  ],
+  "packages-dev": [
+    { "name": "vendor/gpl-dev-pkg", "version": "1.0.0", "license": ["GPL-3.0-only"] }
+  ],
+  "plugin-api-version": "2.6.0"
+}

@@ -137,7 +137,7 @@ pub fn pontuacoes(texto: &str) -> Vec<(&'static str, f64)> {
 // ---- SPDX-License-Identifier ---------------------------------------------------------------------
 
 #[derive(Debug, PartialEq)]
-enum Tok<'a> {
+pub(super) enum Tok<'a> {
     Abre,
     Fecha,
     E,
@@ -158,7 +158,7 @@ fn fechar_token<'a>(s: &'a str, v: &mut Vec<Tok<'a>>, ini: &mut Option<usize>, f
     }
 }
 
-fn tokens(s: &str) -> Vec<Tok<'_>> {
+pub(super) fn tokens(s: &str) -> Vec<Tok<'_>> {
     let mut v = Vec::new();
     let mut ini: Option<usize> = None;
     for (i, c) in s.char_indices() {
@@ -177,7 +177,7 @@ fn tokens(s: &str) -> Vec<Tok<'_>> {
     v
 }
 
-fn id_valido(p: &str) -> bool {
+pub(super) fn id_valido(p: &str) -> bool {
     let p = p.strip_suffix('+').unwrap_or(p);
     !p.is_empty()
         && p.chars()

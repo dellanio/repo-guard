@@ -1,5 +1,6 @@
-//! Conector `licenses` (Tarefa 5 do Plano 2b-2): textos SPDX embutidos, licença do projeto,
-//! `licenses.missing-license` e `licenses.non-spdx`.
+//! Conector `licenses` (Tarefas 5 e 6 do Plano 2b-2): textos SPDX embutidos, licença do projeto,
+//! `licenses.missing-license` e `licenses.non-spdx`; licenças das dependências npm/Composer,
+//! CC-BY-SA e assets.
 //!
 //! As variações de texto ficam em `tests/dados/licencas/*.fixture` (para a auto-varredura não as achar
 //! como licença do repositório) e o teste as copia para uma pasta temporária com o nome real.
@@ -7,11 +8,12 @@
 use chrono::NaiveDate;
 use repoguard::conectores::Licenses;
 use repoguard::conectores::licenses::{
-    LicencaProjeto, arquivos_de_licenca, licenca_do_projeto, pontuacoes, reconhecer,
-    textos_embutidos,
+    LicencaProjeto, arquivos_de_licenca, copyleft_forte, licenca_do_projeto, licencas_composer,
+    licencas_npm, pontuacoes, reconhecer, textos_embutidos,
 };
 use repoguard::config::ConfigProjeto;
 use repoguard::escopo::Escopo;
+use repoguard::i18n::Idioma;
 use repoguard::modelo::{Critica, Perfil, Visibilidade};
 use repoguard::politica::{EstadoCritica, Tipo, avaliar};
 use repoguard::validador::{Contexto, EstadoValidador, SaidaValidador, Validador, executar_todos};
@@ -372,4 +374,486 @@ fn privado_vira_aviso() {
         .find(|c| c.critica.regra == "licenses.missing-license")
         .unwrap();
     assert_eq!(c.estado, EstadoCritica::Ativa(Tipo::Erro));
+}
+
+// ---- expressões de licença ---------------------------------------------------------------------
+
+#[test]
+fn copyleft_forte_pelas_expressoes() {
+    let casos: &[(&str, Option<bool>)] = &[
+        ("MIT", Some(false)),
+        ("(MIT OR GPL-3.0-only)", Some(false)),
+        ("GPL-3.0-or-later", Some(true)),
+        ("AGPL-3.0", Some(true)),
+        ("LGPL-2.1", Some(false)),
+        ("LGPL-3.0-or-later", Some(false)),
+        ("GPL-2.0+", Some(true)),
+        ("GPL-2.0-only", Some(true)),
+        ("AGPL-1.0-only", Some(true)),
+        ("GPL", Some(true)),
+        ("agpl", Some(true)),
+        ("AGPL-3.0-only WITH x", Some(true)),
+        ("GPL-2.0-only WITH Classpath-exception-2.0", Some(true)),
+        ("(MIT AND GPL-3.0-only)", Some(true)),
+        ("GPL-3.0-only OR AGPL-3.0-only", Some(true)),
+        ("(GPL-3.0-only OR MIT) AND Apache-2.0", Some(false)),
+        ("(GPL-3.0-only OR MIT) AND GPL-2.0", Some(true)),
+        ("LGPL-3.0-only OR GPL-2.0-only", Some(false)),
+        ("Apache-2.0", Some(false)),
+        ("see LICENSE", None),
+        ("", None),
+        ("(MIT OR", None),
+        ("MIT OR", None),
+        ("MIT GPL-3.0-only", None),
+    ];
+    for (expr, esperado) in casos {
+        assert_eq!(copyleft_forte(expr), *esperado, "{expr:?}");
+    }
+}
+
+fn tuplas(v: &[(String, String, String)]) -> Vec<(&str, &str, &str)> {
+    v.iter()
+        .map(|(a, b, c)| (a.as_str(), b.as_str(), c.as_str()))
+        .collect()
+}
+
+#[test]
+fn licencas_npm_v3_sem_dev_sem_raiz_sem_link() {
+    let v = licencas_npm(fixture("npm-v3").as_bytes()).unwrap();
+    let t = tuplas(&v);
+    assert!(
+        t.contains(&("gpl-lib", "2.1.0", "GPL-3.0-or-later")),
+        "{t:?}"
+    );
+    assert!(
+        t.contains(&("@scope/nested-gpl", "0.1.0", "GPL-2.0")),
+        "{t:?}"
+    );
+    assert!(t.contains(&("dual-lib", "4.0.0", "(MIT OR GPL-3.0-only)")));
+    assert!(t.contains(&("nolicense-lib", "1.0.0", "")));
+    assert!(!t.iter().any(|(n, _, _)| *n == "gpl-dev-lib"), "{t:?}");
+    assert!(!t.iter().any(|(n, _, _)| *n == "linked-lib"), "{t:?}");
+    assert!(
+        !t.iter().any(|(n, _, _)| n.is_empty() || *n == "app"),
+        "{t:?}"
+    );
+    assert_eq!(t.len(), 8, "{t:?}");
+}
+
+#[test]
+fn licencas_npm_v1_e_json_invalido_sao_erro() {
+    assert!(licencas_npm(fixture("npm-v1").as_bytes()).is_err());
+    assert!(licencas_npm(b"{ nao e json").is_err());
+    assert!(licencas_npm(b"{\"packages\": {}}").is_err());
+}
+
+#[test]
+fn licencas_npm_aceita_objeto_e_lista_de_licencas() {
+    let j = r#"{"lockfileVersion": 2, "packages": {
+        "node_modules/a": {"version": "1.0.0", "license": {"type": "MIT", "url": "x"}},
+        "node_modules/b": {"version": "1.0.0", "licenses": [{"type": "MIT"}, {"type": "GPL-3.0-only"}]}
+    }}"#;
+    let v = licencas_npm(j.as_bytes()).unwrap();
+    let t = tuplas(&v);
+    assert!(t.contains(&("a", "1.0.0", "MIT")), "{t:?}");
+    assert!(t.contains(&("b", "1.0.0", "MIT OR GPL-3.0-only")), "{t:?}");
+}
+
+#[test]
+fn licencas_composer_so_packages() {
+    let v = licencas_composer(fixture("composer-lock").as_bytes()).unwrap();
+    let t = tuplas(&v);
+    assert!(
+        t.contains(&("vendor/gpl-pkg", "v1.0.0", "GPL-3.0-or-later")),
+        "{t:?}"
+    );
+    assert!(
+        t.contains(&("vendor/dual-pkg", "2.0.0", "MIT OR GPL-3.0-only")),
+        "{t:?}"
+    );
+    assert!(t.contains(&("vendor/unknown-pkg", "5.0.0", "")), "{t:?}");
+    assert!(!t.iter().any(|(n, _, _)| n.contains("dev")), "{t:?}");
+    assert_eq!(t.len(), 5, "{t:?}");
+    assert!(licencas_composer(b"nao e json").is_err());
+    assert!(licencas_composer(b"{}").is_err());
+}
+
+// ---- validador: dependências -------------------------------------------------------------------
+
+const MIT: &str = "SPDX-License-Identifier: MIT\n";
+
+fn rodar_em(arquivos: &[(&str, &str)], vis: Visibilidade) -> SaidaValidador {
+    let (_d, e) = escopo_com(arquivos);
+    Licenses.executar(&contexto(e, vis)).unwrap()
+}
+
+fn evid(c: &Critica) -> String {
+    c.evidencia.em(Idioma::En)
+}
+
+#[test]
+fn npm_v3_gpl_em_projeto_mit() {
+    let lock = fixture("npm-v3");
+    let s = rodar(&[("LICENSE", MIT), ("package-lock.json", &lock)]);
+    let c = de(&s, "licenses.incompatible-dependency");
+    let evs: Vec<String> = c.iter().map(|c| evid(c)).collect();
+    assert_eq!(
+        evs,
+        vec![
+            "gpl-lib 2.1.0: GPL-3.0-or-later",
+            "agpl-lib 1.0.0: AGPL-3.0",
+            "@scope/nested-gpl 0.1.0: GPL-2.0",
+        ],
+        "{:?}",
+        s.criticas
+    );
+    for x in &c {
+        assert_eq!(x.local.arquivo.as_deref(), Some("package-lock.json"));
+        assert_eq!(x.local.linha, None);
+    }
+    // weird-lib ("see LICENSE") e nolicense-lib: ignoradas, contadas na cobertura.
+    assert_eq!(s.cobertura.fora.len(), 1, "{:?}", s.cobertura.fora);
+    assert_eq!(
+        s.cobertura.fora[0].motivo.chave(),
+        "licenses.unparsed_dependency_license"
+    );
+    assert_eq!(s.cobertura.fora[0].motivo.contagem(), Some(2));
+    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+    // LICENSE + package-lock.json.
+    assert_eq!(s.cobertura.itens_varridos, 2);
+}
+
+#[test]
+fn npm_dev_fica_fora() {
+    let lock = r#"{"lockfileVersion": 3, "packages": {
+        "": {"name": "app"},
+        "node_modules/gpl-dev": {"version": "1.0.0", "license": "GPL-3.0-only", "dev": true}
+    }}"#;
+    let s = rodar(&[("LICENSE", MIT), ("package-lock.json", lock)]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    assert!(s.nao_verificados.is_empty());
+}
+
+#[test]
+fn composer_packages_dev_fora() {
+    let lock = fixture("composer-lock");
+    let s = rodar(&[("LICENSE", MIT), ("composer.lock", &lock)]);
+    let evs: Vec<String> = de(&s, "licenses.incompatible-dependency")
+        .iter()
+        .map(|c| evid(c))
+        .collect();
+    assert_eq!(
+        evs,
+        vec![
+            "vendor/gpl-pkg v1.0.0: GPL-3.0-or-later",
+            "vendor/both-gpl 4.0.0: GPL-2.0-only OR AGPL-3.0-only",
+        ],
+        "{:?}",
+        s.criticas
+    );
+    // `vendor/unknown-pkg`, sem licença.
+    assert_eq!(s.cobertura.fora.len(), 1);
+    assert_eq!(s.cobertura.fora[0].motivo.contagem(), Some(1));
+}
+
+#[test]
+fn npm_v1_nao_verificado() {
+    let s = rodar(&[("LICENSE", MIT), ("package-lock.json", &fixture("npm-v1"))]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+    let n = &s.nao_verificados[0];
+    assert_eq!(n.validador, "licenses");
+    assert_eq!(n.motivo.chave(), "licenses.dependency_licenses_unavailable");
+    assert!(n.o_que.em(Idioma::En).contains("npm"), "{:?}", n.o_que);
+}
+
+#[test]
+fn cargo_lock_nao_verificado_so_em_publico() {
+    let arquivos = [("LICENSE", MIT), ("Cargo.lock", "version = 3\n")];
+    let s = rodar_em(&arquivos, Visibilidade::Publica);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+    assert_eq!(
+        s.nao_verificados[0].motivo.chave(),
+        "licenses.dependency_licenses_unavailable"
+    );
+    assert!(
+        s.nao_verificados[0]
+            .o_que
+            .em(Idioma::En)
+            .contains("crates.io"),
+        "{:?}",
+        s.nao_verificados[0].o_que
+    );
+    let p = rodar_em(&arquivos, Visibilidade::Privada);
+    assert!(p.nao_verificados.is_empty(), "{:?}", p.nao_verificados);
+    assert!(p.criticas.is_empty());
+}
+
+#[test]
+fn varios_ecossistemas_viram_um_so_nao_verificado() {
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        ("Cargo.lock", "x"),
+        ("sub/yarn.lock", "x"),
+        ("go.mod", "module x\n"),
+        ("package-lock.json", &fixture("npm-v1")),
+    ]);
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+    let o = s.nao_verificados[0].o_que.em(Idioma::En);
+    for eco in ["crates.io", "npm", "Go"] {
+        assert!(o.contains(eco), "{o}");
+    }
+}
+
+#[test]
+fn lockfile_npm_ilegivel_nao_verificado() {
+    let d = TempDir::new().unwrap();
+    fs::write(d.path().join("LICENSE"), MIT).unwrap();
+    // `package-lock.json` listado mas ausente no disco.
+    let e = Escopo::para_teste(
+        d.path().to_path_buf(),
+        v(&["LICENSE", "package-lock.json"]),
+        vec![],
+    );
+    let s = Licenses
+        .executar(&contexto(e, Visibilidade::Publica))
+        .unwrap();
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+}
+
+#[test]
+fn projeto_gpl_nao_critica() {
+    let gpl = requebrar(embutido("GPL-3.0-only"), 80);
+    let s = rodar(&[
+        ("COPYING", &gpl),
+        ("package-lock.json", &fixture("npm-v3")),
+        ("Cargo.lock", "x"),
+    ]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+}
+
+#[test]
+fn dependencia_incompativel_so_em_publico() {
+    let lock = fixture("npm-v3");
+    let p = rodar_em(
+        &[("LICENSE", MIT), ("package-lock.json", &lock)],
+        Visibilidade::Privada,
+    );
+    assert!(
+        de(&p, "licenses.incompatible-dependency").is_empty(),
+        "{:?}",
+        p.criticas
+    );
+}
+
+// ---- validador: CC-BY-SA -----------------------------------------------------------------------
+
+#[test]
+fn cc_by_sa_sem_atribuicao() {
+    let t = fixture("cc-by-sa-sem-atribuicao");
+    let s = rodar(&[("LICENSE", MIT), ("docs/notas.md", &t)]);
+    let c = de(&s, "licenses.cc-by-sa-without-attribution");
+    assert_eq!(c.len(), 1, "{:?}", s.criticas);
+    assert_eq!(c[0].local.arquivo.as_deref(), Some("docs/notas.md"));
+    assert_eq!(c[0].local.linha, Some(3));
+}
+
+#[test]
+fn cc_by_sa_com_url_de_origem() {
+    let t = fixture("cc-by-sa-com-url");
+    let s = rodar(&[("LICENSE", MIT), ("docs/notas.md", &t)]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+}
+
+#[test]
+fn cc_by_sa_so_com_url_da_propria_licenca_nao_basta() {
+    let t = "Texto.\nLicença: https://creativecommons.org/licenses/by-sa/4.0/\n";
+    let s = rodar(&[("LICENSE", MIT), ("a.md", t)]);
+    assert_eq!(
+        de(&s, "licenses.cc-by-sa-without-attribution").len(),
+        1,
+        "{:?}",
+        s.criticas
+    );
+    assert_eq!(s.criticas[0].local.linha, Some(2));
+}
+
+#[test]
+fn cc_by_sa_atribuicao_por_palavra_ate_tres_linhas() {
+    let perto = "Fonte: livro X\n\n\nTrecho em CC BY SA.\n";
+    let longe = "Fonte: livro X\n\n\n\nTrecho em CC BY SA.\n";
+    assert!(
+        rodar(&[("LICENSE", MIT), ("a.txt", perto)])
+            .criticas
+            .is_empty()
+    );
+    let s = rodar(&[("LICENSE", MIT), ("a.txt", longe)]);
+    assert_eq!(s.criticas.len(), 1, "{:?}", s.criticas);
+    assert_eq!(s.criticas[0].local.linha, Some(5));
+}
+
+#[test]
+fn cc_by_sa_em_codigo_e_nao_em_outros_arquivos() {
+    let go = "package x\n// Trecho CC-BY-SA copiado\n";
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        ("x.go", go),
+        ("x.rs", go),
+        ("MIT.texto", go),
+        ("LICENSE.txt", go),
+        ("x.go.fixture", go),
+    ]);
+    let c = de(&s, "licenses.cc-by-sa-without-attribution");
+    assert_eq!(c.len(), 1, "{:?}", s.criticas);
+    assert_eq!(c[0].local.arquivo.as_deref(), Some("x.go"));
+}
+
+#[test]
+fn cc_by_sa_ignora_binario() {
+    let mut b = b"CC-BY-SA".to_vec();
+    b.push(0);
+    let d = TempDir::new().unwrap();
+    fs::write(d.path().join("LICENSE"), MIT).unwrap();
+    fs::write(d.path().join("a.md"), &b).unwrap();
+    let e = Escopo::para_teste(d.path().to_path_buf(), v(&["LICENSE", "a.md"]), vec![]);
+    let s = Licenses
+        .executar(&contexto(e, Visibilidade::Publica))
+        .unwrap();
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+}
+
+#[test]
+fn cc_by_sa_so_em_publico() {
+    let t = fixture("cc-by-sa-sem-atribuicao");
+    let p = rodar_em(&[("LICENSE", MIT), ("a.md", &t)], Visibilidade::Privada);
+    assert!(p.criticas.is_empty(), "{:?}", p.criticas);
+}
+
+// ---- validador: assets -------------------------------------------------------------------------
+
+#[test]
+fn fontes_sem_notice() {
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        ("assets/fonts/Inter.ttf", "x"),
+        ("assets/fonts/Mono.woff2", "x"),
+    ]);
+    let n = de(&s, "licenses.assets-without-notice");
+    assert_eq!(n.len(), 1, "{:?}", s.criticas);
+    assert_eq!(
+        n[0].local.arquivo.as_deref(),
+        Some("assets/fonts/Inter.ttf")
+    );
+    assert!(evid(n[0]).contains('2'), "{}", evid(n[0]));
+    assert!(evid(n[0]).contains("assets/fonts"), "{}", evid(n[0]));
+    let o = de(&s, "licenses.asset-without-origin");
+    assert_eq!(o.len(), 1, "{:?}", s.criticas);
+    assert!(evid(o[0]).contains('2'), "{}", evid(o[0]));
+}
+
+#[test]
+fn fontes_com_ofl_na_pasta() {
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        ("NOTICE", "Fonts: see assets/fonts\n"),
+        ("assets/fonts/Inter.ttf", "x"),
+        ("assets/fonts/OFL.txt", "x"),
+    ]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    // Sem o NOTICE, só o aviso de notice (a origem está na pasta).
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        ("assets/fonts/Inter.ttf", "x"),
+        ("assets/fonts/ofl.txt", "x"),
+    ]);
+    assert_eq!(s.criticas.len(), 1, "{:?}", s.criticas);
+    assert_eq!(s.criticas[0].regra, "licenses.assets-without-notice");
+}
+
+#[test]
+fn icones_citados_no_notice_tem_origem() {
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        ("THIRD_PARTY_NOTICES.md", "assets/icons: Lucide (ISC)\n"),
+        ("assets/icons/a.svg", "x"),
+        ("assets/icons/b.svg", "x"),
+    ]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    // Sem citar a pasta, vira asset sem origem.
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        ("NOTICE", "Nada sobre icones.\n"),
+        ("assets/icons/a.svg", "x"),
+    ]);
+    assert_eq!(s.criticas.len(), 1, "{:?}", s.criticas);
+    assert_eq!(s.criticas[0].regra, "licenses.asset-without-origin");
+}
+
+#[test]
+fn icones_por_extensao_e_audio_nao_exige_origem() {
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        ("NOTICE", "icones em ui/\n"),
+        ("sons/a.mp3", "x"),
+        ("modelos/m.glb", "x"),
+        ("ui/app.ico", "x"),
+    ]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    // Sem NOTICE: o aviso de notice, uma por pasta (sons, modelos e ui), e a origem do ícone.
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        ("sons/a.mp3", "x"),
+        ("modelos/m.glb", "x"),
+        ("ui/app.ico", "x"),
+    ]);
+    let n = de(&s, "licenses.assets-without-notice");
+    assert_eq!(n.len(), 3, "{:?}", s.criticas);
+    let o = de(&s, "licenses.asset-without-origin");
+    assert_eq!(o.len(), 1, "{:?}", s.criticas);
+    assert_eq!(o[0].local.arquivo.as_deref(), Some("ui/app.ico"));
+}
+
+#[test]
+fn asset_sem_origem_vale_em_privado_e_notice_so_em_publico() {
+    let p = rodar_em(
+        &[("LICENSE", MIT), ("fonts/Inter.ttf", "x")],
+        Visibilidade::Privada,
+    );
+    assert_eq!(p.criticas.len(), 1, "{:?}", p.criticas);
+    assert_eq!(p.criticas[0].regra, "licenses.asset-without-origin");
+}
+
+#[test]
+fn asset_aceita_arquivo_de_origem_por_prefixo_do_nome() {
+    for origem in [
+        "LICENSE.txt",
+        "README.md",
+        "CREDITS",
+        "ATTRIBUTION.md",
+        "copying",
+        "NOTICE.txt",
+    ] {
+        let nome = format!("fonts/{origem}");
+        let s = rodar(&[
+            ("LICENSE", MIT),
+            ("NOTICE", "x\n"),
+            ("fonts/Inter.otf", "x"),
+            (&nome, "x"),
+        ]);
+        assert!(s.criticas.is_empty(), "{origem}: {:?}", s.criticas);
+    }
+}
+
+#[test]
+fn assets_contam_na_cobertura() {
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        ("NOTICE", "x\n"),
+        ("fonts/Inter.otf", "x"),
+        ("fonts/README.md", "x"),
+    ]);
+    // LICENSE + fonts/README.md (texto varrido atrás de CC-BY-SA) + o asset.
+    assert_eq!(s.cobertura.itens_varridos, 3, "{:?}", s.cobertura);
 }

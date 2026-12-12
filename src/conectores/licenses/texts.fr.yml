@@ -36,3 +36,17 @@ messages:
   licenses.text_not_recognized: "le texte ne correspond à aucun texte de licence SPDX embarqué"
   licenses.license_file_unreadable: "le fichier de licence n'a pas pu être lu, il n'a donc pas été vérifié"
   licenses.fix_license_file_unreadable: "Vérifiez que le fichier de licence est un fichier texte ordinaire (pas un lien symbolique), sous la limite de taille, puis relancez."
+  licenses.lockfile_unreadable: "le lockfile n'est pas un JSON valide ou n'a pas les champs attendus"
+  licenses.lockfile_version_unsupported: "le lockfile n'a pas de champ de licence (package-lock.json avec lockfileVersion 1 ou sans version)"
+  licenses.dependency_licenses_what: "licences des dépendances des lockfiles de {ecosystems}"
+  licenses.dependency_licenses_unavailable: "les licences de ces dépendances ne peuvent pas être lues, donc la vérification des licences incompatibles (copyleft fort dans un projet permissif) ne les a pas couvertes : seuls package-lock.json (lockfileVersion 2 ou 3) et composer.lock portent cette donnée"
+  licenses.fix_dependency_licenses_unavailable: "Vérifiez les licences de ces dépendances avec les outils de votre gestionnaire de paquets avant de publier ; pour npm, régénérez package-lock.json avec npm 7 ou plus récent (lockfileVersion 3)."
+  licenses.unparsed_dependency_license:
+    one: "{count} licence de dépendance est absente ou n'est pas une expression SPDX valide, donc elle n'a pas été vérifiée"
+    other: "{count} licences de dépendances sont absentes ou ne sont pas des expressions SPDX valides, donc elles n'ont pas été vérifiées"
+  licenses.assets_without_notice_in:
+    one: "{count} fichier d'asset dans `{folder}`, et aucun fichier NOTICE ou THIRD_PARTY_NOTICES à la racine du dépôt"
+    other: "{count} fichiers d'asset dans `{folder}`, et aucun fichier NOTICE ou THIRD_PARTY_NOTICES à la racine du dépôt"
+  licenses.assets_without_origin_in:
+    one: "{count} fichier de police ou d'icône dans `{folder}` sans fichier de licence, README ou crédits à côté, et aucun avis à la racine ne mentionne le dossier"
+    other: "{count} fichiers de police ou d'icône dans `{folder}` sans fichier de licence, README ou crédits à côté, et aucun avis à la racine ne mentionne le dossier"

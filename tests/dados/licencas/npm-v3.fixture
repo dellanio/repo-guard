@@ -1,0 +1,20 @@
+{
+  "name": "app",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": { "name": "app", "version": "1.0.0", "license": "MIT" },
+    "node_modules/gpl-lib": { "version": "2.1.0", "license": "GPL-3.0-or-later" },
+    "node_modules/agpl-lib": { "version": "1.0.0", "license": "AGPL-3.0" },
+    "node_modules/mit-lib": { "version": "1.2.3", "license": "MIT" },
+    "node_modules/lgpl-lib": { "version": "3.0.0", "license": "LGPL-2.1" },
+    "node_modules/dual-lib": { "version": "4.0.0", "license": "(MIT OR GPL-3.0-only)" },
+    "node_modules/gpl-dev-lib": { "version": "5.0.0", "license": "GPL-3.0-only", "dev": true },
+    "node_modules/mit-lib/node_modules/@scope/nested-gpl": { "version": "0.1.0", "license": "GPL-2.0" },
+    "node_modules/weird-lib": { "version": "1.0.0", "license": "see LICENSE" },
+    "node_modules/nolicense-lib": { "version": "1.0.0" },
+    "node_modules/linked-lib": { "resolved": "packages/linked-lib", "link": true },
+    "packages/linked-lib": { "version": "1.0.0", "license": "GPL-3.0-only" }
+  }
+}

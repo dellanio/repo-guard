@@ -35,3 +35,14 @@ messages:
   licenses.text_not_recognized: "该文本与任何内置的 SPDX 许可证文本都不匹配"
   licenses.license_file_unreadable: "无法读取该许可证文件，因此未对其进行检查"
   licenses.fix_license_file_unreadable: "请确认许可证文件是普通文本文件（不是符号链接）且未超过大小限制，然后重新运行。"
+  licenses.lockfile_unreadable: "该 lockfile 不是有效的 JSON，或缺少预期的字段"
+  licenses.lockfile_version_unsupported: "该 lockfile 没有许可证字段（package-lock.json 的 lockfileVersion 为 1 或缺失）"
+  licenses.dependency_licenses_what: "{ecosystems} 的 lockfile 中依赖的许可证"
+  licenses.dependency_licenses_unavailable: "无法读取这些依赖的许可证，因此不兼容许可证检查（宽松项目中的强 copyleft）没有覆盖它们：只有 package-lock.json（lockfileVersion 2 或 3）和 composer.lock 带有这项数据"
+  licenses.fix_dependency_licenses_unavailable: "发布前请用包管理器自带的工具检查这些依赖的许可证；npm 请用 npm 7 或更高版本重新生成 package-lock.json（lockfileVersion 3）。"
+  licenses.unparsed_dependency_license:
+    other: "{count} 个依赖的许可证缺失或不是有效的 SPDX 表达式，因此没有检查"
+  licenses.assets_without_notice_in:
+    other: "`{folder}` 中有 {count} 个资源文件，且仓库根目录没有 NOTICE 或 THIRD_PARTY_NOTICES 文件"
+  licenses.assets_without_origin_in:
+    other: "`{folder}` 中有 {count} 个字体或图标文件，旁边没有许可证、README 或致谢文件，且根目录的声明文件没有提到该文件夹"
