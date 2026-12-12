@@ -25,5 +25,6 @@ messages:
   dependencies.fix_lockfile_ruby: "运行 `bundle install` 并提交 Gemfile.lock。"
   dependencies.fix_lockfile_composer: "运行 `composer install` 并提交 composer.lock。"
   dependencies.fix_lockfile_nuget: "将 `RestorePackagesWithLockFile` 设为 `true`，运行 `dotnet restore` 并提交 packages.lock.json。"
+  dependencies.fix_lockfile_generic: "提交包管理器生成的 lockfile。"
   dependencies.fix_requirements_unpinned: "用 `==` 固定每个依赖（例如通过 `pip freeze` 或 `pip-compile`）并提交该文件。"
   dependencies.fix_requirements_unreadable: "确认该文件是大小未超限的普通文本文件，然后重新运行。"

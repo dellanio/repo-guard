@@ -22,12 +22,29 @@ use std::collections::BTreeSet;
 
 const ID: &str = "dependencies";
 
+/// O gerenciador de dependências: a chave da regra do lockfile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Gerenciador {
+    Npm,
+    Python,
+    Gradle,
+    Cargo,
+    Ruby,
+    Composer,
+    Nuget,
+    Go,
+    Maven,
+    Conan,
+    Pub,
+    Hex,
+}
+
 /// Um lockfile reconhecido pelo nome do arquivo.
 #[derive(Debug)]
 pub struct Lockfile {
     pub nome: &'static str,
     /// O gerenciador, a chave da regra do lockfile (`npm`, `python`, `gradle`, ...).
-    pub gerenciador: &'static str,
+    pub gerenciador: Gerenciador,
     /// O ecossistema da base offline do OSV. `None`: o lockfile é reconhecido, mas a base não o cobre.
     pub base: Option<&'static str>,
 }
@@ -36,12 +53,12 @@ pub struct Lockfile {
 #[derive(Debug)]
 pub struct Manifesto {
     pub nome: &'static str,
-    pub gerenciador: &'static str,
+    pub gerenciador: Gerenciador,
 }
 
 const fn lock(
     nome: &'static str,
-    gerenciador: &'static str,
+    gerenciador: Gerenciador,
     base: Option<&'static str>,
 ) -> Lockfile {
     Lockfile {
@@ -51,50 +68,54 @@ const fn lock(
     }
 }
 
-const fn manifesto(nome: &'static str, gerenciador: &'static str) -> Manifesto {
+const fn manifesto(nome: &'static str, gerenciador: Gerenciador) -> Manifesto {
     Manifesto { nome, gerenciador }
 }
 
 /// Os lockfiles pelo nome exato. Os `*requirements*.txt` ficam fora da tabela: dependem do conteúdo.
 pub const LOCKFILES: &[Lockfile] = &[
-    lock("Cargo.lock", "cargo", Some("crates.io")),
-    lock("package-lock.json", "npm", Some("npm")),
-    lock("npm-shrinkwrap.json", "npm", Some("npm")),
-    lock("pnpm-lock.yaml", "npm", Some("npm")),
-    lock("yarn.lock", "npm", Some("npm")),
-    lock("bun.lock", "npm", Some("npm")),
-    lock("poetry.lock", "python", Some("PyPI")),
-    lock("uv.lock", "python", Some("PyPI")),
-    lock("Pipfile.lock", "python", Some("PyPI")),
-    lock("pdm.lock", "python", Some("PyPI")),
-    lock("pylock.toml", "python", Some("PyPI")),
-    lock("go.mod", "go", Some("Go")),
-    lock("gradle.lockfile", "gradle", Some("Maven")),
-    lock("buildscript-gradle.lockfile", "gradle", Some("Maven")),
-    lock("pom.xml", "maven", Some("Maven")),
-    lock("Gemfile.lock", "ruby", Some("RubyGems")),
-    lock("gems.locked", "ruby", Some("RubyGems")),
-    lock("composer.lock", "composer", Some("Packagist")),
-    lock("packages.lock.json", "nuget", Some("NuGet")),
+    lock("Cargo.lock", Gerenciador::Cargo, Some("crates.io")),
+    lock("package-lock.json", Gerenciador::Npm, Some("npm")),
+    lock("npm-shrinkwrap.json", Gerenciador::Npm, Some("npm")),
+    lock("pnpm-lock.yaml", Gerenciador::Npm, Some("npm")),
+    lock("yarn.lock", Gerenciador::Npm, Some("npm")),
+    lock("bun.lock", Gerenciador::Npm, Some("npm")),
+    lock("poetry.lock", Gerenciador::Python, Some("PyPI")),
+    lock("uv.lock", Gerenciador::Python, Some("PyPI")),
+    lock("Pipfile.lock", Gerenciador::Python, Some("PyPI")),
+    lock("pdm.lock", Gerenciador::Python, Some("PyPI")),
+    lock("pylock.toml", Gerenciador::Python, Some("PyPI")),
+    lock("go.mod", Gerenciador::Go, Some("Go")),
+    lock("gradle.lockfile", Gerenciador::Gradle, Some("Maven")),
+    lock(
+        "buildscript-gradle.lockfile",
+        Gerenciador::Gradle,
+        Some("Maven"),
+    ),
+    lock("pom.xml", Gerenciador::Maven, Some("Maven")),
+    lock("Gemfile.lock", Gerenciador::Ruby, Some("RubyGems")),
+    lock("gems.locked", Gerenciador::Ruby, Some("RubyGems")),
+    lock("composer.lock", Gerenciador::Composer, Some("Packagist")),
+    lock("packages.lock.json", Gerenciador::Nuget, Some("NuGet")),
     // Reconhecidos, mas fora dos 8 ecossistemas da base.
-    lock("conan.lock", "conan", None),
-    lock("pubspec.lock", "pub", None),
-    lock("mix.lock", "hex", None),
+    lock("conan.lock", Gerenciador::Conan, None),
+    lock("pubspec.lock", Gerenciador::Pub, None),
+    lock("mix.lock", Gerenciador::Hex, None),
 ];
 
 /// Os manifestos de dependência (um `*.csproj` casa por sufixo).
 pub const MANIFESTOS: &[Manifesto] = &[
-    manifesto("package.json", "npm"),
-    manifesto("pyproject.toml", "python"),
-    manifesto("setup.py", "python"),
-    manifesto("setup.cfg", "python"),
-    manifesto("Pipfile", "python"),
-    manifesto("build.gradle", "gradle"),
-    manifesto("build.gradle.kts", "gradle"),
-    manifesto("Cargo.toml", "cargo"),
-    manifesto("Gemfile", "ruby"),
-    manifesto("composer.json", "composer"),
-    manifesto("*.csproj", "nuget"),
+    manifesto("package.json", Gerenciador::Npm),
+    manifesto("pyproject.toml", Gerenciador::Python),
+    manifesto("setup.py", Gerenciador::Python),
+    manifesto("setup.cfg", Gerenciador::Python),
+    manifesto("Pipfile", Gerenciador::Python),
+    manifesto("build.gradle", Gerenciador::Gradle),
+    manifesto("build.gradle.kts", Gerenciador::Gradle),
+    manifesto("Cargo.toml", Gerenciador::Cargo),
+    manifesto("Gemfile", Gerenciador::Ruby),
+    manifesto("composer.json", Gerenciador::Composer),
+    manifesto("*.csproj", Gerenciador::Nuget),
 ];
 
 /// Catálogo de versões do Gradle: sozinho, sem `gradle.lockfile`, é manifesto sem lockfile.
@@ -178,14 +199,35 @@ pub fn tem_arquivo_de_dependencia(arquivos: &[String]) -> bool {
     })
 }
 
-/// `true` se todo requisito do arquivo está fixado com `==`. Comentários, linhas vazias e opções
-/// (`-r`, `-c`, `-e`, `--hash`, `--index-url`...) não contam; o que vem depois de `;` (marcador de
-/// ambiente) também não. `==` com curinga (`==2.*`) e referência direta (`nome @ url`) não fixam.
-fn requirements_fixado(texto: &str) -> bool {
+/// O que se lê de um `requirements*.txt`, sem seguir os `-r`/`-c`.
+#[derive(Debug, Default)]
+struct Requisitos {
+    /// Linhas de requisito (fora comentários, opções e o que vem depois de `;`).
+    quantos: usize,
+    /// Alguma linha sem `==` (ou com `==` com curinga, ou referência direta).
+    solto: bool,
+    /// Alvos dos `-r`/`-c` (`--requirement`, `--constraint`), como escritos.
+    inclui: Vec<String>,
+}
+
+/// O alvo de uma linha `-r x`, `-rx`, `-c x`, `--requirement=x` ou `--constraint x`.
+fn alvo_de_inclusao(l: &str) -> Option<&str> {
+    let resto = ["--requirement", "--constraint", "-r", "-c"]
+        .iter()
+        .find_map(|p| l.strip_prefix(p))?;
+    let resto = resto.strip_prefix('=').unwrap_or(resto).trim();
+    (!resto.is_empty()).then_some(resto)
+}
+
+/// Lê o arquivo. Comentários, linhas vazias e opções (`-e`, `--hash`, `--index-url`...) não são
+/// requisito; o que vem depois de `;` (marcador de ambiente) também não. Só linhas que não são comentário
+/// continuam na seguinte com `\`: o pip não junta comentários.
+fn ler_requisitos(texto: &str) -> Requisitos {
     let mut logicas: Vec<String> = Vec::new();
     let mut acumulada = String::new();
     for linha in texto.lines() {
-        match linha.strip_suffix('\\') {
+        let comentario = acumulada.is_empty() && linha.trim_start().starts_with('#');
+        match linha.strip_suffix('\\').filter(|_| !comentario) {
             Some(resto) => {
                 acumulada.push_str(resto);
                 acumulada.push(' ');
@@ -199,37 +241,114 @@ fn requirements_fixado(texto: &str) -> bool {
     if !acumulada.is_empty() {
         logicas.push(acumulada);
     }
-    logicas.iter().all(|l| {
+    let mut r = Requisitos::default();
+    for l in &logicas {
         let l = l.trim_start_matches('\u{feff}').trim();
-        if l.is_empty() || l.starts_with('#') || l.starts_with('-') {
-            return true;
+        if l.is_empty() || l.starts_with('#') {
+            continue;
+        }
+        if l.starts_with('-') {
+            if let Some(alvo) = alvo_de_inclusao(l) {
+                let alvo = alvo.split(" #").next().unwrap_or(alvo).trim();
+                r.inclui.push(alvo.to_string());
+            }
+            continue;
         }
         let l = l.split(" #").next().unwrap_or(l);
         let l = l.split(';').next().unwrap_or(l);
         let l = l.split(" --").next().unwrap_or(l).trim();
         if l.is_empty() {
-            return true;
+            continue;
         }
-        if l.contains(" @ ") || l.contains("://") {
-            return false;
+        r.quantos += 1;
+        let fixado = !l.contains(" @ ")
+            && !l.contains("://")
+            && l.split_once("==").is_some_and(|(_, v)| !v.contains('*'));
+        r.solto |= !fixado;
+    }
+    r
+}
+
+/// O caminho de `alvo` relativo ao arquivo que o inclui, normalizado. `None` se sair da raiz, for
+/// absoluto ou for URL.
+fn resolver_inclusao(de: &str, alvo: &str) -> Option<String> {
+    if alvo.contains("://") || alvo.starts_with('/') || alvo.contains('\\') || alvo.contains(':') {
+        return None;
+    }
+    let mut partes: Vec<&str> = pasta(de).split('/').filter(|p| !p.is_empty()).collect();
+    for p in alvo.split('/') {
+        match p {
+            "" | "." => {}
+            ".." => {
+                partes.pop()?;
+            }
+            _ => partes.push(p),
         }
-        match l.split_once("==") {
-            Some((_, versao)) => !versao.contains('*'),
-            None => false,
+    }
+    Some(partes.join("/"))
+}
+
+/// Resultado da análise de um requirements e dos arquivos que ele inclui.
+enum Fixado {
+    /// Todos fixados; `true` se há ao menos uma linha de requisito (no arquivo ou nos incluídos).
+    Sim(bool),
+    Nao,
+    Ilegivel,
+}
+
+/// Fixado só se o arquivo e **todo** arquivo incluído (existente na árvore e dentro da raiz) forem
+/// fixados. Falha fechado: não sabemos se o OSV-Scanner segue `-r`. Ciclos não acrescentam nada.
+fn avaliar_requirements(
+    caminho: &str,
+    existentes: &BTreeSet<&str>,
+    ler: &dyn Fn(&str) -> Option<Vec<u8>>,
+    visitados: &mut BTreeSet<String>,
+    principal: bool,
+) -> Fixado {
+    if !visitados.insert(caminho.to_string()) {
+        return Fixado::Sim(false);
+    }
+    let Some(bytes) = ler(caminho) else {
+        return if principal {
+            Fixado::Ilegivel
+        } else {
+            Fixado::Nao
+        };
+    };
+    let r = ler_requisitos(&String::from_utf8_lossy(&bytes));
+    if r.solto {
+        return Fixado::Nao;
+    }
+    let mut tem = r.quantos > 0;
+    for alvo in &r.inclui {
+        let Some(c) = resolver_inclusao(caminho, alvo).filter(|c| existentes.contains(c.as_str()))
+        else {
+            return Fixado::Nao;
+        };
+        match avaliar_requirements(&c, existentes, ler, visitados, false) {
+            Fixado::Sim(t) => tem |= t,
+            _ => return Fixado::Nao,
         }
-    })
+    }
+    Fixado::Sim(tem)
 }
 
 /// A instrução do gerenciador para ter um lockfile.
-fn como_resolver(gerenciador: &str) -> Msg {
+fn como_resolver(gerenciador: Gerenciador) -> Msg {
     match gerenciador {
-        "npm" => msg::dependencies_fix_lockfile_npm(),
-        "python" => msg::dependencies_fix_lockfile_python(),
-        "gradle" => msg::dependencies_fix_lockfile_gradle(),
-        "cargo" => msg::dependencies_fix_lockfile_cargo(),
-        "ruby" => msg::dependencies_fix_lockfile_ruby(),
-        "composer" => msg::dependencies_fix_lockfile_composer(),
-        _ => msg::dependencies_fix_lockfile_nuget(),
+        Gerenciador::Npm => msg::dependencies_fix_lockfile_npm(),
+        Gerenciador::Python => msg::dependencies_fix_lockfile_python(),
+        Gerenciador::Gradle => msg::dependencies_fix_lockfile_gradle(),
+        Gerenciador::Cargo => msg::dependencies_fix_lockfile_cargo(),
+        Gerenciador::Ruby => msg::dependencies_fix_lockfile_ruby(),
+        Gerenciador::Composer => msg::dependencies_fix_lockfile_composer(),
+        Gerenciador::Nuget => msg::dependencies_fix_lockfile_nuget(),
+        // Nunca chamado: só os gerenciadores com manifesto chegam aqui (ver `MANIFESTOS`).
+        Gerenciador::Go
+        | Gerenciador::Maven
+        | Gerenciador::Conan
+        | Gerenciador::Pub
+        | Gerenciador::Hex => msg::dependencies_fix_lockfile_generic(),
     }
 }
 
@@ -246,8 +365,8 @@ fn nao_verificado(caminho: &str, motivo: Msg, como_resolver: Msg) -> NaoVerifica
 /// `buildscript-gradle.lockfile` trava o classpath do build, não as dependências do projeto.
 fn trava_manifesto(l: &Lockfile) -> bool {
     match l.gerenciador {
-        "gradle" => l.nome == "gradle.lockfile",
-        "maven" | "go" => false,
+        Gerenciador::Gradle => l.nome == "gradle.lockfile",
+        Gerenciador::Maven | Gerenciador::Go => false,
         _ => true,
     }
 }
@@ -256,12 +375,13 @@ fn trava_manifesto(l: &Lockfile) -> bool {
 /// devolve o conteúdo de um arquivo, e só é chamado para `requirements*.txt`.
 pub fn planejar(arquivos: &[String], ler: &dyn Fn(&str) -> Option<Vec<u8>>) -> Plano {
     let mut plano = Plano::default();
+    let existentes: BTreeSet<&str> = arquivos.iter().map(String::as_str).collect();
     // (pasta, gerenciador) dos lockfiles que travam manifestos; pastas com requirements fixado.
-    let mut travas: BTreeSet<(&str, &str)> = BTreeSet::new();
+    let mut travas: BTreeSet<(&str, Gerenciador)> = BTreeSet::new();
     let mut pastas_requirements: BTreeSet<&str> = BTreeSet::new();
     let mut pastas_locks_gradle: BTreeSet<&str> = BTreeSet::new();
     // (caminho, gerenciador) de cada manifesto, na ordem da lista.
-    let mut manifestos: Vec<(&str, &'static str)> = Vec::new();
+    let mut manifestos: Vec<(&str, Gerenciador)> = Vec::new();
     let mut libs_versions: Vec<&str> = Vec::new();
     let mut gradle_lockfile_em_algum_lugar = false;
 
@@ -270,6 +390,13 @@ pub fn planejar(arquivos: &[String], ler: &dyn Fn(&str) -> Option<Vec<u8>>) -> P
         let base = nome_base(caminho);
         if let Some(p) = pasta_de_locks_gradle(caminho) {
             pastas_locks_gradle.insert(p);
+            // Para a spec o formato trava o módulo (o pai de `gradle/`), mesmo sem o OSV-Scanner lê-lo.
+            let modulo = p
+                .strip_suffix(DEPENDENCY_LOCKS)
+                .unwrap_or("")
+                .trim_end_matches('/');
+            travas.insert((modulo, Gerenciador::Gradle));
+            gradle_lockfile_em_algum_lugar = true;
         } else if let Some(l) = lockfile_de(base) {
             match l.base {
                 Some(eco) => {
@@ -294,18 +421,22 @@ pub fn planejar(arquivos: &[String], ler: &dyn Fn(&str) -> Option<Vec<u8>>) -> P
                 }),
             }
         } else if e_requirements(base) {
-            match ler(caminho) {
-                None => plano.nao_verificados.push(nao_verificado(
+            let mut visitados = BTreeSet::new();
+            match avaliar_requirements(caminho, &existentes, ler, &mut visitados, true) {
+                Fixado::Ilegivel => plano.nao_verificados.push(nao_verificado(
                     caminho,
                     msg::dependencies_requirements_unreadable(),
                     msg::dependencies_fix_requirements_unreadable(),
                 )),
-                Some(b) if requirements_fixado(&String::from_utf8_lossy(&b)) => {
+                Fixado::Sim(tem_requisito) => {
                     plano.levar.push((caminho.to_string(), "PyPI"));
                     plano.ecossistemas.insert("PyPI");
-                    pastas_requirements.insert(pasta(caminho));
+                    // Sem nenhum requisito provado fixado, o arquivo não trava o manifesto ao lado.
+                    if tem_requisito {
+                        pastas_requirements.insert(pasta(caminho));
+                    }
                 }
-                Some(_) => plano.nao_verificados.push(nao_verificado(
+                Fixado::Nao => plano.nao_verificados.push(nao_verificado(
                     caminho,
                     msg::dependencies_requirements_unpinned(),
                     msg::dependencies_fix_requirements_unpinned(),
@@ -322,7 +453,7 @@ pub fn planejar(arquivos: &[String], ler: &dyn Fn(&str) -> Option<Vec<u8>>) -> P
         let travado = com_ancestrais(pasta(caminho))
             .into_iter()
             .any(|d| travas.contains(&(d, gerenciador)))
-            || (gerenciador == "python" && pastas_requirements.contains(pasta(caminho)));
+            || (gerenciador == Gerenciador::Python && pastas_requirements.contains(pasta(caminho)));
         if !travado {
             plano.nao_verificados.push(nao_verificado(
                 caminho,
@@ -336,7 +467,7 @@ pub fn planejar(arquivos: &[String], ler: &dyn Fn(&str) -> Option<Vec<u8>>) -> P
             plano.nao_verificados.push(nao_verificado(
                 caminho,
                 msg::dependencies_lockfile_missing(),
-                como_resolver("gradle"),
+                como_resolver(Gerenciador::Gradle),
             ));
         }
     }
@@ -344,7 +475,7 @@ pub fn planejar(arquivos: &[String], ler: &dyn Fn(&str) -> Option<Vec<u8>>) -> P
         plano.nao_verificados.push(nao_verificado(
             p,
             msg::dependencies_lockfile_format_unsupported(),
-            como_resolver("gradle"),
+            como_resolver(Gerenciador::Gradle),
         ));
     }
 

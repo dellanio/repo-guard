@@ -137,10 +137,152 @@ fn requirements_sem_pino_nao_vai_ao_osv() {
 #[test]
 fn requirements_fixado_vai() {
     let conteudo = "# deps\n\n-r base.txt\n--index-url https://example.org/simple\nrequests==2.31.0 \\\n    --hash=sha256:abc\nflask==3.0.0 ; python_version >= \"3.9\"  # web\n-e .\n";
-    let p = plano_com(&["requirements.txt"], &[("requirements.txt", conteudo)]);
+    let p = plano_com(
+        &["requirements.txt", "base.txt"],
+        &[
+            ("requirements.txt", conteudo),
+            ("base.txt", "six==1.16.0\n"),
+        ],
+    );
     assert!(p.nao_verificados.is_empty(), "{:?}", nvs(&p));
     assert_eq!(levados(&p), vec![("requirements.txt".to_string(), "PyPI")]);
     assert_eq!(p.ecossistemas.iter().copied().collect::<Vec<_>>(), ["PyPI"]);
+}
+
+fn unpinned(p: &Plano, caminho: &str) -> bool {
+    nvs(p).contains(&(caminho.to_string(), "dependencies.requirements_unpinned"))
+}
+
+#[test]
+fn requirements_incluido_ausente_ou_solto_falha_fechado() {
+    let p = plano_com(
+        &["requirements.txt"],
+        &[("requirements.txt", "-r base.txt\n")],
+    );
+    assert!(unpinned(&p, "requirements.txt"));
+    assert!(p.levar.is_empty());
+    let p = plano_com(
+        &["requirements.txt", "deps/base.txt"],
+        &[
+            ("requirements.txt", "-r deps/base.txt\nflask==3.0.0\n"),
+            ("deps/base.txt", "six>=1\n"),
+        ],
+    );
+    assert!(unpinned(&p, "requirements.txt"));
+    assert!(p.levar.is_empty());
+    for linha in ["-c ../x.txt", "--requirement=/etc/x.txt", "-rbase.txt"] {
+        let p = plano_com(
+            &["requirements.txt"],
+            &[("requirements.txt", &format!("{linha}\nflask==3.0.0\n"))],
+        );
+        assert!(unpinned(&p, "requirements.txt"), "{linha}");
+    }
+}
+
+#[test]
+fn requirements_incluido_fixado_relativo_ao_arquivo_e_com_ciclo() {
+    let p = plano_com(
+        &["svc/requirements.txt", "common/pins.txt", "svc/extra.txt"],
+        &[
+            (
+                "svc/requirements.txt",
+                "-r ../common/pins.txt\n-c extra.txt\nflask==3.0.0\n",
+            ),
+            ("common/pins.txt", "six==1.16.0\n"),
+            ("svc/extra.txt", "-r requirements.txt\nidna==3.7\n"),
+        ],
+    );
+    assert!(p.nao_verificados.is_empty(), "{:?}", nvs(&p));
+    assert_eq!(
+        levados(&p),
+        vec![("svc/requirements.txt".to_string(), "PyPI")]
+    );
+}
+
+#[test]
+fn requirements_vazio_ou_so_com_include_vai_mas_nao_trava_manifesto() {
+    for conteudo in ["# nada\n", "-r base.txt\n"] {
+        let p = plano_com(
+            &["pyproject.toml", "requirements.txt", "base.txt"],
+            &[("requirements.txt", conteudo), ("base.txt", "")],
+        );
+        assert_eq!(
+            levados(&p),
+            vec![("requirements.txt".to_string(), "PyPI")],
+            "{conteudo}"
+        );
+        assert_eq!(
+            nvs(&p),
+            vec![(
+                "pyproject.toml".to_string(),
+                "dependencies.lockfile_missing"
+            )],
+            "{conteudo}"
+        );
+    }
+    let p = plano_com(
+        &["pyproject.toml", "requirements.txt", "base.txt"],
+        &[
+            ("requirements.txt", "-r base.txt\n"),
+            ("base.txt", "six==1.0\n"),
+        ],
+    );
+    assert!(p.nao_verificados.is_empty(), "{:?}", nvs(&p));
+}
+
+#[test]
+fn comentario_terminado_em_barra_nao_continua() {
+    let p = plano_com(
+        &["requirements.txt"],
+        &[("requirements.txt", "# veja \\\nflask>=1\n")],
+    );
+    assert!(unpinned(&p, "requirements.txt"));
+    assert!(p.levar.is_empty());
+}
+
+#[test]
+fn dependency_locks_trava_o_modulo_sem_lockfile_missing() {
+    let esperado = vec![(
+        "app/gradle/dependency-locks".to_string(),
+        "dependencies.lockfile_format_unsupported",
+    )];
+    let p = plano(&[
+        "app/build.gradle",
+        "app/sub/build.gradle.kts",
+        "app/gradle/dependency-locks/compileClasspath.lockfile",
+    ]);
+    assert_eq!(nvs(&p), esperado);
+    let p = plano(&[
+        "gradle/libs.versions.toml",
+        "app/gradle/dependency-locks/compileClasspath.lockfile",
+    ]);
+    assert_eq!(nvs(&p), esperado);
+    let p = plano(&["lib/build.gradle", "app/gradle/dependency-locks/x.lockfile"]);
+    assert!(nvs(&p).contains(&(
+        "lib/build.gradle".to_string(),
+        "dependencies.lockfile_missing"
+    )));
+    let p = plano(&["build.gradle", "gradle/dependency-locks/x.lockfile"]);
+    assert_eq!(
+        nvs(&p),
+        vec![(
+            "gradle/dependency-locks".to_string(),
+            "dependencies.lockfile_format_unsupported"
+        )]
+    );
+}
+
+#[test]
+fn buildscript_gradle_lockfile_vai_ao_osv_mas_nao_trava_manifesto() {
+    let p = plano(&["build.gradle", "buildscript-gradle.lockfile"]);
+    assert_eq!(
+        levados(&p),
+        vec![("buildscript-gradle.lockfile".to_string(), "Maven")]
+    );
+    assert_eq!(
+        nvs(&p),
+        vec![("build.gradle".to_string(), "dependencies.lockfile_missing")]
+    );
 }
 
 #[test]

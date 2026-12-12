@@ -26,5 +26,6 @@ messages:
   dependencies.fix_lockfile_ruby: "Lancez `bundle install` et faites un commit de Gemfile.lock."
   dependencies.fix_lockfile_composer: "Lancez `composer install` et faites un commit de composer.lock."
   dependencies.fix_lockfile_nuget: "Définissez `RestorePackagesWithLockFile` à `true`, lancez `dotnet restore` et faites un commit de packages.lock.json."
+  dependencies.fix_lockfile_generic: "Faites un commit du lockfile que génère votre gestionnaire de paquets."
   dependencies.fix_requirements_unpinned: "Figez chaque exigence avec `==` (par exemple avec `pip freeze` ou `pip-compile`) et faites un commit du fichier."
   dependencies.fix_requirements_unreadable: "Vérifiez que le fichier est un fichier texte ordinaire, sous la limite de taille, et relancez."
