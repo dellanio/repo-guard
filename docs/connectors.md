@@ -94,12 +94,16 @@ declarative, and the code part of `secure-defaults` uses the same engine from Ru
 flavor: declarative
 tools: [opengrep]            # exactly one tool from the manifest
 run:
-  args: ["scan", "--config", "{config}", "--no-rewrite-rule-ids", "--disable-nosem", "--quiet",
-         "--no-progress-bar", "--json", "--output", "{saida}", "{pasta}"]
+  args: ["scan", "--config", "{config}", "--no-rewrite-rule-ids", "--disable-nosem",
+         "--x-ignore-semgrepignore-files", "--quiet", "--no-progress-bar", "--json",
+         "--output", "{saida}", "{pasta}"]
   output: opengrep-json
   exit_codes: [0]
   files: ["**/*.py", "**/*.go"]
 ```
+
+`--x-ignore-semgrepignore-files` turns off the default ignore list that Opengrep applies when there is no
+ignore file, so folders such as `tests/` and `vendor/` are scanned too.
 
 ### The `run` fields
 

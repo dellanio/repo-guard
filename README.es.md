@@ -133,7 +133,7 @@ Lee la configuración de nginx, Apache, HAProxy, Caddy y Traefik, `go.mod`, `go.
 
 #### `sast`: criptografía débil (Opengrep 2.1.0)
 
-Ejecuta el Opengrep del manifiesto sobre una copia del árbol de trabajo, con reglas escritas para repo-guard e integradas en el binario (Python, JavaScript/TypeScript, Java, Kotlin, Go, C#, PHP y Ruby). No tiene código propio: es un conector declarativo (consulta la [guía de conectores](docs/connectors.md#the-declarative-flavor)). Carpetas como `tests/` y `vendor/` también se analizan.
+Ejecuta el Opengrep del manifiesto sobre una copia del árbol de trabajo, con reglas escritas para repo-guard e integradas en el binario (Python, JavaScript/TypeScript, Java, Kotlin, Go, C#, PHP y Ruby). No tiene código propio: es un conector declarativo (consulta la [guía de conectores](docs/connectors.md#the-declarative-flavor), en inglés). Carpetas como `tests/` y `vendor/` también se analizan.
 
 | Regla | Severidad | Objetivo |
 |---|:---:|---|
@@ -493,7 +493,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-Las pruebas que ejecutan el Gitleaks real solo corren con `REPOGUARD_TEST_TOOLS=1`, después de `repoguard doctor --install`. CI ejecuta los mismos pasos en Windows y Linux, luego analiza este repositorio con el propio repo-guard y publica el informe en el resumen de la ejecución. Consulta [CONTRIBUTING](CONTRIBUTING.md).
+Las pruebas que ejecutan las herramientas reales (Gitleaks, Opengrep, Safe Anything, zizmor y actionlint) solo corren con `REPOGUARD_TEST_TOOLS=1`, después de `repoguard doctor --install`. CI ejecuta los mismos pasos en Windows y Linux, luego analiza este repositorio con el propio repo-guard y publica el informe en el resumen de la ejecución. Consulta [CONTRIBUTING](CONTRIBUTING.md).
 
 ---
 
@@ -509,7 +509,7 @@ Las pruebas que ejecutan el Gitleaks real solo corren con `REPOGUARD_TEST_TOOLS=
 - Los archivos que configuran las herramientas nunca les llegan: `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `zizmor.yml`/`zizmor.yaml` y `actionlint.yml`/`actionlint.yaml`, en cualquier carpeta. Cada uno aparece en la cobertura como retenido (`coverage.tool_config_withheld`), de modo que un repositorio no puede ocultar hallazgos incluyendo uno de ellos.
 - Opengrep se ejecuta con su lista de ignorados por defecto desactivada, así que `tests/`, `vendor/` y carpetas parecidas se analizan. Opengrep siempre omite los archivos `*.min.js`; aparecen en la cobertura (`coverage.tool_skipped`).
 - Safe Anything no tiene opción para desactivar su comentario de supresión en línea, así que un hallazgo silenciado de ese modo no se informa. `loose-suppressions` señala esos comentarios.
-- Safe Anything ejecuta `git ls-files` por su cuenta, con el `git` que haya en tu `PATH`. repo-guard lo confina a la copia del árbol de trabajo, así que nunca ve otro repositorio ni la configuración de Git del sistema. Los archivos que Safe Anything omite (binarios, imágenes, archivos grandes o vacíos) aparecen en la cobertura: los binarios y las imágenes se agrupan con un recuento, y los archivos que podrían ocultar código (`*.min.js`, los muy grandes o vacíos) se listan uno por uno.
+- Safe Anything ejecuta `git ls-files` por su cuenta, con el `git` que haya en tu `PATH`. repo-guard lo confina a la copia del árbol de trabajo, así que nunca ve otro repositorio ni la configuración de Git del sistema. Los archivos que Safe Anything omite aparecen en la cobertura. Las carpetas omitidas (como las de dependencias) y los archivos omitidos por extensión (imágenes, fuentes, archivos comprimidos, ejecutables y bibliotecas, `.map`, `.jsonl`, `.log`) se agrupan con un recuento. Los archivos que podrían ocultar código (`*.min.js`, archivos por encima del límite de tamaño y archivos con un byte NUL en los primeros 8 KB) se listan uno por uno. Los archivos vacíos no se listan.
 - zizmor se ejecuta solo sin red, así que sus auditorías en línea quedan fuera.
 - Opengrep y zizmor no publican un archivo de sumas: su integridad proviene del digest SHA-256 fijado, que GitHub muestra para cada archivo de la release. Las firmas Cosign no se verifican.
 - La parte de código de `secure-defaults` necesita Opengrep. Sin él, las comprobaciones de configuración siguen ejecutándose y el informe dice que la parte de código no se verificó.

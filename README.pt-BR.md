@@ -133,7 +133,7 @@ Lê a configuração de nginx, Apache, HAProxy, Caddy e Traefik, `go.mod`, `go.w
 
 #### `sast`: criptografia fraca (Opengrep 2.1.0)
 
-Roda o Opengrep do manifesto numa cópia da árvore de trabalho, com regras escritas para o repo-guard e embutidas no binário (Python, JavaScript/TypeScript, Java, Kotlin, Go, C#, PHP e Ruby). Não tem código próprio: é um conector declarativo (veja o [guia de conectores](docs/connectors.md#the-declarative-flavor)). Pastas como `tests/` e `vendor/` também são analisadas.
+Roda o Opengrep do manifesto numa cópia da árvore de trabalho, com regras escritas para o repo-guard e embutidas no binário (Python, JavaScript/TypeScript, Java, Kotlin, Go, C#, PHP e Ruby). Não tem código próprio: é um conector declarativo (veja o [guia de conectores](docs/connectors.md#the-declarative-flavor), em inglês). Pastas como `tests/` e `vendor/` também são analisadas.
 
 | Regra | Gravidade | Objetivo |
 |---|:---:|---|
@@ -493,7 +493,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-Os testes que rodam o Gitleaks de verdade só rodam com `REPOGUARD_TEST_TOOLS=1`, depois de `repoguard doctor --install`. O CI roda os mesmos passos no Windows e no Linux, depois analisa este repositório com o próprio repo-guard e publica o relatório no resumo da execução. Veja [CONTRIBUTING](CONTRIBUTING.md).
+Os testes que rodam as ferramentas de verdade (Gitleaks, Opengrep, Safe Anything, zizmor e actionlint) só rodam com `REPOGUARD_TEST_TOOLS=1`, depois de `repoguard doctor --install`. O CI roda os mesmos passos no Windows e no Linux, depois analisa este repositório com o próprio repo-guard e publica o relatório no resumo da execução. Veja [CONTRIBUTING](CONTRIBUTING.md).
 
 ---
 
@@ -509,7 +509,7 @@ Os testes que rodam o Gitleaks de verdade só rodam com `REPOGUARD_TEST_TOOLS=1`
 - Os arquivos que configuram as ferramentas nunca chegam a elas: `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `zizmor.yml`/`zizmor.yaml` e `actionlint.yml`/`actionlint.yaml`, em qualquer pasta. Cada um aparece na cobertura como retido (`coverage.tool_config_withheld`), então um repositório não esconde achados trazendo um deles.
 - O Opengrep roda com a lista de ignorados padrão desligada, então `tests/`, `vendor/` e pastas parecidas são analisadas. O Opengrep sempre pula os arquivos `*.min.js`; eles aparecem na cobertura (`coverage.tool_skipped`).
 - O Safe Anything não tem opção para desligar o comentário de supressão inline, então um achado silenciado assim não é reportado. O `loose-suppressions` aponta esses comentários.
-- O Safe Anything executa o `git ls-files` por conta própria, com o `git` encontrado no seu `PATH`. O repo-guard o confina à cópia da árvore de trabalho, então ele nunca vê outro repositório nem a configuração do Git do sistema. Os arquivos que o Safe Anything pula (binários, imagens, arquivos grandes ou vazios) aparecem na cobertura: binários e imagens são agrupados com uma contagem, e os arquivos que poderiam esconder código (`*.min.js`, os muito grandes ou vazios) são listados um a um.
+- O Safe Anything executa o `git ls-files` por conta própria, com o `git` encontrado no seu `PATH`. O repo-guard o confina à cópia da árvore de trabalho, então ele nunca vê outro repositório nem a configuração do Git do sistema. Os arquivos que o Safe Anything pula aparecem na cobertura. Pastas puladas (como as de dependências) e arquivos pulados por extensão (imagens, fontes, arquivos compactados, executáveis e bibliotecas, `.map`, `.jsonl`, `.log`) são agrupados com uma contagem. Os arquivos que poderiam esconder código (`*.min.js`, arquivos acima do limite de tamanho e arquivos com um byte NUL nos primeiros 8 KB) são listados um a um. Arquivos vazios não são listados.
 - O zizmor roda só sem rede, então as auditorias online dele ficam de fora.
 - O Opengrep e o zizmor não publicam arquivo de somas: a integridade deles vem do digest SHA-256 fixado, que o GitHub mostra para cada arquivo da release. As assinaturas Cosign não são verificadas.
 - A parte de código do `secure-defaults` precisa do Opengrep. Sem ele, as verificações de configuração continuam rodando e o relatório diz que a parte de código não foi verificada.

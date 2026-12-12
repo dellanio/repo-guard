@@ -133,7 +133,7 @@
 
 #### `sast`：弱加密（Opengrep 2.1.0）
 
-用清单中的 Opengrep 扫描工作树的副本，规则是为 repo-guard 编写并内置在二进制文件中的（Python、JavaScript/TypeScript、Java、Kotlin、Go、C#、PHP 和 Ruby）。它没有自己的代码，是一个声明式连接器（见[连接器指南](docs/connectors.md#the-declarative-flavor)）。`tests/` 和 `vendor/` 等文件夹同样会被扫描。
+用清单中的 Opengrep 扫描工作树的副本，规则是为 repo-guard 编写并内置在二进制文件中的（Python、JavaScript/TypeScript、Java、Kotlin、Go、C#、PHP 和 Ruby）。它没有自己的代码，是一个声明式连接器（见[连接器指南](docs/connectors.md#the-declarative-flavor)，英文）。`tests/` 和 `vendor/` 等文件夹同样会被扫描。
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
@@ -493,7 +493,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-运行真实 Gitleaks 的测试只有在执行 `repoguard doctor --install` 之后、并设置 `REPOGUARD_TEST_TOOLS=1` 时才会运行。CI 在 Windows 和 Linux 上运行相同的步骤，然后用 repo-guard 自身扫描本仓库，并把报告发布到运行摘要中。参见 [CONTRIBUTING](CONTRIBUTING.md)。
+运行真实工具（Gitleaks、Opengrep、Safe Anything、zizmor 和 actionlint）的测试只有在执行 `repoguard doctor --install` 之后、并设置 `REPOGUARD_TEST_TOOLS=1` 时才会运行。CI 在 Windows 和 Linux 上运行相同的步骤，然后用 repo-guard 自身扫描本仓库，并把报告发布到运行摘要中。参见 [CONTRIBUTING](CONTRIBUTING.md)。
 
 ---
 
@@ -509,7 +509,7 @@ cargo test --locked
 - 用于配置工具的文件不会交给这些工具：`.gitignore`、`.semgrepignore`、`.safe-anything-ignore`、`zizmor.yml`/`zizmor.yaml` 和 `actionlint.yml`/`actionlint.yaml`，任何文件夹中的都一样。每个文件都会在覆盖范围中列为已扣留（`coverage.tool_config_withheld`），因此仓库无法靠附带其中之一来隐藏发现。
 - Opengrep 运行时关闭了默认的忽略列表，因此 `tests/`、`vendor/` 等文件夹也会被扫描。Opengrep 始终跳过 `*.min.js` 文件，它们会列在覆盖范围中（`coverage.tool_skipped`）。
 - Safe Anything 没有关闭行内抑制注释的选项，因此以这种方式被静默的发现不会被报告。`loose-suppressions` 会指出这些注释。
-- Safe Anything 会自己运行 `git ls-files`，使用你 `PATH` 中的 `git`。repo-guard 把它限制在工作树副本内，因此它看不到其他仓库，也看不到系统的 Git 配置。Safe Anything 跳过的文件（二进制文件、图片、过大或为空的文件）会列在覆盖范围中：二进制文件和图片按数量归并，可能藏有代码的文件（`*.min.js`、过大或为空的文件）则逐个列出。
+- Safe Anything 会自己运行 `git ls-files`，使用你 `PATH` 中的 `git`。repo-guard 把它限制在工作树副本内，因此它看不到其他仓库，也看不到系统的 Git 配置。Safe Anything 跳过的文件会列在覆盖范围中。被跳过的文件夹（如依赖文件夹）和按扩展名跳过的文件（图片、字体、压缩包、可执行文件和库、`.map`、`.jsonl`、`.log`）按数量归并。可能藏有代码的文件（`*.min.js`、超过大小限制的文件，以及前 8 KB 中含有 NUL 字节的文件）则逐个列出。空文件不会列出。
 - zizmor 只离线运行，因此它的在线审计不在检查之列。
 - Opengrep 和 zizmor 不发布校验和文件：它们的完整性依赖固定的 SHA-256 摘要，该摘要由 GitHub 为每个发布文件显示。Cosign 签名不会被校验。
 - `secure-defaults` 的代码部分需要 Opengrep。没有它时，配置检查仍会运行，报告会说明代码部分未被验证。

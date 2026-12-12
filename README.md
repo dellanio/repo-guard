@@ -133,7 +133,7 @@ Reads nginx, Apache, HAProxy, Caddy and Traefik configuration, `go.mod`, `go.wor
 
 #### `sast`: weak cryptography (Opengrep 2.1.0)
 
-Runs the manifest's Opengrep on a copy of the working tree, with rules written for repo-guard and embedded in the binary (Python, JavaScript/TypeScript, Java, Kotlin, Go, C#, PHP and Ruby). It has no code of its own: it is a declarative connector (see the [connector guide](docs/connectors.md#the-declarative-flavor)). Folders such as `tests/` and `vendor/` are scanned too.
+Runs the manifest's Opengrep on a copy of the working tree, with rules written for repo-guard and embedded in the binary (Python, JavaScript/TypeScript, Java, Kotlin, Go, C#, PHP and Ruby). It has no code of its own: it is a declarative connector (see the [connector guide](docs/connectors.md#the-declarative-flavor), in English). Folders such as `tests/` and `vendor/` are scanned too.
 
 | Rule | Severity | Objective |
 |---|:---:|---|
@@ -493,7 +493,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-The tests that run the real Gitleaks only run with `REPOGUARD_TEST_TOOLS=1`, after `repoguard doctor --install`. CI runs the same steps on Windows and Linux, then scans this repository with repo-guard itself and publishes the report in the run summary. See [CONTRIBUTING](CONTRIBUTING.md).
+The tests that run the real tools (Gitleaks, Opengrep, Safe Anything, zizmor and actionlint) only run with `REPOGUARD_TEST_TOOLS=1`, after `repoguard doctor --install`. CI runs the same steps on Windows and Linux, then scans this repository with repo-guard itself and publishes the report in the run summary. See [CONTRIBUTING](CONTRIBUTING.md).
 
 ---
 
@@ -509,7 +509,7 @@ The tests that run the real Gitleaks only run with `REPOGUARD_TEST_TOOLS=1`, aft
 - The files that configure the tools never reach them: `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `zizmor.yml`/`zizmor.yaml` and `actionlint.yml`/`actionlint.yaml`, in any folder. Each one is listed in the coverage as withheld (`coverage.tool_config_withheld`), so a repository cannot hide findings by shipping one of them.
 - Opengrep runs with its default ignore list turned off, so `tests/`, `vendor/` and similar folders are scanned. Opengrep always skips `*.min.js` files; they are listed in the coverage (`coverage.tool_skipped`).
 - Safe Anything has no option to switch off its inline suppression comment, so a finding silenced that way is not reported. `loose-suppressions` points those comments out.
-- Safe Anything runs `git ls-files` itself, with the `git` found on your `PATH`. repo-guard confines it to the copy of the working tree, so it never sees another repository or the system Git configuration. The files Safe Anything skips (binaries, images, large or empty files) are listed in the coverage: binaries and images are grouped with a count, and the files that could hide code (`*.min.js`, very large or empty ones) are listed one by one.
+- Safe Anything runs `git ls-files` itself, with the `git` found on your `PATH`. repo-guard confines it to the copy of the working tree, so it never sees another repository or the system Git configuration. The files Safe Anything skips are listed in the coverage. Skipped folders (such as dependency folders) and files skipped by extension (images, fonts, archives, executables and libraries, `.map`, `.jsonl`, `.log`) are grouped with a count. The files that could hide code (`*.min.js`, files over the size limit and files with a NUL byte in their first 8 KB) are listed one by one. Empty files are not listed.
 - zizmor runs offline only, so its online audits are left out.
 - Opengrep and zizmor publish no checksums file: their integrity comes from the pinned SHA-256 digest that GitHub shows for each release asset. Cosign signatures are not verified.
 - The code part of `secure-defaults` needs Opengrep. Without it, the configuration checks still run and the report says the code part was not verified.

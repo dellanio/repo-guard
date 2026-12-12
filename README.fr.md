@@ -133,7 +133,7 @@ Lit la configuration de nginx, Apache, HAProxy, Caddy et Traefik, `go.mod`, `go.
 
 #### `sast` : cryptographie faible (Opengrep 2.1.0)
 
-Exécute l'Opengrep du manifeste sur une copie de l'arbre de travail, avec des règles écrites pour repo-guard et intégrées au binaire (Python, JavaScript/TypeScript, Java, Kotlin, Go, C#, PHP et Ruby). Il n'a pas de code propre : c'est un connecteur déclaratif (voir le [guide des connecteurs](docs/connectors.md#the-declarative-flavor)). Des dossiers comme `tests/` et `vendor/` sont analysés aussi.
+Exécute l'Opengrep du manifeste sur une copie de l'arbre de travail, avec des règles écrites pour repo-guard et intégrées au binaire (Python, JavaScript/TypeScript, Java, Kotlin, Go, C#, PHP et Ruby). Il n'a pas de code propre : c'est un connecteur déclaratif (voir le [guide des connecteurs](docs/connectors.md#the-declarative-flavor), en anglais). Des dossiers comme `tests/` et `vendor/` sont analysés aussi.
 
 | Règle | Gravité | Objectif |
 |---|:---:|---|
@@ -493,7 +493,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-Les tests qui exécutent le vrai Gitleaks ne s'exécutent qu'avec `REPOGUARD_TEST_TOOLS=1`, après `repoguard doctor --install`. La CI exécute les mêmes étapes sous Windows et Linux, puis analyse ce dépôt avec repo-guard lui-même et publie le rapport dans le résumé de l'exécution. Voir [CONTRIBUTING](CONTRIBUTING.md).
+Les tests qui exécutent les vrais outils (Gitleaks, Opengrep, Safe Anything, zizmor et actionlint) ne s'exécutent qu'avec `REPOGUARD_TEST_TOOLS=1`, après `repoguard doctor --install`. La CI exécute les mêmes étapes sous Windows et Linux, puis analyse ce dépôt avec repo-guard lui-même et publie le rapport dans le résumé de l'exécution. Voir [CONTRIBUTING](CONTRIBUTING.md).
 
 ---
 
@@ -509,7 +509,7 @@ Les tests qui exécutent le vrai Gitleaks ne s'exécutent qu'avec `REPOGUARD_TES
 - Les fichiers qui configurent les outils ne leur parviennent jamais : `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `zizmor.yml`/`zizmor.yaml` et `actionlint.yml`/`actionlint.yaml`, dans n'importe quel dossier. Chacun est listé dans la couverture comme retenu (`coverage.tool_config_withheld`), donc un dépôt ne peut pas masquer des constats en embarquant l'un d'eux.
 - Opengrep s'exécute avec sa liste d'exclusions par défaut désactivée, donc `tests/`, `vendor/` et les dossiers semblables sont analysés. Opengrep ignore toujours les fichiers `*.min.js` ; ils sont listés dans la couverture (`coverage.tool_skipped`).
 - Safe Anything n'a pas d'option pour désactiver son commentaire de suppression en ligne, donc un constat réduit au silence ainsi n'est pas signalé. `loose-suppressions` signale ces commentaires.
-- Safe Anything exécute `git ls-files` lui-même, avec le `git` trouvé dans votre `PATH`. repo-guard le confine à la copie de l'arbre de travail, donc il ne voit jamais un autre dépôt ni la configuration Git du système. Les fichiers que Safe Anything ignore (binaires, images, fichiers volumineux ou vides) sont listés dans la couverture : les binaires et les images sont regroupés avec un compte, et les fichiers qui pourraient cacher du code (`*.min.js`, les très volumineux ou vides) sont listés un par un.
+- Safe Anything exécute `git ls-files` lui-même, avec le `git` trouvé dans votre `PATH`. repo-guard le confine à la copie de l'arbre de travail, donc il ne voit jamais un autre dépôt ni la configuration Git du système. Les fichiers que Safe Anything ignore sont listés dans la couverture. Les dossiers ignorés (comme ceux des dépendances) et les fichiers ignorés par extension (images, polices, archives, exécutables et bibliothèques, `.map`, `.jsonl`, `.log`) sont regroupés avec un compte. Les fichiers qui pourraient cacher du code (`*.min.js`, fichiers au-dessus de la limite de taille et fichiers contenant un octet NUL dans leurs 8 premiers Ko) sont listés un par un. Les fichiers vides ne sont pas listés.
 - zizmor ne s'exécute que hors ligne, donc ses audits en ligne sont écartés.
 - Opengrep et zizmor ne publient pas de fichier de sommes : leur intégrité repose sur le digest SHA-256 épinglé, que GitHub affiche pour chaque fichier de la release. Les signatures Cosign ne sont pas vérifiées.
 - La partie code de `secure-defaults` a besoin d'Opengrep. Sans lui, les vérifications de configuration s'exécutent quand même et le rapport indique que la partie code n'a pas été vérifiée.
