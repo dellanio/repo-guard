@@ -646,3 +646,888 @@ fn tabelas_publicas_para_o_licenses() {
     );
     assert!(MANIFESTOS.iter().any(|m| m.nome == "package.json"));
 }
+
+/// Ruling F: a recursão dos `-r`/`-c` tem teto (profundidade 32 e 1000 arquivos por avaliação). Acima
+/// dele o arquivo falha fechado (`requirements_unpinned`) e não vai ao OSV-Scanner, em vez de estourar a
+/// pilha num repositório hostil.
+#[test]
+fn inclusao_de_requirements_tem_teto_e_falha_fechado() {
+    // Cadeia de 40 arquivos, todos fixados: r0 -> r1 -> ... -> r39.
+    let nomes: Vec<String> = (0..40).map(|i| format!("r{i}-requirements.txt")).collect();
+    let conteudos: Vec<String> = (0..40)
+        .map(|i| match nomes.get(i + 1) {
+            Some(prox) => format!("-r {prox}\nsix==1.16.0\n"),
+            None => "six==1.16.0\n".to_string(),
+        })
+        .collect();
+    let arquivos: Vec<(&str, &str)> = nomes
+        .iter()
+        .map(String::as_str)
+        .zip(conteudos.iter().map(String::as_str))
+        .collect();
+    let caminhos: Vec<&str> = nomes.iter().map(String::as_str).collect();
+    let p = plano_com(&caminhos, &arquivos);
+    assert!(unpinned(&p, "r0-requirements.txt"), "{:?}", nvs(&p));
+    assert!(!p.levar.iter().any(|(c, _)| c == "r0-requirements.txt"));
+    // O fim da cadeia está dentro do teto: vai.
+    assert!(p.levar.iter().any(|(c, _)| c == "r39-requirements.txt"));
+    // Uma cadeia de 30 inteira fica dentro do teto.
+    let p = plano_com(&caminhos[10..], &arquivos[10..]);
+    assert!(p.nao_verificados.is_empty(), "{:?}", nvs(&p));
+
+    // Um arquivo que inclui 1001 outros, todos fixados: passa do teto de arquivos visitados.
+    let filhos: Vec<String> = (0..1001).map(|i| format!("p/{i}.txt")).collect();
+    let topo: String = filhos.iter().map(|f| format!("-r {f}\n")).collect();
+    let mut caminhos: Vec<&str> = vec!["requirements.txt"];
+    caminhos.extend(filhos.iter().map(String::as_str));
+    let mut arquivos: Vec<(&str, &str)> = vec![("requirements.txt", topo.as_str())];
+    arquivos.extend(filhos.iter().map(|f| (f.as_str(), "six==1.16.0\n")));
+    let p = plano_com(&caminhos, &arquivos);
+    assert!(unpinned(&p, "requirements.txt"), "{:?}", nvs(&p));
+    assert!(p.levar.is_empty());
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Tarefa 4: OSV-Scanner offline, idade da base e conversão de nível
+// ---------------------------------------------------------------------------------------------------
+
+mod osv {
+    use chrono::{DateTime, Duration as Dias, Utc};
+    use repoguard::conectores::dependencies::ecossistemas::{Plano, planejar};
+    use repoguard::conectores::dependencies::osv::{
+        RelatorioOsv, conferir_base, interpretar, montar, nivel_do_grupo, varrer_ate,
+    };
+    use repoguard::escopo::Escopo;
+    use repoguard::i18n::Idioma;
+    use repoguard::materializar::Origem;
+    use repoguard::modelo::{Critica, Grupo, Local, Nivel, Perfil};
+    use repoguard::validador::SaidaValidador;
+    use std::collections::BTreeSet;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
+
+    fn ids(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn nivel_do_grupo_pela_nota() {
+        let g = ids(&["GHSA-x"]);
+        assert_eq!(nivel_do_grupo(&g, "9.0").unwrap(), Nivel::Critico);
+        assert_eq!(nivel_do_grupo(&g, "10.0").unwrap(), Nivel::Critico);
+        assert_eq!(nivel_do_grupo(&g, "8.9").unwrap(), Nivel::Alto);
+        assert_eq!(nivel_do_grupo(&g, "7.0").unwrap(), Nivel::Alto);
+        assert_eq!(nivel_do_grupo(&g, "6.9").unwrap(), Nivel::Medio);
+        assert_eq!(nivel_do_grupo(&g, "4.0").unwrap(), Nivel::Medio);
+        assert_eq!(nivel_do_grupo(&g, "3.9").unwrap(), Nivel::Baixo);
+        assert_eq!(nivel_do_grupo(&g, "0.0").unwrap(), Nivel::Baixo);
+        assert_eq!(nivel_do_grupo(&g, "").unwrap(), Nivel::Baixo);
+    }
+
+    #[test]
+    fn pacote_malicioso_e_critico_sem_nota() {
+        assert_eq!(
+            nivel_do_grupo(&ids(&["MAL-2024-1"]), "").unwrap(),
+            Nivel::Critico
+        );
+        // Qualquer id `MAL-` no grupo basta, mesmo com nota baixa.
+        assert_eq!(
+            nivel_do_grupo(&ids(&["GHSA-y", "MAL-2025-9"]), "2.0").unwrap(),
+            Nivel::Critico
+        );
+    }
+
+    #[test]
+    fn nota_que_nao_e_numero_e_erro() {
+        for s in ["abc", "NaN", "inf", "-1.0", " 5.0", "11.0"] {
+            let e = nivel_do_grupo(&ids(&["GHSA-x"]), s).unwrap_err();
+            assert_eq!(e.chave(), "dependencies.unexpected_severity", "{s}");
+        }
+    }
+
+    // ---- interpretar, sobre as saídas gravadas ------------------------------------------------------
+
+    fn gravado(nome: &str) -> String {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/dados/ferramentas/osv-scanner")
+            .join(nome);
+        std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+    }
+
+    fn com_barras(p: &Path) -> String {
+        p.to_string_lossy().replace('\\', "/")
+    }
+
+    /// O caminho como o OSV-Scanner o escreve na linha de extração: sem a raiz (`C:/` ou `/`).
+    fn sem_raiz(p: &Path) -> String {
+        let s = com_barras(p);
+        let b = s.as_bytes();
+        if b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' {
+            s[3..].to_string()
+        } else {
+            s.trim_start_matches('/').to_string()
+        }
+    }
+
+    fn json(nome: &str, pasta: &Path) -> Vec<u8> {
+        gravado(&format!("json-{nome}.json"))
+            .replace("{pasta}", &com_barras(pasta))
+            .into_bytes()
+    }
+
+    fn stderr(nome: &str, pasta: &Path) -> Vec<u8> {
+        gravado(&format!("stderr-{nome}.txt"))
+            .replace("{pasta}", &sem_raiz(pasta))
+            .into_bytes()
+    }
+
+    fn rodar(nome: &str, codigo: i32) -> (tempfile::TempDir, RelatorioOsv) {
+        let pasta = tempfile::tempdir().unwrap();
+        let r = interpretar(
+            Some(codigo),
+            Some(&json(nome, pasta.path())),
+            &stderr(nome, pasta.path()),
+            pasta.path(),
+        )
+        .unwrap_or_else(|e| panic!("{nome}: {}", e.chave()));
+        (pasta, r)
+    }
+
+    fn conjunto(v: &[&str]) -> BTreeSet<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn codigo_1_com_achado() {
+        let (_p, r) = rodar("cargo-vulneravel", 1);
+        assert_eq!(r.lidos, conjunto(&["Cargo.lock"]));
+        assert!(r.bases_ausentes.is_empty());
+        assert!(r.ilegiveis.is_empty());
+        assert_eq!(r.achados.len(), 1, "{:?}", r.achados);
+        let a = &r.achados[0];
+        assert_eq!(a.arquivo, "Cargo.lock");
+        assert_eq!(a.nivel, Nivel::Medio);
+        assert_eq!(
+            a.evidencia,
+            "time 0.1.43 (crates.io): CVE-2020-26235 — Potential segfault in the time crate"
+        );
+    }
+
+    #[test]
+    fn lodash_cinco_grupos_com_niveis() {
+        let (_p, r) = rodar("npm-lodash", 1);
+        let niveis: Vec<Nivel> = r.achados.iter().map(|a| a.nivel).collect();
+        assert_eq!(
+            niveis,
+            vec![
+                Nivel::Medio,
+                Nivel::Alto,
+                Nivel::Alto,
+                Nivel::Alto,
+                Nivel::Medio
+            ]
+        );
+        assert!(
+            r.achados[1]
+                .evidencia
+                .starts_with("lodash 4.17.15 (npm): CVE-2021-23337 — Command Injection"),
+            "{}",
+            r.achados[1].evidencia
+        );
+    }
+
+    #[test]
+    fn codigo_127_so_com_base_ausente_e_aceito() {
+        let (_p, r) = rodar("npm-sem-base", 127);
+        assert_eq!(r.bases_ausentes, conjunto(&["npm"]));
+        assert!(r.achados.is_empty());
+        assert!(r.lidos.is_empty());
+    }
+
+    #[test]
+    fn codigo_127_com_outro_erro_e_err() {
+        let pasta = tempfile::tempdir().unwrap();
+        let mut err = stderr("npm-sem-base", pasta.path());
+        err.extend_from_slice(b"Failed to read config file: boom\n");
+        let r = interpretar(
+            Some(127),
+            Some(&json("npm-sem-base", pasta.path())),
+            &err,
+            pasta.path(),
+        );
+        assert_eq!(r.unwrap_err().chave(), "dependencies.tool_error");
+        // Configuração inválida: 127 sem JSON.
+        let r = interpretar(
+            Some(127),
+            None,
+            &stderr("config-invalida", pasta.path()),
+            pasta.path(),
+        );
+        assert!(r.is_err());
+        // 127 sem nenhuma linha de erro reconhecida também não passa.
+        let r = interpretar(
+            Some(127),
+            Some(&json("npm-sem-base", pasta.path())),
+            &stderr("cargo-vulneravel", pasta.path()),
+            pasta.path(),
+        );
+        assert_eq!(r.unwrap_err().chave(), "dependencies.tool_error");
+    }
+
+    #[test]
+    fn codigo_128_e_nenhum_lockfile_lido() {
+        let pasta = tempfile::tempdir().unwrap();
+        let r = interpretar(
+            Some(128),
+            None,
+            &stderr("nenhum-pacote", pasta.path()),
+            pasta.path(),
+        );
+        assert_eq!(r.unwrap_err().chave(), "dependencies.no_lockfile_read");
+    }
+
+    #[test]
+    fn json_truncado_ou_ausente_e_err() {
+        let pasta = tempfile::tempdir().unwrap();
+        let inteiro = json("cargo-vulneravel", pasta.path());
+        let err = stderr("cargo-vulneravel", pasta.path());
+        let r = interpretar(
+            Some(1),
+            Some(&inteiro[..inteiro.len() / 2]),
+            &err,
+            pasta.path(),
+        );
+        assert_eq!(r.unwrap_err().chave(), "engine.output_invalid");
+        let r = interpretar(Some(1), None, &err, pasta.path());
+        assert_eq!(r.unwrap_err().chave(), "engine.output_not_written");
+        let r = interpretar(Some(0), Some(b"  \n"), &err, pasta.path());
+        assert_eq!(r.unwrap_err().chave(), "engine.output_not_written");
+        let r = interpretar(Some(0), Some(b"{}"), &err, pasta.path());
+        assert_eq!(r.unwrap_err().chave(), "engine.output_invalid");
+    }
+
+    #[test]
+    fn codigo_inesperado_ou_sinal_e_err() {
+        let pasta = tempfile::tempdir().unwrap();
+        let j = json("cargo-vulneravel", pasta.path());
+        let err = stderr("cargo-vulneravel", pasta.path());
+        for c in [2, 126, 129, 130, -1] {
+            let r = interpretar(Some(c), Some(&j), &err, pasta.path());
+            assert_eq!(r.unwrap_err().chave(), "engine.exit_code_unexpected", "{c}");
+        }
+        let r = interpretar(None, Some(&j), &err, pasta.path());
+        assert_eq!(r.unwrap_err().chave(), "engine.no_exit_code");
+    }
+
+    #[test]
+    fn linha_de_extracao_vira_lockfile_ilegivel() {
+        let (_p, r) = rodar("lockfile-ilegivel", 1);
+        assert_eq!(r.ilegiveis, conjunto(&["sub/package-lock.json"]));
+        assert_eq!(r.lidos, conjunto(&["Cargo.lock"]));
+        assert_eq!(r.achados.len(), 1);
+    }
+
+    #[test]
+    fn codigo_1_com_base_ausente_de_outro_ecossistema() {
+        let (_p, r) = rodar("misto-sem-base-rubygems", 1);
+        assert_eq!(r.bases_ausentes, conjunto(&["RubyGems"]));
+        assert_eq!(r.achados.len(), 1);
+    }
+
+    #[test]
+    fn zip_corrompido_vira_base_ausente() {
+        let (_p, r) = rodar("zip-corrompido", 127);
+        assert_eq!(r.bases_ausentes, conjunto(&["crates.io"]));
+        assert_eq!(r.lidos, conjunto(&["Cargo.lock"]));
+        assert!(r.achados.is_empty());
+    }
+
+    #[test]
+    fn caminho_fora_da_copia_e_err() {
+        let pasta = tempfile::tempdir().unwrap();
+        let outra = tempfile::tempdir().unwrap();
+        let r = interpretar(
+            Some(1),
+            Some(&json("cargo-vulneravel", outra.path())),
+            &stderr("cargo-vulneravel", pasta.path()),
+            pasta.path(),
+        );
+        assert_eq!(r.unwrap_err().chave(), "engine.path_outside_copy");
+        let r = interpretar(
+            Some(1),
+            Some(&json("lockfile-ilegivel", pasta.path())),
+            &stderr("lockfile-ilegivel", outra.path()),
+            pasta.path(),
+        );
+        assert_eq!(r.unwrap_err().chave(), "engine.path_outside_copy");
+    }
+
+    #[test]
+    fn nota_invalida_no_json_e_err() {
+        let pasta = tempfile::tempdir().unwrap();
+        let j = String::from_utf8(json("cargo-vulneravel", pasta.path()))
+            .unwrap()
+            .replace("\"max_severity\": \"6.2\"", "\"max_severity\": \"alta\"");
+        let r = interpretar(
+            Some(1),
+            Some(j.as_bytes()),
+            &stderr("cargo-vulneravel", pasta.path()),
+            pasta.path(),
+        );
+        assert_eq!(r.unwrap_err().chave(), "dependencies.unexpected_severity");
+    }
+
+    #[test]
+    fn evidencia_sem_quebra_de_linha_e_cortada_em_300() {
+        let pasta = tempfile::tempdir().unwrap();
+        let longo = format!("primeira\\nsegunda {}", "x".repeat(400));
+        let j = String::from_utf8(json("cargo-vulneravel", pasta.path()))
+            .unwrap()
+            .replace("Potential segfault in the time crate", &longo);
+        let r = interpretar(
+            Some(1),
+            Some(j.as_bytes()),
+            &stderr("cargo-vulneravel", pasta.path()),
+            pasta.path(),
+        )
+        .unwrap();
+        let e = &r.achados[0].evidencia;
+        assert_eq!(e.chars().count(), 300, "{e}");
+        assert!(e.contains("— primeira segunda x"), "{e}");
+        assert!(!e.contains('\n'));
+    }
+
+    #[test]
+    fn sem_cve_usa_os_ids_ate_cinco() {
+        let pasta = tempfile::tempdir().unwrap();
+        let j = format!(
+            r#"{{"results":[{{"source":{{"path":"{}/package-lock.json","type":"lockfile"}},"packages":[{{"package":{{"name":"evil","version":"1.0.0","ecosystem":"npm"}},"groups":[{{"ids":["MAL-1","MAL-2","MAL-3","MAL-4","MAL-5","MAL-6"],"aliases":["GHSA-a"],"max_severity":""}}],"vulnerabilities":[{{"id":"MAL-1","summary":"Malicious code in evil (npm)"}}]}}]}}]}}"#,
+            com_barras(pasta.path())
+        );
+        let r = interpretar(Some(1), Some(j.as_bytes()), b"", pasta.path()).unwrap();
+        assert_eq!(r.achados[0].nivel, Nivel::Critico);
+        assert_eq!(
+            r.achados[0].evidencia,
+            "evil 1.0.0 (npm): MAL-1, MAL-2, MAL-3, MAL-4, MAL-5 — Malicious code in evil (npm)"
+        );
+    }
+
+    // ---- pré-checagem e idade da base ---------------------------------------------------------------
+
+    /// Uma base em pasta temporária: `(ecossistema, dias desde o download)` registrados com zip; os de
+    /// `sem_zip` ficam só no registro (contam como ausentes).
+    fn base_de_teste(
+        agora: DateTime<Utc>,
+        com_zip: &[(&str, i64)],
+        sem_zip: &[&str],
+    ) -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        let mut ecos = serde_json::Map::new();
+        for (eco, dias) in com_zip {
+            let z = d.path().join("osv-scalibr").join(eco).join("all.zip");
+            std::fs::create_dir_all(z.parent().unwrap()).unwrap();
+            std::fs::write(&z, b"zip").unwrap();
+            ecos.insert(eco.to_string(), entrada(agora - Dias::days(*dias)));
+        }
+        for eco in sem_zip {
+            ecos.insert(eco.to_string(), entrada(agora));
+        }
+        let reg = serde_json::json!({"schema": 1, "ecosystems": ecos});
+        std::fs::write(
+            d.path().join("repoguard-osv-db.json"),
+            serde_json::to_vec(&reg).unwrap(),
+        )
+        .unwrap();
+        d
+    }
+
+    fn entrada(quando: DateTime<Utc>) -> serde_json::Value {
+        serde_json::json!({"downloaded_at": quando, "bytes": 3, "entries": 1})
+    }
+
+    fn agora() -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339("2026-12-20T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc)
+    }
+
+    fn plano_cargo_gem() -> Plano {
+        planejar(
+            &["Cargo.lock".to_string(), "Gemfile.lock".to_string()],
+            &|_| None,
+        )
+    }
+
+    fn regras(s: &[Critica]) -> Vec<&str> {
+        s.iter().map(|c| c.regra.as_str()).collect()
+    }
+
+    #[test]
+    fn base_ausente_tira_os_lockfiles_e_gera_parcial() {
+        let b = base_de_teste(agora(), &[("crates.io", 1)], &["RubyGems"]);
+        let c = conferir_base(&plano_cargo_gem(), b.path(), Perfil::Padrao, agora()).unwrap();
+        assert_eq!(c.levar, vec![("Cargo.lock".to_string(), "crates.io")]);
+        assert_eq!(c.nao_verificados.len(), 1);
+        let nv = &c.nao_verificados[0];
+        assert_eq!(nv.validador, "dependencies");
+        assert_eq!(nv.motivo.chave(), "dependencies.database_missing");
+        assert_eq!(nv.como_resolver.chave(), "dependencies.fix_update_db");
+        assert!(nv.o_que.em(Idioma::En).contains("RubyGems"));
+        assert!(c.criticas.is_empty());
+    }
+
+    #[test]
+    fn nenhuma_base_e_err() {
+        let b = base_de_teste(agora(), &[], &[]);
+        let e = conferir_base(&plano_cargo_gem(), b.path(), Perfil::Padrao, agora()).unwrap_err();
+        assert_eq!(e.chave(), "dependencies.database_missing_all");
+    }
+
+    #[test]
+    fn base_com_8_dias_gera_uma_critica() {
+        let b = base_de_teste(agora(), &[("crates.io", 8), ("RubyGems", 2)], &[]);
+        let c = conferir_base(&plano_cargo_gem(), b.path(), Perfil::Padrao, agora()).unwrap();
+        assert_eq!(regras(&c.criticas), vec!["dependencies.outdated-database"]);
+        let cr = &c.criticas[0];
+        assert_eq!(cr.local.grupo, Grupo::Rastreado);
+        assert_eq!(cr.local.arquivo, None);
+        let ev = cr.evidencia.em(Idioma::En);
+        assert!(ev.contains("crates.io") && ev.contains('8'), "{ev}");
+        assert_eq!(c.levar.len(), 2);
+    }
+
+    #[test]
+    fn base_com_7_dias_nao_gera_critica() {
+        let b = base_de_teste(agora(), &[("crates.io", 7), ("RubyGems", 7)], &[]);
+        let c = conferir_base(&plano_cargo_gem(), b.path(), Perfil::Producao, agora()).unwrap();
+        assert!(c.criticas.is_empty());
+    }
+
+    #[test]
+    fn base_com_31_dias_em_producao_e_err() {
+        let b = base_de_teste(agora(), &[("crates.io", 31), ("RubyGems", 1)], &[]);
+        let e = conferir_base(&plano_cargo_gem(), b.path(), Perfil::Producao, agora()).unwrap_err();
+        assert_eq!(e.chave(), "dependencies.database_too_old");
+    }
+
+    #[test]
+    fn base_com_31_dias_no_padrao_so_critica() {
+        let b = base_de_teste(agora(), &[("crates.io", 31), ("RubyGems", 1)], &[]);
+        for perfil in [Perfil::Padrao, Perfil::Poc] {
+            let c = conferir_base(&plano_cargo_gem(), b.path(), perfil, agora()).unwrap();
+            assert_eq!(regras(&c.criticas), vec!["dependencies.outdated-database"]);
+        }
+    }
+
+    /// Ecossistema que o repositório não usa não conta para a idade.
+    #[test]
+    fn idade_so_dos_ecossistemas_usados() {
+        let b = base_de_teste(
+            agora(),
+            &[("crates.io", 1), ("RubyGems", 1), ("npm", 60)],
+            &[],
+        );
+        let c = conferir_base(&plano_cargo_gem(), b.path(), Perfil::Producao, agora()).unwrap();
+        assert!(c.criticas.is_empty());
+    }
+
+    /// Download "no futuro" é problema de relógio: conta como 0 dias, e não esconde outro velho.
+    #[test]
+    fn data_no_futuro_conta_zero_e_nao_esconde_outra_velha() {
+        let b = base_de_teste(agora(), &[("crates.io", -40)], &[]);
+        let p = planejar(&["Cargo.lock".to_string()], &|_| None);
+        let c = conferir_base(&p, b.path(), Perfil::Producao, agora()).unwrap();
+        assert!(c.criticas.is_empty());
+        let b = base_de_teste(agora(), &[("crates.io", -40), ("RubyGems", 10)], &[]);
+        let c = conferir_base(&plano_cargo_gem(), b.path(), Perfil::Padrao, agora()).unwrap();
+        assert_eq!(regras(&c.criticas), vec!["dependencies.outdated-database"]);
+        assert!(c.criticas[0].evidencia.em(Idioma::En).contains("RubyGems"));
+    }
+
+    // ---- montar ------------------------------------------------------------------------------------
+
+    fn origem(rel: &str) -> Origem {
+        Origem {
+            relativo_na_pasta: rel.to_string(),
+            local: Local {
+                grupo: Grupo::Rastreado,
+                arquivo: Some(rel.to_string()),
+                linha: None,
+                commit: None,
+            },
+        }
+    }
+
+    #[test]
+    fn lockfile_levado_e_nao_lido_vira_tool_skipped() {
+        let pasta = tempfile::tempdir().unwrap();
+        let rel = interpretar(
+            Some(1),
+            Some(&json("lockfile-ilegivel", pasta.path())),
+            &stderr("lockfile-ilegivel", pasta.path()),
+            pasta.path(),
+        )
+        .unwrap();
+        let levar = vec![
+            ("Cargo.lock".to_string(), "crates.io"),
+            ("requirements.txt".to_string(), "PyPI"),
+            ("sub/package-lock.json".to_string(), "npm"),
+        ];
+        let origens: Vec<Origem> = levar.iter().map(|(c, _)| origem(c)).collect();
+        let s = montar(rel, &levar, &origens, SaidaValidador::default()).unwrap();
+        assert_eq!(s.cobertura.itens_varridos, 1);
+        let fora: Vec<(String, &str)> = s
+            .cobertura
+            .fora
+            .iter()
+            .map(|f| (f.o_que.em(Idioma::En), f.motivo.chave()))
+            .collect();
+        assert_eq!(
+            fora,
+            vec![("requirements.txt".to_string(), "coverage.tool_skipped")]
+        );
+        let nv: Vec<(String, &str)> = s
+            .nao_verificados
+            .iter()
+            .map(|n| (n.o_que.em(Idioma::En), n.motivo.chave()))
+            .collect();
+        assert_eq!(
+            nv,
+            vec![(
+                "sub/package-lock.json".to_string(),
+                "dependencies.lockfile_unreadable"
+            )]
+        );
+        assert_eq!(regras(&s.criticas), vec!["dependencies.cve"]);
+        let c = &s.criticas[0];
+        assert_eq!(c.nivel_origem, Some(Nivel::Medio));
+        assert_eq!(c.local.arquivo.as_deref(), Some("Cargo.lock"));
+        assert_eq!(c.local.linha, None);
+        assert_eq!(c.ferramenta, "osv-scanner");
+    }
+
+    /// Lockfile lido de ecossistema cuja base falhou na hora não conta como varrido.
+    #[test]
+    fn lockfile_de_base_que_falhou_nao_conta_como_varrido() {
+        let pasta = tempfile::tempdir().unwrap();
+        let rel = interpretar(
+            Some(127),
+            Some(&json("zip-corrompido", pasta.path())),
+            &stderr("zip-corrompido", pasta.path()),
+            pasta.path(),
+        )
+        .unwrap();
+        let levar = vec![("Cargo.lock".to_string(), "crates.io")];
+        let origens = vec![origem("Cargo.lock")];
+        let s = montar(rel, &levar, &origens, SaidaValidador::default()).unwrap();
+        assert_eq!(s.cobertura.itens_varridos, 0);
+        assert!(s.cobertura.fora.is_empty(), "{:?}", s.cobertura.fora);
+        assert_eq!(s.nao_verificados.len(), 1);
+        assert_eq!(
+            s.nao_verificados[0].motivo.chave(),
+            "dependencies.database_missing"
+        );
+        assert!(
+            s.nao_verificados[0]
+                .o_que
+                .em(Idioma::En)
+                .contains("crates.io")
+        );
+    }
+
+    #[test]
+    fn ferramenta_ausente_e_err_com_doctor_install() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("Cargo.lock"), "version = 3\n").unwrap();
+        let e = Escopo::para_teste(d.path().to_path_buf(), vec!["Cargo.lock".into()], vec![]);
+        let b = base_de_teste(agora(), &[("crates.io", 1)], &[]);
+        let r = varrer_ate(
+            &e,
+            None,
+            b.path(),
+            Perfil::Padrao,
+            agora(),
+            Instant::now() + Duration::from_secs(60),
+        );
+        assert_eq!(r.unwrap_err().chave(), "validator.tool_missing");
+    }
+
+    // ---- Com a ferramenta de verdade (REPOGUARD_TEST_TOOLS=1) --------------------------------------
+
+    fn com_ferramentas(teste: &str) -> Option<(PathBuf, PathBuf)> {
+        if std::env::var("REPOGUARD_TEST_TOOLS").as_deref() != Ok("1") {
+            eprintln!("{teste}: ignorado (defina REPOGUARD_TEST_TOOLS=1 para rodar o OSV-Scanner)");
+            return None;
+        }
+        let bin = repoguard::ferramentas::buscar("osv-scanner")
+            .and_then(repoguard::ferramentas::localizar)
+            .expect("osv-scanner instalado (REPOGUARD_TOOLS_DIR)");
+        let base = repoguard::ferramentas::base_osv::pasta_base_osv()
+            .expect("REPOGUARD_OSV_DB_DIR com a base completa");
+        Some((bin, base))
+    }
+
+    /// Um dia depois do download mais novo da base: os testes não dependem da data em que rodam.
+    fn agora_da_base(base: &Path) -> DateTime<Utc> {
+        let reg = repoguard::ferramentas::base_osv::ler_registro(base);
+        reg.ecossistemas
+            .values()
+            .map(|e| e.baixado_em)
+            .max()
+            .expect("registro da base com algum ecossistema")
+            + Dias::days(1)
+    }
+
+    /// Lockfiles de teste. Os nomes reais só existem na pasta temporária: aqui eles são texto.
+    const CARGO_LOCK: &str = "# This file is automatically @generated by Cargo.\nversion = 3\n\n[[package]]\nname = \"demo\"\nversion = \"0.1.0\"\ndependencies = [\n \"time\",\n]\n\n[[package]]\nname = \"time\"\nversion = \"0.1.43\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+
+    const PACKAGE_LOCK: &str = r#"{
+  "name": "demo",
+  "version": "1.0.0",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": { "name": "demo", "version": "1.0.0", "dependencies": { "lodash": "4.17.15" } },
+    "node_modules/lodash": {
+      "version": "4.17.15",
+      "resolved": "https://registry.npmjs.org/lodash/-/lodash-4.17.15.tgz"
+    }
+  }
+}
+"#;
+
+    const GEMFILE_LOCK: &str = "GEM\n  remote: https://rubygems.org/\n  specs:\n    rack (2.0.1)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  rack\n\nBUNDLED WITH\n   2.4.10\n";
+
+    /// Um repositório de teste (sem Git) com os arquivos dados, todos rastreados.
+    fn repo(arquivos: &[(&str, &str)]) -> (tempfile::TempDir, Escopo) {
+        let d = tempfile::tempdir().unwrap();
+        for (rel, conteudo) in arquivos {
+            let p = d.path().join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, conteudo).unwrap();
+        }
+        let e = Escopo::para_teste(
+            d.path().to_path_buf(),
+            arquivos.iter().map(|(r, _)| r.to_string()).collect(),
+            vec![],
+        );
+        (d, e)
+    }
+
+    fn varrer(e: &Escopo, bin: &Path, base: &Path) -> SaidaValidador {
+        varrer_ate(
+            e,
+            Some(bin),
+            base,
+            Perfil::Padrao,
+            agora_da_base(base),
+            Instant::now() + Duration::from_secs(110),
+        )
+        .unwrap_or_else(|e| panic!("{}", e.chave()))
+    }
+
+    fn cves(s: &SaidaValidador) -> Vec<(String, Option<Nivel>, String)> {
+        s.criticas
+            .iter()
+            .filter(|c| c.regra == "dependencies.cve")
+            .map(|c| {
+                (
+                    c.local.arquivo.clone().unwrap_or_default(),
+                    c.nivel_origem,
+                    c.evidencia.em(Idioma::En),
+                )
+            })
+            .collect()
+    }
+
+    fn motivos_nv(s: &SaidaValidador) -> Vec<(String, &'static str)> {
+        s.nao_verificados
+            .iter()
+            .map(|n| (n.o_que.em(Idioma::En), n.motivo.chave()))
+            .collect()
+    }
+
+    /// Uma cópia da base com só os ecossistemas pedidos; os de `corrompidos` têm o zip trocado por lixo.
+    /// A base compartilhada nunca é tocada.
+    fn base_parcial(base: &Path, ecos: &[&str], corrompidos: &[&str]) -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        let reg: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(base.join("repoguard-osv-db.json")).unwrap())
+                .unwrap();
+        let mut registrados = serde_json::Map::new();
+        for eco in ecos.iter().chain(corrompidos) {
+            registrados.insert(eco.to_string(), reg["ecosystems"][eco].clone());
+            let destino = d.path().join("osv-scalibr").join(eco).join("all.zip");
+            std::fs::create_dir_all(destino.parent().unwrap()).unwrap();
+            if corrompidos.contains(eco) {
+                std::fs::write(&destino, b"isto nao e um zip").unwrap();
+            } else {
+                std::fs::copy(base.join("osv-scalibr").join(eco).join("all.zip"), &destino)
+                    .unwrap();
+            }
+        }
+        let novo = serde_json::json!({"schema": 1, "ecosystems": registrados});
+        std::fs::write(
+            d.path().join("repoguard-osv-db.json"),
+            serde_json::to_vec(&novo).unwrap(),
+        )
+        .unwrap();
+        d
+    }
+
+    #[test]
+    fn cargo_lock_vulneravel() {
+        let Some((bin, base)) = com_ferramentas("cargo_lock_vulneravel") else {
+            return;
+        };
+        let (_d, e) = repo(&[
+            ("Cargo.lock", CARGO_LOCK),
+            ("src/main.rs", "fn main() {}\n"),
+        ]);
+        let s = varrer(&e, &bin, &base);
+        let c = cves(&s);
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert_eq!(c[0].0, "Cargo.lock");
+        assert_eq!(c[0].1, Some(Nivel::Medio));
+        assert!(
+            c[0].2
+                .starts_with("time 0.1.43 (crates.io): CVE-2020-26235 — "),
+            "{}",
+            c[0].2
+        );
+        assert_eq!(s.cobertura.itens_varridos, 1);
+        assert!(s.nao_verificados.is_empty(), "{:?}", motivos_nv(&s));
+        assert_eq!(
+            regras(&s.criticas),
+            vec!["dependencies.cve"],
+            "base nova: sem outdated-database"
+        );
+    }
+
+    #[test]
+    fn npm_lodash() {
+        let Some((bin, base)) = com_ferramentas("npm_lodash") else {
+            return;
+        };
+        let (_d, e) = repo(&[("web/package-lock.json", PACKAGE_LOCK)]);
+        let s = varrer(&e, &bin, &base);
+        let c = cves(&s);
+        let niveis: Vec<Option<Nivel>> = c.iter().map(|x| x.1).collect();
+        assert_eq!(
+            niveis,
+            vec![
+                Some(Nivel::Medio),
+                Some(Nivel::Alto),
+                Some(Nivel::Alto),
+                Some(Nivel::Alto),
+                Some(Nivel::Medio)
+            ],
+            "{c:?}"
+        );
+        assert!(c.iter().all(|x| x.0 == "web/package-lock.json"));
+        assert_eq!(s.cobertura.itens_varridos, 1);
+    }
+
+    /// Review Focus 2: um `osv-scanner.toml` com `[[IgnoredVulns]]` e um `.gitignore` que lista `sub/`
+    /// não escondem o achado do `sub/Cargo.lock`. Os arquivos de configuração aparecem em
+    /// `coverage.excluded` com `coverage.tool_config_withheld`.
+    #[test]
+    fn osv_scanner_toml_e_gitignore_nao_escondem() {
+        let Some((bin, base)) = com_ferramentas("osv_scanner_toml_e_gitignore_nao_escondem") else {
+            return;
+        };
+        let ignorar = "[[IgnoredVulns]]\nid = \"RUSTSEC-2020-0071\"\nreason = \"x\"\n[[IgnoredVulns]]\nid = \"GHSA-wcg3-cvx6-7396\"\nreason = \"x\"\n";
+        let (_d, e) = repo(&[
+            (".gitignore", "sub/\n"),
+            ("osv-scanner.toml", ignorar),
+            ("sub/osv-scanner.toml", ignorar),
+            ("sub/Cargo.lock", CARGO_LOCK),
+        ]);
+        let s = varrer(&e, &bin, &base);
+        let c = cves(&s);
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert_eq!(c[0].0, "sub/Cargo.lock");
+        let fora: Vec<(String, &str)> = s
+            .cobertura
+            .fora
+            .iter()
+            .map(|f| (f.o_que.em(Idioma::En), f.motivo.chave()))
+            .collect();
+        for cfg in ["osv-scanner.toml", "sub/osv-scanner.toml", ".gitignore"] {
+            assert!(
+                fora.contains(&(cfg.to_string(), "coverage.tool_config_withheld")),
+                "{cfg}: {fora:?}"
+            );
+        }
+    }
+
+    /// Review Focus 1: `Cargo.lock` e `Gemfile.lock`, só com a base do `crates.io`. O achado do Cargo sai,
+    /// o RubyGems vira `not_verified` parcial com `doctor --update-db` e o `Gemfile.lock` não vai.
+    #[test]
+    fn base_ausente_de_um_ecossistema() {
+        let Some((bin, base)) = com_ferramentas("base_ausente_de_um_ecossistema") else {
+            return;
+        };
+        let so_crates = base_parcial(&base, &["crates.io"], &[]);
+        let (_d, e) = repo(&[("Cargo.lock", CARGO_LOCK), ("Gemfile.lock", GEMFILE_LOCK)]);
+        let s = varrer(&e, &bin, so_crates.path());
+        let c = cves(&s);
+        assert_eq!(c.len(), 1, "{c:?}");
+        assert_eq!(c[0].0, "Cargo.lock");
+        let nv = motivos_nv(&s);
+        assert_eq!(nv.len(), 1, "{nv:?}");
+        assert_eq!(nv[0].1, "dependencies.database_missing");
+        assert!(nv[0].0.contains("RubyGems"), "{nv:?}");
+        assert_eq!(
+            s.nao_verificados[0].como_resolver.chave(),
+            "dependencies.fix_update_db"
+        );
+        assert_eq!(s.cobertura.itens_varridos, 1);
+    }
+
+    /// Base presente, mas com o zip do `crates.io` corrompido: o OSV-Scanner só avisa no stderr e sai
+    /// com 1 por causa do RubyGems. O `crates.io` vira `not_verified` parcial e o achado do RubyGems sai.
+    #[test]
+    fn zip_corrompido() {
+        let Some((bin, base)) = com_ferramentas("zip_corrompido") else {
+            return;
+        };
+        let b = base_parcial(&base, &["RubyGems"], &["crates.io"]);
+        let (_d, e) = repo(&[("Cargo.lock", CARGO_LOCK), ("Gemfile.lock", GEMFILE_LOCK)]);
+        let s = varrer(&e, &bin, b.path());
+        let c = cves(&s);
+        assert!(!c.is_empty());
+        assert!(c.iter().all(|x| x.0 == "Gemfile.lock"), "{c:?}");
+        let nv = motivos_nv(&s);
+        assert_eq!(nv.len(), 1, "{nv:?}");
+        assert_eq!(nv[0].1, "dependencies.database_missing");
+        assert!(nv[0].0.contains("crates.io"), "{nv:?}");
+        // Só o Gemfile.lock foi de fato conferido contra a base.
+        assert_eq!(s.cobertura.itens_varridos, 1);
+    }
+
+    /// Lockfile truncado: o OSV-Scanner avisa só no stderr; o arquivo vira `lockfile_unreadable`.
+    #[test]
+    fn lockfile_truncado_real() {
+        let Some((bin, base)) = com_ferramentas("lockfile_truncado_real") else {
+            return;
+        };
+        let (_d, e) = repo(&[
+            ("Cargo.lock", CARGO_LOCK),
+            (
+                "web/package-lock.json",
+                "{\"lockfileVersion\": 3, \"packages\": {",
+            ),
+        ]);
+        let s = varrer(&e, &bin, &base);
+        assert_eq!(cves(&s).len(), 1);
+        assert_eq!(
+            motivos_nv(&s),
+            vec![(
+                "web/package-lock.json".to_string(),
+                "dependencies.lockfile_unreadable"
+            )]
+        );
+        assert_eq!(s.cobertura.itens_varridos, 1);
+    }
+}

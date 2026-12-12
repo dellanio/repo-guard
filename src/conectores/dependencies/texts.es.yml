@@ -29,3 +29,18 @@ messages:
   dependencies.fix_lockfile_generic: "Haga commit del lockfile que genera su gestor de paquetes."
   dependencies.fix_requirements_unpinned: "Fije cada requisito con `==` (por ejemplo con `pip freeze` o `pip-compile`) y haga commit del archivo."
   dependencies.fix_requirements_unreadable: "Compruebe que el archivo es un archivo de texto normal, por debajo del límite de tamaño, y ejecute de nuevo."
+  dependencies.ecosystem_what: "lockfiles del ecosistema {ecosystem}"
+  dependencies.database_missing: "la base de datos de vulnerabilidades sin conexión de este ecosistema falta o no se pudo cargar, así que sus lockfiles no se comprobaron"
+  dependencies.database_missing_all: "falta la base de datos de vulnerabilidades sin conexión de todos los ecosistemas del repositorio ({ecosystems}); ejecute `repoguard doctor --update-db`"
+  dependencies.database_too_old:
+    one: "la base de datos de vulnerabilidades sin conexión de {ecosystem} se descargó hace {count} día, por encima del límite de 30 días del perfil de producción; ejecute `repoguard doctor --update-db`"
+    other: "la base de datos de vulnerabilidades sin conexión de {ecosystem} se descargó hace {count} días, por encima del límite de 30 días del perfil de producción; ejecute `repoguard doctor --update-db`"
+  dependencies.database_age:
+    one: "la base de datos de {ecosystem}, la más antigua en uso, se descargó hace {count} día"
+    other: "la base de datos de {ecosystem}, la más antigua en uso, se descargó hace {count} días"
+  dependencies.fix_update_db: "Ejecute `repoguard doctor --update-db` para descargar la base de datos de vulnerabilidades sin conexión y ejecute de nuevo."
+  dependencies.lockfile_unreadable: "OSV-Scanner no pudo leer este lockfile, así que sus dependencias no se comprobaron"
+  dependencies.fix_lockfile_unreadable: "Compruebe que el lockfile es válido (genérelo de nuevo con el gestor de paquetes), haga commit y ejecute de nuevo."
+  dependencies.no_lockfile_read: "osv-scanner no leyó ningún paquete de los lockfiles que recibió (código de salida 128)"
+  dependencies.unexpected_severity: "osv-scanner: un grupo de vulnerabilidades tiene max_severity `{severity}`, que no es un número de 0 a 10"
+  dependencies.tool_error: "osv-scanner terminó con el código 127 e informó un error que no es una base de datos ausente ni un lockfile ilegible"

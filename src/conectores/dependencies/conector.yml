@@ -2,7 +2,7 @@ id: dependencies
 category: security
 stacks: [universal]
 public_only: false
-status: planned
+status: active
 flavor: rust
 tools: [osv-scanner]
 order: 40
@@ -14,7 +14,9 @@ rules:
     why: "With an old offline database, new vulnerabilities go undetected."
     how_to_fix: "Run `repoguard doctor --update-db` to update the database."
     how_to_verify: "repoguard scan --format json (filter rule `dependencies.outdated-database`)"
-    sources: []
+    sources:
+      - "https://google.github.io/osv-scanner/usage/offline-mode/"
+      - "https://owasp.org/Top10/A06_2021-Vulnerable_and_Outdated_Components/"
   - id: dependencies.cve
     level: from_source
     public_only: false
@@ -22,7 +24,10 @@ rules:
     why: "A dependency has a CVE published in the OSV database."
     how_to_fix: "Update to the fixed version or replace the dependency."
     how_to_verify: "repoguard scan --format json (filter rule `dependencies.cve`)"
-    sources: []
+    sources:
+      - "https://owasp.org/Top10/A06_2021-Vulnerable_and_Outdated_Components/"
+      - "https://cwe.mitre.org/data/definitions/1395.html"
+      - "https://ossf.github.io/osv-schema/"
 
 messages:
   dependencies.no_dependency_files: "no dependency manifest or lockfile in the scope"
@@ -42,3 +47,18 @@ messages:
   dependencies.fix_lockfile_generic: "Commit the lockfile your package manager generates."
   dependencies.fix_requirements_unpinned: "Pin every requirement with `==` (for example with `pip freeze` or `pip-compile`) and commit the file."
   dependencies.fix_requirements_unreadable: "Check that the file is a regular text file under the size limit and run again."
+  dependencies.ecosystem_what: "lockfiles of the {ecosystem} ecosystem"
+  dependencies.database_missing: "the offline vulnerability database of this ecosystem is missing or could not be loaded, so its lockfiles were not checked"
+  dependencies.database_missing_all: "the offline vulnerability database is missing for every ecosystem in the repository ({ecosystems}); run `repoguard doctor --update-db`"
+  dependencies.database_too_old:
+    one: "the offline vulnerability database of {ecosystem} was downloaded {count} day ago, over the 30-day limit of the production profile; run `repoguard doctor --update-db`"
+    other: "the offline vulnerability database of {ecosystem} was downloaded {count} days ago, over the 30-day limit of the production profile; run `repoguard doctor --update-db`"
+  dependencies.database_age:
+    one: "the {ecosystem} database, the oldest one in use, was downloaded {count} day ago"
+    other: "the {ecosystem} database, the oldest one in use, was downloaded {count} days ago"
+  dependencies.fix_update_db: "Run `repoguard doctor --update-db` to download the offline vulnerability database, and run again."
+  dependencies.lockfile_unreadable: "OSV-Scanner could not read this lockfile, so its dependencies were not checked"
+  dependencies.fix_lockfile_unreadable: "Check that the lockfile is valid (regenerate it with the package manager), commit it and run again."
+  dependencies.no_lockfile_read: "osv-scanner read no package from the lockfiles it received (exit code 128)"
+  dependencies.unexpected_severity: "osv-scanner: a vulnerability group has max_severity `{severity}`, which is not a number from 0 to 10"
+  dependencies.tool_error: "osv-scanner exited with code 127 and reported an error other than a missing database or an unreadable lockfile"

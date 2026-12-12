@@ -596,7 +596,8 @@ fn filtro_inclui_so_o_pedido() {
 
 #[test]
 fn configs_de_ferramenta_ficam_de_fora() {
-    assert_eq!(CONFIGS_DE_FERRAMENTA.len(), 7);
+    assert_eq!(CONFIGS_DE_FERRAMENTA.len(), 8);
+    assert!(CONFIGS_DE_FERRAMENTA.contains(&"osv-scanner.toml"));
     let r = RepoTeste::novo();
     let mut esperados = Vec::new();
     for n in CONFIGS_DE_FERRAMENTA {

@@ -1,0 +1,6 @@
+Scanning dir {pasta}
+Starting filesystem walk for root: {raiz}
+Scanned {pasta}\Cargo.lock file and found 2 packages
+End status: 1 dirs visited, 2 inodes visited, 1 Extract calls, 14.655ms elapsed, 14.6539ms wall time
+could not load db for crates.io ecosystem: unable to fetch OSV database: could not read OSV database archive: zip: not a valid zip file
+Error during extraction: (extracting as vulnmatch/osvlocal) could not load db for crates.io ecosystem: unable to fetch OSV database: could not read OSV database archive: zip: not a valid zip file

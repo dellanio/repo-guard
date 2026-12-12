@@ -1,0 +1,5 @@
+Scanning dir {pasta}
+Starting filesystem walk for root: {raiz}
+Scanned {pasta}\Cargo.lock file and found 2 packages
+End status: 1 dirs visited, 2 inodes visited, 1 Extract calls, 14.4966ms elapsed, 14.4955ms wall time
+Loaded crates.io local db from {base}/osv-scalibr/crates.io/all.zip

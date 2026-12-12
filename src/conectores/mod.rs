@@ -36,6 +36,7 @@ mod modelo;
 
 pub use actions::Actions;
 pub use arquivos_proibidos::ArquivosProibidos;
+pub use dependencies::Dependencias;
 pub use higiene::Higiene;
 pub use ignores_soltos::IgnoresSoltos;
 pub use padrao_seguro::PadraoSeguro;
@@ -56,6 +57,7 @@ pub fn todos() -> Vec<Box<dyn Validador>> {
     let mut v: Vec<Box<dyn Validador>> = vec![
         Box::new(Actions),
         Box::new(ArquivosProibidos),
+        Box::new(Dependencias),
         Box::new(Higiene),
         Box::new(IgnoresSoltos),
         Box::new(PadraoSeguro),

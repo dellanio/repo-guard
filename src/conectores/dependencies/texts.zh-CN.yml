@@ -28,3 +28,16 @@ messages:
   dependencies.fix_lockfile_generic: "提交包管理器生成的 lockfile。"
   dependencies.fix_requirements_unpinned: "用 `==` 固定每个依赖（例如通过 `pip freeze` 或 `pip-compile`）并提交该文件。"
   dependencies.fix_requirements_unreadable: "确认该文件是大小未超限的普通文本文件，然后重新运行。"
+  dependencies.ecosystem_what: "{ecosystem} 生态系统的 lockfile"
+  dependencies.database_missing: "该生态系统的离线漏洞数据库缺失或无法加载，因此没有检查它的 lockfile"
+  dependencies.database_missing_all: "仓库中所有生态系统（{ecosystems}）的离线漏洞数据库都缺失；请运行 `repoguard doctor --update-db`"
+  dependencies.database_too_old:
+    other: "{ecosystem} 的离线漏洞数据库已下载 {count} 天，超过了生产配置的 30 天上限；请运行 `repoguard doctor --update-db`"
+  dependencies.database_age:
+    other: "{ecosystem} 的数据库（使用中最旧的一个）已下载 {count} 天"
+  dependencies.fix_update_db: "运行 `repoguard doctor --update-db` 下载离线漏洞数据库，然后重新运行。"
+  dependencies.lockfile_unreadable: "OSV-Scanner 无法读取该 lockfile，因此没有检查它的依赖"
+  dependencies.fix_lockfile_unreadable: "确认该 lockfile 有效（用包管理器重新生成），提交后重新运行。"
+  dependencies.no_lockfile_read: "osv-scanner 没有从收到的 lockfile 中读到任何包（退出码 128）"
+  dependencies.unexpected_severity: "osv-scanner：某个漏洞组的 max_severity 为 `{severity}`，不是 0 到 10 之间的数字"
+  dependencies.tool_error: "osv-scanner 以退出码 127 结束，并报告了既不是数据库缺失也不是 lockfile 无法读取的错误"

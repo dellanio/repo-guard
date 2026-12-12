@@ -1,0 +1,2 @@
+Failed to read config file: toml: line 1: expected '.' or ']' to end table name, but got '[' instead
+toml: line 1: expected '.' or ']' to end table name, but got '[' instead

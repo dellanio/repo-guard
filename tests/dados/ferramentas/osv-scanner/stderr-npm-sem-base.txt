@@ -1,0 +1,6 @@
+Scanning dir {pasta}
+Starting filesystem walk for root: {raiz}
+Scanned {pasta}\package-lock.json file and found 2 packages
+End status: 1 dirs visited, 2 inodes visited, 1 Extract calls, 44.3273ms elapsed, 44.3273ms wall time
+could not load db for npm ecosystem: unable to fetch OSV database: no offline version of the OSV database is available
+Error during extraction: (extracting as vulnmatch/osvlocal) could not load db for npm ecosystem: unable to fetch OSV database: no offline version of the OSV database is available

@@ -401,6 +401,7 @@ pub const CONFIGS_DE_FERRAMENTA: &[&str] = &[
     "zizmor.yaml",
     "actionlint.yaml",
     "actionlint.yml",
+    "osv-scanner.toml",
 ];
 
 /// Os nomes de `CONFIGS_DE_FERRAMENTA` que, dentro de `.github/workflows/`, são workflows.

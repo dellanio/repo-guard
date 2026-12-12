@@ -60,11 +60,20 @@ fn tem_regra(v: &Value, regra: &str) -> bool {
         .any(|c| c["rule"] == regra)
 }
 
+/// Sem as ferramentas (pasta vazia), o repositório limpo sai `not_verified`. A pasta é fixada porque, com
+/// todas as ferramentas instaladas, o mesmo repositório (sem arquivo de dependência, `dependencies`
+/// pulado) sai seguro com ressalvas.
 #[test]
 fn scan_repo_limpo_e_nao_verificado() {
     let r = repo(true);
-    let (codigo, v) = json(&r, &[]);
-    assert_eq!(codigo, 2, "{v}");
+    let vazia = tempfile::tempdir().unwrap();
+    let saida = rg(r.caminho())
+        .env("REPOGUARD_TOOLS_DIR", vazia.path())
+        .args(["scan", "--format", "json"])
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&saida.stdout).unwrap();
+    assert_eq!(saida.status.code(), Some(2), "{v}");
     assert_eq!(v["verdict"], "not_verified");
 }
 
@@ -315,7 +324,10 @@ fn out_grava_arquivo_e_imprime_resumo() {
         .join("..")
         .join("relatorio-repoguard-teste.json");
     let _ = std::fs::remove_file(&saida);
+    // Sem as ferramentas (pasta vazia): o veredito é `not_verified` mesmo quando quem roda os testes as tem.
+    let vazia = tempfile::tempdir().unwrap();
     let o = rg(r.caminho())
+        .env("REPOGUARD_TOOLS_DIR", vazia.path())
         .args(["scan", "--format", "json", "--out"])
         .arg(&saida)
         .output()

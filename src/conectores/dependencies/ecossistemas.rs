@@ -296,18 +296,30 @@ enum Fixado {
     Ilegivel,
 }
 
+/// Profundidade máxima de `-r`/`-c` aninhados seguida numa avaliação (Ruling F).
+const MAX_PROFUNDIDADE_INCLUSAO: usize = 32;
+/// Arquivos distintos que uma avaliação visita, no máximo (Ruling F).
+const MAX_ARQUIVOS_INCLUSAO: usize = 1000;
+
 /// Fixado só se o arquivo e **todo** arquivo incluído (existente na árvore e dentro da raiz) forem
 /// fixados. Falha fechado: não sabemos se o OSV-Scanner segue `-r`. Ciclos não acrescentam nada.
+/// Inclusão mais funda que `MAX_PROFUNDIDADE_INCLUSAO` ou além de `MAX_ARQUIVOS_INCLUSAO` arquivos
+/// visitados também falha fechado: um repositório hostil não estoura a pilha nem prende a varredura.
 fn avaliar_requirements(
     caminho: &str,
     existentes: &BTreeSet<&str>,
     ler: &dyn Fn(&str) -> Option<Vec<u8>>,
     visitados: &mut BTreeSet<String>,
-    principal: bool,
+    profundidade: usize,
 ) -> Fixado {
-    if !visitados.insert(caminho.to_string()) {
+    let principal = profundidade == 0;
+    if visitados.contains(caminho) {
         return Fixado::Sim(false);
     }
+    if profundidade > MAX_PROFUNDIDADE_INCLUSAO || visitados.len() >= MAX_ARQUIVOS_INCLUSAO {
+        return Fixado::Nao;
+    }
+    visitados.insert(caminho.to_string());
     let Some(bytes) = ler(caminho) else {
         return if principal {
             Fixado::Ilegivel
@@ -325,7 +337,7 @@ fn avaliar_requirements(
         else {
             return Fixado::Nao;
         };
-        match avaliar_requirements(&c, existentes, ler, visitados, false) {
+        match avaliar_requirements(&c, existentes, ler, visitados, profundidade + 1) {
             Fixado::Sim(t) => tem |= t,
             _ => return Fixado::Nao,
         }
@@ -422,7 +434,7 @@ pub fn planejar(arquivos: &[String], ler: &dyn Fn(&str) -> Option<Vec<u8>>) -> P
             }
         } else if e_requirements(base) {
             let mut visitados = BTreeSet::new();
-            match avaliar_requirements(caminho, &existentes, ler, &mut visitados, true) {
+            match avaliar_requirements(caminho, &existentes, ler, &mut visitados, 0) {
                 Fixado::Ilegivel => plano.nao_verificados.push(nao_verificado(
                     caminho,
                     msg::dependencies_requirements_unreadable(),

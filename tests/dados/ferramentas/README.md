@@ -50,3 +50,7 @@ e `.github/workflows/wr.yml` (`workflow_run`, `runs-on: self-hosted`). Só o std
 
 Código de saída: 0 em todos (por causa de `--fail-on never`). Em `json-unreadable.json` o stderr trouxe
 `warning: the scan did not finish: 1 file or folder could not be read and was not scanned: src/locked.js.`
+
+## osv-scanner/
+
+Saídas do OSV-Scanner 2.7.1 (Plano 2b-2, Tarefa 4), com o próprio README: lá os caminhos viram `{pasta}` e `{base}`.

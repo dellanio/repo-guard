@@ -29,3 +29,18 @@ messages:
   dependencies.fix_lockfile_generic: "Faça commit do lockfile que o seu gerenciador de pacotes gera."
   dependencies.fix_requirements_unpinned: "Fixe cada requisito com `==` (por exemplo com `pip freeze` ou `pip-compile`) e faça commit do arquivo."
   dependencies.fix_requirements_unreadable: "Confira se o arquivo é um arquivo de texto comum, abaixo do limite de tamanho, e rode de novo."
+  dependencies.ecosystem_what: "lockfiles do ecossistema {ecosystem}"
+  dependencies.database_missing: "a base offline de vulnerabilidades deste ecossistema está ausente ou não pôde ser carregada, então os lockfiles dele não foram checados"
+  dependencies.database_missing_all: "a base offline de vulnerabilidades está ausente para todos os ecossistemas do repositório ({ecosystems}); rode `repoguard doctor --update-db`"
+  dependencies.database_too_old:
+    one: "a base offline de vulnerabilidades de {ecosystem} foi baixada há {count} dia, acima do limite de 30 dias do perfil de produção; rode `repoguard doctor --update-db`"
+    other: "a base offline de vulnerabilidades de {ecosystem} foi baixada há {count} dias, acima do limite de 30 dias do perfil de produção; rode `repoguard doctor --update-db`"
+  dependencies.database_age:
+    one: "a base de {ecosystem}, a mais velha em uso, foi baixada há {count} dia"
+    other: "a base de {ecosystem}, a mais velha em uso, foi baixada há {count} dias"
+  dependencies.fix_update_db: "Rode `repoguard doctor --update-db` para baixar a base offline de vulnerabilidades e rode de novo."
+  dependencies.lockfile_unreadable: "o OSV-Scanner não conseguiu ler este lockfile, então as dependências dele não foram checadas"
+  dependencies.fix_lockfile_unreadable: "Confira se o lockfile é válido (gere de novo com o gerenciador de pacotes), faça commit e rode de novo."
+  dependencies.no_lockfile_read: "o osv-scanner não leu nenhum pacote dos lockfiles que recebeu (código de saída 128)"
+  dependencies.unexpected_severity: "osv-scanner: um grupo de vulnerabilidades tem max_severity `{severity}`, que não é um número de 0 a 10"
+  dependencies.tool_error: "o osv-scanner saiu com código 127 e relatou um erro que não é base ausente nem lockfile ilegível"

@@ -29,3 +29,18 @@ messages:
   dependencies.fix_lockfile_generic: "Faites un commit du lockfile que génère votre gestionnaire de paquets."
   dependencies.fix_requirements_unpinned: "Figez chaque exigence avec `==` (par exemple avec `pip freeze` ou `pip-compile`) et faites un commit du fichier."
   dependencies.fix_requirements_unreadable: "Vérifiez que le fichier est un fichier texte ordinaire, sous la limite de taille, et relancez."
+  dependencies.ecosystem_what: "lockfiles de l'écosystème {ecosystem}"
+  dependencies.database_missing: "la base de vulnérabilités hors ligne de cet écosystème est absente ou n'a pas pu être chargée, donc ses lockfiles n'ont pas été vérifiés"
+  dependencies.database_missing_all: "la base de vulnérabilités hors ligne est absente pour tous les écosystèmes du dépôt ({ecosystems}) ; exécutez `repoguard doctor --update-db`"
+  dependencies.database_too_old:
+    one: "la base de vulnérabilités hors ligne de {ecosystem} a été téléchargée il y a {count} jour, au-delà de la limite de 30 jours du profil production ; exécutez `repoguard doctor --update-db`"
+    other: "la base de vulnérabilités hors ligne de {ecosystem} a été téléchargée il y a {count} jours, au-delà de la limite de 30 jours du profil production ; exécutez `repoguard doctor --update-db`"
+  dependencies.database_age:
+    one: "la base de {ecosystem}, la plus ancienne utilisée, a été téléchargée il y a {count} jour"
+    other: "la base de {ecosystem}, la plus ancienne utilisée, a été téléchargée il y a {count} jours"
+  dependencies.fix_update_db: "Exécutez `repoguard doctor --update-db` pour télécharger la base de vulnérabilités hors ligne, puis relancez."
+  dependencies.lockfile_unreadable: "OSV-Scanner n'a pas pu lire ce lockfile, donc ses dépendances n'ont pas été vérifiées"
+  dependencies.fix_lockfile_unreadable: "Vérifiez que le lockfile est valide (régénérez-le avec le gestionnaire de paquets), faites un commit et relancez."
+  dependencies.no_lockfile_read: "osv-scanner n'a lu aucun paquet dans les lockfiles reçus (code de sortie 128)"
+  dependencies.unexpected_severity: "osv-scanner : un groupe de vulnérabilités a max_severity `{severity}`, qui n'est pas un nombre de 0 à 10"
+  dependencies.tool_error: "osv-scanner est sorti avec le code 127 et a signalé une erreur qui n'est ni une base absente ni un lockfile illisible"

@@ -1,0 +1,5 @@
+Scanning dir {pasta}
+Starting filesystem walk for root: {raiz}
+Scanned {pasta}\package-lock.json file and found 2 packages
+End status: 1 dirs visited, 2 inodes visited, 1 Extract calls, 39.2412ms elapsed, 39.2412ms wall time
+Loaded npm local db from {base}/osv-scalibr/npm/all.zip
