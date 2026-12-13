@@ -2,6 +2,7 @@
 //! Nada aqui é gravado em disco nem aparece em saída.
 
 use crate::config::Denylist;
+use crate::i18n::{Msg, msg};
 use regex::bytes::{Regex, RegexBuilder};
 use std::ops::Range;
 
@@ -17,30 +18,55 @@ fn construir(padrao: &str) -> Result<Regex, regex::Error> {
     RegexBuilder::new(padrao).size_limit(LIMITE_REGEX).build()
 }
 
-/// Compila a denylist. `Err(i)` traz o índice (base 0) da primeira regex inválida em `d.regex`.
-pub fn compilar(d: &Denylist) -> Result<DenylistCompilada, usize> {
-    let mut termos = Vec::new();
-    for literal in d.literais.iter().filter(|l| !l.trim().is_empty()) {
-        // O escape de um literal é sempre uma regex válida; só o limite de tamanho poderia falhar.
-        if let Ok(r) = construir(&format!("(?i){}", regex::escape(literal))) {
-            termos.push(r);
+/// Entrada da denylist que não compila. Traz só a posição (base 0), nunca o conteúdo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErroDenylist {
+    /// Regex inválida ou acima do limite, em `regex`.
+    Regex(usize),
+    /// Literal acima do limite de tamanho, em `literals`.
+    Literal(usize),
+    /// Glob de e-mail acima do limite de tamanho, em `allowed_git_emails`.
+    Email(usize),
+}
+
+impl ErroDenylist {
+    /// Mensagem de erro de configuração: só a lista e a posição (base 1), sem o valor.
+    pub fn mensagem(self) -> Msg {
+        match self {
+            Self::Regex(i) => msg::config_denylist_invalid_regex(i + 1),
+            Self::Literal(i) => msg::config_denylist_invalid_entry(i + 1, "literals"),
+            Self::Email(i) => msg::config_denylist_invalid_entry(i + 1, "allowed_git_emails"),
         }
     }
-    for (i, padrao) in d.regex.iter().enumerate() {
-        termos.push(construir(padrao).map_err(|_| i)?);
+}
+
+/// Compila a denylist. Qualquer entrada que não compile é erro (nunca é descartada em silêncio).
+pub fn compilar(d: &Denylist) -> Result<DenylistCompilada, ErroDenylist> {
+    let mut termos = Vec::new();
+    // A posição conta a lista original, inclusive entradas em branco, para bater com o arquivo.
+    for (i, literal) in d.literais.iter().enumerate() {
+        if literal.trim().is_empty() {
+            continue;
+        }
+        // O escape de um literal é sempre uma regex válida; só o limite de tamanho pode falhar.
+        termos.push(
+            construir(&format!("(?i){}", regex::escape(literal)))
+                .map_err(|_| ErroDenylist::Literal(i))?,
+        );
     }
-    let emails = d
-        .allowed_git_emails
-        .iter()
-        .filter_map(|g| {
-            let corpo = g
-                .split('*')
-                .map(regex::escape)
-                .collect::<Vec<_>>()
-                .join(".*");
-            construir(&format!("(?is-u)^(?:{corpo})$")).ok()
-        })
-        .collect();
+    for (i, padrao) in d.regex.iter().enumerate() {
+        termos.push(construir(padrao).map_err(|_| ErroDenylist::Regex(i))?);
+    }
+    let mut emails = Vec::new();
+    for (i, g) in d.allowed_git_emails.iter().enumerate() {
+        let corpo = g
+            .split('*')
+            .map(regex::escape)
+            .collect::<Vec<_>>()
+            .join(".*");
+        emails
+            .push(construir(&format!("(?is-u)^(?:{corpo})$")).map_err(|_| ErroDenylist::Email(i))?);
+    }
     Ok(DenylistCompilada { termos, emails })
 }
 

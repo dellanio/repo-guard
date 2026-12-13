@@ -1,5 +1,5 @@
 use repoguard::config::Denylist;
-use repoguard::denylist::compilar;
+use repoguard::denylist::{ErroDenylist, compilar};
 
 fn dl(literais: &[&str], regex: &[&str], emails: &[&str]) -> Denylist {
     let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect();
@@ -32,7 +32,10 @@ fn regex_casa() {
 
 #[test]
 fn regex_invalida_devolve_o_indice() {
-    assert_eq!(compilar(&dl(&[], &["ok", "("], &[])).err(), Some(1));
+    assert_eq!(
+        compilar(&dl(&[], &["ok", "("], &[])).err(),
+        Some(ErroDenylist::Regex(1))
+    );
 }
 
 #[test]
