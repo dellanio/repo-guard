@@ -120,6 +120,8 @@ struct Coleta {
     erro: Option<Msg>,
     /// Sem artefato para avaliar: o motivo (vira `not_verified` em `production`).
     sem_artefato: Option<Msg>,
+    /// Artefatos que havia para avaliar (arquivos pedidos e assets do último Release), lidos ou não.
+    tentados: usize,
     atuais: Vec<Avaliado>,
     /// Releases antigos (só em público), cada um com os artefatos lidos.
     antigos: Vec<(Release, Vec<Avaliado>)>,
@@ -175,6 +177,7 @@ impl AndroidArtifact {
                 c.pulado = Some(msg::android_artifact_not_android());
                 return c;
             }
+            c.tentados = self.arquivos.len();
             for e in &self.arquivos {
                 let leitura = ler_arquivo(&e.caminho, e.tipo);
                 let verificacao = self.verificar(e.tipo, &e.caminho, &leitura);
@@ -188,7 +191,7 @@ impl AndroidArtifact {
             if let Some(g) = &self.github {
                 self.coletar_github(g, ctx, &mut c);
             }
-            if c.erro.is_none() && c.atuais.is_empty() {
+            if c.erro.is_none() && c.tentados == 0 {
                 let motivo = c
                     .sem_artefato
                     .clone()
@@ -198,6 +201,9 @@ impl AndroidArtifact {
                 } else {
                     c.pulado = Some(motivo);
                 }
+            } else {
+                // Há artefato (de outra fonte, ou ilegível): o "nenhum artefato" não vale.
+                c.sem_artefato = None;
             }
             c
         })
@@ -230,6 +236,7 @@ impl AndroidArtifact {
         if ultimo.assets.is_empty() {
             c.sem_artefato = Some(msg::android_artifact_no_asset(&ultimo.tag));
         }
+        c.tentados += ultimo.assets.len();
         let Ok(pasta) = tempfile::Builder::new()
             .prefix("repoguard-artefato")
             .tempdir()
@@ -420,9 +427,7 @@ impl Validador for AndroidArtifact {
         if let Some(e) = &c.erro {
             return Err(e.clone());
         }
-        if let Some(m) = &c.sem_artefato
-            && c.atuais.is_empty()
-        {
+        if let Some(m) = &c.sem_artefato {
             return Err(m.clone());
         }
         let mut s = SaidaValidador {

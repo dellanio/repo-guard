@@ -393,7 +393,7 @@ use repoguard::stack::Stack;
 use repoguard::validador::{
     Contexto, EstadoValidador, ResultadoValidador, Validador, executar_todos,
 };
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -691,4 +691,323 @@ fn versao_desconhecida_no_codigo_vira_nota_e_nao_critica() {
         r.cobertura.fora[0].motivo.chave(),
         "android-artifact.code_version_unknown"
     );
+}
+
+// ---- GitHub: último Release, Releases antigos em público, download com limites ----
+
+use repoguard::conectores::android_artifact::releases::FonteGithub;
+use repoguard::conectores::github::alvo::Alvo;
+use repoguard::conectores::github::http::{
+    ClienteHttp, ErroDownload, ErroHttp, Resposta, Token, destino_permitido,
+};
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+#[derive(Default)]
+struct Falso {
+    json: HashMap<String, (u16, serde_json::Value)>,
+    assets: HashMap<String, Vec<u8>>,
+    pedidos: Mutex<Vec<String>>,
+    destinos: Mutex<Vec<PathBuf>>,
+}
+
+impl Falso {
+    fn com(mut self, caminho: &str, status: u16, v: serde_json::Value) -> Self {
+        self.json.insert(caminho.to_string(), (status, v));
+        self
+    }
+    fn asset(mut self, id: u64, bytes: Vec<u8>) -> Self {
+        self.assets
+            .insert(format!("/repos/dono/app/releases/assets/{id}"), bytes);
+        self
+    }
+    fn pediu(&self, prefixo: &str) -> bool {
+        self.pedidos
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|p| p.starts_with(prefixo))
+    }
+}
+
+impl ClienteHttp for Falso {
+    fn get(&self, caminho: &str, _t: Option<&Token>) -> Result<Resposta, ErroHttp> {
+        self.pedidos.lock().unwrap().push(caminho.to_string());
+        let (status, v) = self
+            .json
+            .get(caminho)
+            .cloned()
+            .unwrap_or((404, serde_json::json!({"message": "Not Found"})));
+        Ok(Resposta {
+            status,
+            corpo: v.to_string(),
+            ..Default::default()
+        })
+    }
+
+    fn baixar(
+        &self,
+        caminho: &str,
+        _t: Option<&Token>,
+        destino: &Path,
+        limite: u64,
+    ) -> Result<u64, ErroDownload> {
+        self.pedidos.lock().unwrap().push(caminho.to_string());
+        self.destinos.lock().unwrap().push(destino.to_path_buf());
+        let b = self.assets.get(caminho).ok_or(ErroDownload::Status(404))?;
+        if b.len() as u64 > limite {
+            return Err(ErroDownload::AcimaDoLimite);
+        }
+        std::fs::write(destino, b).map_err(|_| ErroDownload::Gravacao)?;
+        Ok(b.len() as u64)
+    }
+}
+
+fn release(id: u64, tag: &str, assets: &[(u64, &str, u64)]) -> serde_json::Value {
+    serde_json::json!({
+        "id": id,
+        "tag_name": tag,
+        "draft": false,
+        "published_at": "2026-01-02T10:00:00Z",
+        "assets": assets
+            .iter()
+            .map(|(i, n, s)| serde_json::json!({"id": i, "name": n, "size": s}))
+            .collect::<Vec<_>>(),
+    })
+}
+
+fn fonte(f: Arc<Falso>) -> FonteGithub {
+    FonteGithub {
+        alvo: Alvo::ler("dono/app").unwrap(),
+        cliente: f,
+        token: None,
+    }
+}
+
+fn base() -> Falso {
+    Falso::default().com("/repos/dono/app", 200, serde_json::json!({"id": 1}))
+}
+
+fn rodar_github(f: Arc<Falso>, perfil: Perfil, vis: Visibilidade) -> ResultadoValidador {
+    let d = tempfile::tempdir().unwrap();
+    let c = ctx_em(d.path(), vec![], perfil, vis, vec![Stack::Android]);
+    let (v, _) = verificador(ResultadoApksigner::Verificado);
+    // `padrao()` exige a stack Android, que o contexto tem.
+    let a = AndroidArtifact::padrao()
+        .com_github(fonte(f))
+        .com_verificador(v);
+    rodar(a, c)
+}
+
+#[test]
+fn ultimo_release_com_apk_de_debug_e_baixado_lido_e_apagado() {
+    let bytes = apk(
+        &manifesto(Some(true), Some(false)),
+        "Android Debug",
+        false,
+        true,
+    );
+    let f = Arc::new(
+        base()
+            .com(
+                "/repos/dono/app/releases/latest",
+                200,
+                release(
+                    10,
+                    "v1.0.7",
+                    &[
+                        (77, "app-release.apk", bytes.len() as u64),
+                        (78, "notas.txt", 3),
+                    ],
+                ),
+            )
+            .asset(77, bytes),
+    );
+    let r = rodar_github(Arc::clone(&f), Perfil::Padrao, Visibilidade::Privada);
+    assert_eq!(
+        regras(&r),
+        [
+            "android-artifact.debug-certificate",
+            "android-artifact.debuggable"
+        ]
+    );
+    assert!(
+        r.criticas
+            .iter()
+            .all(|c| c.local.arquivo.as_deref() == Some("v1.0.7/app-release.apk"))
+    );
+    // Privado: só o último Release; nenhuma listagem dos antigos.
+    assert!(!f.pediu("/repos/dono/app/releases?"));
+    // O nome temporário é numérico e o arquivo some no fim.
+    let destinos = f.destinos.lock().unwrap().clone();
+    assert_eq!(destinos.len(), 1);
+    assert_eq!(destinos[0].file_name().unwrap(), "1.apk");
+    assert!(!destinos[0].exists());
+    assert!(!destinos[0].parent().unwrap().exists());
+}
+
+#[test]
+fn publico_lista_os_releases_antigos_inseguros() {
+    let limpo = apk(&manifesto(None, Some(false)), "Loja", false, true);
+    let debug = apk(
+        &manifesto(Some(true), Some(false)),
+        "Android Debug",
+        false,
+        true,
+    );
+    let ultimo = release(30, "v3", &[(1, "app.apk", limpo.len() as u64)]);
+    let f = Arc::new(
+        base()
+            .com("/repos/dono/app/releases/latest", 200, ultimo.clone())
+            .com(
+                "/repos/dono/app/releases?per_page=20",
+                200,
+                serde_json::json!([
+                    ultimo,
+                    release(20, "v2", &[(2, "app.apk", limpo.len() as u64)]),
+                    release(10, "v1", &[(3, "app-debug.apk", debug.len() as u64)]),
+                    {"id": 5, "tag_name": "rascunho", "draft": true, "assets": []},
+                ]),
+            )
+            .asset(1, limpo.clone())
+            .asset(2, limpo)
+            .asset(3, debug),
+    );
+    let r = rodar_github(Arc::clone(&f), Perfil::Padrao, Visibilidade::Publica);
+    assert_eq!(regras(&r), ["android-artifact.insecure-old-release"]);
+    let c = &r.criticas[0];
+    assert_eq!(c.local.arquivo.as_deref(), Some("v1"));
+    let ev = c.evidencia.em(repoguard::i18n::Idioma::En);
+    assert!(
+        ev.contains("debuggable")
+            && ev.contains("CN=Android Debug")
+            && ev.contains("app-debug.apk"),
+        "{ev}"
+    );
+    assert_eq!(r.cobertura.itens_varridos, 3);
+}
+
+#[test]
+fn em_privado_a_regra_publica_nao_aparece() {
+    let debug = apk(
+        &manifesto(Some(true), Some(false)),
+        "Android Debug",
+        false,
+        true,
+    );
+    let f = Arc::new(
+        base()
+            .com(
+                "/repos/dono/app/releases/latest",
+                200,
+                release(1, "v1", &[]),
+            )
+            .com(
+                "/repos/dono/app/releases?per_page=20",
+                200,
+                serde_json::json!([release(0, "v0", &[(3, "a.apk", 10)])]),
+            )
+            .asset(3, debug),
+    );
+    let r = rodar_github(Arc::clone(&f), Perfil::Padrao, Visibilidade::Privada);
+    assert!(
+        matches!(r.estado, EstadoValidador::Pulado(_)),
+        "{:?}",
+        r.estado
+    );
+    assert!(!f.pediu("/repos/dono/app/releases?"));
+}
+
+#[test]
+fn sem_release_ou_sem_asset_segue_a_regra_de_perfil() {
+    let f = Arc::new(base());
+    match rodar_github(Arc::clone(&f), Perfil::Padrao, Visibilidade::Privada).estado {
+        EstadoValidador::Pulado(m) => assert_eq!(m.chave(), "android-artifact.no_release"),
+        outro => panic!("{outro:?}"),
+    }
+    match rodar_github(f, Perfil::Producao, Visibilidade::Privada).estado {
+        EstadoValidador::NaoVerificado(nv) => {
+            assert_eq!(nv.motivo.chave(), "android-artifact.no_release")
+        }
+        outro => panic!("{outro:?}"),
+    }
+    let f = Arc::new(base().com(
+        "/repos/dono/app/releases/latest",
+        200,
+        release(1, "v1", &[(9, "x.zip", 1)]),
+    ));
+    match rodar_github(f, Perfil::Producao, Visibilidade::Privada).estado {
+        EstadoValidador::NaoVerificado(nv) => {
+            assert_eq!(nv.motivo.chave(), "android-artifact.no_asset")
+        }
+        outro => panic!("{outro:?}"),
+    }
+}
+
+#[test]
+fn repositorio_ilegivel_e_nao_verificado_inteiro_em_qualquer_perfil() {
+    let f = Arc::new(Falso::default());
+    match rodar_github(f, Perfil::Poc, Visibilidade::Privada).estado {
+        EstadoValidador::NaoVerificado(nv) => {
+            assert_eq!(nv.motivo.chave(), "android-artifact.releases_unreadable")
+        }
+        outro => panic!("{outro:?}"),
+    }
+}
+
+#[test]
+fn asset_grande_demais_nao_e_baixado() {
+    let f = Arc::new(base().com(
+        "/repos/dono/app/releases/latest",
+        200,
+        release(1, "v1", &[(5, "enorme.apk", 400 << 20)]),
+    ));
+    let r = rodar_github(Arc::clone(&f), Perfil::Padrao, Visibilidade::Privada);
+    assert!(!f.pediu("/repos/dono/app/releases/assets/"));
+    assert!(
+        matches!(r.estado, EstadoValidador::NaoVerificado(_)),
+        "{:?}",
+        r.estado
+    );
+    assert_eq!(codigos_nv(&r), ["android-artifact.too_large"]);
+}
+
+#[test]
+fn download_que_falha_vira_nao_verificado_parcial() {
+    let ok = apk(&manifesto(None, Some(false)), "Loja", false, true);
+    let f = Arc::new(
+        base()
+            .com(
+                "/repos/dono/app/releases/latest",
+                200,
+                release(1, "v1", &[(5, "a.apk", ok.len() as u64), (6, "b.aab", 10)]),
+            )
+            .asset(5, ok),
+    );
+    let r = rodar_github(f, Perfil::Padrao, Visibilidade::Privada);
+    assert_eq!(r.estado, EstadoValidador::Ok);
+    assert_eq!(codigos_nv(&r), ["android-artifact.download_failed"]);
+}
+
+#[test]
+fn redirecionamento_so_para_hosts_de_download_do_github() {
+    assert!(destino_permitido(
+        "https://objects.githubusercontent.com/github-production-release-asset/1?x=1"
+    ));
+    assert!(destino_permitido(
+        "https://release-assets.githubusercontent.com/a"
+    ));
+    assert!(!destino_permitido("http://objects.githubusercontent.com/a"));
+    assert!(!destino_permitido(
+        "https://objects.githubusercontent.com.evil.example/a"
+    ));
+    assert!(!destino_permitido(
+        "https://user@objects.githubusercontent.com/a"
+    ));
+    assert!(!destino_permitido(
+        "https://objects.githubusercontent.com:8443/a"
+    ));
+    assert!(!destino_permitido(
+        "https://example.com/objects.githubusercontent.com"
+    ));
 }
