@@ -223,3 +223,21 @@ fn c2_bloco_sem_certificado_em_producao_nao_e_seguro() {
     assert_eq!(v, "not_verified");
     assert_eq!(codigo, 2);
 }
+
+/// M5: o `how_to_fix` do `allow-backup` oferece manter o backup com regras que excluam dados
+/// sensíveis, nos cinco idiomas.
+#[test]
+fn m5_allow_backup_cita_as_regras_de_backup_em_todos_os_idiomas() {
+    let d = tempfile::tempdir().unwrap();
+    for lang in ["en", "pt-BR", "es", "fr", "zh-CN"] {
+        let s = rg(d.path())
+            .args(["--lang", lang, "explain", "android-artifact.allow-backup"])
+            .output()
+            .unwrap();
+        let out = texto(&s.stdout);
+        assert!(
+            out.contains("dataExtractionRules") && out.contains("fullBackupContent"),
+            "{lang}: {out}"
+        );
+    }
+}
