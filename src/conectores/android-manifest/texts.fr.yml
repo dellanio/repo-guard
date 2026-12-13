@@ -43,3 +43,4 @@ messages:
   android-manifest.invalid_xml: "le fichier n'est pas un XML que repo-guard sait lire"
   android-manifest.fix_check_merged: "vérifiez la valeur dans le manifeste fusionné (Android Studio, onglet Merged Manifest)"
   android-manifest.fix_invalid_xml: "corrigez le XML ou vérifiez le fichier à la main"
+  android-manifest.target_sdk_missing: "le targetSdk n'est déclaré ni dans le fichier de build du module ni dans le manifeste (il peut venir d'un convention plugin ou du build racine), et repo-guard n'exécute pas Gradle"

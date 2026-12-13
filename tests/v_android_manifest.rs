@@ -159,11 +159,11 @@ fn allow_backup_explicito_ausente_e_target() {
         s.nao_verificados
     );
 
-    // Sem Gradle, vale o `<uses-sdk>` do manifesto.
+    // Sem Gradle, vale o `<uses-sdk>` do manifesto (com atividade de entrada, é app).
     let m = manifesto(
         "<uses-sdk android:minSdkVersion=\"21\" android:targetSdkVersion=\"28\"/>",
         nsc,
-        "",
+        LANCADOR,
     );
     let s = rodar(&[(MAIN, &m), (NSC, NSC_LIMPO)]);
     assert_eq!(regras(&s, "android-manifest.allow-backup").len(), 1);
@@ -404,4 +404,126 @@ fn nao_aplica_sem_stack_android() {
         denylist: None,
     };
     assert!(!AndroidManifesto.aplica(&ctx));
+}
+
+const LANCADOR: &str = "<activity android:name=\".Main\" android:exported=\"true\">\n\
+  <intent-filter>\n\
+    <action android:name=\"android.intent.action.MAIN\"/>\n\
+    <category android:name=\"android.intent.category.LAUNCHER\"/>\n\
+  </intent-filter>\n\
+</activity>";
+
+/// I-3: os testes de ausência só valem em módulo de app; biblioteca não gera crítica nem NV por eles.
+#[test]
+fn biblioteca_sem_testes_de_ausencia() {
+    let lib =
+        "plugins {\n    alias(libs.plugins.android.library)\n}\nandroid { namespace = \"c\" }\n";
+    let m = manifesto(
+        "",
+        "",
+        "<service android:name=\".S\" android:exported=\"false\"/>",
+    );
+    let s = rodar(&[
+        ("core/build.gradle.kts", lib),
+        ("core/src/main/AndroidManifest.xml", &m),
+    ]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+    // Sem Gradle e sem atividade de entrada: não é tratado como app.
+    let s = rodar(&[("lib/src/main/AndroidManifest.xml", &m)]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+    // App por alias de convenção: os testes de ausência valem.
+    let app = "plugins {\n    alias(libs.plugins.nowinandroid.android.application)\n}\n\
+               android { defaultConfig { targetSdk = 30 } }\n";
+    let s = rodar(&[(GRADLE, app), (MAIN, &m)]);
+    assert_eq!(
+        regras(&s, "android-manifest.allow-backup").len(),
+        1,
+        "{:?}",
+        s.criticas
+    );
+    assert_eq!(
+        regras(&s, "android-manifest.missing-network-security-config").len(),
+        1
+    );
+}
+
+/// I-3: `targetSdk` ausente no Gradle e no manifesto é dito como ausente, não como "não literal".
+#[test]
+fn target_sdk_ausente_tem_motivo_proprio() {
+    let app = "plugins {\n    id(\"com.android.application\")\n}\nandroid { namespace = \"a\" }\n";
+    let m = manifesto("", "android:networkSecurityConfig=\"@xml/nsc\"", "");
+    let s = rodar(&[(GRADLE, app), (MAIN, &m), (NSC, NSC_LIMPO)]);
+    let motivos: Vec<&str> = s.nao_verificados.iter().map(|n| n.motivo.chave()).collect();
+    assert_eq!(
+        motivos,
+        vec!["android-manifest.target_sdk_missing"],
+        "{:?}",
+        s.nao_verificados
+    );
+    assert!(
+        t(Idioma::En, &s.nao_verificados[0].motivo).contains("not declared"),
+        "{}",
+        t(Idioma::En, &s.nao_verificados[0].motivo)
+    );
+    // Gradle sem `targetSdk`, manifesto com `<uses-sdk>`: resolvido pelo manifesto.
+    let m = manifesto(
+        "<uses-sdk android:targetSdkVersion=\"34\"/>",
+        "android:networkSecurityConfig=\"@xml/nsc\"",
+        "",
+    );
+    let s = rodar(&[(GRADLE, app), (MAIN, &m), (NSC, NSC_LIMPO)]);
+    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+}
+
+/// I-4: deep link `BROWSABLE` e receptor só de broadcasts protegidos do sistema precisam ser exportados.
+#[test]
+fn exportados_por_necessidade_nao_acusam() {
+    let corpo = format!(
+        "{LANCADOR}\n\
+<activity android:name=\".DeepLink\" android:exported=\"true\">\n\
+  <intent-filter>\n\
+    <action android:name=\"android.intent.action.VIEW\"/>\n\
+    <category android:name=\"android.intent.category.DEFAULT\"/>\n\
+    <category android:name=\"android.intent.category.BROWSABLE\"/>\n\
+    <data android:scheme=\"https\" android:host=\"exemplo.com\"/>\n\
+  </intent-filter>\n\
+</activity>\n\
+<receiver android:name=\".Boot\" android:exported=\"true\">\n\
+  <intent-filter>\n\
+    <action android:name=\"android.intent.action.BOOT_COMPLETED\"/>\n\
+    <action android:name=\"android.intent.action.LOCKED_BOOT_COMPLETED\"/>\n\
+  </intent-filter>\n\
+  <intent-filter><action android:name=\"android.intent.action.MY_PACKAGE_REPLACED\"/></intent-filter>\n\
+</receiver>\n\
+<receiver android:name=\".Relogio\">\n\
+  <intent-filter>\n\
+    <action android:name=\"android.intent.action.TIMEZONE_CHANGED\"/>\n\
+    <action android:name=\"android.intent.action.TIME_SET\"/>\n\
+    <action android:name=\"android.intent.action.LOCALE_CHANGED\"/>\n\
+    <action android:name=\"android.intent.action.USER_PRESENT\"/>\n\
+    <action android:name=\"android.intent.action.PACKAGE_REPLACED\"/>\n\
+  </intent-filter>\n\
+</receiver>\n\
+<receiver android:name=\".Misto\" android:exported=\"true\">\n\
+  <intent-filter>\n\
+    <action android:name=\"android.intent.action.BOOT_COMPLETED\"/>\n\
+    <action android:name=\"x.y.ACAO_PROPRIA\"/>\n\
+  </intent-filter>\n\
+</receiver>\n\
+<activity android:name=\".Visualizar\" android:exported=\"true\">\n\
+  <intent-filter><action android:name=\"android.intent.action.VIEW\"/></intent-filter>\n\
+</activity>\n"
+    );
+    let m = manifesto("", APP_LIMPO, &corpo);
+    let s = rodar(&[(MAIN, &m), (GRADLE, &gradle("30")), (NSC, NSC_LIMPO)]);
+    let e: Vec<String> = regras(&s, "android-manifest.exported-without-permission")
+        .iter()
+        .map(|c| evid(c))
+        .collect();
+    assert_eq!(e.len(), 2, "{e:?}");
+    assert!(e.iter().any(|x| x.contains("`.Misto`")), "{e:?}");
+    assert!(e.iter().any(|x| x.contains("`.Visualizar`")), "{e:?}");
 }

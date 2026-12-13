@@ -42,3 +42,4 @@ messages:
   android-manifest.invalid_xml: "该文件不是 repo-guard 能读取的 XML"
   android-manifest.fix_check_merged: "在合并后的清单中检查该值（Android Studio 的 Merged Manifest 标签页）"
   android-manifest.fix_invalid_xml: "修正 XML 或手动检查该文件"
+  android-manifest.target_sdk_missing: "模块的构建文件和清单中都没有声明 targetSdk（它可能来自 convention plugin 或根构建），而 repo-guard 不运行 Gradle"

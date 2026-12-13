@@ -2,14 +2,20 @@
 //! conjuntos de fontes) com um leitor XML próprio (`xml`), sem executar nada.
 //!
 //! - `debuggable`: `android:debuggable="true"` fora de conjunto de debug.
-//! - `allow-backup`: `android:allowBackup="true"`, ou ausente no manifesto `main` com `targetSdk < 31`
-//!   (a partir do Android 12 o `adb backup` não copia mais os dados do app; ver o README).
+//! - `allow-backup`: `android:allowBackup="true"`, ou ausente no manifesto `main` de um módulo de app com
+//!   `targetSdk < 31` (a partir do Android 12 o `adb backup` não copia mais os dados do app; ver o README).
 //! - `cleartext`: `android:usesCleartextTraffic="true"`, ou `cleartextTrafficPermitted="true"` no
 //!   `<base-config>` do `network_security_config` referenciado (`<domain-config>` é exceção legítima).
-//! - `missing-network-security-config`: `main` sem `android:networkSecurityConfig`.
+//! - `missing-network-security-config`: `main` de um módulo de app sem `android:networkSecurityConfig`.
 //! - `exported-without-permission`: componente exportado (explícito; implícito por `<intent-filter>` com
-//!   `targetSdk < 31`; `<provider>` sem `exported` com `targetSdk < 17`) sem `android:permission`, fora a
-//!   atividade de entrada (`MAIN` + `LAUNCHER`).
+//!   `targetSdk < 31`; `<provider>` sem `exported` com `targetSdk < 17`) sem `android:permission`, fora os
+//!   que precisam ser exportados: a atividade de entrada (`MAIN` + `LAUNCHER`), a atividade de deep link
+//!   (`BROWSABLE`) e o receptor cujos filtros só têm broadcasts protegidos do sistema (`BOOT_COMPLETED`...).
+//!
+//! Módulo de app: o Gradle do módulo aplica o plugin de app (ver `gradle::Arquivo::tipo`); sem Gradle, ou
+//! com tipo indefinido, o manifesto que tem a atividade de entrada. Os testes de ausência e o
+//! `not_verified` por `targetSdk` não resolvido valem só nele: numa biblioteca, o que conta é o app que a
+//! mescla. O `targetSdk` vem do Gradle do módulo e, se ele não declara, do `<uses-sdk>` do manifesto.
 //! - `dangerous-permission`: permissões perigosas (SMS, localização, contatos, câmera, microfone, registro de
 //!   chamadas, armazenamento, notificações...), nível `info`.
 //!
@@ -20,7 +26,7 @@
 
 pub mod xml;
 
-use crate::conectores::android_build::gradle::{self, Sdk};
+use crate::conectores::android_build::gradle::{self, Sdk, TipoModulo};
 use crate::escopo::Escopo;
 use crate::i18n::{Msg, msg};
 use crate::modelo::{Cobertura, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Texto};
@@ -44,6 +50,19 @@ const TARGET_PROVIDER_FECHADO: u32 = 17;
 
 /// Pastas de saída gerada, iguais às que a detecção de stack ignora.
 const PASTAS_GERADAS: &[&str] = &["build", ".gradle", "node_modules", "target", ".git"];
+
+/// Broadcasts que só o sistema envia: o receptor que só escuta estes precisa ser exportado e não é
+/// acionável por outro app.
+const BROADCASTS_PROTEGIDOS: &[&str] = &[
+    "android.intent.action.BOOT_COMPLETED",
+    "android.intent.action.LOCKED_BOOT_COMPLETED",
+    "android.intent.action.MY_PACKAGE_REPLACED",
+    "android.intent.action.PACKAGE_REPLACED",
+    "android.intent.action.TIMEZONE_CHANGED",
+    "android.intent.action.TIME_SET",
+    "android.intent.action.LOCALE_CHANGED",
+    "android.intent.action.USER_PRESENT",
+];
 
 const COMPONENTES: &[&str] = &[
     "activity",
@@ -212,26 +231,37 @@ impl Execucao<'_> {
         });
     }
 
-    /// O `targetSdk` do módulo: o literal do Gradle; sem declaração no Gradle, o `<uses-sdk>` do
-    /// manifesto; `None` se não dá para saber.
-    fn target(&mut self, manifesto: &str, raiz: &Elemento) -> Option<u32> {
+    /// O tipo do módulo (`None` sem Gradle legível) e o `targetSdk`: o literal do Gradle; sem declaração no
+    /// Gradle, o `<uses-sdk>` do manifesto.
+    fn modulo_info(&mut self, manifesto: &str, raiz: &Elemento) -> (Option<TipoModulo>, Alvo) {
         let m = modulo(manifesto);
+        let mut tipo = None;
+        let mut alvo = Alvo::Ausente;
         for nome in ["build.gradle.kts", "build.gradle"] {
             let g = juntar(&m, nome);
             if !self.existe(&g) {
                 continue;
             }
-            let texto = self.escopo.ler(&g)?;
+            let Some(texto) = self.escopo.ler(&g) else {
+                continue;
+            };
             let a = gradle::Arquivo::novo(&String::from_utf8_lossy(&texto));
-            match gradle::target_sdk(&a) {
-                Sdk::Literal(n, _) => return Some(n),
-                Sdk::NaoResolvido(_) => return None,
-                Sdk::Ausente => break,
-            }
+            tipo = Some(a.tipo());
+            alvo = match gradle::target_sdk(&a) {
+                Sdk::Literal(n, _) => Alvo::Literal(n),
+                Sdk::NaoResolvido(_) => Alvo::NaoLiteral,
+                Sdk::Ausente => Alvo::Ausente,
+            };
+            break;
         }
-        raiz.filhos_de("uses-sdk")
-            .find_map(|u| u.atributo("android:targetSdkVersion"))
-            .and_then(|v| v.trim().parse().ok())
+        if alvo == Alvo::Ausente
+            && let Some(v) = raiz
+                .filhos_de("uses-sdk")
+                .find_map(|u| u.atributo("android:targetSdkVersion"))
+        {
+            alvo = v.trim().parse().map_or(Alvo::NaoLiteral, Alvo::Literal);
+        }
+        (tipo, alvo)
     }
 
     fn manifesto(&mut self, caminho: &str) {
@@ -254,9 +284,23 @@ impl Execucao<'_> {
         if em_conjunto_nao_entregue(caminho) {
             return;
         }
-        // Testes de ausência só no `main` (ou fora do layout de conjuntos): os outros são sobreposições.
-        let principal = conjunto(caminho).is_none_or(|c| c == "main");
-        let target = self.target(caminho, &raiz);
+        let (tipo, alvo) = self.modulo_info(caminho, &raiz);
+        let app = match tipo {
+            Some(TipoModulo::App) => true,
+            Some(TipoModulo::NaoApp) => false,
+            // Sem Gradle, ou tipo indefinido (o `android-build` já marca o módulo): é app se tem a entrada.
+            Some(TipoModulo::Indefinido) | None => raiz
+                .filhos_de("application")
+                .any(|a| a.filhos.iter().any(entrada)),
+        };
+        // Testes de ausência só no `main` (ou fora do layout de conjuntos) de um app: os outros manifestos são
+        // sobreposições, e o de uma biblioteca é mesclado no do app.
+        let principal = app && conjunto(caminho).is_none_or(|c| c == "main");
+        let contexto = Modulo {
+            principal,
+            app,
+            alvo,
+        };
 
         for p in raiz
             .filhos
@@ -276,12 +320,28 @@ impl Execucao<'_> {
         }
 
         for app in raiz.filhos_de("application") {
-            self.aplicacao(caminho, app, principal, target);
+            self.aplicacao(caminho, app, &contexto);
         }
     }
 
-    fn aplicacao(&mut self, caminho: &str, app: &Elemento, principal: bool, target: Option<u32>) {
+    /// O `not_verified` de um `targetSdk` que não se resolve, com o motivo do que falta.
+    fn alvo_nao_resolvido(&mut self, caminho: &str, item: &str, alvo: Alvo) {
+        let motivo = if alvo == Alvo::NaoLiteral {
+            msg::android_manifest_target_sdk_unresolved()
+        } else {
+            msg::android_manifest_target_sdk_missing()
+        };
+        self.nao_verificado(
+            caminho,
+            item,
+            motivo,
+            msg::android_manifest_fix_check_merged(),
+        );
+    }
+
+    fn aplicacao(&mut self, caminho: &str, app: &Elemento, m: &Modulo) {
         let fix = msg::android_manifest_fix_check_merged;
+        let principal = m.principal;
         // debuggable
         match booleano(app.atributo("android:debuggable")) {
             Bool::Sim => self.critica(
@@ -312,20 +372,15 @@ impl Execucao<'_> {
                 msg::android_manifest_value_not_literal(),
                 fix(),
             ),
-            Bool::Ausente if principal => match target {
-                Some(t) if t < TARGET_ANDROID_12 => self.critica(
+            Bool::Ausente if principal => match m.alvo {
+                Alvo::Literal(t) if t < TARGET_ANDROID_12 => self.critica(
                     BACKUP,
                     caminho,
                     app.linha,
                     Evidencia::msg(msg::android_manifest_allow_backup_default(t)),
                 ),
-                Some(_) => {}
-                None => self.nao_verificado(
-                    caminho,
-                    "android:allowBackup",
-                    msg::android_manifest_target_sdk_unresolved(),
-                    fix(),
-                ),
+                Alvo::Literal(_) => {}
+                a => self.alvo_nao_resolvido(caminho, "android:allowBackup", a),
             },
             Bool::Nao | Bool::Ausente => {}
         }
@@ -362,12 +417,17 @@ impl Execucao<'_> {
             .iter()
             .filter(|c| COMPONENTES.contains(&c.nome.as_str()))
         {
-            self.componente(caminho, c, target);
+            self.componente(caminho, c, m);
         }
     }
 
-    fn componente(&mut self, caminho: &str, c: &Elemento, target: Option<u32>) {
-        if removido(c) || entrada(c) || tem_permissao(c) {
+    fn componente(&mut self, caminho: &str, c: &Elemento, m: &Modulo) {
+        if removido(c)
+            || entrada(c)
+            || deep_link(c)
+            || so_broadcasts_protegidos(c)
+            || tem_permissao(c)
+        {
             return;
         }
         let nome = c.atributo("android:name").unwrap_or("?").to_string();
@@ -396,20 +456,17 @@ impl Execucao<'_> {
                 } else {
                     return;
                 };
-                match target {
-                    Some(t) if t < limite => self.critica(
+                match m.alvo {
+                    Alvo::Literal(t) if t < limite => self.critica(
                         EXPORTADO,
                         caminho,
                         c.linha,
                         Evidencia::msg(msg::android_manifest_exported_implicit(&tipo, &nome, t)),
                     ),
-                    Some(_) => {}
-                    None => self.nao_verificado(
-                        caminho,
-                        &item,
-                        msg::android_manifest_target_sdk_unresolved(),
-                        fix(),
-                    ),
+                    Alvo::Literal(_) => {}
+                    // Numa biblioteca, vale o `targetSdk` do app que a mescla.
+                    a if m.app => self.alvo_nao_resolvido(caminho, &item, a),
+                    _ => {}
                 }
             }
         }
@@ -487,6 +544,24 @@ impl Execucao<'_> {
     }
 }
 
+/// O `targetSdk` do módulo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Alvo {
+    Literal(u32),
+    /// Declarado, mas não é número literal (variável, catálogo de versões).
+    NaoLiteral,
+    /// Nem o Gradle do módulo nem o manifesto declaram.
+    Ausente,
+}
+
+/// O que vale para os testes de um manifesto.
+struct Modulo {
+    /// `main` de um módulo de app: os testes de ausência valem.
+    principal: bool,
+    app: bool,
+    alvo: Alvo,
+}
+
 enum Bool {
     Sim,
     Nao,
@@ -528,6 +603,31 @@ fn entrada(c: &Elemento) -> bool {
         });
         acao && categoria
     })
+}
+
+/// Atividade (ou alias) com um `<intent-filter>` de categoria `BROWSABLE`: deep link, exportada por
+/// necessidade.
+fn deep_link(c: &Elemento) -> bool {
+    (c.nome == "activity" || c.nome == "activity-alias")
+        && c.filhos_de("intent-filter").any(|f| {
+            f.filhos_de("category")
+                .any(|a| a.atributo("android:name") == Some("android.intent.category.BROWSABLE"))
+        })
+}
+
+/// Receptor cujos filtros só têm ações protegidas do sistema (e pelo menos uma).
+fn so_broadcasts_protegidos(c: &Elemento) -> bool {
+    if c.nome != "receiver" {
+        return false;
+    }
+    let acoes: Vec<Option<&str>> = c
+        .filhos_de("intent-filter")
+        .flat_map(|f| f.filhos_de("action").map(|a| a.atributo("android:name")))
+        .collect();
+    !acoes.is_empty()
+        && acoes
+            .iter()
+            .all(|a| a.is_some_and(|n| BROADCASTS_PROTEGIDOS.contains(&n)))
 }
 
 fn tem_permissao(c: &Elemento) -> bool {
