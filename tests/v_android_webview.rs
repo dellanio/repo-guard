@@ -359,7 +359,9 @@ fn kotlin_grande_e_linear() {
     }
     a.push_str(" }\n}\n");
     let (s, tempo) = rodar_medindo(&[(KT, &a)]);
-    assert!(tempo.as_secs_f64() < 2.0, "{tempo:?}");
+    // Teto de 10 s: muito abaixo do comportamento quadrático anterior (mais de 120 s) e folgado
+    // para runner de CI carregado (cerca de 1 s numa máquina livre, em build de teste).
+    assert!(tempo.as_secs_f64() < 10.0, "{tempo:?}");
     assert_eq!(regras(&s, ARQUIVO).len(), n);
     let mut b = String::from("class U {\n fun g() {\n");
     let mut m = 0;
@@ -371,5 +373,7 @@ fn kotlin_grande_e_linear() {
     b.push_str(" }\n}\n");
     let (s, tempo) = rodar_medindo(&[("app/src/main/java/x/U.kt", &b)]);
     assert_eq!(regras(&s, DEPURACAO).len(), m);
-    assert!(tempo.as_secs_f64() < 2.0, "{tempo:?}");
+    // Teto de 10 s: muito abaixo do comportamento quadrático anterior (mais de 120 s) e folgado
+    // para runner de CI carregado (cerca de 1 s numa máquina livre, em build de teste).
+    assert!(tempo.as_secs_f64() < 10.0, "{tempo:?}");
 }

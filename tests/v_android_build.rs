@@ -446,7 +446,9 @@ fn target_sdk_de_lint_e_testoptions_nao_conta() {
 fn gradle_grande_e_linear_e_nv_agregado() {
     let g = ")\n{\n".repeat(1_000_000);
     let (s, tempo) = rodar_medindo(&[(KTS, &g)]);
-    assert!(tempo.as_secs_f64() < 2.0, "{tempo:?}");
+    // Teto de 10 s: muito abaixo do comportamento quadrático anterior (mais de 120 s) e folgado
+    // para runner de CI carregado (cerca de 1 s numa máquina livre, em build de teste).
+    assert!(tempo.as_secs_f64() < 10.0, "{tempo:?}");
     assert_eq!(s.cobertura.itens_varridos, 1);
     let mut g = String::from(
         "plugins { id(\"com.android.application\") }\nandroid {\n defaultConfig { targetSdk = 35 }\n buildTypes {\n",
@@ -457,5 +459,7 @@ fn gradle_grande_e_linear_e_nv_agregado() {
     g.push_str(" }\n}\n");
     let (s, tempo) = rodar_medindo(&[(KTS, &g)]);
     assert_eq!(s.nao_verificados.len(), 1, "{}", s.nao_verificados.len());
-    assert!(tempo.as_secs_f64() < 2.0, "{tempo:?}");
+    // Teto de 10 s: muito abaixo do comportamento quadrático anterior (mais de 120 s) e folgado
+    // para runner de CI carregado (cerca de 1 s numa máquina livre, em build de teste).
+    assert!(tempo.as_secs_f64() < 10.0, "{tempo:?}");
 }
