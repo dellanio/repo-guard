@@ -19,6 +19,7 @@
 use crate::conectores::actions::workflow::{self, Tipo, linhas_das_chaves};
 use crate::i18n::{Msg, msg};
 use crate::modelo::{Cobertura, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Texto};
+use crate::stack::Stack;
 use crate::validador::{Contexto, SaidaValidador, Validador};
 use regex::Regex;
 use serde_yaml_ng::Value;
@@ -286,13 +287,15 @@ impl Validador for AndroidPipeline {
         ID
     }
 
+    /// Só com a stack Android (o núcleo deixa a stack a cargo do `aplica` de um conector implementado).
     /// Sem workflow não há pipeline a avaliar: `pulado`, não `not_verified`.
     fn aplica(&self, ctx: &Contexto) -> bool {
         let e = &ctx.escopo;
-        e.rastreados
-            .iter()
-            .chain(&e.nao_rastreados)
-            .any(|c| eh_workflow(c))
+        ctx.stacks.contains(&Stack::Android)
+            && e.rastreados
+                .iter()
+                .chain(&e.nao_rastreados)
+                .any(|c| eh_workflow(c))
     }
 
     fn motivo_nao_aplica(&self) -> Msg {

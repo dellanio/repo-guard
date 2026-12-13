@@ -32,6 +32,6 @@ messages:
   android-pipeline.release_with_debug: "job `{job}` publishes a Release and uses `{task}`"
   android-pipeline.release_from_job: "job `{job}` publishes a Release with the artifact of job `{origin}`, which uses `{task}`"
   android-pipeline.debug_fallback: "job `{job}` runs `{task}` when the signing secret is missing, instead of failing"
-  android-pipeline.no_workflows: "no GitHub Actions workflow (`.github/workflows/*.yml`)"
+  android-pipeline.no_workflows: "no Android stack, or no GitHub Actions workflow (`.github/workflows/*.yml`)"
   android-pipeline.invalid_yaml: "not valid YAML, or not a map: this workflow was not checked"
   android-pipeline.fix_invalid_yaml: "fix the YAML or check the workflow by hand"

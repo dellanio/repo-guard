@@ -267,3 +267,19 @@ fn mensagens_nos_cinco_idiomas() {
         }
     }
 }
+
+/// O núcleo deixa a stack a cargo do `aplica` de um conector implementado: sem a stack Android, não roda.
+#[test]
+fn nao_aplica_sem_stack_android() {
+    let d = TempDir::new().unwrap();
+    let escopo = Escopo::para_teste(d.path().to_path_buf(), vec![], vec![]);
+    let ctx = Contexto {
+        stacks: vec![Stack::Kotlin],
+        escopo,
+        perfil: Perfil::Padrao,
+        visibilidade: Visibilidade::Privada,
+        config: ConfigProjeto::default(),
+        denylist: None,
+    };
+    assert!(!AndroidWebview.aplica(&ctx));
+}

@@ -22,6 +22,7 @@ use crate::conectores::android_build::gradle::Arquivo;
 use crate::conectores::android_manifest::{em_conjunto_nao_entregue, em_pasta_gerada};
 use crate::i18n::{Msg, msg};
 use crate::modelo::{Cobertura, ConferirAMao, Critica, Evidencia, Grupo, ItemFora, Local, Texto};
+use crate::stack::Stack;
 use crate::validador::{Contexto, SaidaValidador, Validador};
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet};
@@ -389,8 +390,9 @@ impl Validador for AndroidWebview {
         ID
     }
 
-    fn aplica(&self, _ctx: &Contexto) -> bool {
-        true
+    /// O núcleo deixa a stack a cargo do `aplica` de um conector implementado.
+    fn aplica(&self, ctx: &Contexto) -> bool {
+        ctx.stacks.contains(&Stack::Android)
     }
 
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {

@@ -24,6 +24,7 @@ use crate::conectores::android_build::gradle::{self, Sdk};
 use crate::escopo::Escopo;
 use crate::i18n::{Msg, msg};
 use crate::modelo::{Cobertura, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Texto};
+use crate::stack::Stack;
 use crate::validador::{Contexto, SaidaValidador, Validador};
 use xml::Elemento;
 
@@ -539,8 +540,9 @@ impl Validador for AndroidManifesto {
         ID
     }
 
-    fn aplica(&self, _ctx: &Contexto) -> bool {
-        true
+    /// O núcleo deixa a stack a cargo do `aplica` de um conector implementado.
+    fn aplica(&self, ctx: &Contexto) -> bool {
+        ctx.stacks.contains(&Stack::Android)
     }
 
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {

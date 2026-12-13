@@ -200,3 +200,24 @@ fn mensagens_nos_cinco_idiomas() {
         }
     }
 }
+
+/// O núcleo deixa a stack a cargo do `aplica` de um conector implementado: workflow sem a stack Android
+/// (o próprio repo-guard) não roda.
+#[test]
+fn nao_aplica_sem_stack_android() {
+    let d = TempDir::new().unwrap();
+    let p = d.path().join(WF);
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(&p, "on: push\njobs: {}\n").unwrap();
+    let escopo = Escopo::para_teste(d.path().to_path_buf(), vec![WF.to_string()], vec![]);
+    let ctx = Contexto {
+        stacks: stack::detectar(&escopo),
+        escopo,
+        perfil: Perfil::Padrao,
+        visibilidade: Visibilidade::Privada,
+        config: ConfigProjeto::default(),
+        denylist: None,
+    };
+    assert!(!ctx.stacks.contains(&Stack::Android));
+    assert!(!AndroidPipeline.aplica(&ctx));
+}

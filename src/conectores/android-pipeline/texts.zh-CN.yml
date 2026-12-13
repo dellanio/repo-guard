@@ -14,6 +14,6 @@ messages:
   android-pipeline.release_with_debug: "job `{job}` 发布 Release 并使用了 `{task}`"
   android-pipeline.release_from_job: "job `{job}` 使用 job `{origin}` 的产物发布 Release，而后者使用了 `{task}`"
   android-pipeline.debug_fallback: "缺少签名密钥时，job `{job}` 会运行 `{task}` 而不是失败"
-  android-pipeline.no_workflows: "没有 GitHub Actions 工作流（`.github/workflows/*.yml`）"
+  android-pipeline.no_workflows: "没有 Android 技术栈，或没有 GitHub Actions 工作流（`.github/workflows/*.yml`）"
   android-pipeline.invalid_yaml: "不是有效的 YAML，或不是映射：未检查此工作流"
   android-pipeline.fix_invalid_yaml: "修正 YAML 或手动检查该工作流"
