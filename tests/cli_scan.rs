@@ -1217,14 +1217,20 @@ fn spec_rastros_metadados_e_privacidade_ponta_a_ponta() {
     );
     r.escrever(
         "README.md",
-        format!("{README}\nVeja {}\n", ["https://cla", "ude.ai/share/", id_link].concat()),
+        format!(
+            "{README}\nVeja {}\n",
+            ["https://cla", "ude.ai/share/", id_link].concat()
+        ),
     );
     r.escrever("fotos/praia.jpg", jpeg_com_gps());
     r.escrever(
         "docs/manual.pdf",
         format!("%PDF-1.4\n1 0 obj\n<< /Author ({autor}) >>\nendobj\n%%EOF\n"),
     );
-    r.commit(&format!("fix: ajuste\n\n{}\n", ["Of course! ", "Here is the fix."].concat()));
+    r.commit(&format!(
+        "fix: ajuste\n\n{}\n",
+        ["Of course! ", "Here is the fix."].concat()
+    ));
     r.nota(&format!(
         "{{\"ro{}\": \"user\", \"c\": \"{conversa}\"}}\n{{\"ro{}\": \"assistant\"}}\n",
         "le", "le"
