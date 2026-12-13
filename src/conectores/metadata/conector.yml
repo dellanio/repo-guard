@@ -2,7 +2,7 @@ id: metadata
 category: publication
 stacks: [universal]
 public_only: false
-status: planned
+status: active
 flavor: rust
 tools: []
 order: 80
@@ -23,3 +23,18 @@ rules:
     how_to_fix: "Clean the metadata before committing the file."
     how_to_verify: "repoguard scan --format json (filter rule `metadata.author-serial-or-path`)"
     sources: []
+
+messages:
+  metadata.too_many_findings:
+    one: "{count} more finding of this rule was not listed"
+    other: "{count} more findings of this rule were not listed"
+  metadata.unread_items:
+    one: "{count} image or PDF whose metadata could not be read"
+    other: "{count} images or PDFs whose metadata could not be read"
+  metadata.fix_unread_items: "check the files listed as outside the scan and inspect their metadata by hand (for example with `exiftool`)"
+  metadata.malformed: "the file does not follow its format, so its metadata could not be read"
+  metadata.unsupported: "encrypted PDF, unknown compression or a file too large to unpack"
+  metadata.review_screenshot: "image shown in the README or in docs/: look at it for personal data visible on screen"
+  metadata.too_many_screenshots:
+    one: "{count} more image in the README or in docs/ to look at"
+    other: "{count} more images in the README or in docs/ to look at"

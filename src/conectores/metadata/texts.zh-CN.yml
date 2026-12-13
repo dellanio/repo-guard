@@ -9,3 +9,15 @@ metadata.author-serial-or-path:
   title: "带有作者、序列号或路径的元数据"
   why: "文档和图片可能带有作者姓名、序列号或本地路径。"
   how_to_fix: "在提交文件之前清理元数据。"
+
+messages:
+  metadata.too_many_findings:
+    other: "还有 {count} 条该规则的发现未列出"
+  metadata.unread_items:
+    other: "{count} 个无法读取元数据的图片或 PDF"
+  metadata.fix_unread_items: "检查列为扫描范围之外的文件，并手动查看其元数据（例如使用 `exiftool`）"
+  metadata.malformed: "文件不符合其格式，因此无法读取其元数据"
+  metadata.unsupported: "PDF 已加密、压缩方式未知或文件过大无法解压"
+  metadata.review_screenshot: "README 或 docs/ 中展示的图片：请查看屏幕上是否出现个人数据"
+  metadata.too_many_screenshots:
+    other: "README 或 docs/ 中还有 {count} 张图片需要查看"

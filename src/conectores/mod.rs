@@ -56,6 +56,7 @@ pub use dependencies::Dependencias;
 pub use higiene::Higiene;
 pub use ignores_soltos::IgnoresSoltos;
 pub use licenses::Licenses;
+pub use metadados::Metadados;
 pub use padrao_seguro::PadraoSeguro;
 pub use padroes::Padroes;
 pub use rastro_ia::RastroIa;
@@ -81,6 +82,7 @@ pub fn todos() -> Vec<Box<dyn Validador>> {
         Box::new(Higiene),
         Box::new(IgnoresSoltos),
         Box::new(Licenses),
+        Box::new(Metadados),
         Box::new(PadraoSeguro),
         Box::new(Padroes),
         Box::new(RastroIa),

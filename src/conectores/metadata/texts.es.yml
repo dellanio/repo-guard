@@ -10,3 +10,18 @@ metadata.author-serial-or-path:
   title: "Metadatos con autor, número de serie o ruta"
   why: "Los documentos e imágenes pueden llevar el nombre del autor, un número de serie o rutas locales."
   how_to_fix: "Limpie los metadatos antes de hacer commit del archivo."
+
+messages:
+  metadata.too_many_findings:
+    one: "{count} hallazgo más de esta regla no se listó"
+    other: "{count} hallazgos más de esta regla no se listaron"
+  metadata.unread_items:
+    one: "{count} imagen o PDF cuyos metadatos no se pudieron leer"
+    other: "{count} imágenes o PDF cuyos metadatos no se pudieron leer"
+  metadata.fix_unread_items: "revise los archivos listados como fuera del análisis y mire sus metadatos a mano (por ejemplo con `exiftool`)"
+  metadata.malformed: "el archivo no sigue su formato, así que sus metadatos no se pudieron leer"
+  metadata.unsupported: "PDF cifrado, compresión desconocida o archivo demasiado grande para descomprimir"
+  metadata.review_screenshot: "imagen mostrada en el README o en docs/: revise si se ven datos personales en pantalla"
+  metadata.too_many_screenshots:
+    one: "{count} imagen más en el README o en docs/ para revisar"
+    other: "{count} imágenes más en el README o en docs/ para revisar"
