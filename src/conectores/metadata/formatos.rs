@@ -21,6 +21,12 @@ const LIMITE_STREAMS: usize = 256;
 const LIMITE_ENTRADAS_IFD: u16 = 1024;
 /// Quanto o leitor de PDF volta, a partir de `stream`, para achar o dicionário.
 const JANELA_DICIONARIO: usize = 4096;
+/// Orçamento de trabalho por arquivo: bytes percorridos pelos leitores de string, de XMP cru e de
+/// objeto indireto do PDF. Acabou o orçamento, o arquivo vira `NaoSuportado` (parcial), em vez de
+/// estourar o tempo do validador.
+const LIMITE_TRABALHO: u64 = 256 * 1024 * 1024;
+/// Limite de valores indiretos (`/Author 12 0 R`) resolvidos por PDF; cada um percorre o arquivo.
+const LIMITE_REFERENCIAS: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Formato {
@@ -88,6 +94,7 @@ pub fn ler(formato: Formato, bytes: &[u8]) -> Result<Vec<Achado>, Falha> {
 struct Coletor {
     achados: Vec<Achado>,
     inflado: u64,
+    trabalho: u64,
 }
 
 fn aparar(v: &[u8]) -> &[u8] {
@@ -142,6 +149,15 @@ impl Coletor {
         }
         self.inflado += saida.len() as u64;
         Ok(saida)
+    }
+
+    /// Desconta `n` bytes do orçamento de trabalho.
+    fn gastar(&mut self, n: usize) -> Result<(), Falha> {
+        self.trabalho = self.trabalho.saturating_add(n as u64);
+        if self.trabalho > LIMITE_TRABALHO {
+            return Err(Falha::NaoSuportado);
+        }
+        Ok(())
     }
 }
 
@@ -574,8 +590,15 @@ fn webp(c: &mut Coletor, b: &[u8]) -> Result<(), Falha> {
 // ---- PDF -----------------------------------------------------------------------------------------
 
 static CIFRADO: LazyLock<Regex> = LazyLock::new(|| rx(r"/Encrypt\s*(?:\d+\s+\d+\s+R|<<)"));
-static CHAVE_INFO: LazyLock<Regex> =
-    LazyLock::new(|| rx(r"/(Author|Title|Subject|Keywords|Creator|Producer)\s*([(<])"));
+static CHAVE_INFO: LazyLock<Regex> = LazyLock::new(|| {
+    rx(
+        r"/(Author|Title|Subject|Keywords|Creator|Producer)\s*(?:([(<])|(\d{1,10})\s+(\d{1,5})\s+R\b)",
+    )
+});
+static ABRE_XMP: LazyLock<Regex> = LazyLock::new(|| rx(r"<x:x[am]pmeta"));
+static FECHA_XMP: LazyLock<Regex> = LazyLock::new(|| rx(r"</x:x[am]pmeta>"));
+static FIM_STREAM: LazyLock<Regex> = LazyLock::new(|| rx(r"endstream"));
+static OBJ: LazyLock<Regex> = LazyLock::new(|| rx(r"obj"));
 static STREAM: LazyLock<Regex> = LazyLock::new(|| rx(r">>\s*stream(?:\r\n|\n|\r)"));
 static TIPO_METADATA: LazyLock<Regex> = LazyLock::new(|| rx(r"/Type\s*/Metadata\b"));
 static TIPO_OBJSTM: LazyLock<Regex> = LazyLock::new(|| rx(r"/Type\s*/ObjStm\b"));
@@ -584,8 +607,9 @@ static SO_FLATE: LazyLock<Regex> =
     LazyLock::new(|| rx(r"/Filter\s*(?:/FlateDecode\b|\[\s*/FlateDecode\s*\])"));
 static PREDITOR: LazyLock<Regex> = LazyLock::new(|| rx(r"/Predictor\s*(\d+)"));
 
-/// String literal `( ... )` a partir do `(`, com escapes e parênteses aninhados.
-fn string_literal(b: &[u8], mut p: usize) -> Option<Vec<u8>> {
+/// String literal `( ... )` a partir do `(`, com escapes e parênteses aninhados. Devolve também a
+/// posição logo depois do `)` que fecha.
+fn string_literal(b: &[u8], mut p: usize) -> Option<(Vec<u8>, usize)> {
     let mut nivel = 1usize;
     let mut v = Vec::new();
     p += 1;
@@ -630,7 +654,7 @@ fn string_literal(b: &[u8], mut p: usize) -> Option<Vec<u8>> {
             b')' => {
                 nivel -= 1;
                 if nivel == 0 {
-                    return Some(v);
+                    return Some((v, p));
                 }
                 v.push(ch);
             }
@@ -640,12 +664,13 @@ fn string_literal(b: &[u8], mut p: usize) -> Option<Vec<u8>> {
     None
 }
 
-/// String hexadecimal `< ... >` a partir do `<`.
-fn string_hexa(b: &[u8], p: usize) -> Option<Vec<u8>> {
+/// String hexadecimal `< ... >` a partir do `<`. Devolve também a posição logo depois do `>`.
+fn string_hexa(b: &[u8], p: usize) -> Option<(Vec<u8>, usize)> {
     let mut digitos = Vec::new();
-    for &ch in b.get(p + 1..)? {
+    for (i, &ch) in b.get(p + 1..)?.iter().enumerate() {
         match ch {
             b'>' => {
+                let fim = p + 1 + i + 1;
                 if digitos.len() % 2 == 1 {
                     digitos.push(b'0');
                 }
@@ -658,7 +683,8 @@ fn string_hexa(b: &[u8], p: usize) -> Option<Vec<u8>> {
                             .ok()
                             .and_then(|s| u8::from_str_radix(s, 16).ok())
                     })
-                    .collect();
+                    .collect::<Option<Vec<u8>>>()
+                    .map(|v| (v, fim));
             }
             c if c.is_ascii_hexdigit() => digitos.push(c),
             c if c.is_ascii_whitespace() => {}
@@ -684,20 +710,66 @@ fn texto_pdf(v: Vec<u8>) -> Vec<u8> {
     }
 }
 
+/// String (literal ou hexa) que começa em `p`, com a posição logo depois dela. `Ok(None)` quando em `p`
+/// há um dicionário (`<<`), não uma string.
+fn string_em(c: &mut Coletor, b: &[u8], p: usize) -> Result<Option<(Vec<u8>, usize)>, Falha> {
+    let r = match b.get(p) {
+        Some(b'(') => string_literal(b, p),
+        Some(b'<') if b.get(p + 1) == Some(&b'<') => return Ok(None),
+        Some(b'<') => string_hexa(b, p),
+        _ => return Err(Falha::Malformado),
+    };
+    let (v, fim) = r.ok_or(Falha::Malformado)?;
+    c.gastar(fim - p)?;
+    Ok(Some((texto_pdf(v), fim)))
+}
+
+/// Valor de um objeto indireto `n g obj` que é uma string. O objeto que falta ou que não é string vira
+/// `NaoSuportado`: o leitor não sabe o que há nele.
+fn indireto(c: &mut Coletor, b: &[u8], n: &[u8], g: &[u8]) -> Result<Vec<u8>, Falha> {
+    c.gastar(b.len())?;
+    let n = std::str::from_utf8(n).map_err(|_| Falha::Malformado)?;
+    let g = std::str::from_utf8(g).map_err(|_| Falha::Malformado)?;
+    let re = rx(&format!(r"(?:^|[^0-9]){n}\s+{g}\s+obj\s*([(<])"));
+    let abre = re
+        .captures(b)
+        .and_then(|cap| cap.get(1))
+        .ok_or(Falha::NaoSuportado)?;
+    match string_em(c, b, abre.start())? {
+        Some((v, _)) => Ok(v),
+        None => Err(Falha::NaoSuportado),
+    }
+}
+
 /// Chaves do dicionário Info. `/Creator` e `/Producer` são programas, não pessoas: só caminhos
-/// contam neles.
+/// contam neles. Uma passada só: depois de ler uma string, a busca continua depois do fim dela.
 fn info(c: &mut Coletor, b: &[u8]) -> Result<(), Falha> {
-    for cap in CHAVE_INFO.captures_iter(b) {
+    let mut p = 0;
+    let mut referencias = 0usize;
+    while let Some(cap) = CHAVE_INFO.captures_at(b, p) {
+        let inteiro = cap.get(0).ok_or(Falha::Malformado)?;
         let chave = cap.get(1).map(|g| g.as_bytes()).unwrap_or_default();
-        let abre = cap.get(2).ok_or(Falha::Malformado)?;
-        let bruto = if abre.as_bytes() == b"(" {
-            string_literal(b, abre.start())
-        } else if b.get(abre.start() + 1) == Some(&b'<') {
-            continue; // `<<`: um dicionário, não uma string
+        let texto = if let Some(abre) = cap.get(2) {
+            match string_em(c, b, abre.start())? {
+                Some((v, fim)) => {
+                    p = fim;
+                    v
+                }
+                None => {
+                    p = abre.end();
+                    continue;
+                }
+            }
         } else {
-            string_hexa(b, abre.start())
+            referencias += 1;
+            if referencias > LIMITE_REFERENCIAS {
+                return Err(Falha::NaoSuportado);
+            }
+            p = inteiro.end();
+            let n = cap.get(3).ok_or(Falha::Malformado)?.as_bytes();
+            let g = cap.get(4).ok_or(Falha::Malformado)?.as_bytes();
+            indireto(c, b, n, g)?
         };
-        let texto = texto_pdf(bruto.ok_or(Falha::Malformado)?);
         if chave == b"Author" {
             c.valor(Tipo::Autor, &texto);
         } else {
@@ -707,33 +779,42 @@ fn info(c: &mut Coletor, b: &[u8]) -> Result<(), Falha> {
     Ok(())
 }
 
-/// Pacotes XMP guardados sem compressão (o recomendado pela especificação).
-fn xmp_cru(c: &mut Coletor, b: &[u8]) {
+/// Pacotes XMP guardados sem compressão (o recomendado pela especificação), `xmpmeta` ou o antigo
+/// `xapmeta`, na ordem em que aparecem. Uma passada só: um pacote sem fechamento vai até o fim do
+/// arquivo e encerra a busca.
+fn xmp_cru(c: &mut Coletor, b: &[u8]) -> Result<(), Falha> {
     let mut p = 0;
-    while let Some(i) = b
-        .get(p..)
-        .and_then(|r| contem(r, b"<x:xmpmeta").or_else(|| contem(r, b"<x:xapmeta")))
-    {
-        let ini = p + i;
-        let fim = b
-            .get(ini..)
-            .and_then(|r| contem(r, b"</x:xmpmeta>").or_else(|| contem(r, b"</x:xapmeta>")))
-            .map_or(b.len(), |f| ini + f + 12);
+    while let Some(m) = ABRE_XMP.find_at(b, p) {
+        let ini = m.start();
+        let fecha = FECHA_XMP.find_at(b, m.end()).map(|f| f.end());
+        let fim = fecha.unwrap_or(b.len());
+        c.gastar(fim - ini)?;
         xmp(c, &b[ini..fim]);
-        p = fim.max(ini + 1);
+        match fecha {
+            Some(f) => p = f,
+            None => break,
+        }
     }
+    Ok(())
 }
 
+/// Streams `/Metadata` e `/ObjStm`. O dicionário de cada stream começa depois do último `obj`, sem
+/// voltar mais que `JANELA_DICIONARIO` nem passar do stream anterior: os dicionários não se sobrepõem e
+/// a passada fica linear.
 fn streams(c: &mut Coletor, b: &[u8]) -> Result<(), Falha> {
+    let objs: Vec<usize> = OBJ.find_iter(b).map(|m| m.end()).collect();
+    let fins: Vec<usize> = FIM_STREAM.find_iter(b).map(|m| m.start()).collect();
     let mut lidos = 0usize;
+    let mut anterior = 0usize;
     for m in STREAM.find_iter(b) {
         let fim_dic = m.start() + 2;
-        let janela_ini = fim_dic.saturating_sub(JANELA_DICIONARIO);
-        let janela = &b[janela_ini..fim_dic];
-        let dic = match janela.windows(3).rposition(|w| w == b"obj") {
-            Some(i) => &janela[i + 3..],
-            None => janela,
-        };
+        let mut ini_dic = fim_dic.saturating_sub(JANELA_DICIONARIO).max(anterior);
+        anterior = m.end();
+        let i = objs.partition_point(|&o| o <= fim_dic);
+        if let Some(&o) = i.checked_sub(1).and_then(|i| objs.get(i)) {
+            ini_dic = ini_dic.max(o);
+        }
+        let dic = &b[ini_dic.min(fim_dic)..fim_dic];
         let metadata = TIPO_METADATA.is_match(dic);
         let objstm = TIPO_OBJSTM.is_match(dic);
         if !metadata && !objstm {
@@ -744,11 +825,11 @@ fn streams(c: &mut Coletor, b: &[u8]) -> Result<(), Falha> {
             return Err(Falha::NaoSuportado);
         }
         let ini = m.end();
-        let tam = b
-            .get(ini..)
-            .and_then(|r| contem(r, b"endstream"))
+        let fim = fins
+            .get(fins.partition_point(|&f| f < ini))
+            .copied()
             .ok_or(Falha::Malformado)?;
-        let mut dados = &b[ini..ini + tam];
+        let mut dados = &b[ini..fim];
         while let Some(d) = dados
             .strip_suffix(b"\n")
             .or_else(|| dados.strip_suffix(b"\r"))
@@ -771,7 +852,7 @@ fn streams(c: &mut Coletor, b: &[u8]) -> Result<(), Falha> {
         }
         if objstm {
             info(c, &conteudo)?;
-            xmp_cru(c, &conteudo);
+            xmp_cru(c, &conteudo)?;
         }
     }
     Ok(())
@@ -785,6 +866,6 @@ fn pdf(c: &mut Coletor, b: &[u8]) -> Result<(), Falha> {
         return Err(Falha::NaoSuportado);
     }
     info(c, b)?;
-    xmp_cru(c, b);
+    xmp_cru(c, b)?;
     streams(c, b)
 }

@@ -467,3 +467,46 @@ fn todo_prefixo_de_um_arquivo_valido_termina_sem_panico() {
         }
     }
 }
+
+fn rapido(f: Formato, b: &[u8]) -> Result<Vec<Tipo>, Falha> {
+    let ini = std::time::Instant::now();
+    let r = ler(f, b).map(|v| v.into_iter().map(|a| a.tipo).collect());
+    let gasto = ini.elapsed();
+    assert!(gasto.as_secs_f64() < 2.0, "levou {gasto:?}");
+    r
+}
+
+#[test]
+fn pdf_com_strings_aninhadas_e_linear() {
+    let mut p = b"%PDF-1.4\n".to_vec();
+    p.extend(b"/Title (".repeat(110_000));
+    p.extend(b")".repeat(110_000));
+    // Termina rápido; pode ler ou desistir como não suportado, nunca estourar o tempo.
+    let _ = rapido(Formato::Pdf, &p);
+}
+
+#[test]
+fn pdf_com_xmp_sem_fechamento_e_linear() {
+    let mut p = b"%PDF-1.4\n".to_vec();
+    p.extend(b"<x:xmpmeta</x:xapmeta>".repeat(40_000));
+    let _ = rapido(Formato::Pdf, &p);
+    let mut p = b"%PDF-1.4\n".to_vec();
+    p.extend(b"<x:xapmeta<x:xmpmeta ".repeat(40_000));
+    let _ = rapido(Formato::Pdf, &p);
+}
+
+#[test]
+fn pdf_xapmeta_antes_de_xmpmeta_e_lido() {
+    let antigo = "<x:xapmeta><dc:creator>Fulano</dc:creator></x:xapmeta>";
+    let novo = "<x:xmpmeta><exif:GPSLatitude>23,33.2S</exif:GPSLatitude></x:xmpmeta>";
+    let p = pdf(format!("{antigo}\n{novo}\n").as_bytes());
+    assert_eq!(tipos(Formato::Pdf, &p), vec![Tipo::Gps, Tipo::Autor]);
+}
+
+#[test]
+fn pdf_autor_indireto_e_resolvido_ou_nao_suportado() {
+    let p = pdf(b"2 0 obj\n<< /Author 12 0 R >>\nendobj\n12 0 obj\n(Fulano)\nendobj\n");
+    assert_eq!(tipos(Formato::Pdf, &p), vec![Tipo::Autor]);
+    let p = pdf(b"2 0 obj\n<< /Author 12 0 R >>\nendobj\n");
+    assert_eq!(ler(Formato::Pdf, &p), Err(Falha::NaoSuportado));
+}
