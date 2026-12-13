@@ -40,3 +40,14 @@ personal-data.private-term:
   title: "Terme de la denylist trouvé"
   why: "Un terme que le propriétaire a marqué comme privé est apparu dans le dépôt."
   how_to_fix: "Retirez ou remplacez le terme et réécrivez l'historique s'il a déjà été commité."
+
+messages:
+  personal-data.too_many_findings:
+    one: "{count} résultat de plus de cette règle n'a pas été listé"
+    other: "{count} résultats de plus de cette règle n'ont pas été listés"
+  personal-data.unread_items:
+    one: "{count} fichier ou blob illisible"
+    other: "{count} fichiers ou blobs illisibles"
+  personal-data.fix_unread_items: "vérifiez les fichiers listés comme hors analyse et lisez-les à la main"
+  personal-data.denylist_missing: "denylist du propriétaire absente ou sans termes"
+  personal-data.fix_denylist: "créez la denylist du propriétaire avec vos termes privés (voir `repoguard doctor`)"

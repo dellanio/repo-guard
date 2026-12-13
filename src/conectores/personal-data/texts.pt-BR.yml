@@ -40,3 +40,14 @@ personal-data.private-term:
   title: "Termo da denylist encontrado"
   why: "Um termo que o dono marcou como privado apareceu no repositório."
   how_to_fix: "Remova ou troque o termo e reescreva o histórico se ele já foi commitado."
+
+messages:
+  personal-data.too_many_findings:
+    one: "{count} ocorrência a mais desta regra não foi listada"
+    other: "{count} ocorrências a mais desta regra não foram listadas"
+  personal-data.unread_items:
+    one: "{count} arquivo ou blob que não pôde ser lido"
+    other: "{count} arquivos ou blobs que não puderam ser lidos"
+  personal-data.fix_unread_items: "confira os arquivos listados como fora da varredura e leia-os à mão"
+  personal-data.denylist_missing: "denylist do dono ausente ou sem termos"
+  personal-data.fix_denylist: "crie a denylist do dono com seus termos privados (veja `repoguard doctor`)"
