@@ -506,7 +506,7 @@ repoguard doctor --update-db
 
 ### `artifact check` 选项
 
-`repoguard artifact check [FILE...]` 接受 APK 和 AAB 文件以及 `--github <OWNER/REPO>`（至少其一），另有 `--path <文件夹>`（读取 `.repoguard.yml` 和 `outdated` 所用代码的位置，默认 `.`）、`--public` · `--private`、`--profile`、`--format`、`--out` 和 `--fail-on`，与 `scan` 相同。其报告格式相同，只含 `android-artifact`，本地覆盖范围为空（`"history": "artifact_only"`）。没有任何产物可评估时，退出码至少为 `2`。
+`repoguard artifact check [FILE...]` 接受 APK 和 AAB 文件以及 `--github <OWNER/REPO>`（至少其一），另有 `--path <文件夹>`（读取 `.repoguard.yml` 和 `outdated` 所用代码的位置，默认 `.`）、`--public` · `--private`、`--profile`、`--format`、`--out` 和 `--fail-on`，与 `scan` 相同。其报告格式相同，只含 `android-artifact`，本地覆盖范围为空（`"history": "artifact_only"`）。某个产物无法读取或只部分验证（例如没有 `apksigner`）时，安全摘要为 `not_verified`，绝不是 `safe`，退出码至少为 `2`（使用 `--fail-on never` 时为 `0`）。
 
 ### 配置档
 

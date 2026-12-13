@@ -506,7 +506,7 @@ repoguard doctor --update-db
 
 ### Opções do `artifact check`
 
-O `repoguard artifact check [ARQUIVO...]` recebe arquivos APK e AAB e `--github <DONO/REPO>` (ao menos um dos dois), mais `--path <pasta>` (de onde vêm o `.repoguard.yml` e o código usado pela `outdated`, padrão `.`), `--public` · `--private`, `--profile`, `--format`, `--out` e `--fail-on`, como o `scan`. O relatório tem o mesmo formato, só com o `android-artifact` e a cobertura local vazia (`"history": "artifact_only"`). Sai com pelo menos `2` quando nenhum artefato pôde ser avaliado.
+O `repoguard artifact check [ARQUIVO...]` recebe arquivos APK e AAB e `--github <DONO/REPO>` (ao menos um dos dois), mais `--path <pasta>` (de onde vêm o `.repoguard.yml` e o código usado pela `outdated`, padrão `.`), `--public` · `--private`, `--profile`, `--format`, `--out` e `--fail-on`, como o `scan`. O relatório tem o mesmo formato, só com o `android-artifact` e a cobertura local vazia (`"history": "artifact_only"`). Quando um artefato não pôde ser lido ou foi verificado só em parte (por exemplo, sem `apksigner`), o resumo de segurança é `not_verified`, nunca `safe`, e o código de saída é pelo menos `2` (`0` com `--fail-on never`).
 
 ### Perfis
 
