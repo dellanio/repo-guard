@@ -111,7 +111,7 @@ fn envelope_citado_entre_crases_ou_aspas_nao_acusa() {
         Some("conector.yml"),
         &format!("why: \"Markers such as \\\"{}\\\" show\"", tag(&nome)),
     );
-    ignora(Some("a.txt"), "conversation:// sozinho");
+    ignora(Some("a.txt"), &["conver", "sation:// sozinho"].concat());
 }
 
 #[test]
@@ -384,4 +384,69 @@ fn envelope_aberto_e_fechado_vira_um_achado() {
     assert_eq!(a.len(), 1, "{a:?}");
     let so_fecha = format!("x\n{}\n", fecha(&nome));
     assert_eq!(regras(Some("a.md"), &so_fecha), vec![ENVELOPE]);
+}
+
+#[test]
+fn achado_que_atravessa_a_linha_nao_entra_em_panico() {
+    let casos = [
+        [
+            "The bot replied \"Sure!\nHere",
+            "'s the plan\" and we moved on.\n",
+        ]
+        .concat(),
+        ["x \"Dispatch", " ID:\nabcdef12\" y\n"].concat(),
+        ["'decided\nin the ", "conversation' z\n"].concat(),
+        ["\"Certainly!\n", "Here is\" w\n"].concat(),
+    ];
+    for t in &casos {
+        // Não pode entrar em pânico em nenhum dos caminhos.
+        let _ = detectar_conteudo(Some("NOTES.md"), t.as_bytes());
+        let _ = detectar_mensagem(t.as_bytes());
+        let _ = detectar_mensagem(format!("fix: x\n\n{t}").as_bytes());
+    }
+}
+
+#[test]
+fn frase_quebrada_entre_linhas_nao_e_achado() {
+    // Um achado nunca atravessa uma quebra de linha.
+    ignora(Some("NOTES.md"), &["Sure!\nHere", "'s the plan\n"].concat());
+    ignora(Some("NOTES.md"), &["Dispatch", " ID:\nabcdef12\n"].concat());
+    ignora(
+        Some("NOTES.md"),
+        &["decided\nin the ", "conversation\n"].concat(),
+    );
+}
+
+#[test]
+fn linha_longa_com_muitos_achados_e_linear() {
+    let nome = ["system", "-reminder"].concat();
+    let un = format!("\"{}\" ", tag(&nome));
+    let t = un.repeat(800_000 / un.len());
+    let ini = std::time::Instant::now();
+    let _ = detectar_conteudo(Some("a.txt"), t.as_bytes());
+    let gasto = ini.elapsed();
+    assert!(gasto.as_secs_f64() < 2.0, "levou {gasto:?}");
+
+    let un = ["x Sure! ", "Here's "].concat();
+    let t = un.repeat(600_000 / un.len());
+    let ini = std::time::Instant::now();
+    let _ = detectar_conteudo(Some("a.txt"), t.as_bytes());
+    let gasto = ini.elapsed();
+    assert!(gasto.as_secs_f64() < 2.0, "levou {gasto:?}");
+}
+
+#[test]
+fn apostrofo_dentro_de_palavra_nao_fecha_citacao() {
+    let nome = ["system", "-reminder"].concat();
+    acusa(
+        Some("a.md"),
+        &format!("'{} pasted stuff, don't share\n", tag(&nome)),
+        ENVELOPE,
+    );
+    // A aspa que fecha precisa ser o par da que abriu.
+    acusa(
+        Some("a.md"),
+        &format!("“{} pasted\" e mais\n", tag(&nome)),
+        ENVELOPE,
+    );
 }

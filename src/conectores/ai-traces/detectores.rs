@@ -9,6 +9,7 @@
 
 use regex::bytes::Regex;
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 pub const TRANSCRIPT: &str = "ai-traces.transcript";
@@ -55,13 +56,13 @@ static NOMES_ENVELOPE: LazyLock<Vec<String>> = LazyLock::new(|| {
 
 static ENVELOPE_RX: LazyLock<Regex> = LazyLock::new(|| {
     let nomes: Vec<String> = NOMES_ENVELOPE.iter().map(|n| regex::escape(n)).collect();
-    rx(&format!(r"<(/?)({})(?:\s[^>\n]*)?>", nomes.join("|")))
+    rx(&format!(r"<(/?)({})(?:[ \t][^>\n]*)?>", nomes.join("|")))
 });
 static URI_CONVERSA: LazyLock<Regex> =
     LazyLock::new(|| rx(&format!(r"{}://[A-Za-z0-9]", j("conver", "sation"))));
 static DISPATCH: LazyLock<Regex> = LazyLock::new(|| {
     rx(&format!(
-        r"{}\s*:\s*[A-Za-z0-9_\-]{{6,}}",
+        r"{}[ \t]*:[ \t]*[A-Za-z0-9_\-]{{6,}}",
         j("Dispatch", " ID")
     ))
 });
@@ -161,7 +162,7 @@ const FRASES_NOTA: &[(&str, &str)] = &[
 
 fn padrao_de_frase(a: &str, b: &str) -> String {
     regex::escape(&j(a, b))
-        .replace(' ', r"\s+")
+        .replace(' ', r"[ \t\u{a0}\u{202f}]+")
         .replace('\'', "['’]")
 }
 
@@ -271,6 +272,9 @@ static GERADO: LazyLock<Regex> = LazyLock::new(|| {
 struct Linhas<'a> {
     texto: &'a [u8],
     quebras: Option<Vec<usize>>,
+    /// SHA-256 de cada linha já calculado, pelo início dela: vários achados na mesma linha longa não
+    /// pagam o hash de novo.
+    hashes: HashMap<usize, [u8; 32]>,
 }
 
 impl<'a> Linhas<'a> {
@@ -278,6 +282,7 @@ impl<'a> Linhas<'a> {
         Self {
             texto,
             quebras: None,
+            hashes: HashMap::new(),
         }
     }
 
@@ -304,24 +309,45 @@ impl<'a> Linhas<'a> {
         }
         (u32::try_from(idx + 1).unwrap_or(u32::MAX), ini, fim)
     }
+
+    /// SHA-256 da linha `ini..fim`, calculado uma vez só por linha.
+    fn sha(&mut self, ini: usize, fim: usize) -> [u8; 32] {
+        let t = self.texto;
+        *self.hashes.entry(ini).or_insert_with(|| sha(&t[ini..fim]))
+    }
 }
 
 fn sha(b: &[u8]) -> [u8; 32] {
     Sha256::digest(b).into()
 }
 
-fn abre_citacao(c: char) -> bool {
-    matches!(c, '`' | '"' | '\'' | '“' | '‘' | '«' | '「' | '『')
+/// A aspa que fecha a citação aberta por `abre`.
+fn par_de(abre: char) -> Option<char> {
+    Some(match abre {
+        '`' => '`',
+        '"' => '"',
+        '\'' => '\'',
+        '“' => '”',
+        '‘' => '’',
+        '«' => '»',
+        '「' => '」',
+        '『' => '』',
+        _ => return None,
+    })
 }
 
-fn fecha_citacao(c: char) -> bool {
-    matches!(c, '`' | '"' | '\'' | '”' | '’' | '»' | '」' | '』')
-}
+/// Recuo máximo antes do achado e alcance máximo depois dele, em bytes. A janela limitada mantém o
+/// custo por achado constante, mesmo numa linha de vários MiB.
+const RECUO: usize = 16;
+const ALCANCE: usize = 256;
 
-/// O trecho `ini..fim` está citado: logo antes vem uma aspa ou crase (com uma `\` opcional) e, depois
-/// dele, ainda na mesma linha, vem a que fecha.
+/// O trecho `ini..fim` está citado: logo antes vem uma aspa ou crase (com espaços e uma `\` opcionais)
+/// e, depois dele, ainda na mesma linha e a no máximo `ALCANCE` bytes, vem a aspa par dela. Um apóstrofo
+/// entre duas letras (`don't`) não fecha citação.
 fn citado(linha: &[u8], ini: usize, fim: usize) -> bool {
-    let antes = String::from_utf8_lossy(&linha[..ini]);
+    let ini = ini.min(linha.len());
+    let fim = fim.clamp(ini, linha.len());
+    let antes = String::from_utf8_lossy(&linha[ini.saturating_sub(RECUO)..ini]);
     // Espaços entre a aspa e o trecho são comuns nas aspas francesas (`« texto »`).
     let mut antes = antes
         .chars()
@@ -331,12 +357,22 @@ fn citado(linha: &[u8], ini: usize, fim: usize) -> bool {
         Some('\\') => antes.next(),
         c => c,
     };
-    if !abre.is_some_and(abre_citacao) {
+    let Some(fecha) = abre.and_then(par_de) else {
         return false;
-    }
-    String::from_utf8_lossy(&linha[fim..])
-        .chars()
-        .any(fecha_citacao)
+    };
+    let depois = String::from_utf8_lossy(&linha[fim..linha.len().min(fim + ALCANCE)]);
+    let cs: Vec<char> = depois.chars().collect();
+    cs.iter().enumerate().any(|(i, &c)| {
+        if c != fecha {
+            return false;
+        }
+        if c == '\'' || c == '’' {
+            let letra = |x: Option<&char>| x.is_some_and(|x| x.is_alphanumeric());
+            let anterior = if i == 0 { None } else { cs.get(i - 1) };
+            return !(letra(anterior) && letra(cs.get(i + 1)));
+        }
+        true
+    })
 }
 
 // ---- detectores ----------------------------------------------------------------------------------
@@ -406,7 +442,7 @@ fn transcricao(caminho: Option<&str>, texto: &[u8], l: &mut Linhas, saida: &mut 
         };
     let Some(pos) = pos else { return };
     let (n, ini, fim) = l.de(pos);
-    saida.push(achado(TRANSCRIPT, n, evidencia, sha(&texto[ini..fim])));
+    saida.push(achado(TRANSCRIPT, n, evidencia, l.sha(ini, fim)));
 }
 
 fn envelopes(texto: &[u8], l: &mut Linhas, saida: &mut Vec<Achado>) {
@@ -428,7 +464,12 @@ fn envelopes(texto: &[u8], l: &mut Linhas, saida: &mut Vec<Achado>) {
             abertas.push(nome.clone());
         }
         let barra = if fecha { "/" } else { "" };
-        saida.push(achado(ENVELOPE, n, format!("<{barra}{nome}>"), sha(linha)));
+        saida.push(achado(
+            ENVELOPE,
+            n,
+            format!("<{barra}{nome}>"),
+            l.sha(ini, fim),
+        ));
     }
     for (re, rotulo) in [
         (&*URI_CONVERSA, j("conver", "sation://")),
@@ -440,7 +481,12 @@ fn envelopes(texto: &[u8], l: &mut Linhas, saida: &mut Vec<Achado>) {
             if citado(linha, m.start() - ini, m.end() - ini) {
                 continue;
             }
-            saida.push(achado(ENVELOPE, n, format!("{rotulo}{RED}"), sha(linha)));
+            saida.push(achado(
+                ENVELOPE,
+                n,
+                format!("{rotulo}{RED}"),
+                l.sha(ini, fim),
+            ));
         }
     }
 }
@@ -487,12 +533,7 @@ fn links(texto: &[u8], l: &mut Linhas, saida: &mut Vec<Achado>) {
     for (re, rotulo) in LINKS.iter() {
         for m in re.find_iter(texto) {
             let (n, ini, fim) = l.de(m.start());
-            saida.push(achado(
-                LINK,
-                n,
-                format!("{rotulo}{RED}"),
-                sha(&texto[ini..fim]),
-            ));
+            saida.push(achado(LINK, n, format!("{rotulo}{RED}"), l.sha(ini, fim)));
         }
     }
 }
@@ -517,7 +558,7 @@ fn frases(
             .position(|r| r.is_match(m.as_bytes()))
             .unwrap_or(0);
         let (a, b) = frases[qual];
-        saida.push(achado(regra, n, j(a, b), sha(linha)));
+        saida.push(achado(regra, n, j(a, b), l.sha(ini, fim)));
     }
 }
 
