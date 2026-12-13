@@ -281,7 +281,7 @@ fn mapear_textos(r: &Relatorio, l: &dyn Fn(&str) -> String) -> Relatorio {
 
 /// Troca, em texto livre, a raiz absoluta pelo nome da pasta raiz e a pasta do usuário por `~`.
 /// Cobre `\` e `/`, o prefixo `\\?\` do Windows e a raiz canonicalizada. Só troca quando o caminho
-/// termina num limite de nome: a raiz `C:\x\repo` não mexe em `C:\x\repo-outro`.
+/// termina num limite de nome: a raiz `/a/repo` não mexe em `/a/repo-outro`.
 pub fn neutralizar_caminhos(texto: &str, raiz: &Path, home: Option<&Path>) -> String {
     let nome_raiz = raiz
         .file_name()

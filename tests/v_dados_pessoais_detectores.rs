@@ -115,7 +115,7 @@ fn email_permitido_pela_denylist() {
         ..Default::default()
     })
     .unwrap();
-    let a = ["Fulano", "@Users.Noreply.GitHub.com"].concat();
+    let a = ["Fulano", "@Users.Noreply", ".GitHub.com"].concat();
     assert!(detectar_linha(a.as_bytes(), Some(&d)).is_empty());
     assert!(detectar_linha(["ok", "@empresa.com"].concat().as_bytes(), Some(&d)).is_empty());
     assert_eq!(

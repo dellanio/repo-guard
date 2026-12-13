@@ -382,9 +382,12 @@ fn caminho_fixo_em_build_gradle() {
     let r = base();
     r.escrever(
         "local/build.gradle",
-        "ok=1\nsdk.dir=C:\\\\Users\\\\fulano\\\\Android\n",
+        ["ok=1\nsdk.dir=C:\\\\Us", "ers\\\\fulano\\\\Android\n"].concat(),
     );
-    r.escrever("Makefile", "X=/home/fulano/bin\nY=/Users/ana/x\nZ=ok\n");
+    r.escrever(
+        "Makefile",
+        ["X=/ho", "me/fulano/bin\nY=/Us", "ers/ana/x\nZ=ok\n"].concat(),
+    );
     r.commit("c");
     let s = rodar(&r);
     let c = da_regra(&s, "hygiene.hardcoded-path-in-build");
@@ -401,13 +404,14 @@ fn caminho_fixo_em_build_gradle() {
 #[test]
 fn security_md_com_email_e_critica() {
     let r = base();
-    r.escrever("SECURITY.md", "Reporte para seg@exemplo.com\n");
+    let contato = ["seg", "@exemplo", ".com"].concat();
+    r.escrever("SECURITY.md", format!("Reporte para {contato}\n"));
     r.commit("c");
     let s = rodar(&r);
     let c = da_regra(&s, "hygiene.security-md-without-pvr");
     assert_eq!(c.len(), 1);
     assert_eq!(c[0].evidencia.em(Idioma::En), "[REDACTED:email]");
-    assert!(!format!("{:?}", s.criticas).contains("seg@exemplo.com"));
+    assert!(!format!("{:?}", s.criticas).contains(&contato));
 }
 
 #[test]

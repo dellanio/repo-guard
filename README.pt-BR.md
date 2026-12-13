@@ -187,6 +187,47 @@ Lê o repositório em Rust, sem ferramenta externa e sem rede. Reconhece a licen
 | `licenses.non-spdx` | 🟡 | Uma licença que não é um identificador SPDX reconhecido. |
 | `licenses.asset-without-origin` | 🔵 | Assets sem origem declarada. |
 
+#### `personal-data`: dados pessoais e pegada de infraestrutura (sem ferramenta externa)
+
+Lê em Rust a árvore (arquivos rastreados e não rastreados), o histórico, as mensagens de commits e tags e as Git Notes, sem ferramenta externa e sem rede. Os valores encontrados nunca são impressos: o relatório mostra só a regra, o lugar e um tipo mascarado.
+
+| Regra | Gravidade | Objetivo |
+|---|:---:|---|
+| `personal-data.tax-id` | 🟠 | Números de CPF ou CNPJ. |
+| `personal-data.real-data-in-fixture` | 🟠 | Dados pessoais reais dentro de fixtures de teste. |
+| `personal-data.pix-key` | 🟠 | Chaves Pix, que identificam uma pessoa e podem receber pagamentos. |
+| `personal-data.private-term` | 🟠 | Qualquer termo da sua lista privada de bloqueio (guardada fora de todo repositório) aparecendo no repositório. |
+| `personal-data.email` | 🟡 | Endereços de e-mail pessoais. |
+| `personal-data.phone` | 🟡 | Números de telefone. |
+| `personal-data.private-ip` | 🔵 | Endereços IP privados ou do Tailscale, que revelam o desenho da sua rede. |
+| `personal-data.user-path` | 🔵 | Caminhos de usuário como `C:\Users\name`. |
+
+#### `authors`: autores dos commits (sem ferramenta externa)
+
+Só em repositórios públicos (`--public`). Lê os e-mails de autor, committer e tagger do histórico e acusa os que não são permitidos por `allowed_git_emails`, uma vez por e-mail.
+
+| Regra | Gravidade | Objetivo |
+|---|:---:|---|
+| `authors.personal-email` | 🟡 🌐 | Endereços de e-mail pessoais em commits públicos. |
+
+#### A denylist privada
+
+A regra `personal-data.private-term` e o validador `authors` precisam da sua **denylist privada**, um arquivo YAML que é seu e **nunca vai para um repositório** (uma cópia commitada por engano é acusada por `forbidden-files.owner-denylist`). O repo-guard a lê só em memória e nunca a grava em disco nem em relatório.
+
+- **Onde fica:** `%LOCALAPPDATA%\repoguard\owner-denylist.yml` no Windows, `~/.config/repoguard/owner-denylist.yml` no Linux, ou o caminho da variável de ambiente `REPOGUARD_DENYLIST`.
+- **Campos:** `literals` (termos exatos, sem diferenciar maiúsculas), `regex` (expressões regulares) e `allowed_git_emails` (padrões de e-mail de commit que podem ser publicados).
+- **Regex inválida:** uma expressão regular que não compila é erro de configuração (código de saída 3), e o padrão não é repetido na saída.
+- **Sem denylist:** uma varredura pública não consegue provar que o repositório está livre dos seus termos privados nem de e-mails pessoais nos commits, então `personal-data` e `authors` aparecem como `not_verified` e o repositório nunca recebe um "sim" para publicar.
+
+```yaml
+literals:
+  - example-private-term
+regex:
+  - 'ACME-[0-9]{4}'
+allowed_git_emails:
+  - "*@users.noreply.github.com"
+```
+
 ### No roteiro
 
 Estes conectores já estão no catálogo (então o `repoguard explain` conhece as regras deles), mas ainda não rodam. Até lá, aparecem no relatório como `not_verified` ("ainda não disponível"), nunca como `ok`.
@@ -249,23 +290,13 @@ Estes conectores já estão no catálogo (então o `repoguard explain` conhece a
 </details>
 
 <details>
-<summary><b>Dados pessoais, metadados, autores e privacidade</b> (<code>personal-data</code>, <code>metadata</code>, <code>authors</code>, <code>privacy</code>, 12 regras)</summary>
+<summary><b>Metadados e privacidade</b> (<code>metadata</code>, <code>privacy</code>, 3 regras)</summary>
 
 | Regra | Gravidade | Objetivo |
 |---|:---:|---|
-| `personal-data.tax-id` | 🟠 | Números de CPF ou CNPJ. |
-| `personal-data.real-data-in-fixture` | 🟠 | Dados pessoais reais dentro de fixtures de teste. |
-| `personal-data.pix-key` | 🟠 | Chaves Pix, que identificam uma pessoa e podem receber pagamentos. |
-| `personal-data.private-term` | 🟠 | Qualquer termo da sua lista privada de bloqueio (guardada fora de todo repositório) aparecendo no repositório. |
-| `personal-data.email` | 🟡 | Endereços de e-mail pessoais. |
-| `personal-data.phone` | 🟡 | Números de telefone. |
-| `personal-data.private-ip` | 🔵 | Endereços IP privados ou do Tailscale, que revelam o desenho da sua rede. |
-| `personal-data.user-path` | 🔵 | Caminhos de usuário como `C:\Users\nome`. |
 | `metadata.gps` | 🟠 | Coordenadas de GPS nos metadados de fotos e arquivos. |
 | `metadata.author-serial-or-path` | 🟡 | Nomes de autor, números de série ou caminhos locais nos metadados de arquivos. |
-| `authors.personal-email` | 🟡 🌐 | Endereços de e-mail pessoais em commits públicos. |
 | `privacy.missing-policy` | 🟡 | Sem política de privacidade onde ela é necessária. |
-
 </details>
 
 <details>
@@ -521,7 +552,7 @@ Os testes que rodam as ferramentas de verdade (Gitleaks, Opengrep, Safe Anything
 
 ## ⚠️ Limitações
 
-- Hoje só rodam `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions`, `waivers`, `sast`, `patterns`, `actions`, `dependencies` e `licenses`. Os outros conectores (veja o roteiro) aparecem como `not_verified` ("ainda não disponível").
+- Hoje só rodam `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions`, `waivers`, `sast`, `patterns`, `actions`, `dependencies`, `licenses`, `personal-data` e `authors`. Os outros conectores (veja o roteiro) aparecem como `not_verified` ("ainda não disponível").
 - No código da aplicação, o `secure-defaults` só vê a configuração de TLS escrita no próprio código. Um valor lido quando o programa roda (variável de ambiente, arquivo de configuração) não é conferido. Isso inclui uma lista de grupos de troca de chaves lida de uma variável de ambiente.
 - O `secure-defaults` não segue um `include` relativo de um arquivo que não seja, ele mesmo, um candidato (por exemplo `include snippets/tls.inc;` no nginx). Um `include` de um arquivo fora do repositório também não é seguido: ele aparece em `coverage.excluded` (fora da cobertura) e não muda o veredito.
 - O `secrets` analisa uma cópia temporária achatada do escopo, então as exclusões de pasta padrão do Gitleaks (como `node_modules/` e `vendor/`) não valem. Isso pode acrescentar achados, nunca escondê-los. Arquivos com mais de 5.000.000 de bytes são pulados e listados na cobertura com o motivo.

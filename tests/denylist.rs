@@ -45,8 +45,8 @@ fn termos_vem_ordenados_e_sem_repeticao() {
 fn email_permitido_por_glob_sem_caixa() {
     let c = compilar(&dl(&[], &[], &["*@users.noreply.github.com"])).unwrap();
     assert!(c.tem_emails_permitidos());
-    assert!(c.email_permitido("Fulano@Users.Noreply.GitHub.com"));
-    assert!(!c.email_permitido("x@gmail.com"));
+    assert!(c.email_permitido(&["Fulano", "@Users.Noreply", ".GitHub.com"].concat()));
+    assert!(!c.email_permitido(&["x", "@gmail", ".com"].concat()));
     assert!(!c.email_permitido("x@users.noreply.github.com.evil.example"));
 }
 

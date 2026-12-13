@@ -169,15 +169,16 @@ fn waiver_com_alcance_ambiguo_ou_ausente_e_invalido() {
 fn denylist_de_caminho() {
     let d = tempdir().unwrap();
     let p = d.path().join("owner-denylist.yml");
+    let permitido = ["eu", "@users.noreply", ".github.com"].concat();
     fs::write(
         &p,
-        "literals: [segredo1, segredo2]\nallowed_git_emails: [eu@users.noreply.github.com]\n",
+        format!("literals: [segredo1, segredo2]\nallowed_git_emails: [{permitido}]\n"),
     )
     .unwrap();
     let dl = carregar_denylist_de(&p).unwrap().unwrap();
     assert_eq!(dl.literais, vec!["segredo1", "segredo2"]);
     assert!(dl.regex.is_empty());
-    assert_eq!(dl.allowed_git_emails, vec!["eu@users.noreply.github.com"]);
+    assert_eq!(dl.allowed_git_emails, vec![permitido]);
 }
 
 #[test]

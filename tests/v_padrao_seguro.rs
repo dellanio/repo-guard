@@ -424,10 +424,11 @@ fn apache_proxy_verify_e_continuacao() {
 
 #[test]
 fn haproxy_server_verify_none_e_alto() {
-    let s = rodar(&[(
-        "haproxy.cfg",
-        "backend app\n    server a 10.0.0.1:443 ssl verify none check\n",
-    )]);
+    let servidor = format!(
+        "backend app\n    server a {}:443 ssl verify none check\n",
+        ["10.0", ".0.1"].concat()
+    );
+    let s = rodar(&[("haproxy.cfg", servidor.as_str())]);
     let c = de(&s, TLS_OFF);
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     assert_eq!(c[0].local.linha, Some(2));

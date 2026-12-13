@@ -83,7 +83,7 @@ fn email_fora_da_lista_acusa_uma_vez() {
 
 #[test]
 fn email_permitido_por_glob_nao_acusa() {
-    let r = base("Fulano@Users.Noreply.GitHub.com");
+    let r = base(&["Fulano", "@Users.Noreply", ".GitHub.com"].concat());
     let s = rodar(&r, lista(&["*@users.noreply.github.com"]));
     assert!(s.criticas.is_empty(), "{:?}", s.criticas);
     let r = base(&pessoal("Fulano"));

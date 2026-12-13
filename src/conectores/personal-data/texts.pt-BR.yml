@@ -33,7 +33,7 @@ personal-data.private-ip:
 
 personal-data.user-path:
   title: "Caminho de máquina do usuário"
-  why: "Caminhos como `C:\\Users\\nome` revelam o usuário e a estrutura da máquina."
+  why: "Caminhos como `C:\\Users\\name` revelam o usuário e a estrutura da máquina."
   how_to_fix: "Use caminhos relativos ou variáveis de ambiente, e gere `.map` e `.pdb` sem caminhos absolutos."
 
 personal-data.private-term:

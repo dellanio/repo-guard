@@ -187,6 +187,47 @@ Reads the repository in Rust, with no external tool and no network. It recognize
 | `licenses.non-spdx` | 🟡 | A license that is not a recognized SPDX identifier. |
 | `licenses.asset-without-origin` | 🔵 | Assets with no declared origin. |
 
+#### `personal-data`: personal data and infrastructure footprint (no external tool)
+
+Reads the tree (tracked and untracked files), history, commit and tag messages and Git Notes in Rust, with no external tool and no network. Found values are never printed: the report shows only the rule, the place and a masked type.
+
+| Rule | Severity | Objective |
+|---|:---:|---|
+| `personal-data.tax-id` | 🟠 | Brazilian CPF or CNPJ numbers. |
+| `personal-data.real-data-in-fixture` | 🟠 | Real personal data inside test fixtures. |
+| `personal-data.pix-key` | 🟠 | Pix keys, which identify a person and can receive payments. |
+| `personal-data.private-term` | 🟠 | Any term from your private denylist (kept outside every repository) showing up in the repository. |
+| `personal-data.email` | 🟡 | Personal e-mail addresses. |
+| `personal-data.phone` | 🟡 | Phone numbers. |
+| `personal-data.private-ip` | 🔵 | Private or Tailscale IP addresses that reveal your network layout. |
+| `personal-data.user-path` | 🔵 | User paths such as `C:\Users\name`. |
+
+#### `authors`: commit authors (no external tool)
+
+Public repositories only (`--public`). Reads the author, committer and tagger e-mails of the history and flags any that is not allowed by `allowed_git_emails`, once per e-mail.
+
+| Rule | Severity | Objective |
+|---|:---:|---|
+| `authors.personal-email` | 🟡 🌐 | Personal e-mail addresses in public commits. |
+
+#### The private denylist
+
+The `personal-data.private-term` rule and the `authors` validator need your **private denylist**, a YAML file that belongs to you and **never goes into a repository** (a copy committed by mistake is flagged by `forbidden-files.owner-denylist`). repo-guard reads it only into memory and never writes it to disk or to a report.
+
+- **Where it lives:** `%LOCALAPPDATA%\repoguard\owner-denylist.yml` on Windows, `~/.config/repoguard/owner-denylist.yml` on Linux, or the path in the `REPOGUARD_DENYLIST` environment variable.
+- **Fields:** `literals` (exact terms, case-insensitive), `regex` (regular expressions) and `allowed_git_emails` (patterns of commit e-mails that are fine to publish).
+- **Invalid regex:** a regular expression that does not compile is a configuration error (exit code 3), and the pattern is not echoed.
+- **Without a denylist:** a public scan cannot prove the repository is free of your private terms or personal commit e-mails, so `personal-data` and `authors` show up as `not_verified` and the repository never gets a "yes" to publish.
+
+```yaml
+literals:
+  - example-private-term
+regex:
+  - 'ACME-[0-9]{4}'
+allowed_git_emails:
+  - "*@users.noreply.github.com"
+```
+
 ### On the roadmap
 
 These connectors are already in the catalog (so `repoguard explain` knows their rules) but do not run yet. Until they do, they appear in the report as `not_verified` ("not available yet"), never as `ok`.
@@ -249,23 +290,13 @@ These connectors are already in the catalog (so `repoguard explain` knows their 
 </details>
 
 <details>
-<summary><b>Personal data, metadata, authors and privacy</b> (<code>personal-data</code>, <code>metadata</code>, <code>authors</code>, <code>privacy</code>, 12 rules)</summary>
+<summary><b>Metadata and privacy</b> (<code>metadata</code>, <code>privacy</code>, 3 rules)</summary>
 
 | Rule | Severity | Objective |
 |---|:---:|---|
-| `personal-data.tax-id` | 🟠 | Brazilian CPF or CNPJ numbers. |
-| `personal-data.real-data-in-fixture` | 🟠 | Real personal data inside test fixtures. |
-| `personal-data.pix-key` | 🟠 | Pix keys, which identify a person and can receive payments. |
-| `personal-data.private-term` | 🟠 | Any term from your private denylist (kept outside every repository) showing up in the repository. |
-| `personal-data.email` | 🟡 | Personal e-mail addresses. |
-| `personal-data.phone` | 🟡 | Phone numbers. |
-| `personal-data.private-ip` | 🔵 | Private or Tailscale IP addresses that reveal your network layout. |
-| `personal-data.user-path` | 🔵 | User paths such as `C:\Users\name`. |
 | `metadata.gps` | 🟠 | GPS coordinates in photo and file metadata. |
 | `metadata.author-serial-or-path` | 🟡 | Author names, serial numbers or local paths in file metadata. |
-| `authors.personal-email` | 🟡 🌐 | Personal e-mail addresses in public commits. |
 | `privacy.missing-policy` | 🟡 | No privacy policy where one is needed. |
-
 </details>
 
 <details>
@@ -521,7 +552,7 @@ The tests that run the real tools (Gitleaks, Opengrep, Safe Anything, zizmor, ac
 
 ## ⚠️ Limitations
 
-- Only `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions`, `waivers`, `sast`, `patterns`, `actions`, `dependencies` and `licenses` run today. The other connectors (see the roadmap) appear as `not_verified` ("not available yet").
+- Only `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions`, `waivers`, `sast`, `patterns`, `actions`, `dependencies`, `licenses`, `personal-data` and `authors` run today. The other connectors (see the roadmap) appear as `not_verified` ("not available yet").
 - In application code, `secure-defaults` only sees TLS settings written in the code itself. A value read when the program runs (an environment variable, a configuration file) is not checked. This includes a key-exchange group list read from an environment variable.
 - `secure-defaults` does not follow a relative `include` of a file that is not itself a candidate (for example `include snippets/tls.inc;` in nginx). An `include` of a file outside the repository is not followed either: it is listed under `coverage.excluded` (out of coverage) and does not change the verdict.
 - `secrets` scans a flattened temporary copy of the scope, so Gitleaks' default folder exclusions (such as `node_modules/` and `vendor/`) do not apply. This can add findings, never hide them. Files over 5,000,000 bytes are skipped and listed in the coverage with the reason.
