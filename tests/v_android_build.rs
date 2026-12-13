@@ -7,7 +7,7 @@ use repoguard::conectores::android_build::PISO_TARGET_SDK_PLAY;
 use repoguard::conectores::{AndroidBuild, todos};
 use repoguard::config::ConfigProjeto;
 use repoguard::escopo::Escopo;
-use repoguard::i18n::Idioma;
+use repoguard::i18n::{Idioma, t};
 use repoguard::modelo::{Critica, Perfil, Visibilidade};
 use repoguard::stack::{self, Stack};
 use repoguard::validador::{Contexto, Estado, SaidaValidador, Validador, esperado};
@@ -18,6 +18,11 @@ const KTS: &str = "app/build.gradle.kts";
 const GROOVY: &str = "app/build.gradle";
 
 fn rodar(arquivos: &[(&str, &str)]) -> SaidaValidador {
+    let (_d, ctx) = contexto(arquivos);
+    AndroidBuild.executar(&ctx).unwrap()
+}
+
+fn contexto(arquivos: &[(&str, &str)]) -> (TempDir, Contexto) {
     let d = TempDir::new().unwrap();
     let mut caminhos = Vec::new();
     for (rel, conteudo) in arquivos {
@@ -36,7 +41,15 @@ fn rodar(arquivos: &[(&str, &str)]) -> SaidaValidador {
         config: ConfigProjeto::default(),
         denylist: None,
     };
-    AndroidBuild.executar(&ctx).unwrap()
+    (d, ctx)
+}
+
+/// Roda o validador e mede só a varredura (sem escrever os arquivos nem detectar a stack).
+fn rodar_medindo(arquivos: &[(&str, &str)]) -> (SaidaValidador, std::time::Duration) {
+    let (_d, ctx) = contexto(arquivos);
+    let inicio = std::time::Instant::now();
+    let s = AndroidBuild.executar(&ctx).unwrap();
+    (s, inicio.elapsed())
 }
 
 /// Senha falsa, montada aqui para não existir como literal no fonte.
@@ -307,4 +320,142 @@ fn nao_aplica_sem_stack_android() {
         denylist: None,
     };
     assert!(!AndroidBuild.aplica(&ctx));
+}
+
+fn nv_textos(s: &SaidaValidador) -> Vec<String> {
+    s.nao_verificados
+        .iter()
+        .map(|n| format!("{} | {}", n.o_que.em(Idioma::En), t(Idioma::En, &n.motivo)))
+        .collect()
+}
+
+/// I-1: o plugin de app aplicado por alias ou id com "application" no nome conta como app.
+#[test]
+fn app_por_alias_ou_id_de_convencao() {
+    // Modelo do assistente KMP.
+    let g = "plugins {\n    alias(libs.plugins.kotlinMultiplatform)\n    alias(libs.plugins.androidApplication)\n}\n\
+             android {\n    defaultConfig { targetSdk = 33 }\n    buildTypes {\n        getByName(\"release\") {\n            \
+             isMinifyEnabled = false\n        }\n    }\n}\n";
+    let s = rodar(&[("composeApp/build.gradle.kts", g)]);
+    assert_eq!(regras(&s, MINIFY).len(), 1, "{:?}", s.criticas);
+    assert_eq!(regras(&s, TARGET).len(), 1, "{:?}", s.criticas);
+    // Estilo nowinandroid (convention plugin).
+    let g = "plugins {\n    alias(libs.plugins.nowinandroid.android.application)\n}\nandroid {\n    defaultConfig { targetSdk = 35 }\n    \
+             buildTypes {\n        release {\n            isMinifyEnabled = false\n        }\n    }\n}\n";
+    let s = rodar(&[(KTS, g)]);
+    assert_eq!(regras(&s, MINIFY).len(), 1, "{:?}", s.criticas);
+    // Id Groovy de convenção e o catálogo com hífen.
+    let g = "plugins {\n    id 'androidApplication'\n}\nandroid {\n  defaultConfig { targetSdkVersion 35 }\n  \
+             buildTypes { release { minifyEnabled false } }\n}\n";
+    assert_eq!(regras(&rodar(&[(GROOVY, g)]), MINIFY).len(), 1);
+    // A raiz que só declara o plugin (`apply false`) não é módulo de app, e o `application` da JVM também não.
+    let raiz = "plugins {\n    alias(libs.plugins.android.application) apply false\n    \
+                id(\"com.android.application\") version \"8.7.0\" apply false\n}\n";
+    let jvm = "plugins {\n    id(\"application\")\n}\n";
+    let s = rodar(&[("build.gradle.kts", raiz), ("server/build.gradle.kts", jvm)]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    assert!(s.nao_verificados.is_empty(), "{:?}", nv_textos(&s));
+}
+
+/// I-1: módulo com `android {` ou com manifesto com `<application>` cujo tipo não se decide vira
+/// `not_verified` parcial que nomeia o módulo, nunca `ok` calado.
+#[test]
+fn tipo_de_modulo_indefinido_e_nao_verificado() {
+    let g = "plugins {\n    id(\"minha.convencao\")\n}\nandroid {\n    buildTypes {\n        release {\n            \
+             isMinifyEnabled = false\n        }\n    }\n}\n";
+    let s = rodar(&[("feature/build.gradle.kts", g)]);
+    assert!(regras(&s, MINIFY).is_empty(), "{:?}", s.criticas);
+    let nv = nv_textos(&s);
+    assert_eq!(nv.len(), 1, "{nv:?}");
+    assert!(nv[0].contains("`feature`"), "{nv:?}");
+    // Sem bloco `android`, mas com manifesto `main` que tem `<application>`.
+    let g = "plugins {\n    id(\"minha.convencao\")\n}\n";
+    let m = "<manifest><application android:label=\"x\"/></manifest>";
+    let s = rodar(&[
+        ("outro/build.gradle.kts", g),
+        ("outro/src/main/AndroidManifest.xml", m),
+    ]);
+    let nv = nv_textos(&s);
+    assert_eq!(nv.len(), 1, "{nv:?}");
+    assert!(nv[0].contains("`outro`"), "{nv:?}");
+    // Biblioteca (por id ou por alias) com `android {`: decidido, sem NV.
+    let lib = "plugins {\n    alias(libs.plugins.android.library)\n}\nandroid {\n    namespace = \"x\"\n}\n";
+    let lib2 =
+        "plugins {\n    id(\"com.android.library\")\n}\nandroid {\n    namespace = \"y\"\n}\n";
+    let s = rodar(&[
+        ("core/build.gradle.kts", lib),
+        ("data/build.gradle.kts", lib2),
+        ("core/src/main/AndroidManifest.xml", m),
+    ]);
+    assert!(s.nao_verificados.is_empty(), "{:?}", nv_textos(&s));
+}
+
+/// I-6: literal de reserva ou concatenado na senha de assinatura é crítico e mascarado.
+#[test]
+fn senha_literal_de_reserva_ou_concatenada() {
+    let p = senha();
+    let casos = [
+        format!("storePassword = System.getenv(\"KS_PASS\") ?: \"{p}\""),
+        format!("keyPassword = (System.getenv(\"KEY_PASS\") ?: \"{p}\")"),
+        format!("storePassword = System.getenv(\"KS_PASS\") ?: '{p}'"),
+        format!("storePassword = \"{p}\" + \"\""),
+        format!("storePassword = prefixo + \"{p}\""),
+        format!("storePassword = System.getenv(\"KS_PASS\") || \"{p}\""),
+        format!("storePassword = Optional.ofNullable(System.getenv(\"KS\")).orElse(\"{p}\")"),
+        format!("storePassword = providers.gradleProperty(\"ks\").getOrElse {{ \"{p}\" }}"),
+    ];
+    for caso in &casos {
+        let extra = format!(
+            "    signingConfigs {{\n        create(\"release\") {{\n            {caso}\n        }}\n    }}"
+        );
+        let s = rodar(&[(KTS, &kts("            isMinifyEnabled = true", &extra))]);
+        let c = regras(&s, SENHA);
+        assert_eq!(c.len(), 1, "{caso}: {:?}", s.criticas);
+        let e = c[0].evidencia.em(Idioma::En);
+        assert!(e.starts_with("[REDACTED:"), "{e}");
+        assert!(!e.contains(&p), "{e}");
+    }
+    // Só leitura externa, ou só cadeia vazia: nada.
+    let limpos = [
+        "storePassword = System.getenv(\"KS_PASS\")",
+        "storePassword = \"\"",
+        "storePassword = System.getenv(\"KS_PASS\") ?: \"\"",
+        "storePassword = keystoreProperties[\"storePassword\"] as String",
+        "storePassword = project.findProperty(\"ks\").toString()",
+        "storePassword = \"${System.getenv(\"KS\")}\"",
+    ];
+    for caso in limpos {
+        let extra = format!(
+            "    signingConfigs {{\n        create(\"release\") {{\n            {caso}\n        }}\n    }}"
+        );
+        let s = rodar(&[(KTS, &kts("            isMinifyEnabled = true", &extra))]);
+        assert!(regras(&s, SENHA).is_empty(), "{caso}: {:?}", s.criticas);
+    }
+}
+
+/// M-3: `targetSdk` de `lint {}` e `testOptions {}` não é o do app.
+#[test]
+fn target_sdk_de_lint_e_testoptions_nao_conta() {
+    let extra = "    lint {\n        targetSdk = 30\n    }\n    testOptions {\n        targetSdk = 30\n    }";
+    let s = rodar(&[(KTS, &kts("            isMinifyEnabled = true", extra))]);
+    assert!(regras(&s, TARGET).is_empty(), "{:?}", s.criticas);
+}
+
+/// M-1 e M-11: leitura linear de um arquivo de 4 MB, e o mesmo `not_verified` agregado por arquivo e item.
+#[test]
+fn gradle_grande_e_linear_e_nv_agregado() {
+    let g = ")\n{\n".repeat(1_000_000);
+    let (s, tempo) = rodar_medindo(&[(KTS, &g)]);
+    assert!(tempo.as_secs_f64() < 2.0, "{tempo:?}");
+    assert_eq!(s.cobertura.itens_varridos, 1);
+    let mut g = String::from(
+        "plugins { id(\"com.android.application\") }\nandroid {\n defaultConfig { targetSdk = 35 }\n buildTypes {\n",
+    );
+    while g.len() < 4_000_000 {
+        g.push_str("  release { isMinifyEnabled = x }\n");
+    }
+    g.push_str(" }\n}\n");
+    let (s, tempo) = rodar_medindo(&[(KTS, &g)]);
+    assert_eq!(s.nao_verificados.len(), 1, "{}", s.nao_verificados.len());
+    assert!(tempo.as_secs_f64() < 2.0, "{tempo:?}");
 }

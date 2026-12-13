@@ -9,18 +9,24 @@
 //!   de aplicativo.
 //! - `lint-abort-disabled`: `abortOnError` ou `checkReleaseBuilds` falso em `lint {}`/`lintOptions {}`.
 //!
+//! Módulo de aplicativo: aplica `com.android.application`, ou um alias ou id de plugin com "application" no
+//! nome (catálogo de versões, convention plugin). Módulo com `android {` (ou com manifesto `main` que tem
+//! `<application>`) cujo tipo não se decide vira `not_verified` parcial que nomeia o módulo.
+//!
 //! Valor que não é literal (variável, catálogo de versões, propriedade) e módulo de aplicativo sem a
-//! declaração viram `not_verified` parcial com o motivo, nunca crítica adivinhada nem `ok` calado.
+//! declaração viram `not_verified` parcial com o motivo, nunca crítica adivinhada nem `ok` calado. O mesmo
+//! `not_verified` (arquivo e item) sai uma vez só.
 
 pub mod gradle;
 
-use crate::conectores::android_manifest::em_pasta_gerada;
+use crate::conectores::android_manifest::{em_pasta_gerada, xml};
 use crate::escopo::Escopo;
 use crate::i18n::{Msg, msg};
 use crate::modelo::{Cobertura, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Texto};
 use crate::stack::Stack;
 use crate::validador::{Contexto, SaidaValidador, Validador};
-use gradle::{Arquivo, Valor};
+use gradle::{Arquivo, TipoModulo, Valor};
+use std::collections::{BTreeSet, HashSet};
 
 const ID: &str = "android-build";
 const SENHA: &str = "android-build.signing-password-in-git";
@@ -51,6 +57,12 @@ fn eh_gradle(caminho: &str) -> bool {
 struct Execucao<'a> {
     escopo: &'a Escopo,
     saida: SaidaValidador,
+    nv_vistos: BTreeSet<(String, String)>,
+}
+
+/// A pasta do módulo de um `build.gradle(.kts)` (`.` na raiz).
+fn modulo(caminho: &str) -> &str {
+    caminho.rsplit_once('/').map_or(".", |(p, _)| p)
 }
 
 impl Execucao<'_> {
@@ -75,6 +87,12 @@ impl Execucao<'_> {
     }
 
     fn nao_verificado(&mut self, arquivo: &str, item: &str, motivo: Msg) {
+        if !self
+            .nv_vistos
+            .insert((arquivo.to_string(), item.to_string()))
+        {
+            return;
+        }
         self.saida.nao_verificados.push(NaoVerificado {
             validador: ID.to_string(),
             o_que: Texto::Msg(msg::android_build_setting_in_file(arquivo, item)),
@@ -87,10 +105,44 @@ impl Execucao<'_> {
         let a = Arquivo::novo(texto);
         self.senhas(caminho, &a);
         self.lint(caminho, &a);
-        if a.eh_app() {
-            self.minify(caminho, &a);
-            self.target(caminho, &a);
+        match a.tipo() {
+            TipoModulo::App => {
+                self.minify(caminho, &a);
+                self.target(caminho, &a);
+            }
+            TipoModulo::NaoApp => {}
+            TipoModulo::Indefinido => {
+                if a.tem_bloco_android() || self.manifesto_com_aplicacao(modulo(caminho)) {
+                    let m = modulo(caminho).to_string();
+                    self.saida.nao_verificados.push(NaoVerificado {
+                        validador: ID.to_string(),
+                        o_que: Texto::Msg(msg::android_build_module_in_file(caminho, &m)),
+                        motivo: msg::android_build_module_type_unresolved(),
+                        como_resolver: msg::android_build_fix_module_type(),
+                    });
+                }
+            }
         }
+    }
+
+    /// `true` se `<módulo>/src/main/AndroidManifest.xml` existe e tem `<application>`.
+    fn manifesto_com_aplicacao(&self, modulo: &str) -> bool {
+        let m = if modulo == "." {
+            "src/main/AndroidManifest.xml".to_string()
+        } else {
+            format!("{modulo}/src/main/AndroidManifest.xml")
+        };
+        let existe = self
+            .escopo
+            .rastreados
+            .iter()
+            .chain(&self.escopo.nao_rastreados)
+            .any(|c| *c == m);
+        existe
+            && self.escopo.ler(&m).is_some_and(|b| {
+                xml::ler(&String::from_utf8_lossy(&b))
+                    .is_ok_and(|r| r.filhos_de("application").next().is_some())
+            })
     }
 
     fn senhas(&mut self, caminho: &str, a: &Arquivo) {
@@ -98,9 +150,7 @@ impl Execucao<'_> {
             if a.ancestrais(at.pos).contains(&"debug") {
                 continue;
             }
-            if let Valor::Texto(t) = &at.valor
-                && !t.is_empty()
-            {
+            if a.tem_literal_no_valor(&at) {
                 self.critica(
                     SENHA,
                     caminho,
@@ -144,38 +194,44 @@ impl Execucao<'_> {
             );
             return;
         }
-        let atrib = a.atribuicoes(CHAVES_MINIFY);
-        for (abre, fecha) in blocos {
-            let dentro: Vec<_> = atrib
-                .iter()
-                .filter(|at| at.pos > abre && at.pos < fecha)
-                .filter(|at| a.ancestrais(at.pos).last() == Some(&"release"))
-                .collect();
-            if dentro.is_empty() {
+        // Cada atribuição vai para o bloco `release` que a envolve diretamente (linear no arquivo).
+        let aberturas: HashSet<usize> = blocos.iter().map(|(abre, _)| *abre).collect();
+        let mut com_minify: HashSet<usize> = HashSet::new();
+        let mut dentro = Vec::new();
+        for at in a.atribuicoes(CHAVES_MINIFY) {
+            if let Some(abre) = a.abertura_interna(at.pos)
+                && aberturas.contains(&abre)
+            {
+                com_minify.insert(abre);
+                dentro.push(at);
+            }
+        }
+        for (abre, _) in &blocos {
+            if !com_minify.contains(abre) {
                 self.critica(
                     MINIFY,
                     caminho,
-                    a.linha(abre),
+                    a.linha(*abre),
                     Evidencia::msg(msg::android_build_minify_not_set()),
                 );
             }
-            for at in dentro {
-                match at.valor {
-                    Valor::Booleano(false) => self.critica(
-                        MINIFY,
-                        caminho,
-                        a.linha(at.pos),
-                        Evidencia::texto(format!("{} = false", at.chave)),
-                    ),
-                    Valor::Booleano(true) => {}
-                    _ => self.nao_verificado(caminho, &at.chave, msg::android_build_not_literal()),
-                }
+        }
+        for at in dentro {
+            match at.valor {
+                Valor::Booleano(false) => self.critica(
+                    MINIFY,
+                    caminho,
+                    a.linha(at.pos),
+                    Evidencia::texto(format!("{} = false", at.chave)),
+                ),
+                Valor::Booleano(true) => {}
+                _ => self.nao_verificado(caminho, &at.chave, msg::android_build_not_literal()),
             }
         }
     }
 
     fn target(&mut self, caminho: &str, a: &Arquivo) {
-        let atrib = a.atribuicoes(gradle::CHAVES_TARGET);
+        let atrib = gradle::atribuicoes_de_target(a);
         if atrib.is_empty() {
             self.nao_verificado(caminho, "targetSdk", msg::android_build_not_declared());
             return;
@@ -228,6 +284,7 @@ impl Validador for AndroidBuild {
         let mut e = Execucao {
             escopo,
             saida: SaidaValidador::default(),
+            nv_vistos: BTreeSet::new(),
         };
         let mut varridos = 0u64;
         let mut fora = Vec::new();

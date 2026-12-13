@@ -28,3 +28,6 @@ messages:
   android-build.not_literal: "la valeur n'est pas littérale (variable, catalogue de versions, propriété ou appel de fonction), et repo-guard n'exécute pas Gradle"
   android-build.not_declared: "non déclaré dans ce module d'application ; il peut venir d'un convention plugin ou du build racine"
   android-build.fix_check_value: "vérifiez la valeur effective à la main"
+  android-build.module_in_file: "module `{module}` (`{file}`)"
+  android-build.module_type_unresolved: "le module a une configuration Android, mais ni le plugin d'application ni un plugin de bibliothèque n'a été reconnu : la minification de la release et le targetSdk n'ont pas été vérifiés"
+  android-build.fix_module_type: "appliquez le plugin Android par un id ou un alias contenant `application` ou `library`, ou vérifiez à la main la minification et le targetSdk"

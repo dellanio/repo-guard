@@ -9,9 +9,14 @@
 //!    literal (booleano, inteiro, cadeia sem interpolação), uma cadeia interpolada ou uma expressão. Só o
 //!    literal é julgado; o resto é "não dá para saber sem executar".
 //!
-//! Público para o `android-manifest`, que lê daqui o `targetSdk` do módulo.
+//! Público para o `android-manifest`, que lê daqui o `targetSdk` e o tipo do módulo, e para o
+//! `android-webview`, que usa a mesma leitura em Kotlin e Java.
+//!
+//! Tudo é linear no tamanho do arquivo: as linhas têm índice (busca binária), os parênteses são casados numa
+//! passada e cada bloco guarda o pai, de modo que achar os blocos que envolvem um ponto custa a profundidade.
 
 use regex::Regex;
+use std::collections::HashMap;
 use std::sync::LazyLock;
 
 /// O valor de uma atribuição.
@@ -27,12 +32,26 @@ pub enum Valor {
     Expressao,
 }
 
-/// Uma atribuição achada: a chave como escrita, a posição (byte) da chave e o valor.
+/// Uma atribuição achada: a chave como escrita, a posição (byte) da chave, o valor e onde o valor começa.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Atribuicao {
     pub chave: String,
     pub pos: usize,
     pub valor: Valor,
+    /// Byte onde o lado direito começa, e se ele veio entre parênteses (`chave(valor)`).
+    pub inicio_valor: usize,
+    pub entre_parenteses: bool,
+}
+
+/// O tipo do módulo pelo plugin que o arquivo aplica.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TipoModulo {
+    /// `com.android.application`, ou alias ou id de plugin com "application" no nome (convenção, catálogo).
+    App,
+    /// Biblioteca, `dynamic-feature`, `com.android.test`: entra num app, não é o app.
+    NaoApp,
+    /// Nenhum dos dois reconhecido.
+    Indefinido,
 }
 
 #[derive(Clone, Debug)]
@@ -41,15 +60,22 @@ struct Bloco {
     nomes: Vec<String>,
     abre: usize,
     fecha: usize,
+    pai: Option<usize>,
 }
 
 /// Um arquivo Gradle lido.
 pub struct Arquivo {
-    original: String,
     limpo: String,
     em_cadeia: Vec<bool>,
     blocos: Vec<Bloco>,
+    /// Início (byte) de cada linha.
+    linhas: Vec<usize>,
+    /// Para cada `)` em código, o `(` que casa.
+    parenteses: HashMap<usize, usize>,
 }
+
+/// Até onde o lado direito de uma atribuição é lido (um valor real é curto; isto evita custo quadrático).
+const MAX_VALOR: usize = 4096;
 
 /// Chamadas cujo argumento de cadeia dá nome ao bloco (`getByName("release") {`).
 const CHAMADAS_COM_NOME: &[&str] = &["getByName", "named", "create", "register", "maybeCreate"];
@@ -122,14 +148,45 @@ fn limpar(texto: &str) -> (String, Vec<bool>) {
 impl Arquivo {
     pub fn novo(texto: &str) -> Arquivo {
         let (limpo, em_cadeia) = limpar(texto);
+        let linhas = std::iter::once(0)
+            .chain(
+                texto
+                    .bytes()
+                    .enumerate()
+                    .filter(|(_, c)| *c == b'\n')
+                    .map(|(i, _)| i + 1),
+            )
+            .collect();
         let mut a = Arquivo {
-            original: texto.to_string(),
             limpo,
             em_cadeia,
             blocos: Vec::new(),
+            linhas,
+            parenteses: HashMap::new(),
         };
+        a.parenteses = a.casar_parenteses();
         a.blocos = a.achar_blocos();
         a
+    }
+
+    fn casar_parenteses(&self) -> HashMap<usize, usize> {
+        let mut pilha = Vec::new();
+        let mut m = HashMap::new();
+        for (i, c) in self.limpo.bytes().enumerate() {
+            if !self.em_codigo(i) {
+                continue;
+            }
+            match c {
+                b'(' => pilha.push(i),
+                b')' => {
+                    if let Some(a) = pilha.pop() {
+                        m.insert(i, a);
+                    }
+                }
+                _ => {}
+            }
+        }
+        m
     }
 
     /// O texto sem comentários (cadeias preservadas).
@@ -144,12 +201,13 @@ impl Arquivo {
 
     /// Linha (a partir de 1) da posição `pos`.
     pub fn linha(&self, pos: usize) -> u32 {
-        let pos = pos.min(self.original.len());
-        self.original.as_bytes()[..pos]
-            .iter()
-            .filter(|c| **c == b'\n')
-            .count() as u32
-            + 1
+        self.linhas.partition_point(|&s| s <= pos) as u32
+    }
+
+    /// O byte onde começa a linha de `pos`.
+    pub fn inicio_da_linha(&self, pos: usize) -> usize {
+        let n = self.linhas.partition_point(|&s| s <= pos);
+        self.linhas[n.saturating_sub(1)]
     }
 
     fn achar_blocos(&self) -> Vec<Bloco> {
@@ -166,6 +224,7 @@ impl Arquivo {
                         nomes: self.nome_antes(i),
                         abre: i,
                         fecha: b.len(),
+                        pai: pilha.last().copied(),
                     });
                     pilha.push(blocos.len() - 1);
                 }
@@ -189,27 +248,10 @@ impl Arquivo {
         }
         let mut argumento: Option<String> = None;
         if j > 0 && b[j - 1] == b')' && self.em_codigo(j - 1) {
-            // Volta até o `(` que casa, fora de cadeia.
-            let mut prof = 0i32;
-            let mut k = j - 1;
-            loop {
-                if self.em_codigo(k) {
-                    match b[k] {
-                        b')' => prof += 1,
-                        b'(' => {
-                            prof -= 1;
-                            if prof == 0 {
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                if k == 0 {
-                    return Vec::new();
-                }
-                k -= 1;
-            }
+            // O `(` que casa, fora de cadeia.
+            let Some(&k) = self.parenteses.get(&(j - 1)) else {
+                return Vec::new();
+            };
             let args = &self.limpo[k + 1..j - 1];
             argumento = PRIMEIRA_CADEIA
                 .captures(args)
@@ -248,37 +290,59 @@ impl Arquivo {
         nomes
     }
 
+    /// O índice do bloco mais interno que envolve `pos`. Os blocos estão em ordem de abertura e bem
+    /// aninhados: o último aberto antes de `pos` ou o envolve, ou algum ancestral dele envolve.
+    fn interno(&self, pos: usize) -> Option<usize> {
+        let n = self.blocos.partition_point(|bl| bl.abre < pos);
+        let mut k = n.checked_sub(1)?;
+        loop {
+            if pos < self.blocos[k].fecha {
+                return Some(k);
+            }
+            k = self.blocos[k].pai?;
+        }
+    }
+
+    /// Os índices dos blocos que envolvem `pos`, do mais interno ao mais externo.
+    fn envolventes(&self, pos: usize) -> Vec<usize> {
+        let mut v = Vec::new();
+        let mut k = self.interno(pos);
+        while let Some(i) = k {
+            v.push(i);
+            k = self.blocos[i].pai;
+        }
+        v
+    }
+
     /// As posições dos `{` dos blocos que envolvem `pos`, do mais interno ao mais externo.
     pub fn aberturas(&self, pos: usize) -> Vec<usize> {
-        let mut v: Vec<usize> = self
-            .blocos
-            .iter()
-            .filter(|bl| bl.abre < pos && pos < bl.fecha)
-            .map(|bl| bl.abre)
-            .collect();
-        v.sort_unstable_by(|a, b| b.cmp(a));
-        v
+        self.envolventes(pos)
+            .into_iter()
+            .map(|i| self.blocos[i].abre)
+            .collect()
     }
 
     /// Onde fecha o bloco que abre em `abre` (o fim do texto se nunca fecha).
     pub fn fecha(&self, abre: usize) -> Option<usize> {
+        let i = self.blocos.partition_point(|bl| bl.abre < abre);
         self.blocos
-            .iter()
-            .find(|bl| bl.abre == abre)
+            .get(i)
+            .filter(|bl| bl.abre == abre)
             .map(|bl| bl.fecha)
     }
 
     /// Os nomes dos blocos que envolvem `pos`, do mais externo ao mais interno, já achatados.
     pub fn ancestrais(&self, pos: usize) -> Vec<&str> {
-        let mut v: Vec<&Bloco> = self
-            .blocos
-            .iter()
-            .filter(|bl| bl.abre < pos && pos < bl.fecha)
-            .collect();
-        v.sort_by_key(|bl| bl.abre);
-        v.iter()
-            .flat_map(|bl| bl.nomes.iter().map(String::as_str))
+        self.envolventes(pos)
+            .into_iter()
+            .rev()
+            .flat_map(|i| self.blocos[i].nomes.iter().map(String::as_str))
             .collect()
+    }
+
+    /// A posição do `{` do bloco mais interno que envolve `pos`.
+    pub fn abertura_interna(&self, pos: usize) -> Option<usize> {
+        self.interno(pos).map(|i| self.blocos[i].abre)
     }
 
     /// As faixas `(abre, fecha)` dos blocos cujo último nome é `nome` e que estão dentro de um bloco (ou
@@ -300,11 +364,22 @@ impl Arquivo {
     /// As atribuições das chaves `chaves` (e de `set<Chave>`) em código, na ordem do arquivo.
     pub fn atribuicoes(&self, chaves: &[&str]) -> Vec<Atribuicao> {
         let mut v = Vec::new();
-        for m in IDENT.find_iter(&self.limpo) {
-            if !self.em_codigo(m.start()) {
+        let b = self.limpo.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            // Identificadores achados à mão: a regex custa caro em arquivo grande nos builds de teste.
+            if !(b[i].is_ascii_alphabetic() || b[i] == b'_') || (i > 0 && eh_ident(b[i - 1])) {
+                i += 1;
                 continue;
             }
-            let palavra = m.as_str();
+            let ini = i;
+            while i < b.len() && eh_ident(b[i]) {
+                i += 1;
+            }
+            if !self.em_codigo(ini) {
+                continue;
+            }
+            let palavra = &self.limpo[ini..i];
             let chave = chaves.iter().find(|c| {
                 **c == palavra
                     || palavra.strip_prefix("set").is_some_and(|r| {
@@ -315,19 +390,22 @@ impl Arquivo {
                     })
             });
             let Some(chave) = chave else { continue };
-            if let Some(valor) = self.valor_depois(m.end()) {
+            if let Some((valor, inicio_valor, entre_parenteses)) = self.valor_depois(i) {
                 v.push(Atribuicao {
                     chave: (*chave).to_string(),
-                    pos: m.start(),
+                    pos: ini,
                     valor,
+                    inicio_valor,
+                    entre_parenteses,
                 });
             }
         }
         v
     }
 
-    /// O valor atribuído a partir de `i` (logo depois da chave), ou `None` se não é atribuição.
-    fn valor_depois(&self, mut i: usize) -> Option<Valor> {
+    /// O valor atribuído a partir de `i` (logo depois da chave), com o byte onde ele começa e se veio entre
+    /// parênteses, ou `None` se não é atribuição.
+    fn valor_depois(&self, mut i: usize) -> Option<(Valor, usize, bool)> {
         let b = self.limpo.as_bytes();
         let espacos = |i: &mut usize| {
             while *i < b.len() && (b[*i] == b' ' || b[*i] == b'\t') {
@@ -359,6 +437,8 @@ impl Arquivo {
         if matches!(c, b'\n' | b'\r' | b')' | b',' | b'.' | b'}' | b'{' | b';') {
             return None;
         }
+        let inicio = i;
+        let r = |v: Valor| Some((v, inicio, parenteses));
         // Onde o valor termina e o que vem depois decide se é literal simples.
         let termina_ok = |j: usize| -> bool {
             let mut k = j;
@@ -377,16 +457,16 @@ impl Arquivo {
                 j += 1;
             }
             if j >= b.len() || b[j] != aspa {
-                return Some(Valor::Expressao);
+                return r(Valor::Expressao);
             }
             let conteudo = &self.limpo[ini..j];
             if !termina_ok(j + 1) {
-                return Some(Valor::Expressao);
+                return r(Valor::Expressao);
             }
             if aspa == b'"' && conteudo.contains('$') {
-                return Some(Valor::Interpolado);
+                return r(Valor::Interpolado);
             }
-            return Some(Valor::Texto(conteudo.to_string()));
+            return r(Valor::Texto(conteudo.to_string()));
         }
         let mut j = i;
         while j < b.len() && eh_ident(b[j]) {
@@ -394,31 +474,168 @@ impl Arquivo {
         }
         let token = &self.limpo[i..j];
         if !termina_ok(j) {
-            return Some(Valor::Expressao);
+            return r(Valor::Expressao);
         }
         if let Ok(n) = token.parse::<u32>() {
-            return Some(Valor::Inteiro(n));
+            return r(Valor::Inteiro(n));
         }
         match token {
-            "true" => Some(Valor::Booleano(true)),
-            "false" => Some(Valor::Booleano(false)),
-            _ => Some(Valor::Expressao),
+            "true" => r(Valor::Booleano(true)),
+            "false" => r(Valor::Booleano(false)),
+            _ => r(Valor::Expressao),
         }
     }
 
-    /// `true` se o arquivo aplica o plugin de aplicativo Android.
-    pub fn eh_app(&self) -> bool {
-        APP.is_match(&self.limpo)
+    /// O tipo do módulo pelos plugins aplicados: `id(...)`, `id '...'`, `alias(...)`, `apply plugin:` e
+    /// `apply(plugin = ...)`. Declaração com `apply false` (a raiz que só fixa a versão) não conta. O
+    /// `application` puro é o plugin da JVM, não o do Android.
+    pub fn tipo(&self) -> TipoModulo {
+        let mut nao_app = false;
+        for c in PLUGIN.captures_iter(&self.limpo) {
+            let m = c.get(0).expect("grupo 0");
+            if !self.em_codigo(m.start()) {
+                continue;
+            }
+            let fim_linha = self.limpo[m.end()..]
+                .find('\n')
+                .map_or(self.limpo.len(), |k| m.end() + k);
+            let resto = &self.limpo[m.end()..fim_linha];
+            if APPLY_FALSE.is_match(resto) {
+                continue;
+            }
+            let nome = c
+                .get(1)
+                .or_else(|| c.get(2))
+                .or_else(|| c.get(3))
+                .map_or("", |g| g.as_str())
+                .to_ascii_lowercase();
+            if nome == "application" {
+                continue;
+            }
+            if nome.contains("application") {
+                return TipoModulo::App;
+            }
+            if nome.contains("library")
+                || nome.contains("dynamic-feature")
+                || nome.contains("dynamicfeature")
+                || nome == "com.android.test"
+            {
+                nao_app = true;
+            }
+        }
+        if nao_app {
+            TipoModulo::NaoApp
+        } else {
+            TipoModulo::Indefinido
+        }
+    }
+
+    /// `true` se o arquivo tem um bloco `android { }` (no topo ou pontuado, como `android.buildTypes {`).
+    pub fn tem_bloco_android(&self) -> bool {
+        self.blocos
+            .iter()
+            .any(|bl| bl.pai.is_none() && bl.nomes.first().is_some_and(|n| n == "android"))
+    }
+
+    /// `true` se o lado direito da atribuição tem uma cadeia literal não vazia, sem interpolação, usada como
+    /// valor: sozinha, como reserva (`?:`, `||`, `.orElse(...)`, `getOrElse { ... }`) ou concatenada (`+`).
+    /// Cadeia que é argumento de chamada (`System.getenv("X")`, `props["x"]`) não conta.
+    pub fn tem_literal_no_valor(&self, at: &Atribuicao) -> bool {
+        let b = self.limpo.as_bytes();
+        let ini = at.inicio_valor;
+        let teto = (ini + MAX_VALOR).min(b.len());
+        let mut prof = 0i32;
+        let mut i = ini;
+        while i < teto {
+            if self.em_codigo(i) {
+                match b[i] {
+                    b'(' | b'[' | b'{' => prof += 1,
+                    b')' | b']' | b'}' => {
+                        prof -= 1;
+                        if prof < 0 {
+                            break;
+                        }
+                    }
+                    b'\n' | b';' if prof == 0 => break,
+                    b'"' | b'\'' => {
+                        let aspa = b[i];
+                        let mut j = i + 1;
+                        while j < b.len() && self.em_cadeia[j] {
+                            j += 1;
+                        }
+                        let fechou = j < b.len() && b[j] == aspa;
+                        let conteudo = &self.limpo[i + 1..j.min(b.len())];
+                        if fechou
+                            && !conteudo.is_empty()
+                            && !(aspa == b'"' && conteudo.contains('$'))
+                            && (self.antes_e_valor(ini, i) || self.depois_concatena(j + 1))
+                        {
+                            return true;
+                        }
+                        i = j + 1;
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// `true` se o que vem antes de `q` (dentro do valor, que começa em `ini`) faz da cadeia um valor.
+    fn antes_e_valor(&self, ini: usize, q: usize) -> bool {
+        let b = self.limpo.as_bytes();
+        let mut k = q;
+        while k > ini && b[k - 1].is_ascii_whitespace() {
+            k -= 1;
+        }
+        if k <= ini {
+            return true;
+        }
+        let antes = &self.limpo[ini..k];
+        if antes.ends_with("?:") || antes.ends_with("||") || antes.ends_with('+') {
+            return true;
+        }
+        if antes.ends_with('(') || antes.ends_with('{') {
+            let abre = k - 1;
+            let mut j = abre;
+            while j > ini && b[j - 1].is_ascii_whitespace() {
+                j -= 1;
+            }
+            let mut s = j;
+            while s > ini && eh_ident(b[s - 1]) {
+                s -= 1;
+            }
+            let nome = &self.limpo[s..j];
+            return match nome {
+                "orElse" | "getOrElse" | "getOrDefault" => true,
+                // Parêntese de agrupamento: vale o que vem antes dele.
+                "" if b[abre] == b'(' => self.antes_e_valor(ini, abre),
+                _ => false,
+            };
+        }
+        false
+    }
+
+    /// `true` se depois de `j` (fim da cadeia) vem um `+`.
+    fn depois_concatena(&self, j: usize) -> bool {
+        self.limpo[j.min(self.limpo.len())..]
+            .trim_start_matches([' ', '\t'])
+            .starts_with('+')
     }
 }
 
-static IDENT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b[A-Za-z_][A-Za-z0-9_]*\b").expect("regex fixa"));
 static PRIMEIRA_CADEIA: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#""([^"]*)"|'([^']*)'"#).expect("regex fixa"));
-static APP: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"com\.android\.application|plugins\.android\.application\b").expect("regex fixa")
+static PLUGIN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"\bid\s*\(?\s*["']([^"'\n]+)["']|\balias\s*\(\s*([A-Za-z0-9_.\-]+)\s*\)|\bplugin\s*[:=]\s*["']([^"'\n]+)["']"#,
+    )
+    .expect("regex fixa")
 });
+static APPLY_FALSE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[^{}]*\bapply\s*\(?\s*false\b").expect("regex fixa"));
 
 /// O `targetSdk` de um arquivo.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -433,10 +650,25 @@ pub enum Sdk {
 /// As chaves de `targetSdk`.
 pub const CHAVES_TARGET: &[&str] = &["targetSdk", "targetSdkVersion"];
 
+/// Blocos cujo `targetSdk` não é o do app (o do lint e o dos testes).
+const BLOCOS_FORA_DO_TARGET: &[&str] = &["lint", "lintOptions", "testOptions"];
+
+/// As atribuições de `targetSdk` do app: fora de `lint {}`, `lintOptions {}` e `testOptions {}`.
+pub fn atribuicoes_de_target(a: &Arquivo) -> Vec<Atribuicao> {
+    a.atribuicoes(CHAVES_TARGET)
+        .into_iter()
+        .filter(|at| {
+            !a.ancestrais(at.pos)
+                .iter()
+                .any(|n| BLOCOS_FORA_DO_TARGET.contains(n))
+        })
+        .collect()
+}
+
 /// O `targetSdk` do arquivo: o menor literal, ou `NaoResolvido` se alguma declaração não é literal.
 pub fn target_sdk(a: &Arquivo) -> Sdk {
     let mut menor: Option<(u32, usize)> = None;
-    for at in a.atribuicoes(CHAVES_TARGET) {
+    for at in atribuicoes_de_target(a) {
         let n = match &at.valor {
             Valor::Inteiro(n) => Some(*n),
             Valor::Texto(t) => t.trim().parse::<u32>().ok(),

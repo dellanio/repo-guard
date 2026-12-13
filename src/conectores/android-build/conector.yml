@@ -52,3 +52,6 @@ messages:
   android-build.not_literal: "the value is not a literal (variable, version catalog, property or function call), and repo-guard does not run Gradle"
   android-build.not_declared: "not declared in this app module; it may come from a convention plugin or from the root build"
   android-build.fix_check_value: "check the effective value by hand"
+  android-build.module_in_file: "module `{module}` (`{file}`)"
+  android-build.module_type_unresolved: "the module has Android configuration, but neither the Android application plugin nor a library plugin was recognized, so release minification and targetSdk were not checked"
+  android-build.fix_module_type: "apply the Android plugin by an id or alias with `application` or `library` in the name, or check minification and targetSdk by hand"
