@@ -322,7 +322,11 @@ fn fecha_citacao(c: char) -> bool {
 /// dele, ainda na mesma linha, vem a que fecha.
 fn citado(linha: &[u8], ini: usize, fim: usize) -> bool {
     let antes = String::from_utf8_lossy(&linha[..ini]);
-    let mut antes = antes.chars().rev();
+    // Espaços entre a aspa e o trecho são comuns nas aspas francesas (`« texto »`).
+    let mut antes = antes
+        .chars()
+        .rev()
+        .skip_while(|c| matches!(c, ' ' | '\u{a0}' | '\u{202f}'));
     let abre = match antes.next() {
         Some('\\') => antes.next(),
         c => c,

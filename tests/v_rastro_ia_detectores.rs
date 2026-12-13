@@ -352,3 +352,23 @@ fn texto_limpo() {
         "# Projeto\n\nUse `cargo test`. User: admin\nO assistente de instalação.\n",
     );
 }
+
+#[test]
+fn citacao_com_aspas_francesas_e_espaco_nao_acusa() {
+    ignora(
+        Some("texts.fr.yml"),
+        &[
+            "Des phrases comme « décidé ",
+            "dans la conversation » révèlent",
+        ]
+        .concat(),
+    );
+    ignora(
+        Some("texts.fr.yml"),
+        &[
+            "Un texte comme «\u{a0}Bien sûr ! ",
+            "Voici...\u{a0}» suggère",
+        ]
+        .concat(),
+    );
+}
