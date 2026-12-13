@@ -1,0 +1,9 @@
+{
+  "caminho": "/repos/dono/repo/immutable-releases",
+  "status": 200,
+  "link": null,
+  "corpo": {
+    "enabled": false,
+    "enforced_by_owner": false
+  }
+}

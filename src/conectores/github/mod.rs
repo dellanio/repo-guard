@@ -136,8 +136,10 @@ pub fn nota_sem_alvo() -> Msg {
     msg::report_github_not_validated()
 }
 
-/// Consulta `GET /repos/{o}/{r}` (e o plano) e monta o validador. 404 com token é "não existe" (nota);
-/// 404 sem token pode ser um repositório privado e vira `not_verified` inteiro.
+/// Consulta `GET /repos/{o}/{r}` (e o plano) e monta o validador. Um 404 só é "não existe" (nota, sem
+/// validador) quando há token e `GET /user` mostra que o login dele é o próprio dono: aí o token enxerga
+/// todos os repositórios do dono. Nos outros casos (sem token, outro login, dono organização) o 404 pode
+/// ser um repositório que o token não enxerga, e vira `not_verified` inteiro.
 pub fn preparar(alvo: &Alvo, cliente: Arc<dyn ClienteHttp>, token: Option<Token>) -> Preparado {
     let api = Api::new(cliente.as_ref(), token.as_ref());
     let falhou = |motivo: Msg, como: Msg| Preparado {
@@ -158,17 +160,24 @@ pub fn preparar(alvo: &Alvo, cliente: Arc<dyn ClienteHttp>, token: Option<Token>
         }
     };
     if lido.status == 404 {
-        if api.tem_token() {
+        if token_e_do_dono(&api, alvo) {
             return Preparado {
                 validador: None,
                 nota: msg::github_not_validated_missing(),
                 visibilidade: None,
             };
         }
-        return falhou(
-            msg::github_not_found_without_token(),
-            msg::github_fix_token(),
-        );
+        let (motivo, como) = if api.tem_token() {
+            (msg::github_not_found_or_hidden(), msg::github_fix_target())
+        } else {
+            (
+                msg::github_not_found_without_token(),
+                msg::github_fix_token(),
+            )
+        };
+        let mut p = falhou(motivo, como);
+        p.nota = msg::github_not_validated_missing_or_hidden();
+        return p;
     }
     if !lido.sucesso() {
         let (motivo, como) = motivo_da_recusa(&lido, METADATA, api.tem_token());
@@ -199,6 +208,19 @@ pub fn preparar(alvo: &Alvo, cliente: Arc<dyn ClienteHttp>, token: Option<Token>
         nota,
         visibilidade,
     }
+}
+
+/// Há token e o login dele (`GET /user`) é o dono do alvo. Só então um 404 prova que o repositório
+/// não existe.
+fn token_e_do_dono(api: &Api, alvo: &Alvo) -> bool {
+    api.tem_token()
+        && api.get("/user").ok().is_some_and(|l| {
+            l.sucesso()
+                && l.json["type"].as_str() != Some("Organization")
+                && l.json["login"]
+                    .as_str()
+                    .is_some_and(|login| login.eq_ignore_ascii_case(alvo.dono()))
+        })
 }
 
 /// `plan.name` da conta dona: de `/orgs/{o}` (organização) ou de `/user` quando quem autentica é o dono.
@@ -238,6 +260,12 @@ impl Github {
     pub fn como_resolver(&self) -> &Msg {
         &self.como_resolver
     }
+
+    /// A consulta inicial falhou: `executar` devolve o `not_verified` inteiro, e quem monta o relatório
+    /// troca o "como resolver" genérico por [`Github::como_resolver`].
+    pub fn falhou(&self) -> bool {
+        matches!(self.estado, Estado::Falhou(_))
+    }
 }
 
 impl Validador for Github {
@@ -264,6 +292,21 @@ impl Validador for Github {
     }
 }
 
+/// O "como resolver" da consulta inicial que falhou (token, nome novo, …) no lugar do genérico que o
+/// executor põe no `not_verified` inteiro. `como` vem de [`Github::como_resolver`] quando
+/// [`Github::falhou`].
+pub fn ajustar_como_resolver(
+    resultados: &mut [crate::validador::ResultadoValidador],
+    como: Option<Msg>,
+) {
+    let Some(como) = como else { return };
+    for r in resultados.iter_mut().filter(|r| r.id == ID) {
+        if let crate::validador::EstadoValidador::NaoVerificado(n) = &mut r.estado {
+            n.como_resolver = como.clone();
+        }
+    }
+}
+
 // ---- Motivos de não verificado ----
 
 fn motivo_da_falha(f: &Falha) -> (Msg, Msg) {
@@ -282,20 +325,50 @@ fn motivo_da_falha(f: &Falha) -> (Msg, Msg) {
     }
 }
 
-/// Uma resposta 403/404/… sem significado próprio: falta token ou falta permissão.
+/// O texto do GitHub para o motivo: o `detalhe` saneado, ou o nome do status quando o corpo não disse nada.
+fn detalhe(l: &Lido) -> String {
+    if !l.detalhe.is_empty() {
+        return l.detalhe.clone();
+    }
+    match l.status {
+        400 => "Bad Request",
+        403 => "Forbidden",
+        404 => "Not Found",
+        409 => "Conflict",
+        410 => "Gone",
+        422 => "Unprocessable Entity",
+        _ => "-",
+    }
+    .to_string()
+}
+
+/// Uma resposta 4xx sem significado próprio: falta token, falta permissão (403/404) ou outra recusa, que
+/// guarda o texto do GitHub e o endpoint. Nenhuma delas manda "tentar mais tarde".
 fn motivo_da_recusa(l: &Lido, permissao: &str, tem_token: bool) -> (Msg, Msg) {
     if !tem_token {
         (msg::github_needs_token(permissao), msg::github_fix_token())
     } else if matches!(l.status, 403 | 404) {
         (
-            msg::github_no_permission(permissao, l.status),
+            msg::github_no_permission(detalhe(l), &l.caminho, permissao, l.status),
             msg::github_fix_permission(permissao),
         )
     } else {
         (
-            msg::github_unexpected_status(l.status),
-            msg::github_fix_retry(),
+            msg::github_rejected(detalhe(l), &l.caminho, l.status),
+            msg::github_fix_review(),
         )
+    }
+}
+
+/// Uma recusa que é limite do plano ou da visibilidade, não permissão: o texto do GitHub diz isso.
+fn limite_no_texto(l: &Lido) -> Option<Msg> {
+    let t = l.detalhe.to_lowercase();
+    if t.contains("upgrade to github") || t.contains("make this repository public") {
+        Some(msg::github_limit_plan(detalhe(l)))
+    } else if t.contains("not allowed for private repositories") {
+        Some(msg::github_limit_public_only(detalhe(l)))
+    } else {
+        None
     }
 }
 
@@ -338,7 +411,7 @@ pub fn verificar(api: &Api, repo: &Repositorio, publico: bool) -> SaidaValidador
     };
     // A consulta inicial do repositório conta como item lido.
     v.saida.cobertura.itens_varridos = 1;
-    v.branch_padrao();
+    v.branch_padrao(publico);
     v.security_and_analysis(publico);
     v.dependabot();
     v.token_das_actions();
@@ -410,6 +483,34 @@ impl Verificacao<'_> {
         }
     }
 
+    /// Um recurso que o plano ou a visibilidade não oferecem: item de `conferir_a_mao` com o recurso e o
+    /// limite, nunca "falta permissão".
+    fn limite(&mut self, o_que: &Msg, motivo: Msg) {
+        self.saida.conferir_a_mao.push(ConferirAMao {
+            validador: ID.to_string(),
+            o_que: Texto::Msg(o_que.clone()),
+            motivo,
+            arquivo: None,
+            linha: None,
+        });
+    }
+
+    /// Uma recusa: limite de plano ou de visibilidade (pelo texto do GitHub) vai para `conferir_a_mao`; o
+    /// resto é `not_verified` com a permissão ou com o texto do GitHub.
+    fn recusar(&mut self, o_que: &Msg, l: &Lido, permissao: &str) {
+        if let Some(m) = limite_no_texto(l) {
+            self.limite(o_que, m);
+        } else {
+            let n = self.recusa(o_que, l, permissao);
+            self.nao_verificado(n);
+        }
+    }
+
+    /// Privado e o token é admin: o que a API esconde aqui não é permissão, é o plano ou a visibilidade.
+    fn admin_de_privado(&self) -> bool {
+        self.repo.admin && !self.repo.publico()
+    }
+
     fn recusa(&self, o_que: &Msg, l: &Lido, permissao: &str) -> NaoVerificado {
         nv(
             o_que.clone(),
@@ -419,7 +520,7 @@ impl Verificacao<'_> {
 
     // -- Branch padrão: proteção clássica + rulesets, e o plano --
 
-    fn branch_padrao(&mut self) {
+    fn branch_padrao(&mut self, publico: bool) {
         let b = self.repo.branch_padrao.clone();
         let area = format!("branches/{b}");
         let o_classica = msg::github_area_branch_protection(&b);
@@ -468,16 +569,16 @@ impl Verificacao<'_> {
 
         let plano_gratuito = self.repo.plano.as_deref() == Some("free");
         if !self.repo.publico() && (plano_bloqueia || plano_gratuito) {
-            let plano = self
-                .repo
-                .plano
-                .clone()
-                .unwrap_or_else(|| "free".to_string());
-            self.critica(
-                "github.plan-without-protection",
-                &area,
-                Evidencia::msg(msg::github_ev_plan(plano)),
-            );
+            // O nome do plano só quando a API o mostrou (o token do `gh` não tem o escopo `user`).
+            let ev = match self.repo.plano.clone() {
+                Some(plano) => msg::github_ev_plan(plano),
+                None => msg::github_ev_plan_unknown(),
+            };
+            self.critica("github.plan-without-protection", &area, Evidencia::msg(ev));
+            if publico {
+                // Vai ser publicado: a proteção passa a valer, mas só se for criada depois.
+                self.limite(&o_classica, msg::github_protection_after_publish(&b));
+            }
             return;
         }
 
@@ -573,6 +674,14 @@ impl Verificacao<'_> {
     fn security_and_analysis(&mut self, publico: bool) {
         let o_que = msg::github_area_security_analysis();
         let Some(sa) = self.repo.security_and_analysis.clone() else {
+            if self.admin_de_privado() {
+                // Admin e sem o campo: o plano não oferece secret scanning neste repositório privado.
+                self.limite(
+                    &o_que,
+                    msg::github_limit_plan_field("security_and_analysis"),
+                );
+                return;
+            }
             let motivo = if self.api.tem_token() {
                 (
                     msg::github_field_missing("security_and_analysis"),
@@ -600,6 +709,9 @@ impl Verificacao<'_> {
                     area,
                     Evidencia::msg(msg::github_ev_setting(campo, s)),
                 ),
+                None if self.admin_de_privado() => {
+                    self.limite(&o_que, msg::github_limit_plan_field(campo));
+                }
                 None => self.nao_verificado(nv(
                     o_que.clone(),
                     (
@@ -618,6 +730,10 @@ impl Verificacao<'_> {
                 match status(campo) {
                     Some(s) if s == "enabled" => {}
                     Some(s) => faltam.push(format!("{campo}: {s}")),
+                    None if self.admin_de_privado() => {
+                        let o = msg::github_area_secret_scanning_extras(campo);
+                        self.limite(&o, msg::github_limit_plan_field(campo));
+                    }
                     None => self.nao_verificado(nv(
                         msg::github_area_secret_scanning_extras(campo),
                         (
@@ -649,8 +765,7 @@ impl Verificacao<'_> {
                 Some(false)
             }
             Leitura::Lido(l) => {
-                let n = self.recusa(&o_que, &l, ADMIN);
-                self.nao_verificado(n);
+                self.recusar(&o_que, &l, ADMIN);
                 None
             }
             Leitura::Nv(n) => {
@@ -701,10 +816,7 @@ impl Verificacao<'_> {
                     )),
                 }
             }
-            Leitura::Lido(l) => {
-                let n = self.recusa(&o_que, &l, ADMIN);
-                self.nao_verificado(n);
-            }
+            Leitura::Lido(l) => self.recusar(&o_que, &l, ADMIN),
             Leitura::Nv(n) => self.nao_verificado(n),
         }
     }
@@ -735,10 +847,7 @@ impl Verificacao<'_> {
                     ),
                 )),
             },
-            Leitura::Lido(l) => {
-                let n = self.recusa(&o_que, &l, ADMIN);
-                self.nao_verificado(n);
-            }
+            Leitura::Lido(l) => self.recusar(&o_que, &l, ADMIN),
             Leitura::Nv(n) => self.nao_verificado(n),
         }
     }
@@ -765,10 +874,7 @@ impl Verificacao<'_> {
                         );
                     }
                 }
-                Ok(Lista::Recusada(l)) => {
-                    let n = self.recusa(&o_que, &l, ADMIN);
-                    self.nao_verificado(n);
-                }
+                Ok(Lista::Recusada(l)) => self.recusar(&o_que, &l, ADMIN),
                 Err(f) => self.nao_verificado(nv(o_que, motivo_da_falha(&f))),
             }
         }
@@ -788,6 +894,10 @@ impl Verificacao<'_> {
     fn pvr(&mut self) {
         let o_que = msg::github_area_pvr();
         match self.ler("/private-vulnerability-reporting", &o_que, ADMIN, false) {
+            // O PVR só existe em repositório público: com admin, o 404 do privado é a visibilidade.
+            Leitura::Lido(l) if l.status == 404 && self.admin_de_privado() => {
+                self.limite(&o_que, msg::github_limit_public_only(detalhe(&l)));
+            }
             Leitura::Lido(l) if l.sucesso() => match l.json["enabled"].as_bool() {
                 Some(true) => {}
                 Some(false) => self.critica(
@@ -803,10 +913,7 @@ impl Verificacao<'_> {
                     ),
                 )),
             },
-            Leitura::Lido(l) => {
-                let n = self.recusa(&o_que, &l, ADMIN);
-                self.nao_verificado(n);
-            }
+            Leitura::Lido(l) => self.recusar(&o_que, &l, ADMIN),
             Leitura::Nv(n) => self.nao_verificado(n),
         }
     }
@@ -824,8 +931,7 @@ impl Verificacao<'_> {
                 (itens, truncada)
             }
             Ok(Lista::Recusada(l)) => {
-                let n = self.recusa(&o_que, &l, METADATA);
-                self.nao_verificado(n);
+                self.recusar(&o_que, &l, METADATA);
                 return;
             }
             Err(f) => {
@@ -920,11 +1026,18 @@ impl Verificacao<'_> {
         resto: &str,
         o_que: &Msg,
         permissao: &str,
-    ) -> Result<u64, Box<NaoVerificado>> {
+    ) -> Result<Quantia, Box<NaoVerificado>> {
         match self.api.contar(&self.caminho(resto)) {
             Ok(Contagem::Total(n)) => {
                 self.saida.cobertura.itens_varridos += 1;
-                Ok(n)
+                Ok(Quantia::exata(n))
+            }
+            Ok(Contagem::PeloMenos(n)) => {
+                self.saida.cobertura.itens_varridos += 1;
+                Ok(Quantia {
+                    n,
+                    pelo_menos: true,
+                })
             }
             Ok(Contagem::Recusada(l)) => Err(Box::new(self.recusa(o_que, &l, permissao))),
             Err(f) => Err(Box::new(nv(o_que.clone(), motivo_da_falha(&f)))),
@@ -932,9 +1045,9 @@ impl Verificacao<'_> {
     }
 
     fn inventario_e_armadilha(&mut self) {
-        let o_hist = msg::github_area_history();
+        let o = |resto: &str| msg::github_area_count(format!("/repos/{}{resto}", self.repo.alvo));
         let mut falhas: Vec<NaoVerificado> = Vec::new();
-        let mut anota = |r: Result<u64, Box<NaoVerificado>>| match r {
+        let mut anota = |r: Result<Quantia, Box<NaoVerificado>>| match r {
             Ok(n) => Some(n),
             Err(n) => {
                 falhas.push(*n);
@@ -944,19 +1057,44 @@ impl Verificacao<'_> {
         let execucoes = match self.api.get(&self.caminho("/actions/runs?per_page=1")) {
             Ok(l) if l.sucesso() => {
                 self.saida.cobertura.itens_varridos += 1;
-                l.json["total_count"].as_u64()
+                l.json["total_count"].as_u64().map(Quantia::exata)
             }
-            Ok(l) => anota(Err(Box::new(self.recusa(&o_hist, &l, ACTIONS)))),
-            Err(f) => anota(Err(Box::new(nv(o_hist.clone(), motivo_da_falha(&f))))),
+            Ok(l) => anota(Err(Box::new(self.recusa(&o("/actions/runs"), &l, ACTIONS)))),
+            Err(f) => anota(Err(Box::new(nv(o("/actions/runs"), motivo_da_falha(&f))))),
         };
-        let issues = anota(self.contagem("/issues?state=all&per_page=1", &o_hist, ISSUES));
-        let prs = anota(self.contagem("/pulls?state=all&per_page=1", &o_hist, PULLS));
-        let fechados = anota(self.contagem("/pulls?state=closed&per_page=1", &o_hist, PULLS));
-        let comentarios = anota(self.contagem("/issues/comments?per_page=1", &o_hist, ISSUES));
+        let issues = anota(self.contagem("/issues?state=all&per_page=1", &o("/issues"), ISSUES));
+        let prs = anota(self.contagem("/pulls?state=all&per_page=1", &o("/pulls"), PULLS));
+        let fechados = anota(self.contagem(
+            "/pulls?state=closed&per_page=1",
+            &o("/pulls?state=closed"),
+            PULLS,
+        ));
+        // Comentários de issue e de PR, de revisão de PR e de commit: todos ficam públicos juntos.
+        let c_issues = anota(self.contagem(
+            "/issues/comments?per_page=1",
+            &o("/issues/comments"),
+            ISSUES,
+        ));
+        let c_revisoes =
+            anota(self.contagem("/pulls/comments?per_page=1", &o("/pulls/comments"), PULLS));
+        let c_commits = anota(self.contagem("/comments?per_page=1", &o("/comments"), METADATA));
+        let comentarios = match (c_issues, c_revisoes, c_commits) {
+            (Some(a), Some(b), Some(c)) => Some(a.somar(b).somar(c)),
+            // Uma parte ilegível: o que se leu é um mínimo.
+            (a, b, c) => [a, b, c]
+                .into_iter()
+                .flatten()
+                .reduce(Quantia::somar)
+                .filter(|q| q.n > 0)
+                .map(|q| Quantia {
+                    n: q.n,
+                    pelo_menos: true,
+                }),
+        };
 
         // Inventário (info): só o que existe.
         let inv = |o: &str| format!("github.inventory.{o}");
-        if let Some(n) = execucoes.filter(|n| *n > 0) {
+        if let Some(n) = execucoes.filter(|n| n.n > 0) {
             let dias = if self.api.tem_token() {
                 self.api
                     .get(&self.caminho("/actions/permissions/artifact-and-log-retention"))
@@ -974,14 +1112,14 @@ impl Verificacao<'_> {
                 Evidencia::msg(msg::github_ev_inventory_runs(dias, n)),
             );
         }
-        if let Some(n) = issues.filter(|n| *n > 0) {
+        if let Some(n) = issues.filter(|n| n.n > 0) {
             self.critica(
                 &inv("issues"),
                 "issues",
                 Evidencia::msg(msg::github_ev_inventory_issues(self.repo.issues_abertas, n)),
             );
         }
-        if let Some(n) = prs.filter(|n| *n > 0) {
+        if let Some(n) = prs.filter(|n| n.n > 0) {
             let fechados = fechados.map_or("?".to_string(), |f| f.to_string());
             self.critica(
                 &inv("pull-requests"),
@@ -989,7 +1127,7 @@ impl Verificacao<'_> {
                 Evidencia::msg(msg::github_ev_inventory_pulls(fechados, n)),
             );
         }
-        if let Some(n) = comentarios.filter(|n| *n > 0) {
+        if let Some(n) = comentarios.filter(|n| n.n > 0) {
             self.critica(
                 &inv("comments"),
                 "issues/comments",
@@ -1017,8 +1155,8 @@ impl Verificacao<'_> {
         }
         let positivo = [issues, fechados, comentarios, execucoes]
             .iter()
-            .any(|n| n.is_some_and(|n| n > 0));
-        let s = |n: Option<u64>| n.map_or("?".to_string(), |n| n.to_string());
+            .any(|n| n.is_some_and(|n| n.n > 0));
+        let s = |n: Option<Quantia>| n.map_or("?".to_string(), |n| n.to_string());
         if positivo {
             self.critica(
                 "github.history-outside-git",
@@ -1032,6 +1170,40 @@ impl Verificacao<'_> {
             );
         } else {
             falhas.into_iter().for_each(|n| self.nao_verificado(n));
+        }
+    }
+}
+
+/// Uma contagem, exata ou mínima (a paginação por cursor chegou ao teto, ou uma parte não pôde ser
+/// lida). A mínima sai como `≥N`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Quantia {
+    n: u64,
+    pelo_menos: bool,
+}
+
+impl Quantia {
+    fn exata(n: u64) -> Quantia {
+        Quantia {
+            n,
+            pelo_menos: false,
+        }
+    }
+
+    fn somar(self, outra: Quantia) -> Quantia {
+        Quantia {
+            n: self.n + outra.n,
+            pelo_menos: self.pelo_menos || outra.pelo_menos,
+        }
+    }
+}
+
+impl std::fmt::Display for Quantia {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.pelo_menos {
+            write!(f, "≥{}", self.n)
+        } else {
+            write!(f, "{}", self.n)
         }
     }
 }

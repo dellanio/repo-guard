@@ -7,14 +7,23 @@ use serde_json::Value;
 /// Teto de páginas lidas numa lista.
 pub const MAX_PAGINAS: usize = 10;
 
-/// Uma resposta que a API deu e que quem chama interpreta (2xx, e 403/404/409/422 sem limite de taxa).
+/// Teto, em caracteres, do texto do GitHub guardado em [`Lido::detalhe`].
+pub const MAX_DETALHE: usize = 200;
+
+/// Uma resposta que a API deu e que quem chama interpreta (2xx, e 400/403/404/409/410/422 sem limite de
+/// taxa).
 #[derive(Clone, Debug)]
 pub struct Lido {
+    /// O caminho pedido, sem a consulta (`/repos/o/r/rulesets`): nomeia o endpoint nos motivos.
+    pub caminho: String,
     pub status: u16,
     /// O corpo em JSON; `Null` quando vazio (204).
     pub json: Value,
     /// O campo `message` do corpo, ou vazio.
     pub mensagem: String,
+    /// `message` e `errors` do corpo numa linha só, sem o token e com no máximo [`MAX_DETALHE`]
+    /// caracteres: o que o GitHub disse, para o motivo de um `not_verified`.
+    pub detalhe: String,
     pub link: Option<String>,
 }
 
@@ -53,6 +62,8 @@ pub enum Lista {
 #[derive(Clone, Debug)]
 pub enum Contagem {
     Total(u64),
+    /// A paginação por cursor chegou ao teto: há pelo menos isso.
+    PeloMenos(u64),
     Recusada(Lido),
 }
 
@@ -60,6 +71,7 @@ impl PartialEq for Contagem {
     fn eq(&self, outro: &Self) -> bool {
         match (self, outro) {
             (Contagem::Total(a), Contagem::Total(b)) => a == b,
+            (Contagem::PeloMenos(a), Contagem::PeloMenos(b)) => a == b,
             (Contagem::Recusada(a), Contagem::Recusada(b)) => a.status == b.status,
             _ => false,
         }
@@ -103,7 +115,7 @@ impl<'a> Api<'a> {
             400 if mensagem.to_lowercase().contains("version") => {
                 return Err(Falha::VersaoRecusada);
             }
-            200..=299 | 403 | 404 | 409 | 410 | 422 => {}
+            200..=299 | 400 | 403 | 404 | 409 | 410 | 422 => {}
             s => return Err(Falha::Status(s)),
         }
         let json = match json {
@@ -111,10 +123,13 @@ impl<'a> Api<'a> {
             None if (200..300).contains(&r.status) => return Err(Falha::JsonInvalido),
             None => Value::Null,
         };
+        let detalhe = detalhe_do_corpo(&json, self.token);
         Ok(Lido {
+            caminho: caminho.split('?').next().unwrap_or(caminho).to_string(),
             status: r.status,
             json,
             mensagem,
+            detalhe,
             link: r.link,
         })
     }
@@ -163,8 +178,9 @@ impl<'a> Api<'a> {
         })
     }
 
-    /// Conta os itens de uma lista pedida com `per_page=1`: a página de `rel="last"`, ou o tamanho da
-    /// única página.
+    /// Conta os itens de uma lista pedida com `per_page=1`: a página de `rel="last"`; sem ela e com
+    /// `rel="next"` (paginação por cursor, como em `/issues`), a lista inteira com `per_page=100` até
+    /// [`MAX_PAGINAS`] (no teto, [`Contagem::PeloMenos`]); sem nenhum dos dois, o tamanho da única página.
     pub fn contar(&self, caminho: &str) -> Result<Contagem, Falha> {
         let l = self.get(caminho)?;
         if !l.sucesso() {
@@ -173,10 +189,72 @@ impl<'a> Api<'a> {
         if let Some(n) = link_rel(l.link.as_deref(), "last").and_then(|u| pagina_da_url(&u)) {
             return Ok(Contagem::Total(n));
         }
-        match l.json.as_array() {
-            Some(a) => Ok(Contagem::Total(a.len() as u64)),
-            None => Err(Falha::JsonInvalido),
+        let Some(a) = l.json.as_array() else {
+            return Err(Falha::JsonInvalido);
+        };
+        if link_rel(l.link.as_deref(), "next").is_none() {
+            return Ok(Contagem::Total(a.len() as u64));
         }
+        match self.paginar(&por_pagina_cheia(caminho), None)? {
+            Lista::Itens {
+                itens,
+                truncada: false,
+            } => Ok(Contagem::Total(itens.len() as u64)),
+            Lista::Itens { itens, .. } => Ok(Contagem::PeloMenos(itens.len() as u64)),
+            Lista::Recusada(l) => Ok(Contagem::Recusada(l)),
+        }
+    }
+}
+
+/// O mesmo caminho com `per_page=100` no lugar do `per_page` que tiver (ou acrescentado).
+fn por_pagina_cheia(caminho: &str) -> String {
+    let (base, consulta) = caminho.split_once('?').unwrap_or((caminho, ""));
+    let mut partes: Vec<&str> = consulta
+        .split('&')
+        .filter(|p| !p.is_empty() && !p.starts_with("per_page="))
+        .collect();
+    partes.push("per_page=100");
+    format!("{base}?{}", partes.join("&"))
+}
+
+/// `message` e `errors` (texto, ou lista de textos ou de objetos com `message`) numa linha, sem o token,
+/// cortado em [`MAX_DETALHE`] caracteres.
+fn detalhe_do_corpo(json: &Value, token: Option<&Token>) -> String {
+    let mut partes: Vec<String> = Vec::new();
+    if let Some(m) = json.get("message").and_then(Value::as_str) {
+        partes.push(m.to_string());
+    }
+    let um = |e: &Value| match e {
+        Value::String(s) => Some(s.clone()),
+        Value::Object(o) => o
+            .get("message")
+            .and_then(Value::as_str)
+            .or_else(|| o.get("code").and_then(Value::as_str))
+            .map(str::to_string),
+        _ => None,
+    };
+    match json.get("errors") {
+        Some(Value::Array(a)) => partes.extend(a.iter().filter_map(um)),
+        Some(e) => partes.extend(um(e)),
+        None => {}
+    }
+    let mut texto = partes.join("; ");
+    if let Some(t) = token {
+        texto = texto.replace(t.valor(), "[REDACTED]");
+    }
+    let uma_linha = texto
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if uma_linha.chars().count() > MAX_DETALHE {
+        let mut corte: String = uma_linha.chars().take(MAX_DETALHE - 1).collect();
+        corte.push('…');
+        corte
+    } else {
+        uma_linha
     }
 }
 

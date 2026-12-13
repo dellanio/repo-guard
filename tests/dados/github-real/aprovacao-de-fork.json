@@ -1,0 +1,11 @@
+{
+  "caminho": "/repos/dono/repo/actions/permissions/fork-pr-contributor-approval",
+  "status": 422,
+  "link": null,
+  "corpo": {
+    "message": "Validation Failed",
+    "errors": "Fork PR approval is not allowed for private repositories.",
+    "documentation_url": "https://docs.github.com/rest/actions/permissions#get-fork-pr-contributor-approval-permissions-for-a-repository",
+    "status": "422"
+  }
+}

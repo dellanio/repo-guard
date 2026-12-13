@@ -241,6 +241,10 @@ pub fn executar_github_check(
     let mut cobertura = CoberturaEscopo::de(&escopo);
     cobertura.historico = "not_scanned";
     let validado = validador.is_some();
+    let como_github = validador
+        .as_ref()
+        .filter(|g| g.falhou())
+        .map(|g| g.como_resolver().clone());
     let ctx = Arc::new(Contexto {
         escopo,
         stacks: vec![],
@@ -253,10 +257,11 @@ pub fn executar_github_check(
         .map(|g| vec![Box::new(g) as Box<dyn Validador>])
         .unwrap_or_default();
     // O executor acrescenta os validadores esperados que não rodaram; aqui só o GitHub conta.
-    let resultados: Vec<_> = executar_todos(lista, ctx, TEMPO_LIMITE)
+    let mut resultados: Vec<_> = executar_todos(lista, ctx, TEMPO_LIMITE)
         .into_iter()
         .filter(|r| r.id == github::ID)
         .collect();
+    github::ajustar_como_resolver(&mut resultados, como_github);
     let mut avaliacao = avaliar(&resultados, perfil, visibilidade, &cfg, o.fail_on, hoje);
     if !validado && o.fail_on != Some(LimiteFalha::Nunca) {
         avaliacao.codigo_saida = avaliacao.codigo_saida.max(2);
@@ -362,10 +367,15 @@ pub fn executar_scan_completo(
         &mut observacoes,
     );
     let mut validadores = conectores::todos();
+    let como_github = github
+        .as_ref()
+        .filter(|g| g.falhou())
+        .map(|g| g.como_resolver().clone());
     if let Some(g) = github {
         validadores.push(Box::new(g));
     }
-    let resultados = executar_todos(validadores, ctx, TEMPO_LIMITE);
+    let mut resultados = executar_todos(validadores, ctx, TEMPO_LIMITE);
+    github::ajustar_como_resolver(&mut resultados, como_github);
     let avaliacao = avaliar(&resultados, perfil, visibilidade, &cfg, o.fail_on, hoje);
     conferir_a_mao.extend(
         resultados

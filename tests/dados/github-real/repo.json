@@ -1,0 +1,28 @@
+{
+  "caminho": "/repos/dono/repo",
+  "status": 200,
+  "link": null,
+  "corpo": {
+    "visibility": "private",
+    "private": true,
+    "default_branch": "main",
+    "has_wiki": false,
+    "has_pages": false,
+    "open_issues_count": 0,
+    "permissions": {
+      "admin": true,
+      "maintain": true,
+      "push": true,
+      "triage": true,
+      "pull": true
+    },
+    "id": 1000001,
+    "name": "repo",
+    "full_name": "dono/repo",
+    "owner": {
+      "login": "dono",
+      "id": 2000002,
+      "type": "User"
+    }
+  }
+}

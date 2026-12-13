@@ -1,0 +1,10 @@
+{
+  "caminho": "/repos/dono/repo/rules/branches/main?per_page=100",
+  "status": 403,
+  "link": null,
+  "corpo": {
+    "message": "Upgrade to GitHub Pro or make this repository public to enable this feature.",
+    "documentation_url": "https://docs.github.com/rest/repos/rules#get-rules-for-a-branch",
+    "status": "403"
+  }
+}

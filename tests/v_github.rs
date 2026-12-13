@@ -479,6 +479,8 @@ fn tudo_certo(visibilidade: &str) -> ClienteFalso {
         "/pulls?state=all&per_page=1",
         "/pulls?state=closed&per_page=1",
         "/issues/comments?per_page=1",
+        "/pulls/comments?per_page=1",
+        "/comments?per_page=1",
     ] {
         let caminho = format!("{R}{p}");
         c = c.com_resposta(&caminho, contagem(&caminho, 0));
@@ -788,7 +790,8 @@ fn sem_token_nao_chama_o_que_exige_autenticacao() {
 
 #[test]
 fn repositorio_inexistente_com_token_so_deixa_a_nota() {
-    let c = ClienteFalso::default();
+    // Só o próprio dono (login do token) prova que o repositório não existe.
+    let c = ClienteFalso::default().com("/user", 200, json!({"login": "dono", "type": "User"}));
     let r = rodar(c, Some(Visibilidade::Publica), Perfil::Producao);
     assert_eq!(
         r.preparado_nota,
@@ -809,7 +812,7 @@ fn sem_token_404_pode_ser_privado_e_fica_nao_verificado() {
         ConfigProjeto::default(),
     );
     assert!(
-        r.preparado_nota.contains("could not be read"),
+        r.preparado_nota.contains("cannot see it"),
         "{}",
         r.preparado_nota
     );
@@ -1193,7 +1196,7 @@ fn github_check_404_fecha_com_a_nota_de_inexistente() {
     let d = tempfile::tempdir().unwrap();
     let (_, r) = check(
         &opcoes(d.path(), Some("dono/repo")),
-        ClienteFalso::default(),
+        ClienteFalso::default().com("/user", 200, json!({"login": "dono", "type": "User"})),
         true,
     );
     let v: Value = serde_json::from_str(&renderizar(&r, Formato::Json)).unwrap();
@@ -1267,4 +1270,343 @@ fn token_nunca_aparece_em_nenhuma_saida() {
     for s in todas_as_saidas(&r) {
         assert!(!s.contains(TOKEN_FALSO), "token vazou:\n{s}");
     }
+}
+
+// ---- Respostas reais (capturadas com `gh api`, saneadas: login, ids e cursor falsos) ----
+
+fn real(nome: &str) -> (String, Resposta) {
+    let caminho = format!(
+        "{}/tests/dados/github-real/{nome}.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&caminho).unwrap()).unwrap();
+    let corpo = if v["corpo"].is_null() {
+        String::new()
+    } else {
+        v["corpo"].to_string()
+    };
+    (
+        v["caminho"].as_str().unwrap().to_string(),
+        Resposta {
+            status: v["status"].as_u64().unwrap() as u16,
+            corpo,
+            link: v["link"].as_str().map(str::to_string),
+            ..Default::default()
+        },
+    )
+}
+
+const REAIS: &[&str] = &[
+    "repo",
+    "user",
+    "protecao",
+    "regras-da-branch",
+    "rulesets-de-tag",
+    "pvr",
+    "aprovacao-de-fork",
+    "alertas-dependabot",
+    "immutable-releases",
+    "token-das-actions",
+    "issues-1",
+    "issues-100",
+    "pulls-1",
+    "pulls-fechados-1",
+    "comentarios-issues-1",
+    "comentarios-pulls-1",
+    "comentarios-commits-1",
+    "runs-1",
+    "runners",
+    "retencao",
+];
+
+/// O repositório privado do plano gratuito, como a API real respondeu.
+fn cliente_real() -> ClienteFalso {
+    REAIS.iter().fold(ClienteFalso::default(), |c, n| {
+        let (caminho, r) = real(n);
+        c.com_resposta(&caminho, Ok(r))
+    })
+}
+
+#[test]
+fn contagem_por_cursor_segue_o_next_em_vez_de_contar_a_pagina() {
+    // `/issues` real: `rel="next"` com `after=` e sem `rel="last"`.
+    let (c1, r1) = real("issues-1");
+    let (c100, r100) = real("issues-100");
+    let c = ClienteFalso::default()
+        .com_resposta(&c1, Ok(r1))
+        .com_resposta(&c100, Ok(r100));
+    let t = token();
+    let api = Api::new(&c, Some(&t));
+    assert_eq!(api.contar(&c1).unwrap(), Contagem::Total(3));
+    assert!(c.pediu(&c100), "{:?}", c.pedidos());
+}
+
+#[test]
+fn contagem_por_cursor_no_teto_sai_pelo_menos() {
+    let base = "/repos/dono/repo/issues?state=all&per_page=1";
+    let cheia: Vec<Value> = (0..100).map(|n| json!({"number": n})).collect();
+    let mut c = ClienteFalso::default().com_resposta(
+        base,
+        pagina(
+            json!([{}]),
+            Some(
+                r#"<https://api.github.com/repositories/1/issues?per_page=1&after=X&page=2>; rel="next""#
+                    .to_string(),
+            ),
+        ),
+    );
+    c = c.com_resposta(
+        "/repos/dono/repo/issues?state=all&per_page=100",
+        pagina(
+            Value::Array(cheia.clone()),
+            Some(r#"<https://api.github.com/repositories/1/issues?per_page=100&after=A&page=2>; rel="next""#.to_string()),
+        ),
+    );
+    for p in 2..=12 {
+        c = c.com_resposta(
+            &format!("/repositories/1/issues?per_page=100&after=A&page={p}"),
+            pagina(
+                Value::Array(cheia.clone()),
+                Some(format!(
+                    r#"<https://api.github.com/repositories/1/issues?per_page=100&after=A&page={}>; rel="next""#,
+                    p + 1
+                )),
+            ),
+        );
+    }
+    let t = token();
+    let api = Api::new(&c, Some(&t));
+    assert_eq!(
+        api.contar(base).unwrap(),
+        Contagem::PeloMenos(100 * MAX_PAGINAS as u64)
+    );
+}
+
+fn textos_de_conferir(r: &Rodada) -> Vec<String> {
+    r.resultados
+        .iter()
+        .flat_map(|x| x.conferir_a_mao.iter())
+        .map(|c| {
+            format!(
+                "{} :: {}",
+                c.o_que.em(repoguard::i18n::Idioma::En),
+                repoguard::i18n::t(repoguard::i18n::Idioma::En, &c.motivo)
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn respostas_reais_do_privado_gratuito_nao_viram_falta_de_permissao() {
+    let r = rodar(
+        cliente_real(),
+        Some(Visibilidade::Publica),
+        Perfil::Producao,
+    );
+    let regras = r.regras();
+    for esperada in [
+        "github.plan-without-protection",
+        "github.dependabot-disabled",
+        "github.mutable-releases",
+        "github.history-outside-git",
+        "github.inventory.actions-runs",
+        "github.inventory.issues",
+        "github.inventory.pull-requests",
+    ] {
+        assert!(
+            regras.iter().any(|x| x == esperada),
+            "{esperada}: {regras:?}"
+        );
+    }
+    // Limites de plano e de visibilidade não são permissão que falta.
+    assert!(
+        r.avaliacao.nao_verificados.is_empty(),
+        "{:?}",
+        r.nv_motivos()
+    );
+    let conferir = textos_de_conferir(&r);
+    for parte in [
+        "Private Vulnerability Reporting",
+        "fork pull requests",
+        "release tags",
+        "security_and_analysis",
+    ] {
+        assert!(
+            conferir.iter().any(|c| c.contains(parte)),
+            "{parte}: {conferir:?}"
+        );
+    }
+    for c in &conferir {
+        assert!(
+            !c.contains("try again later") && !c.contains("give the token"),
+            "{c}"
+        );
+    }
+    // A contagem de issues sai 3 (cursor), não o tamanho da página.
+    let ev = |regra: &str| {
+        r.avaliacao
+            .criticas
+            .iter()
+            .find(|c| c.critica.regra == regra)
+            .unwrap()
+            .critica
+            .evidencia
+            .em(repoguard::i18n::Idioma::En)
+    };
+    assert!(
+        ev("github.inventory.issues").starts_with("issues and pull requests: 3 "),
+        "{}",
+        ev("github.inventory.issues")
+    );
+    assert!(
+        ev("github.history-outside-git").contains("issues and pull requests: 3;"),
+        "{}",
+        ev("github.history-outside-git")
+    );
+    assert!(ev("github.inventory.actions-runs").contains("10"));
+}
+
+#[test]
+fn outro_4xx_guarda_a_mensagem_do_github_e_o_endpoint() {
+    let c = tudo_certo("public").com(
+        &format!("{R}/actions/permissions/workflow"),
+        422,
+        json!({"message": "Validation Failed", "errors": [{"message": "linha um\nlinha dois"}, "x".repeat(400)]}),
+    );
+    let r = rodar(c, None, Perfil::Padrao);
+    let motivos = r.nv_motivos();
+    let m = motivos
+        .iter()
+        .find(|m| m.contains("422"))
+        .unwrap_or_else(|| panic!("{motivos:?}"));
+    assert!(m.contains("/actions/permissions/workflow"), "{m}");
+    assert!(
+        m.contains("Validation Failed") && m.contains("linha um linha dois"),
+        "{m}"
+    );
+    assert!(
+        !m.contains('\n') && !m.contains("x".repeat(250).as_str()),
+        "{m}"
+    );
+    assert!(!m.contains("try again later"));
+    let resolver = r
+        .avaliacao
+        .nao_verificados
+        .iter()
+        .map(|n| repoguard::i18n::t(repoguard::i18n::Idioma::En, &n.como_resolver))
+        .collect::<Vec<_>>();
+    assert!(
+        resolver.iter().all(|x| !x.contains("try again later")),
+        "{resolver:?}"
+    );
+}
+
+#[test]
+fn repositorio_404_com_token_de_outro_login_e_nao_verificado_inteiro() {
+    for user in [
+        json!({"login": "outra-pessoa"}),
+        json!({"message": "Requires authentication"}),
+    ] {
+        let status = if user.get("login").is_some() {
+            200
+        } else {
+            403
+        };
+        let c = ClienteFalso::default().com("/user", status, user);
+        let r = rodar(c, Some(Visibilidade::Publica), Perfil::Padrao);
+        assert_eq!(
+            r.preparado_nota,
+            "GitHub not validated: repository does not exist or the token cannot see it"
+        );
+        assert!(matches!(
+            r.github().estado,
+            EstadoValidador::NaoVerificado(_)
+        ));
+        assert_eq!(r.avaliacao.veredito, Veredito::NaoVerificado);
+        assert_eq!(r.avaliacao.pode_publicar, Some(PodePublicar::NaoVerificado));
+    }
+}
+
+#[test]
+fn repositorio_404_de_organizacao_nunca_e_prova_de_inexistente() {
+    let c = ClienteFalso::default().com("/user", 200, json!({"login": "dono"}));
+    let cliente = Arc::new(c);
+    let dyn_cliente: Arc<dyn ClienteHttp> = cliente.clone();
+    // O login do token coincide com o dono só por nome; aqui o alvo é `org/repo`.
+    let p = preparar(&Alvo::ler("org/repo").unwrap(), dyn_cliente, Some(token()));
+    assert!(p.validador.is_some());
+    assert!(repoguard::i18n::t(repoguard::i18n::Idioma::En, &p.nota).contains("cannot see it"));
+}
+
+#[test]
+fn sem_token_404_tem_a_nota_das_duas_hipoteses() {
+    let r = rodar_com(
+        ClienteFalso::default(),
+        false,
+        None,
+        Perfil::Padrao,
+        ConfigProjeto::default(),
+    );
+    assert_eq!(
+        r.preparado_nota,
+        "GitHub not validated: repository does not exist or the token cannot see it"
+    );
+}
+
+#[test]
+fn github_check_falha_inteira_traz_o_como_resolver_do_github() {
+    let d = tempfile::tempdir().unwrap();
+    let c = ClienteFalso::default().com(R, 401, json!({"message": "Bad credentials"}));
+    let (_, r) = check(&opcoes(d.path(), Some("dono/repo")), c, true);
+    let resolver = r
+        .avaliacao
+        .nao_verificados
+        .iter()
+        .map(|n| repoguard::i18n::t(repoguard::i18n::Idioma::En, &n.como_resolver))
+        .collect::<Vec<_>>();
+    assert!(
+        resolver.iter().any(|x| x.contains("GH_TOKEN")),
+        "{resolver:?}"
+    );
+}
+
+#[test]
+fn comentarios_somam_issues_revisoes_e_commits() {
+    let mut c = tudo_certo("private");
+    for (p, n) in [
+        ("/issues/comments?per_page=1", 0),
+        ("/pulls/comments?per_page=1", 2),
+        ("/comments?per_page=1", 1),
+    ] {
+        let caminho = format!("{R}{p}");
+        c = c.com_resposta(&caminho, contagem(&caminho, n));
+    }
+    let r = rodar(c, Some(Visibilidade::Publica), Perfil::Padrao);
+    let ev = r
+        .avaliacao
+        .criticas
+        .iter()
+        .find(|x| x.critica.regra == "github.inventory.comments")
+        .unwrap()
+        .critica
+        .evidencia
+        .em(repoguard::i18n::Idioma::En);
+    assert!(ev.ends_with(": 3"), "{ev}");
+}
+
+#[test]
+fn publicar_um_privado_gratuito_pede_a_protecao_depois() {
+    let r = rodar(cliente_real(), Some(Visibilidade::Publica), Perfil::Padrao);
+    let conferir = textos_de_conferir(&r);
+    assert!(
+        conferir.iter().any(|c| c.contains("after publishing")),
+        "{conferir:?}"
+    );
+    // Sem `--public`, só a crítica do plano.
+    let r = rodar(cliente_real(), Some(Visibilidade::Privada), Perfil::Padrao);
+    assert!(
+        !textos_de_conferir(&r)
+            .iter()
+            .any(|c| c.contains("after publishing"))
+    );
 }

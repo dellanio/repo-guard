@@ -1,0 +1,19 @@
+{
+  "caminho": "/repos/dono/repo/issues?state=all&per_page=100",
+  "status": 200,
+  "link": null,
+  "corpo": [
+    {
+      "number": 1,
+      "pull_request": {}
+    },
+    {
+      "number": 2,
+      "pull_request": {}
+    },
+    {
+      "number": 3,
+      "pull_request": {}
+    }
+  ]
+}
