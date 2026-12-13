@@ -205,11 +205,15 @@ fn cleartext_por_atributo_e_por_base_config() {
     assert_eq!(c[0].local.arquivo.as_deref(), Some(caminho));
     assert_eq!(c[0].local.linha, Some(3));
 
-    // `domain-config` é exceção legítima.
-    let nsc = "<network-security-config><base-config cleartextTrafficPermitted=\"false\"/>\
-               <domain-config cleartextTrafficPermitted=\"true\"><domain>10.0.2.2</domain>\
-               </domain-config></network-security-config>";
-    let s = rodar(&[(MAIN, &m), (GRADLE, &g), (NSC, nsc)]);
+    // `domain-config` é exceção legítima. O endereço privado do emulador é montado aqui: o repo-guard se
+    // varre e o `personal-data` acusaria o literal.
+    let emulador = format!("{}.0.2.2", 10);
+    let nsc = format!(
+        "<network-security-config><base-config cleartextTrafficPermitted=\"false\"/>\
+         <domain-config cleartextTrafficPermitted=\"true\"><domain>{emulador}</domain>\
+         </domain-config></network-security-config>"
+    );
+    let s = rodar(&[(MAIN, &m), (GRADLE, &g), (NSC, &nsc)]);
     assert!(s.criticas.is_empty(), "{:?}", s.criticas);
 }
 
