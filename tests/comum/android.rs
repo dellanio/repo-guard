@@ -184,7 +184,8 @@ fn u32le(v: &mut Vec<u8>, x: u32) {
 const ANDROID_NS: &str = "http://schemas.android.com/apk/res/android";
 
 /// AXML binário com string pool UTF-16. Com `nomes_vazios`, os nomes dos atributos `android:` ficam
-/// vazios no pool (como num APK encolhido) e só o resource map os identifica.
+/// vazios no pool (como num APK encolhido) e só o resource map os identifica. Um atributo com nome
+/// começando por `~` (`~debuggable`) é uma isca: o mesmo nome visível, sem namespace e sem id de recurso.
 pub fn axml(raiz: &El, nomes_vazios: bool) -> Vec<u8> {
     // Nomes de atributo android primeiro (índices alinhados ao resource map), depois o resto.
     let mut attrs_android: Vec<&str> = vec![];
@@ -222,7 +223,7 @@ pub fn axml(raiz: &El, nomes_vazios: bool) -> Vec<u8> {
             }
         })
         .collect();
-    pool.extend(outras.iter().map(|s| s.to_string()));
+    pool.extend(outras.iter().map(|s| s.trim_start_matches('~').to_string()));
     pool.push("android".to_string());
     pool.push(ANDROID_NS.to_string());
     let indice = |s: &str| -> u32 {
@@ -375,7 +376,7 @@ fn proto_no(e: &El) -> Vec<u8> {
         if rid != 0 {
             campo_len(&mut a, 1, ANDROID_NS.as_bytes());
         }
-        campo_len(&mut a, 2, n.as_bytes());
+        campo_len(&mut a, 2, n.trim_start_matches('~').as_bytes());
         let mut item = vec![];
         match val {
             V::B(b) => {
@@ -455,6 +456,131 @@ fn lp(dados: &[u8]) -> Vec<u8> {
 
 pub const ID_V2: u32 = 0x7109_871a;
 pub const ID_V3: u32 = 0xf053_68c0;
+pub const ID_V31: u32 = 0x1b93_ad61;
+
+/// Valor de um bloco v2 com vários signatários, cada um com os seus certificados.
+pub fn valor_v2_assinantes(assinantes: &[&[Vec<u8>]]) -> Vec<u8> {
+    let mut signers = vec![];
+    for certs in assinantes {
+        let certs_seq: Vec<u8> = certs.iter().flat_map(|c| lp(c)).collect();
+        let signed = [lp(&[]), lp(&certs_seq), lp(&[])].concat();
+        let signer = [lp(&signed), lp(&[]), lp(&[])].concat();
+        signers.extend(lp(&signer));
+    }
+    lp(&signers)
+}
+
+/// APK com o manifesto, sem v1, e com este bloco de assinatura.
+pub fn apk_com_bloco(manifesto: &El, pares: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    let axml = axml(manifesto, false);
+    let z = zip(&[
+        ("AndroidManifest.xml", &axml),
+        ("classes.dex", b"dex\n035\0"),
+    ]);
+    com_bloco(z, &bloco(pares))
+}
+
+/// AXML cujo pool tem `n` offsets (índices 1..n) apontando todos para a mesma string UTF-16 de `l`
+/// unidades, e `referencias` atributos (em elementos-filho de até 1000 atributos) que usam esses
+/// índices, cada um em ordem, como nome e como valor. Com `referencias = 0`, é o APK da revisão: só um
+/// `<manifest>`.
+pub fn axml_pool_repetido(n: u32, l: u32, referencias: u32) -> Vec<u8> {
+    let mut dados = vec![];
+    // Índice 0: "manifest"; índice n+1: "x" (nome dos filhos).
+    let mut offsets = vec![0u32];
+    for u in "manifest".encode_utf16() {
+        if dados.is_empty() {
+            u16le(&mut dados, 8);
+        }
+        u16le(&mut dados, u);
+    }
+    u16le(&mut dados, 0);
+    let longa = dados.len() as u32;
+    u16le(&mut dados, 0x8000 | (l >> 16) as u16);
+    u16le(&mut dados, (l & 0xffff) as u16);
+    for _ in 0..l {
+        u16le(&mut dados, b'a' as u16);
+    }
+    u16le(&mut dados, 0);
+    let x = dados.len() as u32;
+    u16le(&mut dados, 1);
+    u16le(&mut dados, b'x' as u16);
+    u16le(&mut dados, 0);
+    for _ in 0..n {
+        offsets.push(longa);
+    }
+    offsets.push(x);
+    while dados.len() % 4 != 0 {
+        dados.push(0);
+    }
+    let total = offsets.len() as u32;
+    let inicio = 28 + 4 * total;
+    let mut sp = vec![];
+    u16le(&mut sp, 0x0001);
+    u16le(&mut sp, 28);
+    u32le(&mut sp, inicio + dados.len() as u32);
+    u32le(&mut sp, total);
+    u32le(&mut sp, 0);
+    u32le(&mut sp, 0);
+    u32le(&mut sp, inicio);
+    u32le(&mut sp, 0);
+    for o in offsets {
+        u32le(&mut sp, o);
+    }
+    sp.extend(dados);
+
+    let inicio_el = |corpo: &mut Vec<u8>, nome: u32, attrs: &[(u32, u32)]| {
+        u16le(corpo, 0x0102);
+        u16le(corpo, 16);
+        u32le(corpo, 16 + 20 + 20 * attrs.len() as u32);
+        u32le(corpo, 1);
+        u32le(corpo, 0xffff_ffff);
+        u32le(corpo, 0xffff_ffff);
+        u32le(corpo, nome);
+        u16le(corpo, 20);
+        u16le(corpo, 20);
+        u16le(corpo, attrs.len() as u16);
+        u16le(corpo, 0);
+        u16le(corpo, 0);
+        u16le(corpo, 0);
+        for (nome_a, valor) in attrs {
+            u32le(corpo, 0xffff_ffff);
+            u32le(corpo, *nome_a);
+            u32le(corpo, *valor);
+            u16le(corpo, 8);
+            corpo.push(0);
+            corpo.push(0x03);
+            u32le(corpo, *valor);
+        }
+    };
+    let fim_el = |corpo: &mut Vec<u8>, nome: u32| {
+        u16le(corpo, 0x0103);
+        u16le(corpo, 16);
+        u32le(corpo, 24);
+        u32le(corpo, 1);
+        u32le(corpo, 0xffff_ffff);
+        u32le(corpo, 0xffff_ffff);
+        u32le(corpo, nome);
+    };
+    let mut corpo = vec![];
+    inicio_el(&mut corpo, 0, &[]);
+    let refs: Vec<(u32, u32)> = (0..referencias)
+        .map(|k| (1 + (2 * k) % n, 1 + (2 * k + 1) % n))
+        .collect();
+    for grupo in refs.chunks(1000) {
+        inicio_el(&mut corpo, n + 1, grupo);
+        fim_el(&mut corpo, n + 1);
+    }
+    fim_el(&mut corpo, 0);
+
+    let mut arquivo = vec![];
+    u16le(&mut arquivo, 0x0003);
+    u16le(&mut arquivo, 8);
+    u32le(&mut arquivo, (8 + sp.len() + corpo.len()) as u32);
+    arquivo.extend(sp);
+    arquivo.extend(corpo);
+    arquivo
+}
 
 /// Valor de um bloco v2 com um signatário e estes certificados.
 pub fn valor_v2(certs: &[Vec<u8>]) -> Vec<u8> {

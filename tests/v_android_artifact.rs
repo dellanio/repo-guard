@@ -79,7 +79,7 @@ fn bloco_v2_entrega_o_certificado() {
     assert!(b.v2 && !b.v3);
     assert_eq!(
         b.certificados,
-        vec![certificado("Android Debug", "Android Debug")]
+        vec![("v2", certificado("Android Debug", "Android Debug"))]
     );
 }
 
@@ -95,7 +95,7 @@ fn bloco_v3_entrega_o_certificado() {
     );
     let b = bloco_de(&z).unwrap().unwrap();
     assert!(b.v3 && !b.v2);
-    assert_eq!(b.certificados, vec![cert]);
+    assert_eq!(b.certificados, vec![("v3", cert)]);
 }
 
 #[test]
@@ -149,7 +149,7 @@ fn axml_le_o_manifesto() {
     assert_eq!(m.version_name, Campo::Valor("1.0.7".to_string()));
     assert_eq!(m.pacote.as_deref(), Some("com.exemplo.app"));
     assert_eq!(m.exportados.len(), 1);
-    assert_eq!(m.exportados[0].tipo, "activity");
+    assert_eq!(&*m.exportados[0].tipo, "activity");
     assert_eq!(m.exportados[0].nome.as_deref(), Some(".Principal"));
     assert!(m.exportados[0].permissao.is_none());
 }
@@ -695,13 +695,14 @@ fn versao_desconhecida_no_codigo_vira_nota_e_nao_critica() {
 
 // ---- GitHub: último Release, Releases antigos em público, download com limites ----
 
-use repoguard::conectores::android_artifact::releases::FonteGithub;
+use repoguard::conectores::android_artifact::releases::{DonoDaArea, FonteGithub};
 use repoguard::conectores::github::alvo::Alvo;
 use repoguard::conectores::github::http::{
     ClienteHttp, ErroDownload, ErroHttp, Resposta, Token, destino_permitido,
 };
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::AtomicBool;
 
 #[derive(Default)]
 struct Falso {
@@ -751,6 +752,7 @@ impl ClienteHttp for Falso {
         _t: Option<&Token>,
         destino: &Path,
         limite: u64,
+        _cancelar: &AtomicBool,
     ) -> Result<u64, ErroDownload> {
         self.pedidos.lock().unwrap().push(caminho.to_string());
         self.destinos.lock().unwrap().push(destino.to_path_buf());
@@ -776,11 +778,12 @@ fn release(id: u64, tag: &str, assets: &[(u64, &str, u64)]) -> serde_json::Value
     })
 }
 
-fn fonte(f: Arc<Falso>) -> FonteGithub {
+fn fonte(f: Arc<Falso>, area: &DonoDaArea) -> FonteGithub {
     FonteGithub {
         alvo: Alvo::ler("dono/app").unwrap(),
         cliente: f,
         token: None,
+        area: Some(area.area()),
     }
 }
 
@@ -793,10 +796,14 @@ fn rodar_github(f: Arc<Falso>, perfil: Perfil, vis: Visibilidade) -> ResultadoVa
     let c = ctx_em(d.path(), vec![], perfil, vis, vec![Stack::Android]);
     let (v, _) = verificador(ResultadoApksigner::Verificado);
     // `padrao()` exige a stack Android, que o contexto tem.
+    // A pasta dos downloads é do "orquestrador" (este teste): some quando `area` é solto.
+    let area = DonoDaArea::criar().unwrap();
     let a = AndroidArtifact::padrao()
-        .com_github(fonte(f))
+        .com_github(fonte(f, &area))
         .com_verificador(v);
-    rodar(a, c)
+    let r = rodar(a, c);
+    drop(area);
+    r
 }
 
 #[test]
@@ -882,6 +889,11 @@ fn publico_lista_os_releases_antigos_inseguros() {
         ev.contains("debuggable")
             && ev.contains("CN=Android Debug")
             && ev.contains("app-debug.apk"),
+        "{ev}"
+    );
+    // Argumentos na ordem certa: a tag no começo, os assets no fim.
+    assert!(
+        ev.starts_with("Release v1: ") && ev.ends_with("app-debug.apk"),
         "{ev}"
     );
     assert_eq!(r.cobertura.itens_varridos, 3);
@@ -1076,4 +1088,443 @@ fn no_windows_o_bat_vira_java_jar_e_sem_java_fica_ausente() {
             jar: bt.join("lib").join("apksigner.jar"),
         })
     );
+}
+
+// ---- Regressões da revisão final (C1, C2, I1 a I5, M1, M4) ----
+
+use repoguard::i18n::{Idioma, t};
+
+fn textos_nv(r: &ResultadoValidador) -> Vec<String> {
+    r.nao_verificados
+        .iter()
+        .map(|n| t(Idioma::En, &n.motivo))
+        .collect()
+}
+
+fn evidencia(r: &ResultadoValidador, regra: &str) -> String {
+    r.criticas
+        .iter()
+        .find(|c| c.regra == regra)
+        .map(|c| c.evidencia.em(Idioma::En))
+        .unwrap_or_default()
+}
+
+/// C1: o APK da revisão (240 KB, 10 mil offsets para a mesma string de 100 mil unidades) termina
+/// rápido: as strings só são decodificadas quando usadas.
+#[test]
+fn c1_pool_repetido_sem_uso_termina_rapido() {
+    let ini = std::time::Instant::now();
+    let m = axml_pool_repetido(10_000, 100_000, 0);
+    assert!(m.len() < 260 << 10, "{}", m.len());
+    let e = ler_axml(&m).unwrap();
+    assert_eq!(&*e[0].nome, "manifest");
+    assert!(ini.elapsed() < Duration::from_secs(5));
+}
+
+/// C1: o mesmo índice usado milhares de vezes é decodificado uma vez só (cabe no orçamento).
+#[test]
+fn c1_mesmo_indice_repetido_e_decodificado_uma_vez() {
+    // 1 só índice longo (n = 1): 3000 atributos, nome e valor sempre o índice 1.
+    let m = axml_pool_repetido(1, 100_000, 3000);
+    let e = ler_axml(&m).unwrap();
+    let a = &e[1].atributos;
+    assert_eq!(a.len(), 1000);
+    // Compartilhado, não copiado.
+    let (n0, n1) = (&a[0].nome, &a[1].nome);
+    assert!(std::sync::Arc::ptr_eq(n0, n1));
+}
+
+/// C1: índices distintos apontando para a mesma string longa passam do orçamento de 16 MiB e o
+/// manifesto vira `not_verified` parcial, sem abortar e sem demora.
+#[test]
+fn c1_pool_repetido_usado_esbarra_no_orcamento() {
+    let ini = std::time::Instant::now();
+    let m = axml_pool_repetido(10_000, 100_000, 5_000);
+    assert_eq!(
+        ler_axml(&m).unwrap_err(),
+        Falha::Limite("axml: decoded strings over budget")
+    );
+    // O APK inteiro, pelo validador.
+    let z = com_bloco(
+        zip(&[("AndroidManifest.xml", &m)]),
+        &bloco(&[(ID_V2, valor_v2(&[certificado("Loja", "Loja")]))]),
+    );
+    assert!(z.len() < 400 << 10);
+    let (d, c) = ctx(Perfil::Padrao);
+    let e = gravar(d.path(), "pool.apk", &z);
+    let (v, _) = verificador(ResultadoApksigner::Verificado);
+    let r = rodar(AndroidArtifact::de_arquivos(vec![e]).com_verificador(v), c);
+    assert!(
+        textos_nv(&r)
+            .iter()
+            .any(|t| t.contains("manifest: axml: decoded strings over budget")),
+        "{:?}",
+        textos_nv(&r)
+    );
+    assert!(
+        ini.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        ini.elapsed()
+    );
+}
+
+/// C2: bloco v2 sem certificado nunca fica `ok`; o `apksigner` é chamado mesmo assim.
+#[test]
+fn c2_bloco_sem_certificado_e_nao_verificado_e_chama_o_apksigner() {
+    let z = apk_com_bloco(&manifesto(None, Some(false)), &[(ID_V2, valor_v2(&[]))]);
+    for (resultado, chamadas_esperadas) in [
+        (ResultadoApksigner::Ausente, 1),
+        (ResultadoApksigner::Recusado(Some(1)), 1),
+    ] {
+        let (d, c) = ctx(Perfil::Producao);
+        let e = gravar(d.path(), "vazio.apk", &z);
+        let (v, n) = verificador(resultado.clone());
+        let r = rodar(AndroidArtifact::de_arquivos(vec![e]).com_verificador(v), c);
+        assert_eq!(n.load(Ordering::SeqCst), chamadas_esperadas);
+        assert!(!r.nao_verificados.is_empty(), "{resultado:?}: {r:?}");
+        assert!(
+            textos_nv(&r)
+                .iter()
+                .any(|t| t.contains("v2 without certificate")),
+            "{:?}",
+            textos_nv(&r)
+        );
+        if let ResultadoApksigner::Recusado(_) = resultado {
+            assert!(codigos_nv(&r).contains(&"android-artifact.apksigner_rejected"));
+        }
+    }
+}
+
+/// C2: v1 cujo PKCS#7 não tem certificado também é `not_verified`.
+#[test]
+fn c2_v1_sem_certificado_e_nao_verificado() {
+    let axml_ = axml(&manifesto(None, Some(false)), false);
+    let p7 = pkcs7(&[]);
+    let z = zip(&[("AndroidManifest.xml", &axml_), ("META-INF/CERT.RSA", &p7)]);
+    let (d, c) = ctx(Perfil::Producao);
+    let e = gravar(d.path(), "v1.apk", &z);
+    let (v, n) = verificador(ResultadoApksigner::Ausente);
+    let r = rodar(AndroidArtifact::de_arquivos(vec![e]).com_verificador(v), c);
+    assert_eq!(n.load(Ordering::SeqCst), 1);
+    assert!(
+        textos_nv(&r)
+            .iter()
+            .any(|t| t.contains("pkcs7: no certificate")),
+        "{:?}",
+        textos_nv(&r)
+    );
+}
+
+fn rodar_apk(z: &[u8]) -> ResultadoValidador {
+    let (d, c) = ctx(Perfil::Padrao);
+    let e = gravar(d.path(), "app.apk", z);
+    let (v, _) = verificador(ResultadoApksigner::Verificado);
+    rodar(AndroidArtifact::de_arquivos(vec![e]).com_verificador(v), c)
+}
+
+/// I1: debug em qualquer esquema e em qualquer signatário; a evidência nomeia o esquema.
+#[test]
+fn i1_debug_em_qualquer_esquema_ou_signatario() {
+    let dbg = certificado("Android Debug", "Android Debug");
+    let rel = certificado("Loja", "Loja");
+    let m = manifesto(None, Some(false));
+    // [v2: debug, v3.1: release, v3: debug]
+    let r = rodar_apk(&apk_com_bloco(
+        &m,
+        &[
+            (ID_V2, valor_v2(std::slice::from_ref(&dbg))),
+            (ID_V31, valor_v3(std::slice::from_ref(&rel))),
+            (ID_V3, valor_v3(std::slice::from_ref(&dbg))),
+        ],
+    ));
+    let ev = evidencia(&r, "android-artifact.debug-certificate");
+    assert!(ev.contains("v2") && ev.contains("v3"), "{ev}");
+    // [v2: debug, v3: release]
+    let r = rodar_apk(&apk_com_bloco(
+        &m,
+        &[
+            (ID_V2, valor_v2(std::slice::from_ref(&dbg))),
+            (ID_V3, valor_v3(std::slice::from_ref(&rel))),
+        ],
+    ));
+    let ev = evidencia(&r, "android-artifact.debug-certificate");
+    assert!(ev.contains("in the v2 signature"), "{ev}");
+    // v2 com signatários [release, debug]
+    let r = rodar_apk(&apk_com_bloco(
+        &m,
+        &[(
+            ID_V2,
+            valor_v2_assinantes(&[std::slice::from_ref(&rel), std::slice::from_ref(&dbg)]),
+        )],
+    ));
+    assert!(regras(&r).contains(&"android-artifact.debug-certificate".to_string()));
+    // Só release em v2 e v3: nada.
+    let r = rodar_apk(&apk_com_bloco(
+        &m,
+        &[
+            (ID_V2, valor_v2(std::slice::from_ref(&rel))),
+            (ID_V3, valor_v3(std::slice::from_ref(&rel))),
+        ],
+    ));
+    assert!(r.criticas.is_empty(), "{:?}", regras(&r));
+}
+
+/// M2: um esquema corrompido vira falha própria mesmo quando outro foi lido.
+#[test]
+fn m2_esquema_corrompido_nao_some_quando_outro_e_lido() {
+    let rel = certificado("Loja", "Loja");
+    let mut v2_ruim = valor_v2(std::slice::from_ref(&rel));
+    v2_ruim[..4].copy_from_slice(&u32::MAX.to_le_bytes());
+    let z = apk_com_bloco(
+        &manifesto(None, Some(false)),
+        &[(ID_V2, v2_ruim), (ID_V3, valor_v3(&[rel]))],
+    );
+    let r = rodar_apk(&z);
+    assert!(
+        textos_nv(&r).iter().any(|t| t.contains("signing block")),
+        "{:?}",
+        textos_nv(&r)
+    );
+}
+
+/// I2: uma isca `debuggable=false` sem id de recurso não encobre o `android:debuggable=true`
+/// verdadeiro, no APK e no AAB.
+#[test]
+fn i2_isca_sem_id_nao_encobre_o_atributo_verdadeiro() {
+    let m = el(
+        "manifest",
+        vec![("versionCode", V::I(7))],
+        vec![el(
+            "application",
+            vec![
+                ("~debuggable", V::B(false)),
+                ("debuggable", V::B(true)),
+                ("~allowBackup", V::B(false)),
+                ("allowBackup", V::B(true)),
+            ],
+            vec![],
+        )],
+    );
+    let apk_m = manifesto_de(&ler_axml(&axml(&m, false)).unwrap());
+    assert_eq!(apk_m.debuggable, Campo::Valor(true));
+    assert_eq!(apk_m.allow_backup, Campo::Valor(true));
+    let aab_m = manifesto_de(&ler_xml_proto(&proto_manifesto(&m)).unwrap());
+    assert_eq!(aab_m.debuggable, Campo::Valor(true));
+    assert_eq!(aab_m.allow_backup, Campo::Valor(true));
+    // Sem o verdadeiro, o nome vale (APK sem resource map).
+    let so_isca = el(
+        "manifest",
+        vec![],
+        vec![el("application", vec![("~debuggable", V::B(true))], vec![])],
+    );
+    let m2 = manifesto_de(&ler_axml(&axml(&so_isca, false)).unwrap());
+    assert_eq!(m2.debuggable, Campo::Valor(true));
+    // Pelo validador: a crítica aparece.
+    let z = com_bloco(
+        zip(&[("AndroidManifest.xml", &axml(&m, false))]),
+        &bloco(&[(ID_V2, valor_v2(&[certificado("Loja", "Loja")]))]),
+    );
+    assert!(regras(&rodar_apk(&z)).contains(&"android-artifact.debuggable".to_string()));
+}
+
+/// M1: CN em UniversalString é decodificado.
+#[test]
+fn m1_cn_em_universal_string() {
+    let mut cn = vec![];
+    for ch in "Android Debug".chars() {
+        cn.extend((ch as u32).to_be_bytes());
+    }
+    let atributo = der(
+        0x31,
+        &der(
+            0x30,
+            &[der(0x06, &[0x55, 0x04, 0x03]), der(0x1c, &cn)].concat(),
+        ),
+    );
+    let nome_ = der(0x30, &atributo);
+    let alg = der(
+        0x30,
+        &der(
+            0x06,
+            &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b],
+        ),
+    );
+    let validade = der(
+        0x30,
+        &[der(0x17, b"200101000000Z"), der(0x17, b"500101000000Z")].concat(),
+    );
+    let tbs = der(
+        0x30,
+        &[
+            der(0xa0, &der(0x02, &[2])),
+            der(0x02, &[1]),
+            alg.clone(),
+            nome_.clone(),
+            validade,
+            nome_,
+            der(0x30, &[alg.clone(), der(0x03, &[0, 1])].concat()),
+        ]
+        .concat(),
+    );
+    let cert = der(0x30, &[tbs, alg, der(0x03, &[0, 9])].concat());
+    assert!(ler_certificado(&cert).unwrap().e_debug());
+}
+
+/// M4: `<application>` de outra raiz não conta.
+#[test]
+fn m4_so_a_arvore_do_manifest() {
+    let a = el("manifest", vec![], vec![]);
+    let b = el(
+        "outra",
+        vec![],
+        vec![el("application", vec![("debuggable", V::B(true))], vec![])],
+    );
+    let mut elementos = ler_axml(&axml(&a, false)).unwrap();
+    elementos.extend(ler_axml(&axml(&b, false)).unwrap());
+    assert_eq!(manifesto_de(&elementos).debuggable, Campo::Ausente);
+}
+
+/// I3: em público, o último Release sem APK/AAB não apaga os antigos inseguros.
+#[test]
+fn i3_publico_ultimo_sem_artefato_mantem_os_antigos() {
+    let debug = apk(
+        &manifesto(Some(true), Some(false)),
+        "Android Debug",
+        false,
+        true,
+    );
+    let ultimo = serde_json::json!({
+        "id": 30, "tag_name": "v3", "draft": false,
+        "assets": [{"id": 9, "name": "notas.txt", "size": 3}]
+    });
+    for perfil in [Perfil::Padrao, Perfil::Producao] {
+        let f = Arc::new(
+            base()
+                .com("/repos/dono/app/releases/latest", 200, ultimo.clone())
+                .com(
+                    "/repos/dono/app/releases?per_page=20",
+                    200,
+                    serde_json::json!([
+                        ultimo.clone(),
+                        release(10, "v1", &[(3, "app-debug.apk", debug.len() as u64)]),
+                    ]),
+                )
+                .asset(3, debug.clone()),
+        );
+        let r = rodar_github(f, perfil, Visibilidade::Publica);
+        assert_eq!(
+            regras(&r),
+            ["android-artifact.insecure-old-release"],
+            "{perfil:?}: {:?}",
+            r.estado
+        );
+    }
+}
+
+/// I3: sem "latest" (só pré-releases), a lista é lida em público.
+#[test]
+fn i3_publico_sem_latest_le_a_lista() {
+    let debug = apk(
+        &manifesto(Some(true), Some(false)),
+        "Android Debug",
+        false,
+        true,
+    );
+    let mut pre = release(5, "v0.1-beta", &[(4, "app.apk", debug.len() as u64)]);
+    pre["prerelease"] = serde_json::json!(true);
+    let f = Arc::new(
+        base()
+            .com(
+                "/repos/dono/app/releases?per_page=20",
+                200,
+                serde_json::json!([pre]),
+            )
+            .asset(4, debug),
+    );
+    let r = rodar_github(Arc::clone(&f), Perfil::Producao, Visibilidade::Publica);
+    assert!(f.pediu("/repos/dono/app/releases?"));
+    assert_eq!(regras(&r), ["android-artifact.insecure-old-release"]);
+    // Em privado continua só o último: sem "latest", a regra de perfil.
+    let r = rodar_github(Arc::clone(&f), Perfil::Padrao, Visibilidade::Privada);
+    match r.estado {
+        EstadoValidador::Pulado(m) => assert_eq!(m.chave(), "android-artifact.no_release"),
+        outro => panic!("{outro:?}"),
+    }
+}
+
+/// I4: um download lento que passa do tempo-limite do validador: o orquestrador liga a parada e apaga a
+/// pasta, e o download para no próximo pedaço.
+#[test]
+fn i4_pasta_some_quando_o_validador_estoura_o_tempo() {
+    struct Lento {
+        base: Falso,
+        destinos: Mutex<Vec<PathBuf>>,
+        parou: Arc<AtomicBool>,
+    }
+    impl ClienteHttp for Lento {
+        fn get(&self, c: &str, t: Option<&Token>) -> Result<Resposta, ErroHttp> {
+            self.base.get(c, t)
+        }
+        fn baixar(
+            &self,
+            _caminho: &str,
+            _t: Option<&Token>,
+            destino: &Path,
+            _limite: u64,
+            cancelar: &AtomicBool,
+        ) -> Result<u64, ErroDownload> {
+            self.destinos.lock().unwrap().push(destino.to_path_buf());
+            std::fs::write(destino, b"PK parcial").map_err(|_| ErroDownload::Gravacao)?;
+            // "Pedaços" lentos: confere a parada entre eles.
+            for _ in 0..200 {
+                if cancelar.load(Ordering::Relaxed) {
+                    self.parou.store(true, Ordering::Relaxed);
+                    return Err(ErroDownload::Cancelado);
+                }
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Ok(10)
+        }
+    }
+    let parou = Arc::new(AtomicBool::new(false));
+    let lento = Arc::new(Lento {
+        base: base().com(
+            "/repos/dono/app/releases/latest",
+            200,
+            release(1, "v1", &[(7, "app.apk", 10)]),
+        ),
+        destinos: Mutex::new(vec![]),
+        parou: Arc::clone(&parou),
+    });
+    let d = tempfile::tempdir().unwrap();
+    let c = ctx_em(
+        d.path(),
+        vec![],
+        Perfil::Padrao,
+        Visibilidade::Privada,
+        vec![Stack::Android],
+    );
+    let area = DonoDaArea::criar().unwrap();
+    let pasta = area.area().pasta;
+    let fonte = FonteGithub {
+        alvo: Alvo::ler("dono/app").unwrap(),
+        cliente: lento.clone(),
+        token: None,
+        area: Some(area.area()),
+    };
+    let r = executar_todos(
+        vec![Box::new(AndroidArtifact::padrao().com_github(fonte)) as Box<dyn Validador>],
+        c,
+        Duration::from_millis(300),
+    );
+    assert!(matches!(r[0].estado, EstadoValidador::NaoVerificado(_)));
+    assert!(pasta.exists());
+    drop(area);
+    assert!(!pasta.exists(), "a pasta dos downloads ficou: {pasta:?}");
+    let ini = std::time::Instant::now();
+    while !parou.load(Ordering::Relaxed) && ini.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(parou.load(Ordering::Relaxed), "o download não parou");
+    assert_eq!(lento.destinos.lock().unwrap().len(), 1);
 }

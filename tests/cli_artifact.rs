@@ -158,3 +158,68 @@ fn doctor_mostra_o_apksigner_opcional() {
         .unwrap_or_else(|| panic!("{out}"));
     assert!(linha.contains("35.0.0"), "{linha}");
 }
+
+fn veredito(dir: &Path, args: &[&str]) -> (String, i32) {
+    let s = rg(dir).args(args).output().unwrap();
+    let v: Value = serde_json::from_str(&texto(&s.stdout)).unwrap();
+    (
+        v["verdict"].as_str().unwrap().to_string(),
+        s.status.code().unwrap(),
+    )
+}
+
+/// I5: arquivo ilegível nunca dá "safe", nem com `--fail-on never` (que só zera o código).
+#[test]
+fn i5_artefato_ilegivel_deixa_o_resumo_nao_verificado() {
+    let d = tempfile::tempdir().unwrap();
+    let inteiro = apk(&manifesto(None, Some(false)), "Loja", false, true);
+    std::fs::write(d.path().join("cortado.apk"), &inteiro[..30]).unwrap();
+    let base = ["artifact", "check", "cortado.apk", "--format", "json"];
+    assert_eq!(veredito(d.path(), &base), ("not_verified".to_string(), 2));
+    let mut nunca = base.to_vec();
+    nunca.extend(["--fail-on", "never"]);
+    assert_eq!(veredito(d.path(), &nunca), ("not_verified".to_string(), 0));
+}
+
+/// I5: um APK limpo sem `apksigner` (assinatura não verificada) também não é "safe".
+#[test]
+fn i5_assinatura_nao_verificada_deixa_o_resumo_nao_verificado() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(
+        d.path().join("limpo.apk"),
+        apk(&manifesto(None, Some(false)), "Loja", false, true),
+    )
+    .unwrap();
+    assert_eq!(
+        veredito(
+            d.path(),
+            &["artifact", "check", "limpo.apk", "--format", "json"]
+        ),
+        ("not_verified".to_string(), 2)
+    );
+}
+
+/// C2: bloco v2 sem certificado, em `production`, sem `apksigner`: nunca "safe" com saída 0.
+#[test]
+fn c2_bloco_sem_certificado_em_producao_nao_e_seguro() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(
+        d.path().join("vazio.apk"),
+        apk_com_bloco(&manifesto(None, Some(false)), &[(ID_V2, valor_v2(&[]))]),
+    )
+    .unwrap();
+    let (v, codigo) = veredito(
+        d.path(),
+        &[
+            "artifact",
+            "check",
+            "vazio.apk",
+            "--profile",
+            "production",
+            "--format",
+            "json",
+        ],
+    );
+    assert_eq!(v, "not_verified");
+    assert_eq!(codigo, 2);
+}

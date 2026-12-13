@@ -40,6 +40,7 @@ impl ClienteHttp for Falso {
         _t: Option<&Token>,
         destino: &Path,
         _limite: u64,
+        _cancelar: &std::sync::atomic::AtomicBool,
     ) -> Result<u64, ErroDownload> {
         assert_eq!(caminho, "/repos/dono/app/releases/assets/7");
         std::fs::write(destino, &self.apk).map_err(|_| ErroDownload::Gravacao)?;
