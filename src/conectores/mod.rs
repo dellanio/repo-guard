@@ -28,6 +28,9 @@ pub mod dados_pessoais;
 mod higiene;
 #[path = "loose-suppressions/mod.rs"]
 mod ignores_soltos;
+/// Público para os testes dos leitores de metadados.
+#[path = "metadata/mod.rs"]
+pub mod metadados;
 #[path = "secure-defaults/mod.rs"]
 mod padrao_seguro;
 /// Público para os testes do parser, do mapeamento e do ambiente do Safe Anything.
