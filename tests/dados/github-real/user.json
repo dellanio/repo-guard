@@ -1,0 +1,11 @@
+{
+  "caminho": "/user",
+  "status": 200,
+  "link": null,
+  "corpo": {
+    "login": "dono",
+    "id": 2000002,
+    "type": "User",
+    "plan": null
+  }
+}

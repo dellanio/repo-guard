@@ -52,7 +52,7 @@ Cada uno de estos casos requiere una herramienta distinta, una configuración di
 
 - 📦 **Binario único, escrito en Rust:** sin runtime, sin instalador, sin permisos de administrador. Funciona en Windows x64, Linux x64 y Linux ARM64.
 - 🛡️ **Nunca ejecuta el repositorio analizado:** sin scripts de compilación, sin hooks, sin el binario `git`. Git se lee dentro del proceso con [gix](https://github.com/GitoxideLabs/gitoxide).
-- 🔌 **Análisis 100% sin conexión:** `scan` nunca toca la red. Solo `doctor` (`--install` y `--update-db`) descarga algo.
+- 🔌 **Análisis sin conexión por defecto:** `scan` nunca toca la red, salvo con `--github DUEÑO/REPO`; `github.repo` en `.repoguard.yml` por sí solo nunca lo conecta. Aparte de eso, solo `github check` (que lee `api.github.com`) y `doctor` (`--install` y `--update-db`) usan la red.
 - 🔐 **Herramientas externas verificadas:** un manifiesto integrado fija la versión, la URL y el SHA-256 de cada herramienta por plataforma. El hash se comprueba antes de abrir el paquete; si no coincide, no se instala nada.
 - 🙈 **Los secretos nunca salen del escáner:** Gitleaks se ejecuta con `--redact` y el informe muestra `[REDACTED:gitleaks:<rule>]` en lugar del valor.
 - 🚫 **El repositorio analizado no puede desactivar verificaciones:** se ignoran su `.gitleaks.toml`, su `.gitleaksignore` y las supresiones de Gitleaks en línea. Solo cuentan los waivers con autor, motivo y fecha de vencimiento (90 días como máximo).
@@ -262,12 +262,18 @@ En cualquier visibilidad, una app Android con un permiso sensible (SMS, notifica
 |---|:---:|---|
 | `privacy.missing-policy` | 🟡 | Sin política de privacidad donde hace falta una. |
 
-### En la hoja de ruta
+#### `github`: configuración del repositorio en GitHub (REST API de GitHub)
 
-Estos conectores ya están en el catálogo (por eso `repoguard explain` conoce sus reglas), pero todavía no se ejecutan. Mientras tanto, aparecen en el informe como `not_verified` ("todavía no disponible"), nunca como `ok`.
+Se ejecuta solo cuando nombras el repositorio: `repoguard github check DUEÑO/REPO` o `repoguard scan --github DUEÑO/REPO` (`github.repo` en `.repoguard.yml` es el destino predeterminado solo de `github check`). Lee la protección clásica de la rama predeterminada junto con sus rulesets efectivos, `security_and_analysis` (incluidos los patrones que no son de proveedor y la verificación de validez), las alertas de Dependabot, el permiso predeterminado del token de Actions, la política de aprobación de pull requests de forks, los runners self-hosted, los rulesets de las etiquetas de release `v*` e Immutable Releases. Con `--public` también lista un inventario previo a la publicación y, cuando GitHub todavía dice que el repositorio es privado, busca issues, pull requests cerrados, comentarios y ejecuciones antiguas de Actions que se harían públicos con él.
 
-<details>
-<summary><b>Configuración del repositorio en GitHub</b> (<code>github</code>, 18 reglas)</summary>
+- **Token:** `GH_TOKEN`, luego `GITHUB_TOKEN`, luego la salida de `gh auth token` (el binario `gh` se ejecuta con límite de tiempo y sin shell). La mayoría de las comprobaciones (protección clásica, alertas de Dependabot, permisos de Actions, aprobación de forks, runners, Immutable Releases y `security_and_analysis`) necesitan `Administration: read` (token fine-grained), el alcance `repo` (token clásico) o un administrador; solo rulesets, issues, pull requests y ejecuciones de Actions funcionan con lectura. El token nunca aparece en un log, un error ni un informe.
+- **Sin token o sin permiso:** cada ajuste que no se puede leer es un `not_verified` parcial que nombra el permiso que falta, nunca `ok`. Pesa en el veredicto con `production` y en `can_publish` con `--public`; con `standard`, solo un repositorio que no se pudo leer en absoluto deja el veredicto en `not_verified`.
+- **Repositorio no indicado o inexistente:** sin destino, el informe termina con `GitHub not validated: not provided` (en el idioma del informe) y el veredicto no cambia. Un 404 significa "no existe" solo cuando el login del token (`GET /user`) es el propio dueño y el token es clásico con el alcance `repo` (cabecera `X-OAuth-Scopes`): el informe termina con `GitHub not validated: repository does not exist` y el veredicto no cambia. En los demás casos (sin token, otro login, dueño organización, token fine-grained o token solo con `public_repo`) puede que el token simplemente no vea el repositorio: el informe termina con `GitHub not validated: repository does not exist or the token cannot see it` y todo `github` queda `not_verified`. `github check` sale con al menos `2` siempre que no se validó nada.
+- **Límites de plan y de visibilidad:** una función que GitHub no ofrece a este repositorio privado (la respuesta "Upgrade to GitHub Pro", Private Vulnerability Reporting y la aprobación de forks, que solo existen en repositorios públicos, o `security_and_analysis` ausente para un administrador) se informa con la función y el límite, nunca como permiso faltante: con `--public` es un `not_verified` parcial, así que `can_publish` nunca sale `yes` sin esa comprobación; en un informe privado va a `manual_review`. Los demás rechazos guardan el mensaje de GitHub (una línea, hasta 200 caracteres) y el endpoint en el motivo del `not_verified`.
+- **Recuentos:** las listas paginadas por cursor (como issues) se leen página a página; pasado el tope de 10 páginas, el recuento sale como `≥N`.
+- **Visibilidad:** sin `--public`/`--private` y sin `visibility:` en `.repoguard.yml`, se usa la visibilidad que informa GitHub.
+- **Plan gratuito:** en un repositorio privado de una cuenta gratuita, la protección de ramas y los rulesets no se aplican; eso se informa una vez como `github.plan-without-protection` en lugar de las reglas de rama.
+- **Waivers:** `target: github` cubre estos hallazgos, y un waiver con `id: github` y `target: github` cubre sus `not_verified`.
 
 | Regla | Severidad | Objetivo |
 |---|:---:|---|
@@ -288,9 +294,11 @@ Estos conectores ya están en el catálogo (por eso `repoguard explain` conoce s
 | `github.secret-scanning-without-extras` | 🔵 🌐 | Secret scanning sin patrones personalizados ni comprobaciones de validez. |
 | `github.mutable-releases` | 🔵 🌐 | Releases cuyos binarios se pueden reemplazar después de publicarse. |
 | `github.human-review` | ⚪ | No se exige revisión humana antes de hacer merge. |
-| `github.inventory.*` | ⚪ 🌐 | Inventario previo a la publicación de ejecuciones de Actions, issues, PRs, wiki y Pages. |
+| `github.inventory.*` | ⚪ 🌐 | Inventario previo a la publicación: `actions-runs`, `issues`, `pull-requests`, `comments`, `wiki` y `pages` (solo lo que existe). |
 
-</details>
+### En la hoja de ruta
+
+Estos conectores ya están en el catálogo (por eso `repoguard explain` conoce sus reglas), pero todavía no se ejecutan. Mientras tanto, aparecen en el informe como `not_verified` ("todavía no disponible"), nunca como `ok`.
 
 <details>
 <summary><b>Android</b> (<code>android-manifest</code>, <code>android-build</code>, <code>android-webview</code>, <code>android-pipeline</code>, <code>android-artifact</code>, 22 reglas)</summary>
@@ -443,6 +451,13 @@ repoguard detect
 # Explica una regla: por qué importa, cómo corregirla, cómo verificarla, fuentes
 repoguard explain secrets.secret-in-history
 
+# Revisa la configuración del repositorio en GitHub (necesita GH_TOKEN, GITHUB_TOKEN o gh auth login)
+repoguard github check DUEÑO/REPO
+repoguard github check DUEÑO/REPO --public
+
+# Analiza y valida GitHub en el mismo informe (la única forma de que scan use la red)
+repoguard scan --public --github DUEÑO/REPO
+
 # Crea un .repoguard.yml con el perfil, la visibilidad y el repositorio de GitHub
 repoguard init --profile standard --private
 
@@ -466,7 +481,12 @@ repoguard doctor --update-db
 | `--format <text\|json\|markdown>` | Formato del informe (por defecto: `text`) |
 | `--out <file>` | Escribe el informe completo en un archivo e imprime solo el resumen |
 | `--fail-on <critical\|high\|medium\|low\|never>` | Cambia solo el umbral del código de salida |
+| `--github <OWNER/REPO>` | Valida también la configuración del repositorio en GitHub (consulta el conector `github` más arriba). Sin ella, `scan` sigue sin conexión |
 | `--lang <en\|pt-BR\|es\|fr\|zh-CN>` | Idioma del informe y de los mensajes (opción global, vale en cualquier comando; por defecto `en`). Consulta [Idioma del informe](#idioma-del-informe) |
+
+### Opciones de `github check`
+
+`repoguard github check [OWNER/REPO]` acepta `--path <carpeta>` (de donde se lee `.repoguard.yml`, por defecto `.`), `--public` · `--private`, `--profile`, `--format`, `--out` y `--fail-on`, como `scan`. Su informe tiene el mismo formato, con la cobertura local vacía (`"history": "not_scanned"`).
 
 ### Perfiles
 
@@ -559,11 +579,12 @@ Las pruebas que ejecutan las herramientas reales (Gitleaks, Opengrep, Safe Anyth
 
 ## ⚠️ Limitaciones
 
-- Hoy solo se ejecutan `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions`, `waivers`, `sast`, `patterns`, `actions`, `dependencies`, `licenses`, `personal-data`, `authors`, `metadata`, `privacy` y `ai-traces`. Los demás conectores (consulta la hoja de ruta) aparecen como `not_verified` ("todavía no disponible").
+- Hoy solo se ejecutan `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions`, `waivers`, `sast`, `patterns`, `actions`, `dependencies`, `licenses`, `personal-data`, `authors`, `metadata`, `privacy`, `ai-traces` y `github` (con `github check` o `scan --github`). Los demás conectores (consulta la hoja de ruta) aparecen como `not_verified` ("todavía no disponible").
 - En el código de la aplicación, `secure-defaults` solo ve la configuración de TLS escrita en el propio código. Un valor leído cuando el programa se ejecuta (una variable de entorno, un archivo de configuración) no se revisa. Esto incluye una lista de grupos de intercambio de claves leída de una variable de entorno.
 - `secure-defaults` no sigue un `include` relativo a un archivo que no sea a su vez un candidato (por ejemplo `include snippets/tls.inc;` en nginx). Tampoco se sigue un `include` de un archivo fuera del repositorio: se lista en `coverage.excluded` (fuera de la cobertura) y no cambia el veredicto.
 - `secrets` analiza una copia temporal aplanada del alcance, por lo que no se aplican las exclusiones de carpetas por defecto de Gitleaks (como `node_modules/` y `vendor/`). Esto puede añadir hallazgos, nunca ocultarlos. Los archivos de más de 5.000.000 de bytes se omiten y se listan en la cobertura con el motivo.
 - Los stacks detectados que no tienen un conector propio dan como resultado una evaluación parcial.
+- `github` solo habla con `api.github.com` (GitHub Enterprise Server no está soportado) y no sigue redirecciones, así que un repositorio renombrado necesita su nombre nuevo. Un 404 de los endpoints de alertas de Dependabot y de Immutable Releases cuenta como "desactivado" solo cuando el token es administrador del repositorio; si no, es `not_verified` o un elemento de `manual_review`. Los runners compartidos por una organización no aparecen en el endpoint del repositorio y van a `manual_review`. Las listas se leen hasta 10 páginas y 20 rulesets de etiquetas. No se analiza el contenido de issues, comentarios ni logs de Actions.
 - El contenido que existe solo en el historial (binarios grandes, configuración de clientes de la nube) todavía no se evalúa y aparece en `manual_review`.
 - `sast`, `patterns`, `actions` y la parte de código de `secure-defaults` miran solo el árbol de trabajo (archivos rastreados y archivos no rastreados que Git no ignora), no el historial. `secrets`, `forbidden-files`, `personal-data`, `authors`, `ai-traces` y `metadata` sí miran el historial.
 - `metadata` lee solo PNG, JPEG, WebP y PDF. En un PDF lee el diccionario Info, el XMP sin comprimir y los streams de metadatos y de objetos comprimidos con Flate; un `/Author` guardado como objeto aparte y otros formatos de imagen (HEIC, TIFF, GIF) no se leen.

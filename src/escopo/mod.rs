@@ -63,6 +63,11 @@ pub struct Escopo {
 }
 
 impl Escopo {
+    /// Escopo sem nenhum arquivo, para relatórios que não varrem a pasta (`github check`).
+    pub fn vazio(raiz: PathBuf) -> Escopo {
+        Escopo::para_teste(raiz, vec![], vec![])
+    }
+
     /// Monta um escopo sem Git (histórico `SemGit`, sem links, sem itens fora ou ignorados) para testes
     /// de validador. Os arquivos devem existir em `raiz`.
     #[doc(hidden)]

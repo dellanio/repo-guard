@@ -3,6 +3,7 @@
 pub mod detect;
 pub mod doctor;
 pub mod explain;
+pub mod github;
 pub mod idioma;
 pub mod init;
 pub mod scan;

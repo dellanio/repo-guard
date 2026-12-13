@@ -16,6 +16,13 @@ fn itens_fora(fora: &[ItemFora], idioma: Idioma) -> Vec<Value> {
     fora.iter().map(|f| item_fora(f, idioma)).collect()
 }
 
+/// O GitHub foi lido: o validador `github` rodou (com ou sem críticas, mesmo com lacunas parciais).
+fn github_validado(r: &Relatorio) -> bool {
+    r.resultados.iter().any(|v| {
+        v.id == "github" && matches!(v.estado, EstadoValidador::Ok | EstadoValidador::ComCriticas)
+    })
+}
+
 pub(super) fn renderizar(r: &Relatorio) -> String {
     let a = &r.avaliacao;
     let idioma = r.idioma;
@@ -182,7 +189,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         "allowed_agents": agentes,
         "disabled": r.config.desligados,
         "ignored": ignorados,
-        "github": { "validated": false, "note": t(idioma, &r.nota_github) },
+        "github": { "validated": github_validado(r), "note": t(idioma, &r.nota_github) },
         "not_verified": nao_verificado,
         "manual_review": conferir,
     });

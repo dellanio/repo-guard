@@ -52,7 +52,7 @@
 
 - 📦 **单一二进制文件，使用 Rust 编写：** 无需运行时、无需安装程序、无需管理员权限。可在 Windows x64、Linux x64 和 Linux ARM64 上运行。
 - 🛡️ **从不执行被扫描的仓库：** 不运行构建脚本，不触发钩子，也不调用 `git` 二进制文件。Git 通过 [gix](https://github.com/GitoxideLabs/gitoxide) 在进程内读取。
-- 🔌 **100% 离线扫描：** `scan` 从不访问网络。只有 `doctor`（`--install` 和 `--update-db`）会下载内容。
+- 🔌 **默认离线扫描：** 除非传入 `--github OWNER/REPO`，`scan` 从不访问网络；仅有 `.repoguard.yml` 中的 `github.repo` 绝不会让它联网。除此之外，只有 `github check`（读取 `api.github.com`）和 `doctor`（`--install` 和 `--update-db`）会使用网络。
 - 🔐 **经过验证的外部工具：** 内置清单为每个平台固定了每个工具的版本、URL 和 SHA-256。在打开安装包之前先校验哈希，不匹配则不安装任何内容。
 - 🙈 **密钥不会离开扫描器：** Gitleaks 以 `--redact` 运行，报告中显示 `[REDACTED:gitleaks:<rule>]` 而不是原始值。
 - 🚫 **被扫描的仓库无法关闭检查：** 其 `.gitleaks.toml`、`.gitleaksignore` 以及行内的 Gitleaks 抑制注释都会被忽略。只有带有作者、原因和到期日期（最长 90 天）的 waiver 才有效。
@@ -262,14 +262,20 @@ allowed_git_emails:
 |---|:---:|---|
 | `privacy.missing-policy` | 🟡 | 需要隐私政策的地方没有隐私政策。 |
 
-### 路线图
+#### `github`：GitHub 仓库设置（GitHub REST API）
 
-这些连接器已在目录中（因此 `repoguard explain` 认识它们的规则），但尚未运行。在运行之前，它们在报告中显示为 `not_verified`（“尚不可用”），绝不会显示为 `ok`。
+只有在你指定仓库时才运行：`repoguard github check OWNER/REPO` 或 `repoguard scan --github OWNER/REPO`（`.repoguard.yml` 中的 `github.repo` 只是 `github check` 的默认目标）。它读取默认分支的经典保护及其生效的 rulesets、`security_and_analysis`（包括非提供商模式和有效性检查）、Dependabot 警报、Actions 令牌的默认权限、fork pull request 的审批策略、self-hosted runner、`v*` 发布标签的 rulesets 以及 Immutable Releases。使用 `--public` 时，它还会列出发布前清单；当 GitHub 仍显示仓库为私有时，会查找会随仓库一同公开的 issue、已关闭的 pull request、评论和旧的 Actions 运行记录。
 
-<details>
-<summary><b>GitHub 仓库设置</b>（<code>github</code>，18 条规则）</summary>
+- **令牌：** 依次为 `GH_TOKEN`、`GITHUB_TOKEN`、`gh auth token` 的输出（`gh` 二进制在时间限制内运行，不经过 shell）。大多数检查（经典保护、Dependabot 警报、Actions 权限、fork 审批、runner、Immutable Releases 和 `security_and_analysis`）需要 `Administration: read`（fine-grained 令牌）、`repo` 范围（经典令牌）或管理员权限；只有 rulesets、issue、pull request 和 Actions 运行记录用读取权限即可。令牌绝不会出现在日志、错误或报告中。
+- **没有令牌或没有权限：** 每个无法读取的设置都会成为部分 `not_verified`，并写明缺少的权限，绝不会是 `ok`。在 `production` 下它影响结论，在 `--public` 下影响 `can_publish`；在 `standard` 下，只有完全无法读取的仓库才会让结论变为 `not_verified`。
+- **未提供仓库或仓库不存在：** 没有目标时，报告以 `GitHub not validated: not provided`（使用报告语言）结尾，结论不变。只有当令牌的登录名（`GET /user`）就是所有者本人，且令牌是带 `repo` 范围的经典令牌（`X-OAuth-Scopes` 响应头）时，404 才表示“不存在”：报告以 `GitHub not validated: repository does not exist` 结尾，结论不变。其他情况下（没有令牌、其他登录名、所有者是组织、fine-grained 令牌或只有 `public_repo` 的令牌），可能只是令牌看不到该仓库：报告以 `GitHub not validated: repository does not exist or the token cannot see it` 结尾，整个 `github` 记为 `not_verified`。只要没有验证任何内容，`github check` 的退出码至少为 `2`。
+- **套餐和可见性限制：** GitHub 不向此私有仓库提供的功能（“Upgrade to GitHub Pro”答复、只在公开仓库存在的 Private Vulnerability Reporting 和 fork 审批，或管理员也拿不到的 `security_and_analysis`）会连同功能名和限制一起报告，绝不会当作缺少权限：使用 `--public` 时它是部分 `not_verified`，因此缺少该检查时 `can_publish` 绝不会是 `yes`；在私有报告中它归入 `manual_review`。其他拒绝会在 `not_verified` 的原因中保留 GitHub 的消息（一行，最多 200 个字符）和端点。
+- **计数：** 按游标分页的列表（如 issue）会逐页读取；超过 10 页上限时，计数显示为 `≥N`。
+- **可见性：** 没有 `--public`/`--private`，且 `.repoguard.yml` 中没有 `visibility:` 时，使用 GitHub 报告的可见性。
+- **免费套餐：** 在免费账户的私有仓库上，分支保护和 rulesets 不会生效；这会以 `github.plan-without-protection` 报告一次，取代各项分支规则。
+- **Waivers：** `target: github` 覆盖这些发现，`id: github` 加 `target: github` 的 waiver 覆盖它的 `not_verified` 项。
 
-| 规则 | 严重级别 | 目标 |
+| 规则 | 严重程度 | 目标 |
 |---|:---:|---|
 | `github.self-hosted-runner` | 🔴 🌐 | 在公开仓库上注册了自托管 runner。 |
 | `github.unprotected-branch` | 🟠 | 默认分支没有保护。 |
@@ -288,9 +294,11 @@ allowed_git_emails:
 | `github.secret-scanning-without-extras` | 🔵 🌐 | 密钥扫描没有自定义模式或有效性检查。 |
 | `github.mutable-releases` | 🔵 🌐 | 发布后二进制文件仍可被替换的 Release。 |
 | `github.human-review` | ⚪ | 合并前不要求人工审查。 |
-| `github.inventory.*` | ⚪ 🌐 | 发布前对 Actions 运行记录、Issue、PR、wiki 和 Pages 的清点。 |
+| `github.inventory.*` | ⚪ 🌐 | 发布前清单：`actions-runs`、`issues`、`pull-requests`、`comments`、`wiki` 和 `pages`（只列出存在的内容）。 |
 
-</details>
+### 路线图
+
+这些连接器已在目录中（因此 `repoguard explain` 认识它们的规则），但尚未运行。在运行之前，它们在报告中显示为 `not_verified`（“尚不可用”），绝不会显示为 `ok`。
 
 <details>
 <summary><b>Android</b>（<code>android-manifest</code>、<code>android-build</code>、<code>android-webview</code>、<code>android-pipeline</code>、<code>android-artifact</code>，22 条规则）</summary>
@@ -443,6 +451,13 @@ repoguard detect
 # 解释一条规则：为什么重要、如何修复、如何验证、来源
 repoguard explain secrets.secret-in-history
 
+# 检查仓库在 GitHub 上的设置（需要 GH_TOKEN、GITHUB_TOKEN 或 gh auth login）
+repoguard github check OWNER/REPO
+repoguard github check OWNER/REPO --public
+
+# 在同一份报告中扫描并验证 GitHub（scan 联网的唯一方式）
+repoguard scan --public --github OWNER/REPO
+
 # 创建包含配置档、可见性和 GitHub 仓库的 .repoguard.yml
 repoguard init --profile standard --private
 
@@ -466,7 +481,12 @@ repoguard doctor --update-db
 | `--format <text\|json\|markdown>` | 报告格式（默认：`text`） |
 | `--out <file>` | 将完整报告写入文件，只打印摘要 |
 | `--fail-on <critical\|high\|medium\|low\|never>` | 只改变退出码的阈值 |
+| `--github <OWNER/REPO>` | 同时验证仓库在 GitHub 上的设置（见上文的 `github` 连接器）。不加此选项时，`scan` 保持离线 |
 | `--lang <en\|pt-BR\|es\|fr\|zh-CN>` | 报告和消息的语言（全局选项，对任何命令有效；默认 `en`）。参见[报告语言](#报告语言) |
+
+### `github check` 选项
+
+`repoguard github check [OWNER/REPO]` 接受 `--path <文件夹>`（读取 `.repoguard.yml` 的位置，默认 `.`）、`--public` · `--private`、`--profile`、`--format`、`--out` 和 `--fail-on`，与 `scan` 相同。其报告格式相同，本地覆盖范围为空（`"history": "not_scanned"`）。
 
 ### 配置档
 
@@ -559,11 +579,12 @@ cargo test --locked
 
 ## ⚠️ 限制
 
-- 目前只有 `secrets`、`forbidden-files`、`secure-defaults`、`hygiene`、`loose-suppressions`、`waivers`、`sast`、`patterns`、`actions`、`dependencies`、`licenses`、`personal-data`、`authors`、`metadata`、`privacy` 和 `ai-traces` 会运行。其他连接器（见路线图）显示为 `not_verified`（“尚不可用”）。
+- 目前只有 `secrets`、`forbidden-files`、`secure-defaults`、`hygiene`、`loose-suppressions`、`waivers`、`sast`、`patterns`、`actions`、`dependencies`、`licenses`、`personal-data`、`authors`、`metadata`、`privacy`、`ai-traces` 和 `github`（通过 `github check` 或 `scan --github`） 会运行。其他连接器（见路线图）显示为 `not_verified`（“尚不可用”）。
 - 在应用代码中，`secure-defaults` 只能看到写在代码里的 TLS 设置。程序运行时才读取的值（环境变量、配置文件）不会被检查。这包括从环境变量读取的密钥交换组列表。
 - `secure-defaults` 不会跟随对本身不是候选文件的相对 `include`（例如 nginx 中的 `include snippets/tls.inc;`）。对仓库之外文件的 `include` 同样不会被跟随：它会列在 `coverage.excluded`（覆盖范围之外）下，不影响结论。
 - `secrets` 扫描的是范围的扁平化临时副本，因此 Gitleaks 默认的文件夹排除规则（如 `node_modules/` 和 `vendor/`）不会生效。这可能增加发现，但绝不会隐藏发现。超过 5,000,000 字节的文件会被跳过，并连同原因列在覆盖范围中。
 - 检测到但没有专属连接器的技术栈，评估结果为部分评估。
+- `github` 只与 `api.github.com` 通信（不支持 GitHub Enterprise Server），并且不跟随重定向，因此重命名的仓库需要使用新名称。Dependabot 警报和 Immutable Releases 端点返回的 404 只有在令牌拥有仓库管理员权限时才算“已关闭”；否则记为 `not_verified` 或 `manual_review` 项。组织共享的 runner 不会出现在仓库端点中，会归入 `manual_review`。列表最多读取 10 页和 20 个标签 ruleset。不扫描 issue、评论和 Actions 日志的内容。
 - 仅存在于历史中的内容（大型二进制文件、云客户端配置）暂不评估，会显示在 `manual_review` 中。
 - `sast`、`patterns`、`actions` 以及 `secure-defaults` 的代码部分只查看工作树（已跟踪的文件，以及 Git 没有忽略的未跟踪文件），不查看历史。`secrets`、`forbidden-files`、`personal-data`、`authors`、`ai-traces` 和 `metadata` 会查看历史。
 - `metadata` 只读取 PNG、JPEG、WebP 和 PDF。在 PDF 中，它读取 Info 字典、未压缩的 XMP 以及用 Flate 压缩的元数据流和对象流；以独立对象存放的 `/Author` 和其他图片格式（HEIC、TIFF、GIF）不会被读取。

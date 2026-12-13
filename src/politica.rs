@@ -4,6 +4,7 @@
 
 use crate::catalogo::{self, NivelRegra};
 use crate::config::{AlcanceWaiver, ConfigProjeto, Waiver};
+use crate::i18n::msg;
 use crate::modelo::{
     Categoria, Critica, Evidencia, Grupo, Local, NaoVerificado, Nivel, Perfil, VALIDADOR_ESCOPO,
     Visibilidade,
@@ -204,9 +205,22 @@ fn limite_do_perfil(p: Perfil) -> Nivel {
 fn obrigatorio(perfil: Perfil, validador: &str, presentes: &[&str]) -> bool {
     match perfil {
         Perfil::Poc => matches!(validador, "secrets" | "forbidden-files"),
-        Perfil::Padrao => validador != "android-artifact" && presentes.contains(&validador),
+        // O GitHub (§4.5) é obrigatório só em `production`; em `standard` só o não verificado inteiro
+        // pesa (ver `nv_pesa`).
+        Perfil::Padrao => {
+            !matches!(validador, "android-artifact" | "github") && presentes.contains(&validador)
+        }
         Perfil::Producao => true,
     }
+}
+
+/// Um não verificado pesa no resumo da sua categoria: o validador é obrigatório no perfil, ou é o
+/// `github` pedido e não lido de jeito nenhum (não verificado inteiro) fora do `poc`.
+fn nv_pesa(perfil: Perfil, nv: &NaoVerificado, presentes: &[&str]) -> bool {
+    obrigatorio(perfil, &nv.validador, presentes)
+        || (perfil != Perfil::Poc
+            && nv.validador == "github"
+            && nv.o_que.codigo() == Some(msg::validator_whole().chave()))
 }
 
 fn categoria_do_validador(id: &str) -> Categoria {
@@ -375,8 +389,7 @@ pub fn avaliar(
 
     let nv_obrigatorio = |cat: Categoria| {
         nao_verificados.iter().any(|nv| {
-            categoria_do_validador(&nv.validador) == cat
-                && obrigatorio(perfil, &nv.validador, &presentes)
+            categoria_do_validador(&nv.validador) == cat && nv_pesa(perfil, nv, &presentes)
         })
     };
 
@@ -454,7 +467,7 @@ pub fn avaliar(
             categoria_do_validador(&nv.validador) == Categoria::Publicacao
                 || matches!(
                     nv.validador.as_str(),
-                    "secrets" | "forbidden-files" | "ai-traces"
+                    "secrets" | "forbidden-files" | "ai-traces" | "github"
                 )
         });
         Some(if impede {

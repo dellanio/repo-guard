@@ -1,0 +1,9 @@
+{
+  "caminho": "/repos/dono/repo/actions/permissions/workflow",
+  "status": 200,
+  "link": null,
+  "corpo": {
+    "default_workflow_permissions": "read",
+    "can_approve_pull_request_reviews": false
+  }
+}

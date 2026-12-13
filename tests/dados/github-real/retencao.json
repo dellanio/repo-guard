@@ -1,0 +1,9 @@
+{
+  "caminho": "/repos/dono/repo/actions/permissions/artifact-and-log-retention",
+  "status": 200,
+  "link": null,
+  "corpo": {
+    "days": 90,
+    "maximum_allowed_days": 400
+  }
+}

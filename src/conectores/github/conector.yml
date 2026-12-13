@@ -1,7 +1,7 @@
 id: github
 kind: core
 category: security
-status: planned
+status: active
 rules:
   - id: github.self-hosted-runner
     level: critical
@@ -9,128 +9,145 @@ rules:
     title: "Self-hosted runner in a public repository (GitHub)"
     why: "GitHub's settings show own runners on a public repository, where an outside PR runs code on the runner machine."
     how_to_fix: "Remove the runner from the public repository or use GitHub-hosted runners."
-    how_to_verify: "repoguard scan --format json (filter rule `github.self-hosted-runner`)"
-    sources: []
+    how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.self-hosted-runner`)"
+    sources:
+      - "https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/about-self-hosted-runners"
   - id: github.unprotected-branch
     level: high
     public_only: false
     title: "Default branch without protection"
     why: "Without protection, any collaborator can change the main branch without review."
     how_to_fix: "Create a protection rule or ruleset for the default branch, with required PRs and checks."
-    how_to_verify: "repoguard scan --format json (filter rule `github.unprotected-branch`)"
-    sources: []
+    how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.unprotected-branch`)"
+    sources:
+      - "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches"
+      - "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets"
   - id: github.force-push-allowed
     level: high
     public_only: false
     title: "Force push allowed"
     why: "A force push rewrites the branch history and can erase work or hide changes."
     how_to_fix: "Turn off force push in the branch protection rule."
-    how_to_verify: "repoguard scan --format json (filter rule `github.force-push-allowed`)"
-    sources: []
+    how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.force-push-allowed`)"
+    sources:
+      - "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches"
   - id: github.secret-scanning-disabled
     level: high
     public_only: false
     title: "Secret scanning turned off"
     why: "Without the feature, secrets pushed to GitHub go unnoticed."
     how_to_fix: "Turn on secret scanning in the repository's security settings."
-    how_to_verify: "repoguard scan --format json (filter rule `github.secret-scanning-disabled`)"
-    sources: []
+    how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.secret-scanning-disabled`)"
+    sources:
+      - "https://docs.github.com/en/code-security/secret-scanning/introduction/about-secret-scanning"
   - id: github.push-protection-disabled
     level: high
     public_only: false
     title: "Push protection turned off"
     why: "Without it, a push with a known secret is not blocked."
     how_to_fix: "Turn on push protection in the repository's security settings."
-    how_to_verify: "repoguard scan --format json (filter rule `github.push-protection-disabled`)"
-    sources: []
+    how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.push-protection-disabled`)"
+    sources:
+      - "https://docs.github.com/en/code-security/secret-scanning/introduction/about-push-protection"
   - id: github.branch-deletion-allowed
     level: medium
     public_only: false
     title: "Branch deletion allowed"
     why: "Allowing deletion of the protected branch opens room for accidental or malicious loss."
     how_to_fix: "Turn off branch deletion in the protection rule."
-    how_to_verify: "repoguard scan --format json (filter rule `github.branch-deletion-allowed`)"
-    sources: []
+    how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.branch-deletion-allowed`)"
+    sources:
+      - "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches"
   - id: github.missing-status-checks
     level: medium
     public_only: false
     title: "No required status checks"
     why: "Without required checks, code that does not build or does not pass the tests can be merged."
     how_to_fix: "Require the CI checks in the branch protection rule."
-    how_to_verify: "repoguard scan --format json (filter rule `github.missing-status-checks`)"
-    sources: []
+    how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.missing-status-checks`)"
+    sources:
+      - "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches"
   - id: github.dependabot-disabled
     level: medium
     public_only: false
     title: "Dependabot turned off"
     why: "Without security alerts and updates, vulnerable dependencies go unnoticed."
     how_to_fix: "Turn on Dependabot alerts and security updates."
-    how_to_verify: "repoguard scan --format json (filter rule `github.dependabot-disabled`)"
-    sources: []
+    how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.dependabot-disabled`)"
+    sources:
+      - "https://docs.github.com/en/code-security/dependabot/dependabot-alerts/about-dependabot-alerts"
   - id: github.actions-token-write
     level: medium
     public_only: false
     title: "Actions token with write by default"
     why: "A `GITHUB_TOKEN` with write access in every workflow increases the damage from a compromised workflow."
     how_to_fix: "Set the token default to read-only in the Actions settings."
-    how_to_verify: "repoguard scan --format json (filter rule `github.actions-token-write`)"
-    sources: []
+    how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.actions-token-write`)"
+    sources:
+      - "https://docs.github.com/en/actions/security-for-github-actions/security-guides/automatic-token-authentication"
   - id: github.fork-pr-without-approval
     level: medium
     public_only: true
     title: "Fork PRs run without approval"
     why: "Workflows from outside PRs run without review and can execute malicious code."
     how_to_fix: "Require approval for all outside contributors, the strictest level, in the Actions settings."
-    how_to_verify: "repoguard scan --format json (filter rule `github.fork-pr-without-approval`)"
-    sources: []
+    how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.fork-pr-without-approval`)"
+    sources:
+      - "https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-workflow-runs/approving-workflow-runs-from-public-forks"
   - id: github.pvr-disabled
     level: medium
     public_only: true
     title: "Private Vulnerability Reporting turned off"
     why: "Without the private channel, whoever finds a flaw has no way to report it without exposing it."
     how_to_fix: "Turn on Private Vulnerability Reporting in the security settings."
-    how_to_verify: "repoguard scan --format json (filter rule `github.pvr-disabled`)"
-    sources: []
+    how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.pvr-disabled`)"
+    sources:
+      - "https://docs.github.com/en/code-security/security-advisories/working-with-repository-security-advisories/configuring-private-vulnerability-reporting-for-a-repository"
   - id: github.unprotected-release-tags
     level: medium
     public_only: true
     title: "Release tags without protection"
     why: "Mutable tags allow swapping the code of an already published version."
     how_to_fix: "Create a tag protection rule for the version pattern, such as `v*`."
-    how_to_verify: "repoguard scan --format json (filter rule `github.unprotected-release-tags`)"
-    sources: []
+    how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.unprotected-release-tags`)"
+    sources:
+      - "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets"
   - id: github.secret-scanning-without-extras
     level: low
     public_only: true
     title: "Secret scanning without extra patterns"
     why: "Without custom patterns and validity checks, leaks in a custom format go unnoticed."
     how_to_fix: "Turn on validity checks and add the project's custom patterns."
-    how_to_verify: "repoguard scan --format json (filter rule `github.secret-scanning-without-extras`)"
-    sources: []
+    how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.secret-scanning-without-extras`)"
+    sources:
+      - "https://docs.github.com/en/code-security/secret-scanning/introduction/about-secret-scanning"
   - id: github.mutable-releases
     level: low
     public_only: true
     title: "Mutable releases"
     why: "Releases that can be edited after publishing let binaries be swapped without a trace."
     how_to_fix: "Turn on Release immutability when available, or publish new versions instead of editing."
-    how_to_verify: "repoguard scan --format json (filter rule `github.mutable-releases`)"
-    sources: []
+    how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.mutable-releases`)"
+    sources:
+      - "https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases"
   - id: github.plan-without-protection
     level: medium
     public_only: false
     title: "Plan does not allow branch protection"
     why: "On a private repository of a free account, protection and rulesets are not enforced."
     how_to_fix: "Move to a plan that offers protection or record a compensating control in a waiver."
-    how_to_verify: "repoguard scan --format json (filter rule `github.plan-without-protection`)"
-    sources: []
+    how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.plan-without-protection`)"
+    sources:
+      - "https://docs.github.com/en/get-started/learning-about-github/githubs-plans"
   - id: github.human-review
     level: info
     public_only: false
     title: "Human review not required"
     why: "Without required review, anyone with write access merges without a second reading."
     how_to_fix: "Require at least one PR approval in the branch protection rule."
-    how_to_verify: "repoguard scan --format json (filter rule `github.human-review`)"
-    sources: []
+    how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.human-review`)"
+    sources:
+      - "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches"
   - id: github.history-outside-git
     level: high
     category: publication
@@ -138,7 +155,7 @@ rules:
     title: "History outside Git would be exposed"
     why: "Making the repository public exposes issues, PRs, comments and Actions logs that Git does not store."
     how_to_fix: "Publish the already sanitized tree and history in a new repository."
-    how_to_verify: "repoguard scan --format json (filter rule `github.history-outside-git`)"
+    how_to_verify: "repoguard github check OWNER/REPO --public --format json (filter rule `github.history-outside-git`)"
     sources: []
   - id: github.inventory.*
     level: info
@@ -147,5 +164,83 @@ rules:
     title: "Pre-publication inventory"
     why: "Actions runs, issues, PRs, wiki and Pages live outside Git and become public together with the repository."
     how_to_fix: "Review the inventory and delete or archive what should not be public before publishing."
-    how_to_verify: "repoguard scan --format json (filter rule `github.inventory.*`)"
+    how_to_verify: "repoguard github check OWNER/REPO --public --format json (filter rule `github.inventory.*`)"
     sources: []
+messages:
+  github.invalid_target: "invalid GitHub repository `{value}`: use OWNER/REPO"
+  github.not_validated_missing: "GitHub not validated: repository does not exist"
+  github.not_validated_failed: "GitHub not validated: {repository} could not be read (see not_verified)"
+  github.validated: "GitHub validated: {repository} (visibility {visibility}, default branch {branch}, plan {plan})"
+  github.unknown: "unknown"
+  github.history_not_scanned: "local repository not scanned: `github check` reads only the GitHub settings"
+  github.visibility_from_api: "visibility read from GitHub: {visibility}"
+  github.area_repository: "repository {repository}"
+  github.area_branch_protection: "classic protection of the branch {branch}"
+  github.area_branch_rules: "rulesets of the branch {branch}"
+  github.area_security_analysis: "security_and_analysis (secret scanning, push protection, Dependabot security updates)"
+  github.area_secret_scanning_extras: "secret scanning extras ({what})"
+  github.area_vulnerability_alerts: "Dependabot alerts"
+  github.area_pvr: "Private Vulnerability Reporting"
+  github.area_actions_token: "default permission of the Actions GITHUB_TOKEN"
+  github.area_fork_pr_approval: "approval of workflows from fork pull requests"
+  github.area_runners: "self-hosted runners"
+  github.area_tag_rulesets: "rulesets of the release tags (v*)"
+  github.area_immutable_releases: "Immutable Releases of {repository}"
+  github.area_inventory: "pre-publication inventory ({what})"
+  github.area_history: "history outside Git (issues, pull requests, comments, Actions runs)"
+  github.area_org_runners: "runners shared by the organization {owner}"
+  github.area_plan: "plan of the account {owner}"
+  github.needs_token: "needs a GitHub token with {permission}"
+  github.no_permission: "GitHub answered {status} on {endpoint} ({detail}): the token cannot read it; it needs {permission}"
+  github.token_rejected: "GitHub rejected the token (401)"
+  github.rate_limited: "GitHub rate limit reached"
+  github.timeout: "GitHub did not answer in time"
+  github.network_failed: "could not reach api.github.com"
+  github.unexpected_status: "GitHub answered with status {status}"
+  github.invalid_response: "GitHub answered with JSON that could not be read"
+  github.api_version_rejected: "GitHub rejected the API version {version}"
+  github.moved: "the repository was moved or renamed (status {status})"
+  github.list_truncated: "the list has more than {pages} pages; only the first ones were read"
+  github.not_found_without_token: "repository not found without a token; it may be private"
+  github.immutable_unknown: "the API did not show whether Immutable Releases is on; check Settings > General > Releases"
+  github.org_runners_unlisted: "the repository endpoint does not list the organization's runner groups; check them in the organization settings"
+  github.field_missing: "the API did not return the field {field}"
+  github.fix_token: "set GH_TOKEN or GITHUB_TOKEN, or run `gh auth login`"
+  github.fix_permission: "give the token {permission} (classic token: `repo` scope), or run as a repository admin"
+  github.fix_retry: "try again later"
+  github.fix_target: "check OWNER/REPO and the token's access to it"
+  github.fix_moved: "use the repository's new OWNER/REPO"
+  github.ev_no_protection: "no protection rule or ruleset on {branch}"
+  github.ev_pr_not_required: "{branch}: pull request not required"
+  github.ev_force_push: "{branch}: force push allowed"
+  github.ev_deletion: "{branch}: deletion allowed"
+  github.ev_no_status_checks: "{branch}: no required status checks"
+  github.ev_no_approvals: "{branch}: no required approval"
+  github.ev_setting: "{setting}: {status}"
+  github.ev_alerts_off: "Dependabot alerts turned off"
+  github.ev_updates_off: "Dependabot security updates turned off"
+  github.ev_pvr_off: "Private Vulnerability Reporting turned off"
+  github.ev_token_write: "default_workflow_permissions: write"
+  github.ev_fork_policy: "approval_policy: {policy}"
+  github.ev_runners: "self-hosted runners: {count}"
+  github.ev_tags_unprotected: "no active tag ruleset with creation or update rules covers v*"
+  github.ev_releases_mutable: "Immutable Releases turned off"
+  github.ev_plan: "private repository on the {plan} plan: protection and rulesets are not enforced"
+  github.ev_history: "issues and pull requests: {issues}; closed pull requests: {closed}; comments: {comments}; Actions runs: {runs}"
+  github.ev_inventory_runs: "Actions runs: {runs}; logs kept for {days} days"
+  github.ev_inventory_issues: "issues and pull requests: {total} ({open} open)"
+  github.ev_inventory_pulls: "pull requests: {total} ({closed} closed)"
+  github.ev_inventory_comments: "comments (issues, pull requests, reviews and commits): {total}"
+  github.ev_inventory_wiki: "wiki turned on"
+  github.ev_inventory_pages: "GitHub Pages turned on"
+  github.not_validated_missing_or_hidden: "GitHub not validated: repository does not exist or the token cannot see it"
+  github.not_found_or_hidden: "repository not found: it does not exist or the token cannot see it"
+  github.rejected: "GitHub answered {status} on {endpoint}: {detail}"
+  github.fix_review: "check this setting by hand in the repository settings on GitHub"
+  github.limit_plan: "limit of the GitHub plan for this private repository, not a missing permission (GitHub: {detail}); check it again once the repository is public or on a plan that offers it"
+  github.limit_public_only: "GitHub offers this only on public repositories, so it cannot be read while this one is private (GitHub: {detail}); check it again right after publishing"
+  github.limit_plan_field: "the API does not return {field} for this private repository even to an admin: the plan does not offer it; check it again once the repository is public or on a plan that offers it"
+  github.protection_after_publish: "after publishing, protect {branch} (branch protection or a ruleset) and run `repoguard github check` again: the plan does not enforce it while the repository is private"
+  github.area_count: "count of {endpoint}"
+  github.ev_plan_unknown: "private repository: GitHub says its plan does not enforce protection or rulesets"
+  github.fix_after_publish: "run `repoguard github check --public` again right after the repository becomes public"
