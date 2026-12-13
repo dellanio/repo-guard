@@ -1,5 +1,9 @@
 //! O manifesto lido de um APK (AXML) ou de um AAB (protobuf), numa forma comum: a lista plana de
 //! elementos com profundidade e atributos tipados, e o resumo que as regras usam.
+//!
+//! Os textos são `Arc<str>` compartilhados com o string pool: nenhum atributo copia a string.
+
+use std::sync::Arc;
 
 /// Limite de elementos de um manifesto (trabalho máximo do leitor).
 pub const MAX_ELEMENTOS: usize = 200_000;
@@ -13,7 +17,7 @@ pub const MAX_ATRIBUTOS: usize = 4096;
 pub enum Valor {
     Bool(bool),
     Int(i64),
-    Texto(String),
+    Texto(Arc<str>),
     /// Referência a recurso (`@bool/x`): o valor real está no `resources.arsc`, que não é lido.
     Ref(u32),
     Outro,
@@ -22,7 +26,7 @@ pub enum Valor {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Atributo {
     /// Nome sem prefixo (`debuggable`); pode vir vazio em APK encolhido.
-    pub nome: String,
+    pub nome: Arc<str>,
     /// Id de recurso do atributo (`0x0101000f`), quando conhecido.
     pub id_recurso: Option<u32>,
     pub valor: Valor,
@@ -30,7 +34,7 @@ pub struct Atributo {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Elemento {
-    pub nome: String,
+    pub nome: Arc<str>,
     /// 0 para o `<manifest>`.
     pub profundidade: u32,
     pub atributos: Vec<Atributo>,
@@ -57,9 +61,9 @@ impl<T> Campo<T> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Componente {
     /// `activity`, `activity-alias`, `service`, `receiver` ou `provider`.
-    pub tipo: String,
-    pub nome: Option<String>,
-    pub permissao: Option<String>,
+    pub tipo: Arc<str>,
+    pub nome: Option<Arc<str>>,
+    pub permissao: Option<Arc<str>>,
 }
 
 /// O que as regras usam do manifesto.
@@ -88,20 +92,26 @@ const ATRIBUTOS: &[(&str, u32)] = &[
     ("allowBackup", 0x0101_0280),
 ];
 
-/// O nome canônico de um atributo: pelo id de recurso, se for um dos conhecidos; senão pelo nome.
-pub fn nome_canonico(a: &Atributo) -> &str {
-    if let Some(id) = a.id_recurso
-        && let Some((n, _)) = ATRIBUTOS.iter().find(|(_, i)| *i == id)
-    {
-        return n;
-    }
-    &a.nome
-}
+/// Dois atributos com o mesmo id de recurso e valores diferentes: ambíguo, lido como referência não
+/// resolvida (falha fechada).
+static AMBIGUO: Valor = Valor::Outro;
 
+/// O valor de um atributo `android:` do elemento. Como o Android, procura primeiro pelo id de recurso;
+/// só quando nenhum atributo do elemento tem esse id vale o nome (APK sem resource map, ou atributo sem
+/// id como `package`). Um atributo com o mesmo nome e sem o id nunca encobre o verdadeiro.
 fn atributo<'a>(e: &'a Elemento, nome: &str) -> Option<&'a Valor> {
+    if let Some((_, id)) = ATRIBUTOS.iter().find(|(n, _)| *n == nome) {
+        let mut com_id = e.atributos.iter().filter(|a| a.id_recurso == Some(*id));
+        if let Some(primeiro) = com_id.next() {
+            if com_id.any(|a| a.valor != primeiro.valor) {
+                return Some(&AMBIGUO);
+            }
+            return Some(&primeiro.valor);
+        }
+    }
     e.atributos
         .iter()
-        .find(|a| nome_canonico(a) == nome)
+        .find(|a| &*a.nome == nome)
         .map(|a| &a.valor)
 }
 
@@ -131,14 +141,14 @@ fn campo_int(v: Option<&Valor>) -> Campo<i64> {
 fn campo_texto(v: Option<&Valor>) -> Campo<String> {
     match v {
         None => Campo::Ausente,
-        Some(Valor::Texto(s)) => Campo::Valor(s.clone()),
+        Some(Valor::Texto(s)) => Campo::Valor(s.to_string()),
         Some(Valor::Int(i)) => Campo::Valor(i.to_string()),
         Some(Valor::Ref(r)) => Campo::Referencia(*r),
         Some(_) => Campo::Referencia(0),
     }
 }
 
-fn texto(v: Option<&Valor>) -> Option<String> {
+fn texto(v: Option<&Valor>) -> Option<Arc<str>> {
     match v {
         Some(Valor::Texto(s)) => Some(s.clone()),
         _ => None,
@@ -153,22 +163,34 @@ const COMPONENTES: &[&str] = &[
     "provider",
 ];
 
-/// Resume a lista de elementos. Só o primeiro `<manifest>` (profundidade 0), o `<uses-sdk>` e o
-/// `<application>` filhos dele contam.
+/// Resume a lista de elementos. Só o primeiro `<manifest>` (profundidade 0) e os seus descendentes
+/// contam: o `<uses-sdk>` e o `<application>` filhos dele e os componentes do `<application>`.
 pub fn manifesto_de(elementos: &[Elemento]) -> Manifesto {
-    let raiz = elementos
+    let inicio = elementos
         .iter()
-        .find(|e| e.profundidade == 0 && e.nome == "manifest");
+        .position(|e| e.profundidade == 0 && &*e.nome == "manifest");
+    // Os descendentes vêm logo depois, até o próximo elemento de profundidade 0.
+    let arvore: &[Elemento] = match inicio {
+        Some(i) => {
+            let fim = elementos[i + 1..]
+                .iter()
+                .position(|e| e.profundidade == 0)
+                .map_or(elementos.len(), |n| i + 1 + n);
+            &elementos[i..fim]
+        }
+        None => &[],
+    };
+    let raiz = arvore.first();
     let filho = |nome: &str| {
-        elementos
+        arvore
             .iter()
-            .find(|e| e.profundidade == 1 && e.nome == nome)
+            .find(|e| e.profundidade == 1 && &*e.nome == nome)
     };
     let sdk = filho("uses-sdk");
     let app = filho("application");
-    let exportados = elementos
+    let exportados = arvore
         .iter()
-        .filter(|e| e.profundidade == 2 && COMPONENTES.contains(&e.nome.as_str()))
+        .filter(|e| e.profundidade == 2 && COMPONENTES.contains(&&*e.nome))
         .filter(|e| campo_bool(atributo(e, "exported")) == Campo::Valor(true))
         .map(|e| Componente {
             tipo: e.nome.clone(),
@@ -177,7 +199,9 @@ pub fn manifesto_de(elementos: &[Elemento]) -> Manifesto {
         })
         .collect();
     Manifesto {
-        pacote: raiz.and_then(|r| texto(atributo(r, "package"))),
+        pacote: raiz
+            .and_then(|r| texto(atributo(r, "package")))
+            .map(|s| s.to_string()),
         version_code: campo_int(raiz.and_then(|r| atributo(r, "versionCode"))),
         version_name: campo_texto(raiz.and_then(|r| atributo(r, "versionName"))),
         min_sdk: campo_int(sdk.and_then(|s| atributo(s, "minSdkVersion"))),

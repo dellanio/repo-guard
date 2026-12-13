@@ -15,6 +15,7 @@
 
 use super::Falha;
 use super::manifesto::{Atributo, Elemento, MAX_ATRIBUTOS, MAX_ELEMENTOS, MAX_PROFUNDIDADE, Valor};
+use std::sync::Arc;
 
 const fn mal(o_que: &'static str) -> Falha {
     Falha::Malformado(o_que)
@@ -98,8 +99,8 @@ fn campos(b: &[u8]) -> impl Iterator<Item = Result<(u64, Dado<'_>), Falha>> {
     })
 }
 
-fn texto(d: &[u8]) -> String {
-    String::from_utf8_lossy(d).into_owned()
+fn texto(d: &[u8]) -> Arc<str> {
+    Arc::from(String::from_utf8_lossy(d))
 }
 
 /// Lê um `XmlNode` e devolve os elementos em ordem, com a profundidade.
@@ -130,7 +131,7 @@ fn elemento(b: &[u8], profundidade: u32, saida: &mut Vec<Elemento>) -> Result<()
     }
     let indice = saida.len();
     saida.push(Elemento {
-        nome: String::new(),
+        nome: Arc::from(""),
         profundidade,
         atributos: vec![],
     });
@@ -156,8 +157,8 @@ fn elemento(b: &[u8], profundidade: u32, saida: &mut Vec<Elemento>) -> Result<()
 }
 
 fn atributo(b: &[u8]) -> Result<Atributo, Falha> {
-    let mut nome = String::new();
-    let mut bruto: Option<String> = None;
+    let mut nome: Arc<str> = Arc::from("");
+    let mut bruto: Option<Arc<str>> = None;
     let mut id: Option<u32> = None;
     let mut compilado: Option<Valor> = None;
     for c in campos(b) {

@@ -1,9 +1,14 @@
 //! AXML binário (o `AndroidManifest.xml` compilado de um APK): blocos `RES_XML`, string pool (UTF-8 ou
 //! UTF-16), resource map e elementos com atributos tipados. Cada offset é conferido; o trabalho é
 //! limitado pelo número de blocos, elementos e atributos.
+//!
+//! As strings do pool são decodificadas sob demanda, no máximo uma vez por índice, e compartilhadas
+//! (`Arc<str>`) entre elementos e atributos. O total decodificado tem teto ([`MAX_DECODIFICADO`]): um
+//! pool com muitos offsets apontando para a mesma string longa não multiplica a memória.
 
 use super::Falha;
 use super::manifesto::{Atributo, Elemento, MAX_ATRIBUTOS, MAX_ELEMENTOS, MAX_PROFUNDIDADE, Valor};
+use std::sync::Arc;
 
 const RES_XML: u16 = 0x0003;
 const STRING_POOL: u16 = 0x0001;
@@ -15,6 +20,8 @@ const END_ELEMENT: u16 = 0x0103;
 const MAX_STRINGS: usize = 500_000;
 /// Maior número de blocos percorridos.
 const MAX_BLOCOS: usize = 1_000_000;
+/// Teto de bytes decodificados das strings do pool, somados, por manifesto.
+pub const MAX_DECODIFICADO: usize = 16 << 20;
 
 const fn mal(o_que: &'static str) -> Falha {
     Falha::Malformado(o_que)
@@ -46,7 +53,7 @@ pub fn ler_axml(b: &[u8]) -> Result<Vec<Elemento>, Falha> {
     }
     let b = &b[..total];
     let mut pos = cab;
-    let mut strings: Vec<String> = Vec::new();
+    let mut strings = Pool::vazio();
     let mut ids: Vec<u32> = Vec::new();
     let mut elementos = Vec::new();
     let mut profundidade: u32 = 0;
@@ -83,7 +90,7 @@ pub fn ler_axml(b: &[u8]) -> Result<Vec<Elemento>, Falha> {
                 elementos.push(ler_elemento(
                     bloco,
                     cab_bloco,
-                    &strings,
+                    &mut strings,
                     &ids,
                     profundidade,
                 )?);
@@ -104,17 +111,52 @@ pub fn ler_axml(b: &[u8]) -> Result<Vec<Elemento>, Falha> {
     Ok(elementos)
 }
 
-fn string(strings: &[String], i: u32) -> Option<String> {
-    if i == u32::MAX {
-        return None;
+/// O string pool: os bytes e os offsets, com as strings já decodificadas guardadas por índice.
+struct Pool<'a> {
+    dados: &'a [u8],
+    offsets: Vec<u32>,
+    utf8: bool,
+    lidas: Vec<Option<Arc<str>>>,
+    /// Bytes decodificados até aqui.
+    gasto: usize,
+}
+
+impl<'a> Pool<'a> {
+    fn vazio() -> Pool<'a> {
+        Pool {
+            dados: &[],
+            offsets: vec![],
+            utf8: false,
+            lidas: vec![],
+            gasto: 0,
+        }
     }
-    strings.get(i as usize).cloned()
+
+    /// A string `i`; `Ok(None)` para o índice nulo (`0xffffffff`) ou fora do pool.
+    fn get(&mut self, i: u32) -> Result<Option<Arc<str>>, Falha> {
+        let i = i as usize;
+        let Some(&off) = self.offsets.get(i) else {
+            return Ok(None);
+        };
+        if let Some(Some(s)) = self.lidas.get(i) {
+            return Ok(Some(Arc::clone(s)));
+        }
+        let s = if self.utf8 {
+            ler_utf8(self.dados, off as usize, MAX_DECODIFICADO - self.gasto)?
+        } else {
+            ler_utf16(self.dados, off as usize, MAX_DECODIFICADO - self.gasto)?
+        };
+        self.gasto += s.len();
+        let s: Arc<str> = Arc::from(s);
+        self.lidas[i] = Some(Arc::clone(&s));
+        Ok(Some(s))
+    }
 }
 
 fn ler_elemento(
     bloco: &[u8],
     cab: usize,
-    strings: &[String],
+    strings: &mut Pool<'_>,
     ids: &[u32],
     profundidade: u32,
 ) -> Result<Elemento, Falha> {
@@ -130,7 +172,7 @@ fn ler_elemento(
     if n > 0 && tam_attr < 20 {
         return Err(mal("axml: attribute size"));
     }
-    let nome = string(strings, nome_i).ok_or(mal("axml: element name"))?;
+    let nome = strings.get(nome_i)?.ok_or(mal("axml: element name"))?;
     let mut atributos = Vec::with_capacity(n);
     for k in 0..n {
         let a = ext
@@ -145,17 +187,15 @@ fn ler_elemento(
             0x12 => Valor::Bool(dado != 0),
             0x10 => Valor::Int(dado as i32 as i64),
             0x11 => Valor::Int(dado as i64),
-            0x03 => string(strings, dado)
-                .or_else(|| string(strings, bruto))
-                .map_or(Valor::Outro, Valor::Texto),
-            0x01 | 0x02 | 0x07 | 0x08 => Valor::Ref(dado),
-            _ => match string(strings, bruto) {
+            0x03 => match strings.get(dado)? {
                 Some(s) => Valor::Texto(s),
-                None => Valor::Outro,
+                None => strings.get(bruto)?.map_or(Valor::Outro, Valor::Texto),
             },
+            0x01 | 0x02 | 0x07 | 0x08 => Valor::Ref(dado),
+            _ => strings.get(bruto)?.map_or(Valor::Outro, Valor::Texto),
         };
         atributos.push(Atributo {
-            nome: string(strings, nome_a).unwrap_or_default(),
+            nome: strings.get(nome_a)?.unwrap_or_else(|| Arc::from("")),
             id_recurso: ids.get(nome_a as usize).copied(),
             valor,
         });
@@ -167,8 +207,9 @@ fn ler_elemento(
     })
 }
 
-/// String pool: offsets relativos a `stringsStart`; UTF-8 com a flag `0x100`, senão UTF-16.
-fn ler_pool(bloco: &[u8]) -> Result<Vec<String>, Falha> {
+/// String pool: offsets relativos a `stringsStart`; UTF-8 com a flag `0x100`, senão UTF-16. Só os offsets
+/// são lidos aqui; cada string é decodificada quando usada.
+fn ler_pool(bloco: &[u8]) -> Result<Pool<'_>, Falha> {
     let n = u32_em(bloco, 8)? as usize;
     let flags = u32_em(bloco, 16)?;
     let inicio = u32_em(bloco, 20)? as usize;
@@ -183,22 +224,23 @@ fn ler_pool(bloco: &[u8]) -> Result<Vec<String>, Falha> {
     {
         return Err(mal("axml: string pool"));
     }
-    let dados = &bloco[inicio..];
-    let utf8 = flags & 0x100 != 0;
-    let mut v = Vec::with_capacity(n);
+    let mut offsets = Vec::with_capacity(n);
     for i in 0..n {
-        let off = u32_em(bloco, cab + 4 * i)? as usize;
-        let s = if utf8 {
-            ler_utf8(dados, off)?
-        } else {
-            ler_utf16(dados, off)?
-        };
-        v.push(s);
+        offsets.push(u32_em(bloco, cab + 4 * i)?);
     }
-    Ok(v)
+    Ok(Pool {
+        dados: &bloco[inicio..],
+        offsets,
+        utf8: flags & 0x100 != 0,
+        lidas: vec![None; n],
+        gasto: 0,
+    })
 }
 
-fn ler_utf16(d: &[u8], off: usize) -> Result<String, Falha> {
+const ORCAMENTO: Falha = Falha::Limite("axml: decoded strings over budget");
+
+/// Uma string UTF-16; `resta` é o que sobra do orçamento de bytes decodificados.
+fn ler_utf16(d: &[u8], off: usize, resta: usize) -> Result<String, Falha> {
     let mut n = u16_em(d, off)? as usize;
     let mut p = off + 2;
     if n & 0x8000 != 0 {
@@ -210,16 +252,24 @@ fn ler_utf16(d: &[u8], off: usize) -> Result<String, Falha> {
         .and_then(|x| x.checked_add(p))
         .filter(|&f| f <= d.len())
         .ok_or(mal("axml: utf-16 string"))?;
+    // Cada unidade UTF-16 vira de 1 a 3 bytes; a conta conservadora usa o mínimo.
+    if n > resta {
+        return Err(ORCAMENTO);
+    }
     let unidades: Vec<u16> = d[p..fim]
         .as_chunks::<2>()
         .0
         .iter()
         .map(|c| u16::from_le_bytes(*c))
         .collect();
-    Ok(String::from_utf16_lossy(&unidades))
+    let s = String::from_utf16_lossy(&unidades);
+    if s.len() > resta {
+        return Err(ORCAMENTO);
+    }
+    Ok(s)
 }
 
-fn ler_utf8(d: &[u8], off: usize) -> Result<String, Falha> {
+fn ler_utf8(d: &[u8], off: usize, resta: usize) -> Result<String, Falha> {
     let byte = |i: usize| d.get(i).copied().ok_or(mal("axml: utf-8 string"));
     // Primeiro o comprimento em UTF-16 (ignorado), depois o comprimento em bytes.
     let mut p = off;
@@ -237,5 +287,13 @@ fn ler_utf8(d: &[u8], off: usize) -> Result<String, Falha> {
         .checked_add(n)
         .filter(|&f| f <= d.len())
         .ok_or(mal("axml: utf-8 string"))?;
-    Ok(String::from_utf8_lossy(&d[p..fim]).into_owned())
+    // A troca por U+FFFD pode crescer o texto (1 byte inválido vira 3).
+    if n > resta {
+        return Err(ORCAMENTO);
+    }
+    let s = String::from_utf8_lossy(&d[p..fim]).into_owned();
+    if s.len() > resta {
+        return Err(ORCAMENTO);
+    }
+    Ok(s)
 }

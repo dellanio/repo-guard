@@ -179,9 +179,17 @@ fn rotulo(oid: &[u8]) -> String {
     }
 }
 
-/// O texto de um valor de atributo: UTF-8, Printable, IA5, T61 (como Latin-1) e BMP (UTF-16BE).
+/// O texto de um valor de atributo: UTF-8, Printable, IA5, T61 (como Latin-1), BMP (UTF-16BE) e
+/// Universal (UCS-4 big-endian).
 fn texto_der(t: Tlv<'_>) -> String {
     match t.tag {
+        0x1c => t
+            .conteudo
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| char::from_u32(u32::from_be_bytes(*c)).unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect(),
         0x1e => {
             let unidades: Vec<u16> = t
                 .conteudo
