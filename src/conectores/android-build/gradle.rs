@@ -91,6 +91,10 @@ fn limpar(texto: &str) -> (String, Vec<bool>) {
     let mut marca = vec![false; b.len()];
     let mut i = 0;
     while i < b.len() {
+        if !matches!(b[i], b'/' | b'"' | b'\'') {
+            i += 1;
+            continue;
+        }
         if b[i..].starts_with(b"//") {
             while i < b.len() && b[i] != b'\n' {
                 out[i] = b' ';

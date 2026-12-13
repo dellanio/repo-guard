@@ -112,6 +112,39 @@ struct Fonte {
 /// Até onde os argumentos de uma chamada são lidos.
 const MAX_ARGUMENTOS: usize = 4096;
 
+/// Janela lida depois de cada ocorrência da palavra-chave de um padrão.
+const JANELA: usize = 256;
+
+/// Os casamentos de `re` que começam numa ocorrência de uma das `chaves` (com fronteira de palavra antes):
+/// início, fim e o identificador do início (o nome da API). A busca da palavra-chave usa a biblioteca
+/// padrão; a regex só roda numa janela curta, para o custo ficar linear e baixo mesmo em arquivo grande.
+fn ocorrencias<'t>(t: &'t str, chaves: &[&str], re: &Regex) -> Vec<(usize, usize, &'t str)> {
+    let b = t.as_bytes();
+    let mut v = Vec::new();
+    for chave in chaves {
+        for (i, _) in t.match_indices(chave) {
+            if i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_') {
+                continue;
+            }
+            let mut fim = (i + JANELA).min(t.len());
+            while !t.is_char_boundary(fim) {
+                fim -= 1;
+            }
+            if let Some(m) = re.find(&t[i..fim])
+                && m.start() == 0
+            {
+                let nome_fim = i + t[i..]
+                    .bytes()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == b'_')
+                    .count();
+                v.push((i, i + m.end(), &t[i..nome_fim]));
+            }
+        }
+    }
+    v.sort_by_key(|(i, _, _)| *i);
+    v
+}
+
 /// Os argumentos de primeiro nível da chamada cujo `(` está em `abre`.
 fn argumentos(a: &Arquivo, abre: usize) -> Vec<String> {
     let t = a.limpo();
@@ -144,6 +177,9 @@ fn argumentos(a: &Arquivo, abre: usize) -> Vec<String> {
 
 /// `true` se o texto testa a compilação de debug sem negação.
 fn guarda(t: &str) -> bool {
+    if !t.contains("BuildConfig.DEBUG") && !t.contains("FLAG_DEBUGGABLE") {
+        return false;
+    }
     (DEBUG.is_match(t) && !NEGADO.is_match(t))
         || (t.contains("FLAG_DEBUGGABLE") && !FLAG_NEGADA.is_match(t))
 }
@@ -278,20 +314,20 @@ impl Execucao<'_> {
         // A classe de cada argumento e os métodos de cada classe são resolvidos uma vez por arquivo.
         let mut classes: HashMap<String, Option<String>> = HashMap::new();
         let mut metodos_de: HashMap<String, Option<BTreeSet<String>>> = HashMap::new();
-        for m in CHAMADA_PONTE
-            .find_iter(t)
-            .filter(|m| a.em_codigo(m.start()))
+        for (m_start, fim, _) in ocorrencias(t, &["addJavascriptInterface"], &CHAMADA_PONTE)
+            .into_iter()
+            .filter(|(i, _, _)| a.em_codigo(*i))
         {
-            let args = argumentos(a, m.end() - 1);
+            let args = argumentos(a, fim - 1);
             let nome = args.get(1).map_or_else(|| "?".to_string(), |x| cadeia(x));
-            let linha = a.linha(m.start());
+            let linha = a.linha(m_start);
             let classe = args.first().and_then(|x| {
                 if x == "this" {
-                    return classe_do_objeto(a, m.start(), x);
+                    return classe_do_objeto(a, m_start, x);
                 }
                 classes
                     .entry(x.clone())
-                    .or_insert_with(|| classe_do_objeto(a, m.start(), x))
+                    .or_insert_with(|| classe_do_objeto(a, m_start, x))
                     .clone()
             });
             let metodos = classe.as_ref().and_then(|k| {
@@ -329,46 +365,48 @@ impl Execucao<'_> {
             self.critica(PONTE, c, linha, Evidencia::msg(evidencia));
         }
 
-        for m in ACESSO_METODO.captures_iter(t) {
-            let g = m.get(1).expect("grupo 1");
-            if a.em_codigo(g.start()) {
+        for (i, _, nome) in ocorrencias(t, &["setAllow"], &ACESSO_METODO) {
+            if a.em_codigo(i) {
                 self.critica(
                     ARQUIVO,
                     c,
-                    a.linha(g.start()),
-                    Evidencia::texto(format!("{}(true)", g.as_str())),
+                    a.linha(i),
+                    Evidencia::texto(format!("{nome}(true)")),
                 );
             }
         }
-        for m in ACESSO_PROPRIEDADE.captures_iter(t) {
-            let g = m.get(1).expect("grupo 1");
-            if a.em_codigo(g.start()) {
+        for (i, _, nome) in ocorrencias(
+            t,
+            &["allowFileAccess", "allowUniversalAccessFromFileURLs"],
+            &ACESSO_PROPRIEDADE,
+        ) {
+            if a.em_codigo(i) {
                 self.critica(
                     ARQUIVO,
                     c,
-                    a.linha(g.start()),
-                    Evidencia::texto(format!("{} = true", g.as_str())),
+                    a.linha(i),
+                    Evidencia::texto(format!("{nome} = true")),
                 );
             }
         }
-        for m in DEPURA.find_iter(t) {
-            if a.em_codigo(m.start()) && !protegido(a, m.start()) {
+        let depura = concat!("setWebContents", "DebuggingEnabled");
+        for (i, _, _) in ocorrencias(t, &[depura], &DEPURA) {
+            if a.em_codigo(i) && !protegido(a, i) {
                 self.critica(
                     DEPURACAO,
                     c,
-                    a.linha(m.start()),
+                    a.linha(i),
                     Evidencia::texto(concat!("setWebContents", "DebuggingEnabled(true)")),
                 );
             }
         }
-        for m in CARREGA_FILE.captures_iter(t) {
-            let g = m.get(1).expect("grupo 1");
-            if a.em_codigo(g.start()) {
+        for (i, _, nome) in ocorrencias(t, &["loadUrl", "loadDataWithBaseURL"], &CARREGA_FILE) {
+            if a.em_codigo(i) {
                 self.critica(
                     ESQUEMA,
                     c,
-                    a.linha(g.start()),
-                    Evidencia::texto(format!("{}(\"file://…\")", g.as_str())),
+                    a.linha(i),
+                    Evidencia::texto(format!("{nome}(\"file://…\")")),
                 );
             }
         }
