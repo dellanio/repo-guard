@@ -253,12 +253,20 @@ fn donos_externos() {
         ("config.gha-script-injection", "actions"),
         ("config.gha-unpinned-action", "actions"),
         ("config.gha-write-all", "actions"),
+        ("mobile.android-debuggable", "android-manifest"),
+        ("mobile.android-allow-backup", "android-manifest"),
+        ("mobile.android-cleartext", "android-manifest"),
+        ("mobile.android-exported-provider", "android-manifest"),
+        ("mobile.webview-js-bridge", "android-webview"),
+        ("mobile.webview-file-access", "android-webview"),
     ] {
         assert_eq!(dono_externo(regra), Some(dono), "{regra}");
     }
     for regra in [
         "code.eval",
-        "mobile.android-debuggable",
+        "mobile.world-readable",
+        "mobile.insecure-storage",
+        "mobile.ios-ats-disabled",
         "config.gha-outra-coisa",
         "secretx.y",
         "code.weak-hash2",
@@ -276,7 +284,14 @@ fn donos_externos() {
 /// `config.gha-*` são descartadas.
 #[test]
 fn todo_dono_externo_esta_ativo() {
-    const DONOS: [&str; 4] = ["secrets", "sast", "secure-defaults", "actions"];
+    const DONOS: [&str; 6] = [
+        "secrets",
+        "sast",
+        "secure-defaults",
+        "actions",
+        "android-manifest",
+        "android-webview",
+    ];
     const AINDA_PLANEJADOS: [&str; 0] = [];
     for dono in DONOS {
         let e = VALIDADORES_ESPERADOS
@@ -304,6 +319,8 @@ fn todo_dono_externo_esta_ativo() {
         "config.gha-script-injection",
         "config.gha-unpinned-action",
         "config.gha-write-all",
+        "mobile.android-debuggable",
+        "mobile.webview-file-access",
     ] {
         let dono = dono_externo(regra).unwrap();
         assert!(DONOS.contains(&dono), "{regra}: {dono}");
@@ -322,6 +339,8 @@ fn coberto(regra: &str) -> &'static str {
         "code.weak-hash" | "code.weak-cipher" => "py/hash.py",
         "code.tls-verify-off" => "go/tls.go",
         "config.weak-tls-version" => "deploy/nginx.conf",
+        r if r.starts_with("mobile.android-") => "app/src/main/AndroidManifest.xml",
+        r if r.starts_with("mobile.webview-") => "app/src/main/java/x/Tela.kt",
         _ => ".github/workflows/ci.yml",
     }
 }
@@ -338,6 +357,8 @@ fn descarta_so_com_dono_ativo() {
         "config.gha-script-injection",
         "config.gha-unpinned-action",
         "config.gha-write-all",
+        "mobile.android-cleartext",
+        "mobile.webview-js-bridge",
     ] {
         assert!(
             descartada(regra, coberto(regra)),
@@ -346,7 +367,7 @@ fn descarta_so_com_dono_ativo() {
     }
     for regra in [
         "code.eval",
-        "mobile.android-debuggable",
+        "mobile.world-readable",
         "config.gha-outra-coisa",
     ] {
         assert!(!descartada(regra, "src/a.py"), "{regra}: sem dono, mantém");
@@ -402,12 +423,76 @@ fn descarta_so_onde_o_dono_cobre() {
             ".github/workflows/sub/x.yml",
             false,
         ),
+        // `android-manifest`: manifestos e `res/xml/`, fora das pastas geradas.
+        (
+            "mobile.android-debuggable",
+            "app/src/main/AndroidManifest.xml",
+            true,
+        ),
+        (
+            "mobile.android-debuggable",
+            "app/src/debug/AndroidManifest.xml",
+            true,
+        ),
+        (
+            "mobile.android-cleartext",
+            "app/src/main/res/xml/network_security_config.xml",
+            true,
+        ),
+        (
+            "mobile.android-allow-backup",
+            "app/build/intermediates/AndroidManifest.xml",
+            false,
+        ),
+        ("mobile.android-cleartext", "config/rede.xml", false),
+        // `android-webview`: Kotlin e Java.
+        ("mobile.webview-js-bridge", "app/src/main/java/x/A.kt", true),
+        (
+            "mobile.webview-file-access",
+            "app/src/main/java/x/A.java",
+            true,
+        ),
+        ("mobile.webview-file-access", "web/a.js", false),
         // Sem dono.
         ("code.eval", "js/ev.js", false),
+        ("mobile.world-readable", "app/src/main/java/x/A.kt", false),
     ] {
         assert_eq!(descartada(regra, caminho), descarta, "{regra} em {caminho}");
         assert_eq!(dono_cobre(regra, caminho), descarta, "{regra} em {caminho}");
     }
+}
+
+/// Sem a stack do dono detectada, o dono não roda: o achado continua saindo como `patterns.*` (nunca some
+/// calado). Dono universal (`secrets`) descarta sempre.
+#[test]
+fn descarta_so_com_a_stack_do_dono() {
+    use repoguard::conectores::padroes::descartada_com_stacks;
+    use repoguard::stack::Stack;
+    let m = "app/src/main/AndroidManifest.xml";
+    assert!(descartada_com_stacks(
+        "mobile.android-debuggable",
+        m,
+        &[Stack::Android]
+    ));
+    assert!(!descartada_com_stacks("mobile.android-debuggable", m, &[]));
+    let k = "app/src/main/java/x/A.kt";
+    assert!(!descartada_com_stacks(
+        "mobile.webview-js-bridge",
+        k,
+        &[Stack::Kotlin]
+    ));
+    let w = ".github/workflows/ci.yml";
+    assert!(descartada_com_stacks(
+        "config.gha-write-all",
+        w,
+        &[Stack::GithubActions]
+    ));
+    assert!(!descartada_com_stacks(
+        "config.gha-write-all",
+        "a/action.yml",
+        &[]
+    ));
+    assert!(descartada_com_stacks("secret.aws-access-key", "x.txt", &[]));
 }
 
 /// Os casos reais do revisor, de ponta a ponta por `montar`: PHP `CURLOPT_SSL_VERIFYPEER`, Rust
@@ -791,6 +876,7 @@ fn ferramenta_ausente_e_nao_verificado_com_a_correcao() {
         &Escopo::para_teste(d.path().to_path_buf(), vec!["a.js".into()], vec![]),
         None,
         Instant::now() + Duration::from_secs(60),
+        &[],
     )
     .unwrap_err();
     assert_eq!(e.chave(), "validator.tool_missing");

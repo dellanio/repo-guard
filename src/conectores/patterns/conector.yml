@@ -7,7 +7,7 @@ flavor: rust
 tools: [safe-anything]
 order: 30
 # Safe Anything 1.2.1 sobre a cópia da árvore de trabalho (`--offline --include-tests --fail-on never --json`).
-# Achados de regras com dono ativo em outro conector (segredos, criptografia fraca, TLS, GitHub Actions)
+# Achados de regras com dono ativo em outro conector (segredos, criptografia fraca, TLS, GitHub Actions, Android)
 # são descartados só quando o dono cobre o arquivo: `descartada` e `dono_cobre` em `mod.rs`. Limitação: o Safe Anything não tem flag para desligar a
 # supressão inline no código; essa supressão vale.
 rules:
