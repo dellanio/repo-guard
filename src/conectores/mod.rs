@@ -19,6 +19,9 @@ pub mod licenses;
 pub mod actions;
 #[path = "forbidden-files/mod.rs"]
 mod arquivos_proibidos;
+/// Público para os testes dos detectores puros de dados pessoais.
+#[path = "personal-data/mod.rs"]
+pub mod dados_pessoais;
 #[path = "hygiene/mod.rs"]
 mod higiene;
 #[path = "loose-suppressions/mod.rs"]

@@ -1,0 +1,364 @@
+//! Detectores puros de dados pessoais e pegada de infraestrutura sobre uma linha de bytes.
+//! Nenhum valor encontrado sai daqui: só intervalos.
+
+use crate::denylist::DenylistCompilada;
+use regex::bytes::Regex;
+use std::sync::LazyLock;
+
+/// Um valor encontrado: `regra` é o id completo; `inicio..fim` é o valor dentro da linha (ou do buffer).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Achado {
+    pub regra: &'static str,
+    pub inicio: usize,
+    pub fim: usize,
+}
+
+const TAX_ID: &str = "personal-data.tax-id";
+const PIX: &str = "personal-data.pix-key";
+const EMAIL: &str = "personal-data.email";
+const PHONE: &str = "personal-data.phone";
+const IP: &str = "personal-data.private-ip";
+const USER_PATH: &str = "personal-data.user-path";
+const TERMO: &str = "personal-data.private-term";
+
+fn rx(p: &str) -> Regex {
+    Regex::new(p).expect("regex fixa dos detectores")
+}
+
+static CPF_FMT: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)\d{3}\.\d{3}\.\d{3}-\d{2}"));
+static CNPJ_FMT: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}"));
+static DIGITOS: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)\d+"));
+static PALAVRA_DOC: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)(?i)cpf|cnpj|documento"));
+static PALAVRA_PIX: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)(?i)pix"));
+static UUID_V4: LazyLock<Regex> = LazyLock::new(|| {
+    rx(r"(?-u)(?i)[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+});
+static EMAIL_RX: LazyLock<Regex> =
+    LazyLock::new(|| rx(r"(?-u)[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+"));
+static PHONE_RX: LazyLock<Regex> = LazyLock::new(|| {
+    rx(
+        r"(?-u)\+55[ .\-]?(?:\(\d{2}\)|\d{2})[ .\-]?9?\d{4}[ .\-]?\d{4}|\(\d{2}\)[ ]?9?\d{4}[ .\-]?\d{4}",
+    )
+});
+static IP_RX: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)\d{1,3}(?:\.\d{1,3}){3}"));
+static WIN_PATH: LazyLock<Regex> = LazyLock::new(|| {
+    rx(r#"(?-u)[A-Za-z]:[\\/][^\\/\s"'`<>|*?:,;()\[\]]+(?:[\\/][^\\/\s"'`<>|*?:,;()\[\]]+)?"#)
+});
+static UNIX_PATH: LazyLock<Regex> =
+    LazyLock::new(|| rx(r#"(?-u)/(?:home|Users)/[^/\\\s"'`:,;()\[\]]+"#));
+
+fn eh_digito(b: u8) -> bool {
+    b.is_ascii_digit()
+}
+
+fn colado_a_digito(l: &[u8], ini: usize, fim: usize) -> bool {
+    (ini > 0 && eh_digito(l[ini - 1])) || (fim < l.len() && eh_digito(l[fim]))
+}
+
+fn digitos<const N: usize>(texto: &[u8]) -> Option<[u8; N]> {
+    let v: Vec<u8> = texto
+        .iter()
+        .filter(|b| b.is_ascii_digit())
+        .map(|b| b - b'0')
+        .collect();
+    v.try_into().ok()
+}
+
+fn digito_verificador(base: &[u8], pesos: &[u32]) -> u8 {
+    let soma: u32 = base.iter().zip(pesos).map(|(d, p)| u32::from(*d) * p).sum();
+    let r = soma % 11;
+    if r < 2 { 0 } else { (11 - r) as u8 }
+}
+
+pub fn cpf_valido(d: &[u8; 11]) -> bool {
+    if d.iter().all(|x| *x == d[0]) {
+        return false;
+    }
+    let p1: Vec<u32> = (2..=10).rev().collect();
+    let p2: Vec<u32> = (2..=11).rev().collect();
+    digito_verificador(&d[..9], &p1) == d[9] && digito_verificador(&d[..10], &p2) == d[10]
+}
+
+pub fn cnpj_valido(d: &[u8; 14]) -> bool {
+    if d.iter().all(|x| *x == d[0]) {
+        return false;
+    }
+    let p1 = [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+    let p2 = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+    digito_verificador(&d[..12], &p1) == d[12] && digito_verificador(&d[..13], &p2) == d[13]
+}
+
+fn achado(regra: &'static str, inicio: usize, fim: usize) -> Achado {
+    Achado { regra, inicio, fim }
+}
+
+fn tax_ids(l: &[u8], saida: &mut Vec<Achado>) {
+    for m in CPF_FMT.find_iter(l) {
+        if !colado_a_digito(l, m.start(), m.end())
+            && digitos::<11>(m.as_bytes()).is_some_and(|d| cpf_valido(&d))
+        {
+            saida.push(achado(TAX_ID, m.start(), m.end()));
+        }
+    }
+    for m in CNPJ_FMT.find_iter(l) {
+        if !colado_a_digito(l, m.start(), m.end())
+            && digitos::<14>(m.as_bytes()).is_some_and(|d| cnpj_valido(&d))
+        {
+            saida.push(achado(TAX_ID, m.start(), m.end()));
+        }
+    }
+    if PALAVRA_DOC.is_match(l) {
+        for m in DIGITOS.find_iter(l) {
+            let ok = match m.len() {
+                11 => digitos::<11>(m.as_bytes()).is_some_and(|d| cpf_valido(&d)),
+                14 => digitos::<14>(m.as_bytes()).is_some_and(|d| cnpj_valido(&d)),
+                _ => false,
+            };
+            if ok {
+                saida.push(achado(TAX_ID, m.start(), m.end()));
+            }
+        }
+    }
+}
+
+fn emails(l: &[u8], denylist: Option<&DenylistCompilada>, saida: &mut Vec<Achado>) {
+    for m in EMAIL_RX.find_iter(l) {
+        let v = m.as_bytes();
+        let Ok(texto) = std::str::from_utf8(v) else {
+            continue;
+        };
+        let minusculo = texto.to_ascii_lowercase();
+        let (local, dominio) = minusculo.split_once('@').unwrap_or(("", ""));
+        let tld = dominio.rsplit('.').next().unwrap_or("");
+        let antes = &l[m.start().saturating_sub(2)..m.start()];
+        let ignorar = matches!(local, "noreply" | "no-reply" | "donotreply" | "git")
+            || matches!(
+                dominio,
+                "example.com" | "example.org" | "example.net" | "localhost"
+            )
+            || matches!(tld, "example" | "test" | "invalid" | "localhost")
+            || matches!(tld, "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp")
+            || texto.contains("${")
+            || texto.contains("{{")
+            || antes == b"${"
+            || antes == b"{{"
+            || denylist.is_some_and(|d| d.email_permitido(texto));
+        if !ignorar {
+            saida.push(achado(EMAIL, m.start(), m.end()));
+        }
+    }
+}
+
+fn telefones(l: &[u8], saida: &mut Vec<Achado>) {
+    for m in PHONE_RX.find_iter(l) {
+        if colado_a_digito(l, m.start(), m.end()) {
+            continue;
+        }
+        let mut d: Vec<u8> = m
+            .as_bytes()
+            .iter()
+            .filter(|b| b.is_ascii_digit())
+            .copied()
+            .collect();
+        if m.as_bytes()[0] == b'+' {
+            d.drain(..2);
+        }
+        let local = &d[2..];
+        if local.iter().all(|x| *x == local[0]) {
+            continue;
+        }
+        saida.push(achado(PHONE, m.start(), m.end()));
+    }
+}
+
+fn ip_privado(o: [u32; 4]) -> bool {
+    match o {
+        [10, ..] | [192, 168, ..] => true,
+        [172, b, ..] => (16..=31).contains(&b),
+        [100, b, ..] => (64..=127).contains(&b),
+        _ => false,
+    }
+}
+
+fn ips(l: &[u8], saida: &mut Vec<Achado>) {
+    for m in IP_RX.find_iter(l) {
+        let (i, f) = (m.start(), m.end());
+        let antes_num =
+            i > 0 && (eh_digito(l[i - 1]) || (l[i - 1] == b'.' && i > 1 && eh_digito(l[i - 2])));
+        let depois_num = f < l.len()
+            && (eh_digito(l[f]) || (l[f] == b'.' && f + 1 < l.len() && eh_digito(l[f + 1])));
+        let cidr = f + 1 < l.len() && l[f] == b'/' && eh_digito(l[f + 1]);
+        if antes_num || depois_num || cidr {
+            continue;
+        }
+        let partes: Vec<u32> = m
+            .as_bytes()
+            .split(|b| *b == b'.')
+            .filter_map(|p| std::str::from_utf8(p).ok()?.parse().ok())
+            .collect();
+        if let Ok(o) = <[u32; 4]>::try_from(partes)
+            && o.iter().all(|x| *x <= 255)
+            && ip_privado(o)
+        {
+            saida.push(achado(IP, i, f));
+        }
+    }
+}
+
+const NOMES_GENERICOS: &[&[u8]] = &[
+    b"runner",
+    b"user",
+    b"username",
+    b"you",
+    b"example",
+    b"name",
+    b"public",
+    b"default",
+];
+const PASTAS_DE_SISTEMA: &[&[u8]] = &[
+    b"windows",
+    b"program",
+    b"programdata",
+    b"temp",
+    b"tmp",
+    b"a",
+    b"path",
+    b"to",
+    b"foo",
+    b"bar",
+    b"msys64",
+    b"dir",
+    b"folder",
+];
+
+fn nome_generico(nome: &[u8]) -> bool {
+    let n = nome.to_ascii_lowercase();
+    nome.is_empty()
+        || NOMES_GENERICOS.contains(&n.as_slice())
+        || matches!(nome[0], b'<' | b'$' | b'%' | b'{' | b'*')
+        || nome.iter().all(|b| *b == b'.')
+        || nome == "…".as_bytes()
+        || nome == "...".as_bytes()
+}
+
+fn separador(b: u8) -> bool {
+    b == b'\\' || b == b'/'
+}
+
+fn caminhos_de_usuario(l: &[u8], base: usize, saida: &mut Vec<Achado>) {
+    let mut cobertos: Vec<(usize, usize)> = Vec::new();
+    for m in WIN_PATH.find_iter(l) {
+        let v = m.as_bytes();
+        let segs: Vec<&[u8]> = v[3..].split(|b| separador(*b)).collect();
+        let usuarios = segs[0].eq_ignore_ascii_case(b"users");
+        let acusa = if usuarios {
+            segs.get(1).is_some_and(|n| !nome_generico(n))
+        } else {
+            let primeiro = segs[0].to_ascii_lowercase();
+            segs.len() >= 2
+                && !nome_generico(segs[0])
+                && !nome_generico(segs[1])
+                && !PASTAS_DE_SISTEMA.contains(&primeiro.as_slice())
+        };
+        if acusa {
+            cobertos.push((m.start(), m.end()));
+            saida.push(achado(USER_PATH, base + m.start(), base + m.end()));
+        }
+    }
+    for m in UNIX_PATH.find_iter(l) {
+        let i = m.start();
+        let inicio_ok = i == 0
+            || matches!(
+                l[i - 1],
+                b' ' | b'\t' | b'"' | b'\'' | b'`' | b'=' | b'(' | b':' | b',' | b'['
+            );
+        let nome = &m.as_bytes()[m
+            .as_bytes()
+            .iter()
+            .skip(1)
+            .position(|b| *b == b'/')
+            .map_or(0, |p| p + 2)..];
+        let dentro = cobertos.iter().any(|(a, b)| i >= *a && m.end() <= *b);
+        if inicio_ok && !dentro && !nome_generico(nome) {
+            saida.push(achado(USER_PATH, base + i, base + m.end()));
+        }
+    }
+}
+
+/// Todos os achados de uma linha. Um achado de `pix-key` substitui, no mesmo intervalo, o de
+/// `email`, `phone` ou `tax-id` quando a linha menciona Pix.
+pub fn detectar_linha(linha: &[u8], denylist: Option<&DenylistCompilada>) -> Vec<Achado> {
+    let mut v = Vec::new();
+    tax_ids(linha, &mut v);
+    emails(linha, denylist, &mut v);
+    telefones(linha, &mut v);
+    if PALAVRA_PIX.is_match(linha) {
+        for a in &mut v {
+            a.regra = PIX;
+        }
+        for m in UUID_V4.find_iter(linha) {
+            v.push(achado(PIX, m.start(), m.end()));
+        }
+    }
+    ips(linha, &mut v);
+    caminhos_de_usuario(linha, 0, &mut v);
+    if let Some(d) = denylist {
+        for r in d.termos(linha) {
+            if r.start != r.end {
+                v.push(achado(TERMO, r.start, r.end));
+            }
+        }
+    }
+    v
+}
+
+/// Só `user-path`, sobre sequências de 4+ bytes ASCII imprimíveis.
+pub fn detectar_binario(bytes: &[u8]) -> Vec<Achado> {
+    let mut v = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if !(0x20..=0x7e).contains(&bytes[i]) {
+            i += 1;
+            continue;
+        }
+        let ini = i;
+        while i < bytes.len() && (0x20..=0x7e).contains(&bytes[i]) {
+            i += 1;
+        }
+        if i - ini >= 4 {
+            caminhos_de_usuario(&bytes[ini..i], ini, &mut v);
+        }
+    }
+    v
+}
+
+pub fn eh_binario(bytes: &[u8]) -> bool {
+    bytes[..bytes.len().min(8192)].contains(&0)
+}
+
+pub fn eh_fixture(caminho: &str) -> bool {
+    let minusculo = caminho.to_lowercase();
+    let segmentos: Vec<&str> = minusculo.split(['/', '\\']).collect();
+    let (arquivo, pastas) = segmentos.split_last().unwrap_or((&"", &[]));
+    pastas.iter().any(|s| {
+        matches!(
+            *s,
+            "test" | "tests" | "__tests__" | "fixtures" | "testdata" | "spec"
+        )
+    }) || arquivo.contains(".test.")
+        || arquivo.contains(".spec.")
+        || arquivo.contains("_test.")
+}
+
+/// Tipo da evidência mascarada de uma regra.
+pub fn tipo_da_regra(regra: &str) -> &'static str {
+    match regra.strip_prefix("personal-data.").unwrap_or(regra) {
+        "private-term" => "denylist",
+        "tax-id" => "tax-id",
+        "pix-key" => "pix-key",
+        "email" => "email",
+        "phone" => "phone",
+        "private-ip" => "private-ip",
+        _ => "user-path",
+    }
+}
