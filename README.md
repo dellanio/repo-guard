@@ -231,7 +231,7 @@ allowed_git_emails:
 
 #### `ai-traces`: AI conversations and agent session traces (no external tool)
 
-Reads the tree (tracked and untracked files), history, commit and tag messages and Git Notes in Rust, with no external tool and no network. The evidence is only the marker, with the variable part masked (for example `claude.ai/share/[REDACTED]`): the conversation itself never reaches the report. A marker quoted between backticks or quotation marks, as documentation does, is not a trace. A trace inside a Git Note becomes `ai-traces.git-notes`, and one inside a commit or tag message becomes `ai-traces.commit-message`.
+Reads the tree (tracked and untracked files), history, commit and tag messages and Git Notes in Rust, with no external tool and no network. The evidence is only the marker, with the variable part masked (for example `claude.ai/share/[REDACTED]`): the conversation itself never reaches the report. A prompt tag, chat phrase or conversation note quoted between backticks or quotation marks, as documentation does, is not a trace; a conversation link with an ID is reported even when quoted, because the link still works. A trace inside a Git Note becomes `ai-traces.git-notes`, and one inside a commit or tag message becomes `ai-traces.commit-message`.
 
 | Rule | Severity | Objective |
 |---|:---:|---|
@@ -256,7 +256,7 @@ Reads only the metadata of `.png`, `.jpg`, `.jpeg`, `.webp` and `.pdf` files in 
 
 #### `privacy`: privacy policy (no external tool)
 
-In any visibility, an Android app with a sensitive permission (SMS, notifications, location) or a project that uses Firebase needs a `PRIVACY.md`, a privacy section in the README or a link to a privacy policy. In public scans every project needs one. The README section is recognized by a heading with the word for privacy in any of the five README languages, followed by some text.
+In any visibility, an Android app with a sensitive permission (SMS, notifications, location) or a project that uses Firebase needs a `PRIVACY.md`, a privacy section in the README or a link to a privacy policy. In public scans every project needs one. The README section is recognized by a heading with the word for privacy in any of the five README languages, followed by some text; a heading inside a code block does not count. The link counts when it points to a privacy file in the repository, or when its text is exactly "Privacy Policy" (or the same in another README language) and nothing around it says the policy belongs to someone else.
 
 | Rule | Severity | Objective |
 |---|:---:|---|

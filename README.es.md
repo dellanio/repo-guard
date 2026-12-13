@@ -231,7 +231,7 @@ allowed_git_emails:
 
 #### `ai-traces`: conversaciones con IA y rastros de sesión de agente (sin herramienta externa)
 
-Lee en Rust el árbol (archivos rastreados y no rastreados), el historial, los mensajes de commit y de tag y las Git Notes, sin herramienta externa y sin red. La evidencia es solo el marcador, con la parte variable enmascarada (por ejemplo `claude.ai/share/[REDACTED]`): la conversación nunca llega al informe. Un marcador citado entre comillas invertidas o comillas, como hace la documentación, no es un rastro. Un rastro dentro de una Git Note pasa a `ai-traces.git-notes`, y uno dentro de un mensaje de commit o de tag pasa a `ai-traces.commit-message`.
+Lee en Rust el árbol (archivos rastreados y no rastreados), el historial, los mensajes de commit y de tag y las Git Notes, sin herramienta externa y sin red. La evidencia es solo el marcador, con la parte variable enmascarada (por ejemplo `claude.ai/share/[REDACTED]`): la conversación nunca llega al informe. Una etiqueta de prompt, frase de chat o nota de conversación citada entre comillas invertidas o comillas, como hace la documentación, no es un rastro; un enlace de conversación con ID se señala aunque esté citado, porque el enlace sigue abriendo. Un rastro dentro de una Git Note pasa a `ai-traces.git-notes`, y uno dentro de un mensaje de commit o de tag pasa a `ai-traces.commit-message`.
 
 | Regla | Severidad | Objetivo |
 |---|:---:|---|
@@ -256,7 +256,7 @@ Lee solo los metadatos de los archivos `.png`, `.jpg`, `.jpeg`, `.webp` y `.pdf`
 
 #### `privacy`: política de privacidad (sin herramienta externa)
 
-En cualquier visibilidad, una app Android con un permiso sensible (SMS, notificaciones, ubicación) o un proyecto que usa Firebase necesita un `PRIVACY.md`, una sección de privacidad en el README o un enlace a una política de privacidad. En análisis públicos, todo proyecto necesita uno de ellos. La sección del README se reconoce por un título con la palabra privacidad en cualquiera de los cinco idiomas del README, seguido de algún texto.
+En cualquier visibilidad, una app Android con un permiso sensible (SMS, notificaciones, ubicación) o un proyecto que usa Firebase necesita un `PRIVACY.md`, una sección de privacidad en el README o un enlace a una política de privacidad. En análisis públicos, todo proyecto necesita uno de ellos. La sección del README se reconoce por un título con la palabra privacidad en cualquiera de los cinco idiomas del README, seguido de algún texto; un título dentro de un bloque de código no cuenta. El enlace cuenta cuando apunta a un archivo de privacidad del repositorio, o cuando su texto es exactamente "Política de privacidad" (o lo mismo en otro idioma del README) y nada alrededor dice que la política es de otra persona o empresa.
 
 | Regla | Severidad | Objetivo |
 |---|:---:|---|

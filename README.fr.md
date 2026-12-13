@@ -231,7 +231,7 @@ allowed_git_emails:
 
 #### `ai-traces` : conversations avec une IA et traces de session d'agent (sans outil externe)
 
-Lit en Rust l'arbre (fichiers suivis et non suivis), l'historique, les messages de commit et de tag et les Git Notes, sans outil externe et sans réseau. La preuve n'est que le marqueur, avec la partie variable masquée (par exemple `claude.ai/share/[REDACTED]`) : la conversation n'arrive jamais dans le rapport. Un marqueur cité entre accents graves ou entre guillemets, comme le fait la documentation, n'est pas une trace. Une trace dans une Git Note devient `ai-traces.git-notes`, et une trace dans un message de commit ou de tag devient `ai-traces.commit-message`.
+Lit en Rust l'arbre (fichiers suivis et non suivis), l'historique, les messages de commit et de tag et les Git Notes, sans outil externe et sans réseau. La preuve n'est que le marqueur, avec la partie variable masquée (par exemple `claude.ai/share/[REDACTED]`) : la conversation n'arrive jamais dans le rapport. Une balise de prompt, une phrase de chat ou une note de conversation citée entre accents graves ou entre guillemets, comme le fait la documentation, n'est pas une trace ; un lien de conversation avec un identifiant est signalé même cité, car le lien s'ouvre toujours. Une trace dans une Git Note devient `ai-traces.git-notes`, et une trace dans un message de commit ou de tag devient `ai-traces.commit-message`.
 
 | Règle | Gravité | Objectif |
 |---|:---:|---|
@@ -256,7 +256,7 @@ Lit uniquement les métadonnées des fichiers `.png`, `.jpg`, `.jpeg`, `.webp` e
 
 #### `privacy` : politique de confidentialité (sans outil externe)
 
-Quelle que soit la visibilité, une app Android avec une permission sensible (SMS, notifications, localisation) ou un projet qui utilise Firebase a besoin d'un `PRIVACY.md`, d'une section de confidentialité dans le README ou d'un lien vers une politique de confidentialité. Dans les analyses publiques, tout projet en a besoin. La section du README est reconnue par un titre contenant le mot confidentialité dans l'une des cinq langues du README, suivi d'un texte.
+Quelle que soit la visibilité, une app Android avec une permission sensible (SMS, notifications, localisation) ou un projet qui utilise Firebase a besoin d'un `PRIVACY.md`, d'une section de confidentialité dans le README ou d'un lien vers une politique de confidentialité. Dans les analyses publiques, tout projet en a besoin. La section du README est reconnue par un titre contenant le mot confidentialité dans l'une des cinq langues du README, suivi d'un texte ; un titre dans un bloc de code ne compte pas. Le lien compte quand il pointe vers un fichier de confidentialité du dépôt, ou quand son texte est exactement « Politique de confidentialité » (ou la même chose dans une autre langue du README) et que rien autour ne dit que la politique appartient à quelqu'un d'autre.
 
 | Règle | Gravité | Objectif |
 |---|:---:|---|
