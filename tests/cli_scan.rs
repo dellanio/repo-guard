@@ -444,7 +444,15 @@ fn waiver_add_valido_aparece_no_topo() {
     .code(0)
     .stderr(predicate::str::contains("comments in .repoguard.yml"));
     let (codigo, v) = json(&r, &[]);
-    assert_eq!(codigo, 2, "{v}");
+    // O waiver aceito não bloqueia: 0 com as ferramentas instaladas (CI), 2 quando falta alguma.
+    assert!(codigo == 0 || codigo == 2, "{v}");
+    let aceita = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["rule"] == "forbidden-files.agent-trace")
+        .expect("achado do waiver");
+    assert_eq!(aceita["type"], "accepted", "{v}");
     let ids: Vec<&str> = v["active_waivers"]
         .as_array()
         .unwrap()
