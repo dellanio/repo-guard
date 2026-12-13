@@ -122,3 +122,39 @@ fn apk_ilegivel_nunca_sai_com_0() {
         .unwrap();
     assert_eq!(s.status.code(), Some(2), "{}", texto(&s.stdout));
 }
+
+#[test]
+fn doctor_mostra_o_apksigner_opcional() {
+    let d = tempfile::tempdir().unwrap();
+    let s = rg(d.path())
+        .env("REPOGUARD_TOOLS_DIR", d.path().join("ferramentas"))
+        .arg("doctor")
+        .output()
+        .unwrap();
+    let out = texto(&s.stdout);
+    assert!(
+        out.contains("apksigner (optional, android-artifact): not found"),
+        "{out}"
+    );
+    // Com um SDK falso, o caminho aparece (no Windows, só com o jar e o Java).
+    let bt = d.path().join("sdk/build-tools/35.0.0");
+    std::fs::create_dir_all(bt.join("lib")).unwrap();
+    std::fs::write(bt.join("apksigner"), b"").unwrap();
+    std::fs::write(bt.join("apksigner.bat"), b"").unwrap();
+    std::fs::write(bt.join("lib/apksigner.jar"), b"").unwrap();
+    std::fs::create_dir_all(d.path().join("jdk/bin")).unwrap();
+    std::fs::write(d.path().join("jdk/bin/java.exe"), b"").unwrap();
+    let s = rg(d.path())
+        .env("REPOGUARD_TOOLS_DIR", d.path().join("ferramentas"))
+        .env("ANDROID_HOME", d.path().join("sdk"))
+        .env("JAVA_HOME", d.path().join("jdk"))
+        .arg("doctor")
+        .output()
+        .unwrap();
+    let out = texto(&s.stdout);
+    let linha = out
+        .lines()
+        .find(|l| l.starts_with("apksigner"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(linha.contains("35.0.0"), "{linha}");
+}
