@@ -13,7 +13,7 @@ use crate::modelo::{
     Visibilidade,
 };
 use crate::validador::{Contexto, SaidaValidador, Validador};
-use detectores::{Achado, NOTE, TRAILER, detectar_conteudo, detectar_mensagem, eh_binario};
+use detectores::{Achado, NOTE, TRAILER, detectar_arquivo, detectar_conteudo, detectar_mensagem};
 use std::collections::{BTreeMap, HashSet};
 use std::ops::ControlFlow;
 
@@ -99,10 +99,7 @@ impl Acumulador {
 
     fn conteudo(&mut self, bytes: &[u8], fonte: Fonte, local: Local) {
         self.itens_varridos += 1;
-        if eh_binario(bytes) {
-            return;
-        }
-        let achados = detectar_conteudo(local.arquivo.as_deref(), bytes);
+        let achados = detectar_arquivo(local.arquivo.as_deref(), bytes);
         self.registrar(achados, fonte, &local);
     }
 

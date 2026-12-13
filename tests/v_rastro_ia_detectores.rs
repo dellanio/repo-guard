@@ -563,3 +563,18 @@ fn dialogo_precisa_de_turnos_proximos_sem_titulo_no_meio() {
     );
     acusa(Some("notas.md"), &t, DIALOGUE);
 }
+
+#[test]
+fn texto_utf16_com_bom_e_lido() {
+    let t = format!("[{},\n{}]\n", papel("user"), papel("assistant"));
+    for (bom, le) in [([0xFFu8, 0xFE], true), ([0xFE, 0xFF], false)] {
+        let mut b = bom.to_vec();
+        for u in t.encode_utf16() {
+            b.extend(if le { u.to_le_bytes() } else { u.to_be_bytes() });
+        }
+        let a = detectar_arquivo(Some("chat.txt"), &b);
+        assert!(a.iter().any(|x| x.regra == TRANSCRIPT), "{a:?}");
+    }
+    // Binário sem BOM continua pulado.
+    assert!(detectar_arquivo(Some("x.bin"), b"\0\0\0\0").is_empty());
+}
