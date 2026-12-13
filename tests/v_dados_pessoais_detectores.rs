@@ -106,6 +106,18 @@ fn email() {
 }
 
 #[test]
+fn email_exige_fim_de_tld() {
+    for v in ["user@host.com1", "a@b.com_x", "user@host.comX9"] {
+        let linha = ["fulano", &v[v.find('@').unwrap()..]].concat();
+        ignora(&linha);
+    }
+    for sufixo in [".", ",", ")", ">", "\"", " ", ""] {
+        let linha = ["fulano", "@empresa.com.br", sufixo].concat();
+        acusa(&linha, EMAIL);
+    }
+}
+
+#[test]
 fn email_permitido_pela_denylist() {
     let d = compilar(&Denylist {
         allowed_git_emails: vec![
@@ -339,6 +351,10 @@ fn pix_so_como_palavra() {
     acusa(&format!("pixKey: {uuid}"), PIX);
     acusa(&format!("chavePix = {uuid}"), PIX);
     acusa(&format!("PIX: {uuid}"), PIX);
+    acusa(&format!("chave pix: {uuid}"), PIX);
+    for palavra in ["PIXEL", "PIXELS", "Pixel", "pIxEl"] {
+        ignora(&format!("{palavra} {uuid}"));
+    }
 }
 
 #[test]
