@@ -19,3 +19,11 @@ android-build.lint-abort-disabled:
   title: "Lint 不会中止构建"
   why: "设置 `abortOnError=false` 或 `checkReleaseBuilds=false` 后，严重问题不会阻止发布而直接通过。"
   how_to_fix: "将 `abortOnError` 改回 `true`，并开启 `checkReleaseBuilds`。"
+
+messages:
+  android-build.minify_not_set: "release 构建类型没有 `isMinifyEnabled`；Android Gradle Plugin 的默认值为 false"
+  android-build.target_sdk_below_floor: "targetSdk {target} 低于 Google Play 的最低要求 {floor}"
+  android-build.setting_in_file: "`{file}` 中的 `{setting}`"
+  android-build.not_literal: "该值不是字面量（变量、版本目录、属性或函数调用），而 repo-guard 不运行 Gradle"
+  android-build.not_declared: "此应用模块中未声明；可能来自 convention plugin 或根构建"
+  android-build.fix_check_value: "手动检查实际生效的值"

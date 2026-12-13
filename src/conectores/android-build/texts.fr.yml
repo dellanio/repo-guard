@@ -20,3 +20,11 @@ android-build.lint-abort-disabled:
   title: "Le lint n'interrompt pas le build"
   why: "Avec `abortOnError=false` ou `checkReleaseBuilds=false`, des problèmes graves passent sans bloquer la release."
   how_to_fix: "Remettez `abortOnError` à `true` et activez `checkReleaseBuilds`."
+
+messages:
+  android-build.minify_not_set: "build type release sans `isMinifyEnabled` ; la valeur par défaut de l'Android Gradle Plugin est false"
+  android-build.target_sdk_below_floor: "targetSdk {target} sous {floor}, le minimum de Google Play"
+  android-build.setting_in_file: "`{setting}` dans `{file}`"
+  android-build.not_literal: "la valeur n'est pas littérale (variable, catalogue de versions, propriété ou appel de fonction), et repo-guard n'exécute pas Gradle"
+  android-build.not_declared: "non déclaré dans ce module d'application ; il peut venir d'un convention plugin ou du build racine"
+  android-build.fix_check_value: "vérifiez la valeur effective à la main"

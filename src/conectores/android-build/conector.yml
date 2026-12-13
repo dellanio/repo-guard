@@ -2,7 +2,7 @@ id: android-build
 category: security
 stacks: [android]
 public_only: false
-status: planned
+status: active
 flavor: rust
 tools: []
 order: 160
@@ -44,3 +44,11 @@ rules:
     how_to_verify: "repoguard scan --format json (filter rule `android-build.lint-abort-disabled`)"
     sources:
       - "https://developer.android.com/studio/write/lint"
+
+messages:
+  android-build.minify_not_set: "release build type without `isMinifyEnabled`; the Android Gradle Plugin default is false"
+  android-build.target_sdk_below_floor: "targetSdk {target} is below {floor}, the Google Play floor"
+  android-build.setting_in_file: "`{setting}` in `{file}`"
+  android-build.not_literal: "the value is not a literal (variable, version catalog, property or function call), and repo-guard does not run Gradle"
+  android-build.not_declared: "not declared in this app module; it may come from a convention plugin or from the root build"
+  android-build.fix_check_value: "check the effective value by hand"
