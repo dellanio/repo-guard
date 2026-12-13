@@ -2,4 +2,5 @@
 //! alvo explícito (`repoguard github check` ou `scan --github`); o `scan` comum continua offline.
 
 pub mod alvo;
+pub mod api;
 pub mod http;
