@@ -1,0 +1,117 @@
+# Exceptions for synthetic test values that live only in old commits.
+# Public history is not rewritten; renew or drop these on expiry.
+waivers:
+- id: personal-data.email
+  file: src/validadores/higiene.rs
+  line: 677
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.private-ip
+  file: tests/v_padrao_seguro.rs
+  line: 346
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.real-data-in-fixture
+  file: tests/relatorio.rs
+  line: 14
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.real-data-in-fixture
+  file: tests/v_arquivos_proibidos.rs
+  line: 363
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.user-path
+  file: src/relatorio/mod.rs
+  line: 266
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.user-path
+  file: src/validadores/higiene.rs
+  line: 318
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.user-path
+  file: src/validadores/higiene.rs
+  line: 667
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.user-path
+  file: src/validadores/higiene.rs
+  line: 668
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.user-path
+  file: src/validadores/higiene.rs
+  line: 669
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.user-path
+  file: tests/relatorio.rs
+  line: 642
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.user-path
+  file: tests/relatorio.rs
+  line: 644
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.user-path
+  file: tests/relatorio.rs
+  line: 645
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.user-path
+  file: tests/relatorio.rs
+  line: 652
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.user-path
+  file: tests/v_higiene.rs
+  line: 362
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.user-path
+  file: tests/v_higiene.rs
+  line: 364
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.user-path
+  file: tests/v_segredos.rs
+  line: 203
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.user-path
+  file: tests/v_segredos.rs
+  line: 204
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.user-path
+  file: tests/v_segredos.rs
+  line: 208
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.user-path
+  file: tests/v_segredos.rs
+  line: 223
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
