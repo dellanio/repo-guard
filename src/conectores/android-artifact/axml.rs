@@ -52,8 +52,10 @@ pub fn ler_axml(b: &[u8]) -> Result<Vec<Elemento>, Falha> {
         return Err(mal("axml: header"));
     }
     let b = &b[..total];
+    pools_unico(b, cab)?;
     let mut pos = cab;
     let mut strings = Pool::vazio();
+    let mut pools = 0u32;
     let mut ids: Vec<u32> = Vec::new();
     let mut elementos = Vec::new();
     let mut profundidade: u32 = 0;
@@ -71,7 +73,15 @@ pub fn ler_axml(b: &[u8]) -> Result<Vec<Elemento>, Falha> {
         }
         let bloco = &b[pos..pos + tam];
         match tipo {
-            STRING_POOL => strings = ler_pool(bloco)?,
+            // O aapt2 grava um pool só. Um segundo zeraria o orçamento de [`MAX_DECODIFICADO`], que é
+            // por manifesto: é recusado como malformado.
+            STRING_POOL if pools > 0 => {
+                return Err(mal("axml: more than one string pool"));
+            }
+            STRING_POOL => {
+                pools += 1;
+                strings = ler_pool(bloco)?;
+            }
             RESOURCE_MAP => {
                 ids = bloco[cab_bloco..]
                     .as_chunks::<4>()
@@ -296,4 +306,31 @@ fn ler_utf8(d: &[u8], off: usize, resta: usize) -> Result<String, Falha> {
         return Err(ORCAMENTO);
     }
     Ok(s)
+}
+
+/// Percorre só os cabeçalhos dos blocos e recusa um segundo `STRING_POOL` antes de decodificar qualquer
+/// string: o aapt2 grava um pool só, e o orçamento de [`MAX_DECODIFICADO`] é do manifesto inteiro.
+fn pools_unico(b: &[u8], cab: usize) -> Result<(), Falha> {
+    let mut pos = cab;
+    let mut pools = 0;
+    let mut blocos = 0;
+    while pos < b.len() {
+        blocos += 1;
+        if blocos > MAX_BLOCOS {
+            return Err(Falha::Limite("axml: too many chunks"));
+        }
+        let tipo = u16_em(b, pos)?;
+        let tam = u32_em(b, pos + 4)? as usize;
+        if tam < 8 || tam > b.len() - pos {
+            return Err(mal("axml: chunk size"));
+        }
+        if tipo == STRING_POOL {
+            pools += 1;
+            if pools > 1 {
+                return Err(mal("axml: more than one string pool"));
+            }
+        }
+        pos += tam;
+    }
+    Ok(())
 }

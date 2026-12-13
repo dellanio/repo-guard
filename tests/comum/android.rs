@@ -671,3 +671,81 @@ pub fn aab(manifesto: &El, cn: &str) -> Vec<u8> {
         ("META-INF/KEY.RSA", &p7),
     ])
 }
+
+/// AXML com `k` blocos, cada um `STRING_POOL` (com `m` índices apontando para uma string UTF-16 de `l`
+/// unidades) + `START_ELEMENT` (com `m` atributos cujos nomes são os índices 1..m) + `END_ELEMENT`. É o
+/// manifesto da segunda revisão: cada pool novo zerava o orçamento de decodificação.
+pub fn axml_varios_pools(k: u32, m: u32, l: u32) -> Vec<u8> {
+    let mut pool_bloco = vec![];
+    {
+        let mut dados = vec![];
+        // Índice 0: "x".
+        u16le(&mut dados, 1);
+        u16le(&mut dados, b'x' as u16);
+        u16le(&mut dados, 0);
+        let longa = dados.len() as u32;
+        u16le(&mut dados, 0x8000 | (l >> 16) as u16);
+        u16le(&mut dados, (l & 0xffff) as u16);
+        for _ in 0..l {
+            u16le(&mut dados, b'b' as u16);
+        }
+        u16le(&mut dados, 0);
+        while dados.len() % 4 != 0 {
+            dados.push(0);
+        }
+        let total = m + 1;
+        let inicio = 28 + 4 * total;
+        u16le(&mut pool_bloco, 0x0001);
+        u16le(&mut pool_bloco, 28);
+        u32le(&mut pool_bloco, inicio + dados.len() as u32);
+        u32le(&mut pool_bloco, total);
+        u32le(&mut pool_bloco, 0);
+        u32le(&mut pool_bloco, 0);
+        u32le(&mut pool_bloco, inicio);
+        u32le(&mut pool_bloco, 0);
+        u32le(&mut pool_bloco, 0);
+        for _ in 0..m {
+            u32le(&mut pool_bloco, longa);
+        }
+        pool_bloco.extend(dados);
+    }
+    let mut corpo = vec![];
+    for _ in 0..k {
+        corpo.extend(&pool_bloco);
+        u16le(&mut corpo, 0x0102);
+        u16le(&mut corpo, 16);
+        u32le(&mut corpo, 16 + 20 + 20 * m);
+        u32le(&mut corpo, 1);
+        u32le(&mut corpo, 0xffff_ffff);
+        u32le(&mut corpo, 0xffff_ffff);
+        u32le(&mut corpo, 0);
+        u16le(&mut corpo, 20);
+        u16le(&mut corpo, 20);
+        u16le(&mut corpo, m as u16);
+        u16le(&mut corpo, 0);
+        u16le(&mut corpo, 0);
+        u16le(&mut corpo, 0);
+        for i in 1..=m {
+            u32le(&mut corpo, 0xffff_ffff);
+            u32le(&mut corpo, i);
+            u32le(&mut corpo, 0xffff_ffff);
+            u16le(&mut corpo, 8);
+            corpo.push(0);
+            corpo.push(0x10);
+            u32le(&mut corpo, 1);
+        }
+        u16le(&mut corpo, 0x0103);
+        u16le(&mut corpo, 16);
+        u32le(&mut corpo, 24);
+        u32le(&mut corpo, 1);
+        u32le(&mut corpo, 0xffff_ffff);
+        u32le(&mut corpo, 0xffff_ffff);
+        u32le(&mut corpo, 0);
+    }
+    let mut arquivo = vec![];
+    u16le(&mut arquivo, 0x0003);
+    u16le(&mut arquivo, 8);
+    u32le(&mut arquivo, (8 + corpo.len()) as u32);
+    arquivo.extend(corpo);
+    arquivo
+}
