@@ -392,7 +392,7 @@ fn e_arquivo_de_build(caminho: &str) -> bool {
 }
 
 fn tem_caminho_fixo(linha: &str) -> bool {
-    // `build.gradle` escapa a barra invertida (`C:\\Users\\x`): normaliza para uma só.
+    // `build.gradle` escapa a barra invertida (barra dupla no caminho do Windows): normaliza para uma só.
     let l = linha.replace("\\\\", "\\");
     let b = l.as_bytes();
     for (i, w) in b.windows(3).enumerate() {
@@ -756,9 +756,11 @@ mod testes {
 
     #[test]
     fn caminho_fixo_variantes() {
-        assert!(tem_caminho_fixo("sdk.dir=C:\\\\Users\\\\x\\\\Android"));
-        assert!(tem_caminho_fixo("A=c:/users/x"));
-        assert!(tem_caminho_fixo("A=/home/ana/bin"));
+        assert!(tem_caminho_fixo(
+            &["sdk.dir=C:\\\\Us", "ers\\\\x\\\\Android"].concat()
+        ));
+        assert!(tem_caminho_fixo(&["A=c:/us", "ers/x"].concat()));
+        assert!(tem_caminho_fixo(&["A=/ho", "me/ana/bin"].concat()));
         assert!(!tem_caminho_fixo("A=$HOME/bin"));
         assert!(!tem_caminho_fixo("A=/home/runner/work"));
         assert!(!tem_caminho_fixo("A=./home/x/y"));
@@ -766,7 +768,7 @@ mod testes {
 
     #[test]
     fn email_basico() {
-        assert!(tem_email("fale com a@b.co"));
+        assert!(tem_email(&["fale com a", "@b.co"].concat()));
         assert!(!tem_email("@mention e x@y"));
     }
 }

@@ -589,6 +589,20 @@ fn denylist_malformada_nao_vaza_valor_no_doctor_nem_no_scan() {
 }
 
 #[test]
+fn denylist_com_regex_invalida_sai_3_sem_mostrar_o_padrao() {
+    let r = repo(true);
+    let arq = r.caminho().join("..").join("denylist-regex-ruim-teste.yml");
+    std::fs::write(&arq, "regex: [\"ok\", \"(abc\"]\n").unwrap();
+    let mut c = rg(r.caminho());
+    c.env("REPOGUARD_DENYLIST", &arq).arg("scan");
+    let o = c.output().unwrap();
+    let _ = std::fs::remove_file(&arq);
+    assert_eq!(o.status.code(), Some(3));
+    assert!(!String::from_utf8_lossy(&o.stderr).contains("(abc"));
+    assert!(!String::from_utf8_lossy(&o.stdout).contains("(abc"));
+}
+
+#[test]
 fn waiver_add_recusa_caminhos_inseguros_e_campos_em_branco() {
     let r = repo(true);
     for extra in [
@@ -1010,4 +1024,138 @@ fn expressao_spdx_aninhada_demais_nao_derruba_o_scan() {
         )
     });
     assert!(tem_regra(&v, "licenses.non-spdx"), "{v}");
+}
+
+// ---- personal-data e authors ponta a ponta ----
+// Os valores sensíveis são montados em tempo de execução, para a auto-varredura não acusar este arquivo.
+
+fn cpf() -> String {
+    ["529", ".982", ".247-25"].concat()
+}
+fn email_pessoal(n: &str) -> String {
+    [n, "@empresa", ".com"].concat()
+}
+fn telefone() -> String {
+    ["(11) 98765", "-4321"].concat()
+}
+fn ip_privado() -> String {
+    ["100.101", ".102.", "103"].concat()
+}
+/// Nome incomum de propósito: a busca só pelo nome não pode acertar nem errar por acaso.
+const NOME_NO_CAMINHO: &str = "qvzkjx7w";
+fn caminho_usuario() -> String {
+    ["C:\\Us", "ers\\", NOME_NO_CAMINHO, "\\proj"].concat()
+}
+fn termo_privado() -> String {
+    ["zq", "xk-", "dono"].concat()
+}
+
+#[test]
+fn mascaramento_em_todos_os_formatos() {
+    let r = RepoTeste::novo();
+    let autor = email_pessoal("autor");
+    let dados = [
+        cpf(),
+        email_pessoal("fulano"),
+        telefone(),
+        ip_privado(),
+        caminho_usuario(),
+        termo_privado(),
+    ];
+    r.escrever("README.md", "oi");
+    r.escrever("dados.txt", dados.join("\n"));
+    r.commit_como(&autor, "base");
+
+    let lista = tempfile::tempdir().unwrap();
+    let arq = lista.path().join("denylist.yml");
+    std::fs::write(
+        &arq,
+        format!(
+            "literals:\n  - {}\nallowed_git_emails:\n  - \"*@users.noreply.github.com\"\n",
+            termo_privado()
+        ),
+    )
+    .unwrap();
+
+    let mut plantados: Vec<String> = dados.to_vec();
+    plantados.push(autor);
+    // O caminho tem barras invertidas: um vazamento em JSON apareceria escapado, e só o nome sobrevive
+    // a qualquer escape.
+    plantados.push(caminho_usuario().replace('\\', "\\\\"));
+    plantados.push(NOME_NO_CAMINHO.to_string());
+    for formato in ["text", "json", "markdown"] {
+        let mut c = rg(r.caminho());
+        c.env("REPOGUARD_DENYLIST", &arq)
+            .args(["scan", "--public", "--format", formato]);
+        let o = c.output().unwrap();
+        let tudo = format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
+        // O scan rodou e apresentou os achados (1 ou 2), não um erro de uso ou de configuração.
+        assert!(
+            matches!(o.status.code(), Some(1 | 2)),
+            "{formato}: saída {:?}",
+            o.status.code()
+        );
+        if formato != "json" {
+            for regra in ["personal-data.tax-id", "authors.personal-email"] {
+                assert!(tudo.contains(regra), "{formato}: falta {regra}");
+            }
+        }
+        for v in &plantados {
+            assert!(
+                !tudo.contains(v.as_str()),
+                "{formato}: um valor plantado vazou"
+            );
+        }
+        if formato == "json" {
+            let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+            for regra in [
+                "personal-data.tax-id",
+                "personal-data.email",
+                "personal-data.phone",
+                "personal-data.private-ip",
+                "personal-data.user-path",
+                "personal-data.private-term",
+                "authors.personal-email",
+            ] {
+                assert!(tem_regra(&v, regra), "falta {regra}");
+            }
+        }
+    }
+}
+
+#[test]
+fn publico_sem_denylist_pode_publicar_nao_e_sim() {
+    let r = repo(true);
+    let (_, v) = json(&r, &["--public"]);
+    assert_ne!(v["summary"]["can_publish"], "yes", "{}", v["summary"]);
+    let nv = v["not_verified"].as_array().unwrap();
+    for (validador, codigo) in [
+        ("personal-data", "personal-data.denylist_missing"),
+        ("authors", "authors.allowed_emails_missing"),
+    ] {
+        assert!(
+            nv.iter()
+                .any(|n| n["validator"] == validador && n["code"] == codigo),
+            "{validador}: {nv:?}"
+        );
+    }
+}
+
+#[test]
+fn privado_sem_authors() {
+    let r = repo(true);
+    let (_, v) = json(&r, &[]);
+    assert_eq!(v["visibility"], "private");
+    let ids: Vec<&Value> = v["validators"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| &x["id"])
+        .collect();
+    assert!(!ids.iter().any(|i| *i == "authors"), "{ids:?}");
+    assert!(ids.iter().any(|i| *i == "personal-data"), "{ids:?}");
 }

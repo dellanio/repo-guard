@@ -87,7 +87,7 @@ Exécute le Gitleaks du manifeste sur une copie temporaire du périmètre (arbor
 | `forbidden-files.committed-env` | 🟠 | Fichiers `.env` commités, qui contiennent généralement des identifiants et des adresses d'infrastructure. |
 | `forbidden-files.google-services-server-key` | 🟠 | Une clé serveur Firebase dans un fichier de configuration client, qui permet à des tiers d'abuser du projet. |
 | `forbidden-files.agent-trace` | 🟠 | Dossiers et fichiers d'agents d'IA (`.claude/`, `AGENTS.md`, `docs/superpowers/`…) qui exposent des conversations et du travail interne. |
-| `personal-data.private-term` | 🟠 | Tout terme de votre liste de refus privée (conservée hors de tout dépôt) qui apparaît dans le dépôt. |
+| `forbidden-files.owner-denylist` | 🟠 | Un fichier de denylist commité dans le dépôt, ce qui publierait d'un coup tous les termes privés de son propriétaire. |
 | `forbidden-files.local-properties` | 🟡 | `local.properties`, qui contient des chemins de la machine locale et parfois des clés d'API. |
 | `forbidden-files.build-artifact` | 🟡 | Fichiers APK, AAB et JAR commités, qui peuvent cacher du code obsolète ou de débogage et alourdir le dépôt. |
 | `forbidden-files.cloud-client-config` | 🟡 🌐 | `google-services.json`, `GoogleService-Info.plist` et fichiers similaires qui exposent des identifiants de projets cloud. |
@@ -187,6 +187,48 @@ Lit le dépôt en Rust, sans outil externe et sans réseau. Il reconnaît la lic
 | `licenses.non-spdx` | 🟡 | Une licence qui n'est pas un identifiant SPDX reconnu. |
 | `licenses.asset-without-origin` | 🔵 | Assets sans origine déclarée. |
 
+#### `personal-data` : données personnelles et empreinte d'infrastructure (sans outil externe)
+
+Lit en Rust l'arborescence (fichiers suivis et non suivis), l'historique, les messages de commits et de tags et les Git Notes, sans outil externe et sans réseau. Les valeurs trouvées ne sont jamais affichées : le rapport montre seulement la règle, l'endroit et un type masqué.
+
+| Règle | Gravité | Objectif |
+|---|:---:|---|
+| `personal-data.tax-id` | 🟠 | Numéros de CPF ou de CNPJ brésiliens. |
+| `personal-data.real-data-in-fixture` | 🟠 | Données personnelles réelles dans des fixtures de test. |
+| `personal-data.pix-key` | 🟠 | Clés Pix, qui identifient une personne et peuvent recevoir des paiements. |
+| `personal-data.private-term` | 🟠 | Tout terme de votre liste de refus privée (conservée hors de tout dépôt) qui apparaît dans le dépôt. |
+| `personal-data.email` | 🟡 | Adresses e-mail personnelles. |
+| `personal-data.phone` | 🟡 | Numéros de téléphone. |
+| `personal-data.private-ip` | 🔵 | Adresses IP privées ou Tailscale qui révèlent la structure de votre réseau. |
+| `personal-data.user-path` | 🔵 | Chemins d'utilisateur comme `C:\Users\name`. |
+
+#### `authors` : auteurs des commits (sans outil externe)
+
+Dépôts publics uniquement (`--public`). Lit les e-mails d'auteur, de committer et de tagger de l'historique et signale ceux que `allowed_git_emails` n'autorise pas, une fois par e-mail.
+
+| Règle | Gravité | Objectif |
+|---|:---:|---|
+| `authors.personal-email` | 🟡 🌐 | Adresses e-mail personnelles dans des commits publics. |
+
+#### La liste de refus privée (denylist)
+
+La règle `personal-data.private-term` et le validateur `authors` ont besoin de votre **denylist privée**, un fichier YAML qui vous appartient et qui **ne va jamais dans un dépôt** (une copie versionnée par erreur est signalée par `forbidden-files.owner-denylist`). repo-guard ne la lit qu'en mémoire et ne l'écrit jamais sur disque ni dans un rapport.
+
+- **Où elle se trouve :** `%LOCALAPPDATA%\repoguard\owner-denylist.yml` sous Windows, `~/.config/repoguard/owner-denylist.yml` sous Linux, ou le chemin de la variable d'environnement `REPOGUARD_DENYLIST`.
+- **E-mails que vous publiez volontairement :** listez-les dans `allowed_git_emails`. La règle `personal-data.email` respecte aussi cette liste, donc une adresse publiée n'est pas signalée dans les fichiers, les messages de commit ni les notes. Les e-mails dans les lockfiles (`Cargo.lock`, `package-lock.json`, `yarn.lock`, `composer.lock` et similaires) ne sont pas vérifiés, car ils appartiennent à des tiers.
+- **Champs :** `literals` (termes exacts, insensibles à la casse), `regex` (expressions régulières) et `allowed_git_emails` (motifs d'e-mails de commit qui peuvent être publiés).
+- **Regex invalide :** une expression régulière qui ne compile pas est une erreur de configuration (code de sortie 3), et le motif n'est pas répété dans la sortie.
+- **Sans denylist :** une analyse publique ne peut pas prouver que le dépôt est exempt de vos termes privés ni d'e-mails personnels dans les commits ; `personal-data` et `authors` apparaissent donc comme `not_verified` et le dépôt n'obtient jamais un « oui » pour publier.
+
+```yaml
+literals:
+  - example-private-term
+regex:
+  - 'ACME-[0-9]{4}'
+allowed_git_emails:
+  - "*@users.noreply.github.com"
+```
+
 ### Sur la feuille de route
 
 Ces connecteurs sont déjà dans le catalogue (donc `repoguard explain` connaît leurs règles) mais ne s'exécutent pas encore. D'ici là, ils apparaissent dans le rapport comme `not_verified` (« pas encore disponible »), jamais comme `ok`.
@@ -249,22 +291,13 @@ Ces connecteurs sont déjà dans le catalogue (donc `repoguard explain` connaît
 </details>
 
 <details>
-<summary><b>Données personnelles, métadonnées, auteurs et confidentialité</b> (<code>personal-data</code>, <code>metadata</code>, <code>authors</code>, <code>privacy</code>, 11 règles)</summary>
+<summary><b>Métadonnées et confidentialité</b> (<code>metadata</code>, <code>privacy</code>, 3 règles)</summary>
 
 | Règle | Gravité | Objectif |
 |---|:---:|---|
-| `personal-data.tax-id` | 🟠 | Numéros de CPF ou de CNPJ brésiliens. |
-| `personal-data.real-data-in-fixture` | 🟠 | Données personnelles réelles dans des fixtures de test. |
-| `personal-data.pix-key` | 🟠 | Clés Pix, qui identifient une personne et peuvent recevoir des paiements. |
-| `personal-data.email` | 🟡 | Adresses e-mail personnelles. |
-| `personal-data.phone` | 🟡 | Numéros de téléphone. |
-| `personal-data.private-ip` | 🔵 | Adresses IP privées ou Tailscale qui révèlent la structure de votre réseau. |
-| `personal-data.user-path` | 🔵 | Chemins d'utilisateur comme `C:\Users\name`. |
 | `metadata.gps` | 🟠 | Coordonnées GPS dans les métadonnées de photos et de fichiers. |
 | `metadata.author-serial-or-path` | 🟡 | Noms d'auteurs, numéros de série ou chemins locaux dans les métadonnées de fichiers. |
-| `authors.personal-email` | 🟡 🌐 | Adresses e-mail personnelles dans des commits publics. |
 | `privacy.missing-policy` | 🟡 | Pas de politique de confidentialité là où il en faut une. |
-
 </details>
 
 <details>
@@ -520,13 +553,13 @@ Les tests qui exécutent les vrais outils (Gitleaks, Opengrep, Safe Anything, zi
 
 ## ⚠️ Limitations
 
-- Seuls `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions`, `waivers`, `sast`, `patterns`, `actions`, `dependencies` et `licenses` s'exécutent aujourd'hui. Les autres connecteurs (voir la feuille de route) apparaissent comme `not_verified` (« pas encore disponible »).
+- Seuls `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions`, `waivers`, `sast`, `patterns`, `actions`, `dependencies`, `licenses`, `personal-data` et `authors` s'exécutent aujourd'hui. Les autres connecteurs (voir la feuille de route) apparaissent comme `not_verified` (« pas encore disponible »).
 - Dans le code de l'application, `secure-defaults` ne voit que la configuration TLS écrite dans le code lui-même. Une valeur lue à l'exécution du programme (une variable d'environnement, un fichier de configuration) n'est pas vérifiée. Cela inclut une liste de groupes d'échange de clés lue depuis une variable d'environnement.
 - `secure-defaults` ne suit pas un `include` relatif vers un fichier qui n'est pas lui-même un candidat (par exemple `include snippets/tls.inc;` dans nginx). Un `include` vers un fichier situé hors du dépôt n'est pas suivi non plus : il est listé sous `coverage.excluded` (hors couverture) et ne change pas le verdict.
 - `secrets` analyse une copie temporaire aplatie du périmètre, donc les exclusions de dossiers par défaut de Gitleaks (comme `node_modules/` et `vendor/`) ne s'appliquent pas. Cela peut ajouter des constats, jamais en masquer. Les fichiers de plus de 5 000 000 d'octets sont ignorés et listés dans la couverture avec le motif.
 - Les stacks détectées sans connecteur propre donnent une évaluation partielle.
 - Le contenu qui n'existe que dans l'historique (gros binaires, configuration de client cloud) n'est pas encore évalué et apparaît dans `manual_review`.
-- `sast`, `patterns`, `actions` et la partie code de `secure-defaults` ne regardent que l'arbre de travail (fichiers suivis, et fichiers non suivis que Git n'ignore pas), pas l'historique. `secrets` et `forbidden-files` regardent bien l'historique.
+- `sast`, `patterns`, `actions` et la partie code de `secure-defaults` ne regardent que l'arbre de travail (fichiers suivis, et fichiers non suivis que Git n'ignore pas), pas l'historique. `secrets`, `forbidden-files`, `personal-data` et `authors` regardent bien l'historique.
 - Les fichiers qui configurent les outils ne leur parviennent jamais : `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `osv-scanner.toml`, `zizmor.yml`/`zizmor.yaml` et `actionlint.yml`/`actionlint.yaml`, dans n'importe quel dossier. Un workflow sous `.github/workflows/` fait exception : il n'est jamais retenu, même nommé `zizmor.yml` ou `actionlint.yml`, car zizmor et actionlint tournent avec leur propre configuration désactivée et auditent quand même ce fichier. Chaque fichier retenu est listé dans la couverture (`coverage.tool_config_withheld`), donc un dépôt ne peut pas masquer des constats en embarquant l'un d'eux.
 - Opengrep s'exécute avec sa liste d'exclusions par défaut désactivée, donc `tests/`, `vendor/` et les dossiers semblables sont analysés. Opengrep ignore toujours les fichiers `*.min.js` ; ils sont listés dans la couverture (`coverage.tool_skipped`).
 - Safe Anything n'a pas d'option pour désactiver son commentaire de suppression en ligne, donc un constat réduit au silence ainsi n'est pas signalé. `loose-suppressions` signale ces commentaires.

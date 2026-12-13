@@ -205,16 +205,20 @@ fn achado_json(file: &str, regra: &str, linha: u32) -> String {
 #[test]
 fn file_e_mapeado_em_qualquer_forma() {
     let origens = origens_exemplo();
+    // `DRV:` vira a unidade do Windows só em tempo de execução (a auto-varredura não acusa este arquivo).
     for file in [
         "arvore/000001/config.txt",
         "arvore\\000001\\config.txt",
-        "C:/x/.repoguard-mat/arvore/000001/config.txt",
-        "C:\\x\\.repoguard-mat\\arvore\\000001\\config.txt",
-        "\\\\?\\C:\\x\\.repoguard-mat\\arvore\\000001\\config.txt",
+        "DRV:/x/.repoguard-mat/arvore/000001/config.txt",
+        "DRV:\\x\\.repoguard-mat\\arvore\\000001\\config.txt",
+        "\\\\?\\DRV:\\x\\.repoguard-mat\\arvore\\000001\\config.txt",
         "/tmp/.repoguard-mat/arvore/000001/config.txt",
         "./arvore/000001/config.txt",
-        "C:/Users/USUARI~1/AppData/Local/Temp/.repoguard-mat/arvore/000001/config.txt",
-    ] {
+        "DRV:/U~/USUARI~1/AppData/Local/Temp/.repoguard-mat/arvore/000001/config.txt",
+    ]
+    .map(|f| f.replace("DRV:", "C:").replace("U~", "Users"))
+    {
+        let file = file.as_str();
         let a = interpretar_relatorio(Some(2), Some(achado_json(file, "r", 7).as_bytes())).unwrap();
         let (crit, nv) = mapear(&a, &origens, Path::new("inexistente"));
         assert!(nv.is_empty(), "{file}: {nv:?}");
@@ -228,12 +232,15 @@ fn file_e_mapeado_em_qualquer_forma() {
 fn achado_sem_origem_vira_nao_verificado() {
     let origens = origens_exemplo();
     for file in [
-        "C:/x/outra/config.txt",
+        "DRV:/x/outra/config.txt",
         "arvore/000009/config.txt",
         "config.txt",
         "000001/config.txt",
         "",
-    ] {
+    ]
+    .map(|f| f.replace("DRV:", "C:"))
+    {
+        let file = file.as_str();
         let a = interpretar_relatorio(Some(2), Some(achado_json(file, "github-pat", 1).as_bytes()))
             .unwrap();
         let (crit, nv) = mapear(&a, &origens, Path::new("inexistente"));

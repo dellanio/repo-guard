@@ -16,10 +16,8 @@ pub const DONOS_DO_NUCLEO: &[&str] = &["github", "waivers"];
 /// contrato público (`explain`, waivers), então mover o dono não o renomeia. A regra precisa também
 /// declarar `outside_prefix` com a justificativa no `conector.yml`.
 ///
-/// - `personal-data.private-term`: decisão do Plano 2a. A denylist versionada é presença de arquivo,
-///   não conteúdo, e o `forbidden-files` já a emite. Custo se errado: mover a regra no Plano 3.
-pub const EXCECOES_DE_PREFIXO: &[(&str, &str)] =
-    &[("personal-data.private-term", "forbidden-files")];
+/// A tabela está vazia hoje; o mecanismo segue testado com um id fictício.
+pub const EXCECOES_DE_PREFIXO: &[(&str, &str)] = &[];
 
 /// Stacks aceitas em `stacks:` e a variante de `Stack` que cada uma gera; `universal` é `None`.
 pub const STACKS: &[(&str, Option<&str>)] = &[
@@ -224,12 +222,22 @@ fn id_de_regra_valido(id: &str) -> bool {
 /// Lê e valida um `conector.yml`. `arquivo` só serve para a mensagem; `pasta` é o nome da pasta, que
 /// precisa ser igual ao `id`. A mensagem de erro sempre diz o arquivo e o campo.
 pub fn ler(arquivo: &str, pasta: &str, texto: &str) -> Result<Declaracao, String> {
+    ler_com(arquivo, pasta, texto, EXCECOES_DE_PREFIXO)
+}
+
+/// Como `ler`, com a tabela de exceções de prefixo injetada (os testes usam uma tabela fictícia).
+pub fn ler_com(
+    arquivo: &str,
+    pasta: &str,
+    texto: &str,
+    excecoes: &[(&str, &str)],
+) -> Result<Declaracao, String> {
     let d: Declaracao = serde_yaml_ng::from_str(texto).map_err(|e| format!("{arquivo}: {e}"))?;
-    validar(&d, pasta).map_err(|e| format!("{arquivo}: {e}"))?;
+    validar(&d, pasta, excecoes).map_err(|e| format!("{arquivo}: {e}"))?;
     Ok(d)
 }
 
-fn validar(d: &Declaracao, pasta: &str) -> Result<(), String> {
+fn validar(d: &Declaracao, pasta: &str, excecoes: &[(&str, &str)]) -> Result<(), String> {
     if !id_de_conector_valido(&d.id) {
         return Err(format!(
             "field `id`: `{}` is not a valid id (lowercase letters, digits and `-`)",
@@ -248,7 +256,7 @@ fn validar(d: &Declaracao, pasta: &str) -> Result<(), String> {
     }
     let mut vistos = BTreeMap::new();
     for (i, r) in d.regras.iter().enumerate() {
-        validar_regra(d, i, r)?;
+        validar_regra(d, i, r, excecoes)?;
         if let Some(j) = vistos.insert(r.id.as_str(), i) {
             return Err(format!(
                 "field `rules[{i}].id`: `{}` is repeated (already in `rules[{j}]`)",
@@ -453,7 +461,12 @@ fn validar_nucleo(d: &Declaracao) -> Result<(), String> {
     Ok(())
 }
 
-fn validar_regra(d: &Declaracao, i: usize, r: &Regra) -> Result<(), String> {
+fn validar_regra(
+    d: &Declaracao,
+    i: usize,
+    r: &Regra,
+    excecoes: &[(&str, &str)],
+) -> Result<(), String> {
     let campo = |nome: &str| format!("field `rules[{i}].{nome}`");
     if !id_de_regra_valido(&r.id) {
         return Err(format!(
@@ -463,7 +476,7 @@ fn validar_regra(d: &Declaracao, i: usize, r: &Regra) -> Result<(), String> {
         ));
     }
     let prefixo = format!("{}.", d.id);
-    let listada = EXCECOES_DE_PREFIXO.contains(&(r.id.as_str(), d.id.as_str()));
+    let listada = excecoes.contains(&(r.id.as_str(), d.id.as_str()));
     let justificada = r
         .fora_do_prefixo
         .as_ref()

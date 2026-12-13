@@ -87,7 +87,7 @@
 | `forbidden-files.committed-env` | 🟠 | 已提交的 `.env` 文件，通常包含凭据和基础设施地址。 |
 | `forbidden-files.google-services-server-key` | 🟠 | 客户端配置文件中的 Firebase 服务器密钥，他人可借此滥用该项目。 |
 | `forbidden-files.agent-trace` | 🟠 | AI 智能体的目录和文件（`.claude/`、`AGENTS.md`、`docs/superpowers/`……），会暴露对话和内部工作。 |
-| `personal-data.private-term` | 🟠 | 你的私有黑名单（保存在所有仓库之外）中的任何词条出现在仓库里。 |
+| `forbidden-files.owner-denylist` | 🟠 | 提交到仓库中的拒绝列表文件，会一次性公开其所有者的全部私有词条。 |
 | `forbidden-files.local-properties` | 🟡 | `local.properties`，包含本机路径，有时还有 API 密钥。 |
 | `forbidden-files.build-artifact` | 🟡 | 已提交的 APK、AAB 和 JAR 文件，可能隐藏过时或调试代码，并使仓库膨胀。 |
 | `forbidden-files.cloud-client-config` | 🟡 🌐 | `google-services.json`、`GoogleService-Info.plist` 及类似文件，会暴露云项目标识符。 |
@@ -187,6 +187,48 @@
 | `licenses.non-spdx` | 🟡 | 许可证不是可识别的 SPDX 标识符。 |
 | `licenses.asset-without-origin` | 🔵 | 资源没有声明来源。 |
 
+#### `personal-data`：个人数据与基础设施痕迹（无需外部工具）
+
+用 Rust 读取工作树（已跟踪和未跟踪的文件）、历史、提交与标签信息以及 Git Notes，无需外部工具，也不联网。发现的值绝不会输出：报告只显示规则、位置和一个已遮蔽的类型。
+
+| 规则 | 严重级别 | 目标 |
+|---|:---:|---|
+| `personal-data.tax-id` | 🟠 | 巴西 CPF 或 CNPJ 号码。 |
+| `personal-data.real-data-in-fixture` | 🟠 | 测试 fixture 中的真实个人数据。 |
+| `personal-data.pix-key` | 🟠 | Pix 密钥，可识别个人并接收付款。 |
+| `personal-data.private-term` | 🟠 | 你的私有黑名单（保存在所有仓库之外）中的任何词条出现在仓库里。 |
+| `personal-data.email` | 🟡 | 个人电子邮箱地址。 |
+| `personal-data.phone` | 🟡 | 电话号码。 |
+| `personal-data.private-ip` | 🔵 | 私有 IP 或 Tailscale IP 地址，会暴露你的网络布局。 |
+| `personal-data.user-path` | 🔵 | 用户路径，例如 `C:\Users\name`。 |
+
+#### `authors`：提交作者（无需外部工具）
+
+仅限公开仓库（`--public`）。读取历史中作者、提交者和标签者的邮箱，并标出 `allowed_git_emails` 不允许的邮箱，每个邮箱只报一次。
+
+| 规则 | 严重级别 | 目标 |
+|---|:---:|---|
+| `authors.personal-email` | 🟡 🌐 | 公开提交中的个人电子邮箱地址。 |
+
+#### 私有黑名单（denylist）
+
+`personal-data.private-term` 规则和 `authors` 验证器需要你的**私有黑名单**：这是属于你的 YAML 文件，**绝不能放进仓库**（误提交的副本会被 `forbidden-files.owner-denylist` 标出）。repo-guard 只在内存中读取它，绝不写入磁盘或报告。
+
+- **存放位置：**Windows 上为 `%LOCALAPPDATA%\repoguard\owner-denylist.yml`，Linux 上为 `~/.config/repoguard/owner-denylist.yml`，也可以用环境变量 `REPOGUARD_DENYLIST` 指定路径。
+- **有意公开的邮箱：**把它们列入 `allowed_git_emails`。`personal-data.email` 规则也遵守这个列表，所以已公开的地址不会在文件、提交信息或备注中被标出。锁文件（`Cargo.lock`、`package-lock.json`、`yarn.lock`、`composer.lock` 等）里的邮箱不检查，因为它们属于第三方。
+- **字段：**`literals`（精确词条，不区分大小写）、`regex`（正则表达式）和 `allowed_git_emails`（可以公开的提交邮箱模式）。
+- **无效正则：**无法编译的正则表达式属于配置错误（退出码 3），输出中不会重复该模式。
+- **没有黑名单：**公开扫描无法证明仓库里没有你的私有词条，也无法证明提交里没有个人邮箱，所以 `personal-data` 和 `authors` 会显示为 `not_verified`，仓库也永远得不到“可以发布”的结论。
+
+```yaml
+literals:
+  - example-private-term
+regex:
+  - 'ACME-[0-9]{4}'
+allowed_git_emails:
+  - "*@users.noreply.github.com"
+```
+
 ### 路线图
 
 这些连接器已在目录中（因此 `repoguard explain` 认识它们的规则），但尚未运行。在运行之前，它们在报告中显示为 `not_verified`（“尚不可用”），绝不会显示为 `ok`。
@@ -249,22 +291,13 @@
 </details>
 
 <details>
-<summary><b>个人数据、元数据、作者与隐私</b>（<code>personal-data</code>、<code>metadata</code>、<code>authors</code>、<code>privacy</code>，11 条规则）</summary>
+<summary><b>元数据与隐私</b>（<code>metadata</code>、<code>privacy</code>，3 条规则）</summary>
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
-| `personal-data.tax-id` | 🟠 | 巴西 CPF 或 CNPJ 号码。 |
-| `personal-data.real-data-in-fixture` | 🟠 | 测试 fixture 中的真实个人数据。 |
-| `personal-data.pix-key` | 🟠 | Pix 密钥，可识别个人并接收付款。 |
-| `personal-data.email` | 🟡 | 个人电子邮箱地址。 |
-| `personal-data.phone` | 🟡 | 电话号码。 |
-| `personal-data.private-ip` | 🔵 | 私有 IP 或 Tailscale IP 地址，会暴露你的网络布局。 |
-| `personal-data.user-path` | 🔵 | 用户路径，例如 `C:\Users\name`。 |
 | `metadata.gps` | 🟠 | 照片和文件元数据中的 GPS 坐标。 |
 | `metadata.author-serial-or-path` | 🟡 | 文件元数据中的作者姓名、序列号或本地路径。 |
-| `authors.personal-email` | 🟡 🌐 | 公开提交中的个人电子邮箱地址。 |
 | `privacy.missing-policy` | 🟡 | 需要隐私政策的地方没有隐私政策。 |
-
 </details>
 
 <details>
@@ -520,13 +553,13 @@ cargo test --locked
 
 ## ⚠️ 限制
 
-- 目前只有 `secrets`、`forbidden-files`、`secure-defaults`、`hygiene`、`loose-suppressions`、`waivers`、`sast`、`patterns`、`actions`、`dependencies` 和 `licenses` 会运行。其他连接器（见路线图）显示为 `not_verified`（“尚不可用”）。
+- 目前只有 `secrets`、`forbidden-files`、`secure-defaults`、`hygiene`、`loose-suppressions`、`waivers`、`sast`、`patterns`、`actions`、`dependencies`、`licenses`、`personal-data` 和 `authors` 会运行。其他连接器（见路线图）显示为 `not_verified`（“尚不可用”）。
 - 在应用代码中，`secure-defaults` 只能看到写在代码里的 TLS 设置。程序运行时才读取的值（环境变量、配置文件）不会被检查。这包括从环境变量读取的密钥交换组列表。
 - `secure-defaults` 不会跟随对本身不是候选文件的相对 `include`（例如 nginx 中的 `include snippets/tls.inc;`）。对仓库之外文件的 `include` 同样不会被跟随：它会列在 `coverage.excluded`（覆盖范围之外）下，不影响结论。
 - `secrets` 扫描的是范围的扁平化临时副本，因此 Gitleaks 默认的文件夹排除规则（如 `node_modules/` 和 `vendor/`）不会生效。这可能增加发现，但绝不会隐藏发现。超过 5,000,000 字节的文件会被跳过，并连同原因列在覆盖范围中。
 - 检测到但没有专属连接器的技术栈，评估结果为部分评估。
 - 仅存在于历史中的内容（大型二进制文件、云客户端配置）暂不评估，会显示在 `manual_review` 中。
-- `sast`、`patterns`、`actions` 以及 `secure-defaults` 的代码部分只查看工作树（已跟踪的文件，以及 Git 没有忽略的未跟踪文件），不查看历史。`secrets` 和 `forbidden-files` 会查看历史。
+- `sast`、`patterns`、`actions` 以及 `secure-defaults` 的代码部分只查看工作树（已跟踪的文件，以及 Git 没有忽略的未跟踪文件），不查看历史。`secrets`、`forbidden-files`、`personal-data` 和 `authors` 会查看历史。
 - 用于配置工具的文件不会交给这些工具：`.gitignore`、`.semgrepignore`、`.safe-anything-ignore`、`osv-scanner.toml`、`zizmor.yml`/`zizmor.yaml` 和 `actionlint.yml`/`actionlint.yaml`，任何文件夹中的都一样。`.github/workflows/` 下的工作流是例外：即使名为 `zizmor.yml` 或 `actionlint.yml` 也从不扣留，因为 zizmor 和 actionlint 运行时已关闭自身配置，仍会审计这个文件。每个被扣留的文件都会列在覆盖范围中（`coverage.tool_config_withheld`），因此仓库无法靠附带其中之一来隐藏发现。
 - Opengrep 运行时关闭了默认的忽略列表，因此 `tests/`、`vendor/` 等文件夹也会被扫描。Opengrep 始终跳过 `*.min.js` 文件，它们会列在覆盖范围中（`coverage.tool_skipped`）。
 - Safe Anything 没有关闭行内抑制注释的选项，因此以这种方式被静默的发现不会被报告。`loose-suppressions` 会指出这些注释。

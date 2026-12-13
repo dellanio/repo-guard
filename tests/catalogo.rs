@@ -374,6 +374,12 @@ const ESPERADO: &[(&str, Nivel, Categoria, bool)] = &[
         false,
     ),
     (
+        "forbidden-files.owner-denylist",
+        Nivel::Alto,
+        Categoria::Publicacao,
+        false,
+    ),
+    (
         "personal-data.real-data-in-fixture",
         Nivel::Alto,
         Categoria::Publicacao,
@@ -654,7 +660,7 @@ const ESPERADO: &[(&str, Nivel, Categoria, bool)] = &[
 
 #[test]
 fn catalogo_bate_com_a_especificacao() {
-    assert_eq!(ESPERADO.len(), 111);
+    assert_eq!(ESPERADO.len(), 112);
     for (id, nivel, categoria, so_publico) in ESPERADO {
         let regra = buscar(id).unwrap_or_else(|| panic!("regra ausente no catálogo: {id}"));
         assert_eq!(regra.nivel, NivelRegra::Fixo(*nivel), "nível de {id}");
@@ -1087,7 +1093,7 @@ fn texto_de_regra_passa_pela_tabela_gerada_de_ponta_a_ponta() {
     // `how_to_verify` nunca se traduz.
     assert_eq!(pt.como_verificar, en.como_verificar);
     assert!(en.como_verificar.contains("filter rule"));
-    // Regra dona de outro prefixo (`outside_prefix`) tem a tradução no arquivo do dono.
+    // A tradução de uma regra fica no arquivo do conector dono.
     assert_eq!(
         textos(Idioma::PtBr, "personal-data.private-term").titulo,
         "Termo da denylist encontrado"

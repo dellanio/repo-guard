@@ -2,7 +2,7 @@ id: personal-data
 category: publication
 stacks: [universal]
 public_only: false
-status: planned
+status: active
 flavor: rust
 tools: []
 order: 70
@@ -63,3 +63,22 @@ rules:
     how_to_fix: "Use relative paths or environment variables, and generate `.map` and `.pdb` files without absolute paths."
     how_to_verify: "repoguard scan --format json (filter rule `personal-data.user-path`)"
     sources: []
+  - id: personal-data.private-term
+    level: high
+    category: publication
+    public_only: false
+    title: "Denylist term found"
+    why: "A term the owner marked as private appeared in the repository."
+    how_to_fix: "Remove or replace the term and rewrite the history if it was already committed."
+    how_to_verify: "repoguard scan --format json (filter rule `personal-data.private-term`)"
+    sources: []
+messages:
+  personal-data.too_many_findings:
+    one: "{count} more finding of this rule was not listed"
+    other: "{count} more findings of this rule were not listed"
+  personal-data.unread_items:
+    one: "{count} file or blob that could not be read"
+    other: "{count} files or blobs that could not be read"
+  personal-data.fix_unread_items: "check the files listed as outside the scan and read them by hand"
+  personal-data.denylist_missing: "owner denylist missing or without terms"
+  personal-data.fix_denylist: "create the owner denylist with your private terms (see `repoguard doctor`)"

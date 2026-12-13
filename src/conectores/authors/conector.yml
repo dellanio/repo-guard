@@ -2,7 +2,7 @@ id: authors
 category: publication
 stacks: [universal]
 public_only: true
-status: planned
+status: active
 flavor: rust
 tools: []
 order: 110
@@ -15,3 +15,6 @@ rules:
     how_to_fix: "Use the GitHub noreply e-mail and rewrite the history with `git filter-repo --mailmap`."
     how_to_verify: "repoguard scan --format json (filter rule `authors.personal-email`); check with `git log --all --format=%ae`"
     sources: []
+messages:
+  authors.allowed_emails_missing: "the owner denylist has no allowed_git_emails"
+  authors.fix_allowed_emails: "list your public commit e-mails (for example the GitHub noreply address) in allowed_git_emails"

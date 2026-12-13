@@ -477,10 +477,10 @@ fn critica_de_familia_do_dono_e_aceita() {
 }
 
 #[test]
-fn termo_privado_e_aceito_de_arquivos_proibidos() {
+fn owner_denylist_e_aceita_de_arquivos_proibidos() {
     let emissor = Emissor {
         id: "forbidden-files",
-        criticas: vec![critica_de("personal-data.private-term")],
+        criticas: vec![critica_de("forbidden-files.owner-denylist")],
     };
     let r = executar_todos(vec![Box::new(emissor)], ctx_simples(), T);
     let a = achar(&r, "forbidden-files");

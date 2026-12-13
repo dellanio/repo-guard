@@ -63,7 +63,7 @@ const EMAIL: &str = "teste@exemplo.invalid";
 
 /// Roda `git` em `dir` isolado de hooks, da configuração do sistema e da global, e sem assinatura.
 pub fn git_em(dir: &Path, hooks: &Path, global: &Path, args: &[&str]) -> Output {
-    git_com_entrada(dir, hooks, global, args, None)
+    git_com_entrada(dir, hooks, global, args, None, EMAIL)
 }
 
 fn git_com_entrada(
@@ -72,6 +72,7 @@ fn git_com_entrada(
     global: &Path,
     args: &[&str],
     entrada: Option<&[u8]>,
+    email: &str,
 ) -> Output {
     let hooks_cfg = format!("core.hooksPath={}", hooks.display());
     let mut cmd = Command::new("git");
@@ -89,9 +90,9 @@ fn git_com_entrada(
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", global)
         .env("GIT_AUTHOR_NAME", NOME)
-        .env("GIT_AUTHOR_EMAIL", EMAIL)
+        .env("GIT_AUTHOR_EMAIL", email)
         .env("GIT_COMMITTER_NAME", NOME)
-        .env("GIT_COMMITTER_EMAIL", EMAIL)
+        .env("GIT_COMMITTER_EMAIL", email)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .stdout(Stdio::piped())
@@ -173,8 +174,29 @@ impl RepoTeste {
             &self.iso.global,
             args,
             Some(entrada),
+            EMAIL,
         );
         String::from_utf8_lossy(&s.stdout).trim().to_string()
+    }
+
+    /// Roda `git` com autor, committer e tagger com o e-mail dado.
+    pub fn git_como(&self, email: &str, args: &[&str]) -> String {
+        let s = git_com_entrada(
+            self.caminho(),
+            &self.iso.hooks,
+            &self.iso.global,
+            args,
+            None,
+            email,
+        );
+        String::from_utf8_lossy(&s.stdout).trim().to_string()
+    }
+
+    /// `git add -A` e `git commit` com o e-mail dado; devolve o id do commit.
+    pub fn commit_como(&self, email: &str, msg: &str) -> String {
+        self.git(&["add", "-A"]);
+        self.git_como(email, &["commit", "-q", "--allow-empty", "-m", msg]);
+        self.git(&["rev-parse", "HEAD"])
     }
 
     pub fn escrever(&self, rel: &str, conteudo: impl AsRef<[u8]>) {

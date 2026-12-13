@@ -4,3 +4,7 @@ authors.personal-email:
   title: "提交中的个人电子邮箱"
   why: "带有个人电子邮箱的公开提交会暴露提交者的地址。"
   how_to_fix: "使用 GitHub 的 noreply 邮箱，并通过 `git filter-repo --mailmap` 重写历史记录。"
+
+messages:
+  authors.allowed_emails_missing: "所有者 denylist 没有 allowed_git_emails"
+  authors.fix_allowed_emails: "把你的公开提交邮箱(例如 GitHub noreply 地址)列入 allowed_git_emails"

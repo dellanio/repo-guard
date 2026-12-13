@@ -26,10 +26,10 @@ forbidden-files.build-artifact:
   why: "Des fichiers APK, AAB et JAR dans Git peuvent cacher du code obsolète ou de débogage et alourdir le dépôt."
   how_to_fix: "Retirez les artefacts de Git et ne les publiez que dans des Releases construites par le pipeline."
 
-personal-data.private-term:
-  title: "Terme de la denylist trouvé"
-  why: "Un terme que le propriétaire a marqué comme privé est apparu dans le dépôt."
-  how_to_fix: "Retirez ou remplacez le terme et réécrivez l'historique s'il a déjà été commité."
+forbidden-files.owner-denylist:
+  title: "Denylist du propriétaire commitée dans le dépôt"
+  why: "La denylist contient les termes privés du propriétaire ; la commiter les publie tous d'un coup."
+  how_to_fix: "Retirez le fichier du dépôt, gardez-le uniquement dans le dossier de configuration de l'utilisateur et réécrivez l'historique s'il a été commité."
 
 forbidden-files.cloud-client-config:
   title: "Configuration de client cloud commitée"

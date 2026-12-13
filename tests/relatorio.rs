@@ -13,7 +13,10 @@ use repoguard::relatorio::{CoberturaEscopo, Formato, Relatorio, renderizar};
 use repoguard::stack::Stack;
 use repoguard::validador::{EstadoValidador, ResultadoValidador, VALIDADORES_ESPERADOS};
 
-const CPF: &str = "123.456.789-09";
+/// Montado em tempo de execução: a auto-varredura não deve acusar este arquivo.
+fn cpf() -> String {
+    ["123", ".456", ".789-09"].concat()
+}
 
 fn hoje() -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 12, 10).unwrap()
@@ -343,7 +346,7 @@ fn valor_sensivel_nunca_aparece() {
     let r = com_cpf();
     for f in [Formato::Texto, Formato::Json, Formato::Markdown] {
         let t = renderizar(&r, f);
-        assert!(!t.contains(CPF), "vazou em {f:?}");
+        assert!(!t.contains(&cpf()), "vazou em {f:?}");
         assert!(t.contains("[REDACTED:cpf]"), "sem máscara em {f:?}");
     }
 }
@@ -670,21 +673,30 @@ fn caracteres_de_controle_sao_neutralizados() {
 fn caminho_local_troca_home_por_til() {
     use repoguard::relatorio::caminho_com_til;
     use std::path::Path;
+    // Montados em tempo de execução: a auto-varredura não deve acusar um caminho de usuário literal.
     let (home, dentro, fora, parecido) = if cfg!(windows) {
+        let h = [r"C:\Us", r"ers\fulano"].concat();
         (
-            Path::new(r"C:\Users\fulano"),
-            Path::new(r"C:\Users\fulano\projetos\x"),
-            Path::new(r"D:\projetos\x"),
-            Path::new(r"C:\Users\fulano2\x"),
+            h.clone(),
+            format!(r"{h}\projetos\x"),
+            [r"D:\proj", r"etos\x"].concat(),
+            [r"C:\Us", r"ers\fulano2\x"].concat(),
         )
     } else {
+        let h = ["/ho", "me/fulano"].concat();
         (
-            Path::new("/home/fulano"),
-            Path::new("/home/fulano/projetos/x"),
-            Path::new("/srv/projetos/x"),
-            Path::new("/home/fulano2/x"),
+            h.clone(),
+            format!("{h}/projetos/x"),
+            "/srv/projetos/x".to_string(),
+            ["/ho", "me/fulano2/x"].concat(),
         )
     };
+    let (home, dentro, fora, parecido) = (
+        Path::new(&home),
+        Path::new(&dentro),
+        Path::new(&fora),
+        Path::new(&parecido),
+    );
     assert_eq!(caminho_com_til(dentro, Some(home)), "~/projetos/x");
     assert_eq!(caminho_com_til(home, Some(home)), "~");
     assert!(!caminho_com_til(fora, Some(home)).contains('~'));

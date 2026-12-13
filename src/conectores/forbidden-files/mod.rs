@@ -351,7 +351,7 @@ impl Validador for ArquivosProibidos {
             }
             if DENYLIST.casa(caminho).is_some() {
                 acc.push(critica(
-                    "personal-data.private-term",
+                    "forbidden-files.owner-denylist",
                     grupo,
                     caminho,
                     Evidencia::mascarada("denylist"),

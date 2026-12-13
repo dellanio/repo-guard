@@ -395,13 +395,25 @@ fn binario_grande_rastreado() {
 }
 
 #[test]
-fn owner_denylist_no_projeto_e_dado_pessoal_mascarado() {
+fn denylist_versionada_e_owner_denylist() {
+    let r = base();
+    r.escrever("owner-denylist.yml", "literais: []");
+    r.commit("denylist");
+    let s = rodar(&r);
+    let c = da_regra(&s, "forbidden-files.owner-denylist");
+    assert_eq!(c.len(), 1, "{:?}", s.criticas);
+    assert_eq!(c[0].evidencia.em(Idioma::En), "[REDACTED:denylist]");
+    assert_eq!(c[0].local.grupo, Grupo::Rastreado);
+    assert!(da_regra(&s, "personal-data.private-term").is_empty());
+}
+
+#[test]
+fn denylist_nao_rastreada_e_owner_denylist() {
     let r = base();
     r.escrever("owner-denylist.yml", "literais: []");
     let s = rodar(&r);
-    let c = da_regra(&s, "personal-data.private-term");
+    let c = da_regra(&s, "forbidden-files.owner-denylist");
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
-    assert_eq!(c[0].evidencia.em(Idioma::En), "[REDACTED:denylist]");
     assert_eq!(c[0].local.grupo, Grupo::NaoRastreado);
 }
 

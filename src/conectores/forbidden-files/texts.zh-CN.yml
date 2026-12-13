@@ -25,10 +25,10 @@ forbidden-files.build-artifact:
   why: "Git 中的 APK、AAB 和 JAR 文件可能隐藏过期代码或调试代码，并使仓库臃肿。"
   how_to_fix: "将这些构建产物从 Git 中移除，只通过流水线构建的 Release 发布它们。"
 
-personal-data.private-term:
-  title: "发现拒绝列表中的词条"
-  why: "所有者标记为私有的词条出现在了仓库中。"
-  how_to_fix: "移除或替换该词条；如果已经提交，请重写历史记录。"
+forbidden-files.owner-denylist:
+  title: "所有者拒绝列表被提交到仓库"
+  why: "拒绝列表保存着所有者的私有词条；提交它会一次性公开全部词条。"
+  how_to_fix: "从仓库中移除该文件，只把它保存在用户配置文件夹中；如果已经提交，请重写历史记录。"
 
 forbidden-files.cloud-client-config:
   title: "已提交的云客户端配置"
