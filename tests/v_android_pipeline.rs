@@ -280,10 +280,7 @@ fn fallback_exige_segredo_de_assinatura_e_caminho_de_publicacao() {
     let wf = "on: push\njobs:\n  r:\n    runs-on: ubuntu-latest\n    steps:\n      - if: ${{ !secrets.GITHUB_TOKEN }}\n        \
               run: ./gradlew assembleDebug\n      - uses: r0adkll/upload-google-play@v1\n";
     assert!(regras(&rodar(wf), FALLBACK).is_empty());
-    // `||` sem testar segredo não é este caso.
-    let wf = "on: push\njobs:\n  r:\n    runs-on: ubuntu-latest\n    steps:\n      \
-              - run: ./gradlew assembleRelease || ./gradlew assembleDebug\n      - uses: r0adkll/upload-google-play@v1\n";
-    assert!(regras(&rodar(wf), FALLBACK).is_empty());
+
     // Segredo de assinatura num job de que o publicador depende: acusa.
     let wf = "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - if: ${{ env.SIGNING_KEY == '' }}\n        \
               run: ./gradlew assembleDebug\n  publicar:\n    needs: [build]\n    runs-on: ubuntu-latest\n    steps:\n      \
@@ -324,4 +321,43 @@ fn outras_acoes_de_publicacao() {
         );
         assert_eq!(regras(&rodar(&wf), RELEASE).len(), 1, "{acao}");
     }
+}
+
+/// `<build ou assinatura de release> || <tarefa Gradle *Debug>` no job que publica, ou num job de que ele
+/// depende, é fallback para debug mesmo sem condição de segredo.
+#[test]
+fn fallback_por_ou_depois_do_release() {
+    let publica = "      - uses: r0adkll/upload-google-play@v1\n";
+    for linha in [
+        "./gradlew assembleRelease || ./gradlew assembleDebug",
+        "./gradlew :app:bundleProdRelease || ./gradlew :app:bundleProdDebug",
+        "apksigner sign --ks k.jks app.apk || ./gradlew assembleDebug",
+        "jarsigner -keystore k.jks app.aab a || ./gradlew bundleDebug",
+    ] {
+        let wf = format!(
+            "on: push\njobs:\n  r:\n    runs-on: ubuntu-latest\n    steps:\n      - run: {linha}\n{publica}"
+        );
+        let s = rodar(&wf);
+        assert_eq!(regras(&s, FALLBACK).len(), 1, "{linha}: {:?}", s.criticas);
+    }
+    // Num job de que o publicador depende: acusa.
+    let wf = format!(
+        "on: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      \
+         - run: ./gradlew assembleRelease || ./gradlew assembleDebug\n  p:\n    needs: b\n    runs-on: ubuntu-latest\n    \
+         steps:\n{publica}"
+    );
+    assert_eq!(regras(&rodar(&wf), FALLBACK).len(), 1);
+    // Job solto, `||` sem release antes, ou workflow que não publica: nada.
+    let wf = format!(
+        "on: push\njobs:\n  solto:\n    runs-on: ubuntu-latest\n    steps:\n      \
+         - run: ./gradlew assembleRelease || ./gradlew assembleDebug\n  p:\n    runs-on: ubuntu-latest\n    steps:\n{publica}"
+    );
+    assert!(regras(&rodar(&wf), FALLBACK).is_empty());
+    let wf = format!(
+        "on: push\njobs:\n  r:\n    runs-on: ubuntu-latest\n    steps:\n      - run: ./gradlew lint || ./gradlew assembleDebug\n{publica}"
+    );
+    assert!(regras(&rodar(&wf), FALLBACK).is_empty());
+    let wf = "on: pull_request\njobs:\n  r:\n    runs-on: ubuntu-latest\n    steps:\n      \
+              - run: ./gradlew assembleRelease || ./gradlew assembleDebug\n";
+    assert!(regras(&rodar(wf), FALLBACK).is_empty());
 }

@@ -13,7 +13,9 @@
 //! - `debug-fallback`: uma tarefa debug sob uma condição que testa um segredo ou variável de assinatura
 //!   (nome com `KEYSTORE`, `SIGN`, `STORE_PASS`, `KEY_PASS` ou `KEY_ALIAS`) vazio ou ausente: `if:` com
 //!   `secrets.X == ''` ou `!env.X`, ou um teste `-z`/`-n` do shell no `run`. Só no job que publica ou num job
-//!   de que ele depende (`needs`, transitivo). `!env.ACT` e afins não contam.
+//!   de que ele depende (`needs`, transitivo). `!env.ACT` e afins não contam. Nos mesmos jobs, uma linha
+//!   `<build ou assinatura de release> || <tarefa Gradle *Debug>` também é fallback, sem condição de segredo
+//!   (release: `assemble*Release`, `bundle*Release`, `apksigner`, `jarsigner`).
 //!
 //! Num workflow que publica, um job que chama workflow reutilizável (`uses:` no job) ou roda tarefa Gradle
 //! montada por expressão (`assemble${{ matrix.variant }}`) vira `not_verified` parcial que nomeia o job.
@@ -75,6 +77,13 @@ static SEGREDO_VAZIO: LazyLock<Regex> = LazyLock::new(|| {
 /// Teste `-z`/`-n` do shell sobre uma variável ou expressão; o grupo 1 é o nome.
 static TESTE_SHELL: LazyLock<Regex> = LazyLock::new(|| {
     rx(r#"(?:\[\[?|\btest)\s+-[zn]\s+"?\$\{?\{?\s*(?:secrets\.|env\.)?([A-Za-z_][A-Za-z0-9_]*)"#)
+});
+
+/// `<build ou assinatura de release> || <tarefa Gradle *Debug>` numa linha do shell.
+static OU_DEBUG: LazyLock<Regex> = LazyLock::new(|| {
+    rx(
+        r"(?:\b(?:assemble|bundle)[A-Za-z0-9]*Release\b|\b(?:apksigner|jarsigner)\b)[^\n|]*(?:\|[^|\n][^\n|]*)*\|\|[^\n]*\bgradlew(?:\.bat)?\b[^\n]*?\b((?:assemble|bundle)[A-Za-z0-9]*Debug)\b",
+    )
 });
 
 /// `true` se o nome é de segredo ou variável de assinatura.
@@ -280,6 +289,9 @@ fn fallback(job: &Job, p: &Passo) -> Option<String> {
     let tarefa = TAREFA_DEBUG.find(&p.tudo).map(|m| m.as_str().to_string())?;
     if condicao_de_assinatura(&p.se) || condicao_de_assinatura(&job.se) {
         return Some(tarefa);
+    }
+    if let Some(c) = OU_DEBUG.captures(&p.run) {
+        return Some(c[1].to_string());
     }
     let shell = TESTE_SHELL
         .captures_iter(&p.run)
