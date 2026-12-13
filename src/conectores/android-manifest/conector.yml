@@ -2,7 +2,7 @@ id: android-manifest
 category: security
 stacks: [android]
 public_only: false
-status: planned
+status: active
 flavor: rust
 tools: []
 order: 150
@@ -14,7 +14,9 @@ rules:
     why: "A debuggable app lets a debugger attach and data be extracted in production."
     how_to_fix: "Remove `android:debuggable` from the manifest and let the release build control the value."
     how_to_verify: "repoguard scan --format json (filter rule `android-manifest.debuggable`)"
-    sources: []
+    sources:
+      - "https://developer.android.com/privacy-and-security/risks/android-debuggable"
+      - "https://developer.android.com/guide/topics/manifest/application-element#debug"
   - id: android-manifest.cleartext
     level: high
     public_only: false
@@ -22,7 +24,9 @@ rules:
     why: "`usesCleartextTraffic` allows unencrypted HTTP, which can be intercepted."
     how_to_fix: "Set `usesCleartextTraffic=\"false\"` and use HTTPS, with `networkSecurityConfig` for exceptions."
     how_to_verify: "repoguard scan --format json (filter rule `android-manifest.cleartext`)"
-    sources: []
+    sources:
+      - "https://developer.android.com/privacy-and-security/security-config"
+      - "https://developer.android.com/guide/topics/manifest/application-element#usesCleartextTraffic"
   - id: android-manifest.exported-without-permission
     level: high
     public_only: false
@@ -30,7 +34,9 @@ rules:
     why: "Any installed app can trigger an exported component that has no permission."
     how_to_fix: "Set `android:exported=\"false\"` or require an `android:permission` on the component."
     how_to_verify: "repoguard scan --format json (filter rule `android-manifest.exported-without-permission`)"
-    sources: []
+    sources:
+      - "https://developer.android.com/privacy-and-security/risks/android-exported"
+      - "https://developer.android.com/guide/topics/manifest/activity-element#exported"
   - id: android-manifest.allow-backup
     level: medium
     public_only: false
@@ -38,7 +44,9 @@ rules:
     why: "Automatic backup can copy the app's data off the device."
     how_to_fix: "Set `android:allowBackup=\"false\"` or configure backup rules that exclude sensitive data."
     how_to_verify: "repoguard scan --format json (filter rule `android-manifest.allow-backup`)"
-    sources: []
+    sources:
+      - "https://developer.android.com/privacy-and-security/risks/backup-best-practices"
+      - "https://developer.android.com/guide/topics/manifest/application-element#allowbackup"
   - id: android-manifest.missing-network-security-config
     level: low
     public_only: false
@@ -46,7 +54,8 @@ rules:
     why: "Without the configuration, the network policy stays at the platform default, with no explicit restrictions."
     how_to_fix: "Create a `network_security_config.xml` and reference it in the manifest."
     how_to_verify: "repoguard scan --format json (filter rule `android-manifest.missing-network-security-config`)"
-    sources: []
+    sources:
+      - "https://developer.android.com/privacy-and-security/security-config"
   - id: android-manifest.dangerous-permission
     level: info
     public_only: false
@@ -54,4 +63,19 @@ rules:
     why: "SMS, notifications and location require a justification and a privacy policy."
     how_to_fix: "Confirm the permission is needed and document its use in the privacy policy."
     how_to_verify: "repoguard scan --format json (filter rule `android-manifest.dangerous-permission`)"
-    sources: []
+    sources:
+      - "https://developer.android.com/guide/topics/permissions/overview#runtime"
+
+messages:
+  android-manifest.allow_backup_default: "`android:allowBackup` is not set, so it is on with targetSdk {target}"
+  android-manifest.missing_network_config: "`<application>` without `android:networkSecurityConfig`"
+  android-manifest.exported_explicit: "{kind} `{name}` has `android:exported=\"true\"` and no permission"
+  android-manifest.exported_implicit: "{kind} `{name}` is exported by its `<intent-filter>` or by default (targetSdk {target}) and has no permission"
+  android-manifest.item_in_file: "`{item}` in `{file}`"
+  android-manifest.target_sdk_unresolved: "the module's targetSdk is not a literal number (variable, version catalog or convention plugin), and repo-guard does not run Gradle"
+  android-manifest.value_not_literal: "the value is a placeholder or a resource that only the build resolves"
+  android-manifest.network_config_not_found: "the referenced network security config `{reference}` was not found in the module"
+  android-manifest.invalid_xml: "the file is not XML that repo-guard can read"
+  android-manifest.fix_check_merged: "check the value in the merged manifest (Android Studio, Merged Manifest tab)"
+  android-manifest.fix_invalid_xml: "fix the XML or check the file by hand"
+  android-manifest.target_sdk_missing: "the targetSdk is not declared in the module's build file or in the manifest (it may come from a convention plugin or the root build), and repo-guard does not run Gradle"

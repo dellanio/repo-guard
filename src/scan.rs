@@ -367,6 +367,28 @@ pub fn executar_scan_completo(
         &mut observacoes,
     );
     let mut validadores = conectores::todos();
+    // Com `--github`, o `android-artifact` lê o último Release pelo mesmo cliente (só numa stack Android).
+    // A pasta dos downloads é desta função: ela a apaga ao sair, mesmo se o validador estourar o tempo.
+    let alvo_artefato = o
+        .github
+        .as_deref()
+        .and_then(|s| github::alvo::Alvo::ler(s).ok());
+    let area_de_download = match (&github, &alvo_artefato) {
+        (Some(_), Some(_)) => conectores::android_artifact::releases::DonoDaArea::criar().ok(),
+        _ => None,
+    };
+    if let (Some(g), Some(alvo)) = (github.as_ref(), alvo_artefato) {
+        let (cliente, token) = g.acesso();
+        conectores::android_artifact::usar_github(
+            &mut validadores,
+            conectores::android_artifact::releases::FonteGithub {
+                alvo,
+                cliente,
+                token,
+                area: area_de_download.as_ref().map(|d| d.area()),
+            },
+        );
+    }
     let como_github = github
         .as_ref()
         .filter(|g| g.falhou())
@@ -375,6 +397,10 @@ pub fn executar_scan_completo(
         validadores.push(Box::new(g));
     }
     let mut resultados = executar_todos(validadores, ctx, TEMPO_LIMITE);
+    // Os validadores voltaram ou estouraram o tempo: os downloads param e a pasta some.
+    if let Some(m) = conectores::android_artifact::releases::encerrar_area(area_de_download) {
+        observacoes.push(m);
+    }
     github::ajustar_como_resolver(&mut resultados, como_github);
     let avaliacao = avaliar(&resultados, perfil, visibilidade, &cfg, o.fail_on, hoje);
     conferir_a_mao.extend(

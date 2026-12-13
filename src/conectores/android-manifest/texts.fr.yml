@@ -30,3 +30,17 @@ android-manifest.dangerous-permission:
   title: "Permission dangereuse déclarée"
   why: "Les SMS, les notifications et la localisation exigent une justification et une politique de confidentialité."
   how_to_fix: "Confirmez que la permission est nécessaire et documentez son usage dans la politique de confidentialité."
+
+messages:
+  android-manifest.allow_backup_default: "`android:allowBackup` n'est pas défini, il est donc activé avec targetSdk {target}"
+  android-manifest.missing_network_config: "`<application>` sans `android:networkSecurityConfig`"
+  android-manifest.exported_explicit: "{kind} `{name}` a `android:exported=\"true\"` et aucune permission"
+  android-manifest.exported_implicit: "{kind} `{name}` est exporté par son `<intent-filter>` ou par défaut (targetSdk {target}) et n'a pas de permission"
+  android-manifest.item_in_file: "`{item}` dans `{file}`"
+  android-manifest.target_sdk_unresolved: "le targetSdk du module n'est pas un nombre littéral (variable, catalogue de versions ou convention plugin), et repo-guard n'exécute pas Gradle"
+  android-manifest.value_not_literal: "la valeur est un placeholder ou une ressource que seul le build résout"
+  android-manifest.network_config_not_found: "la configuration de sécurité réseau `{reference}` référencée est introuvable dans le module"
+  android-manifest.invalid_xml: "le fichier n'est pas un XML que repo-guard sait lire"
+  android-manifest.fix_check_merged: "vérifiez la valeur dans le manifeste fusionné (Android Studio, onglet Merged Manifest)"
+  android-manifest.fix_invalid_xml: "corrigez le XML ou vérifiez le fichier à la main"
+  android-manifest.target_sdk_missing: "le targetSdk n'est déclaré ni dans le fichier de build du module ni dans le manifeste (il peut venir d'un convention plugin ou du build racine), et repo-guard n'exécute pas Gradle"

@@ -29,3 +29,17 @@ android-manifest.dangerous-permission:
   title: "声明了危险权限"
   why: "短信、通知和位置权限需要说明理由和隐私政策。"
   how_to_fix: "确认确实需要该权限，并在隐私政策中说明其用途。"
+
+messages:
+  android-manifest.allow_backup_default: "未设置 `android:allowBackup`，在 targetSdk {target} 下默认开启"
+  android-manifest.missing_network_config: "`<application>` 没有 `android:networkSecurityConfig`"
+  android-manifest.exported_explicit: "{kind} `{name}` 设置了 `android:exported=\"true\"` 且没有权限"
+  android-manifest.exported_implicit: "{kind} `{name}` 因 `<intent-filter>` 或默认值被导出（targetSdk {target}），且没有权限"
+  android-manifest.item_in_file: "`{file}` 中的 `{item}`"
+  android-manifest.target_sdk_unresolved: "模块的 targetSdk 不是字面数字（变量、版本目录或 convention plugin），而 repo-guard 不运行 Gradle"
+  android-manifest.value_not_literal: "该值是只有构建时才能解析的占位符或资源"
+  android-manifest.network_config_not_found: "在模块中找不到引用的网络安全配置 `{reference}`"
+  android-manifest.invalid_xml: "该文件不是 repo-guard 能读取的 XML"
+  android-manifest.fix_check_merged: "在合并后的清单中检查该值（Android Studio 的 Merged Manifest 标签页）"
+  android-manifest.fix_invalid_xml: "修正 XML 或手动检查该文件"
+  android-manifest.target_sdk_missing: "模块的构建文件和清单中都没有声明 targetSdk（它可能来自 convention plugin 或根构建），而 repo-guard 不运行 Gradle"

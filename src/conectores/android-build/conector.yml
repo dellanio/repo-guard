@@ -2,7 +2,7 @@ id: android-build
 category: security
 stacks: [android]
 public_only: false
-status: planned
+status: active
 flavor: rust
 tools: []
 order: 160
@@ -14,7 +14,9 @@ rules:
     why: "A password and keystore path in `build.gradle` expose the signing key."
     how_to_fix: "Read the credentials from environment variables or from an ignored `local.properties`, and rotate the exposed password."
     how_to_verify: "repoguard scan --format json (filter rule `android-build.signing-password-in-git`)"
-    sources: []
+    sources:
+      - "https://developer.android.com/studio/publish/app-signing"
+      - "https://cwe.mitre.org/data/definitions/798.html"
   - id: android-build.no-minify
     level: medium
     public_only: false
@@ -22,7 +24,8 @@ rules:
     why: "Without `isMinifyEnabled`, the code stays readable and the app larger."
     how_to_fix: "Turn on `isMinifyEnabled = true` in the release build type and keep the ProGuard rules."
     how_to_verify: "repoguard scan --format json (filter rule `android-build.no-minify`)"
-    sources: []
+    sources:
+      - "https://developer.android.com/build/shrink-code"
   - id: android-build.old-target-sdk
     level: medium
     public_only: false
@@ -30,7 +33,8 @@ rules:
     why: "Old versions miss platform protections and may be rejected by the Play Store."
     how_to_fix: "Raise `targetSdk` to the required version and test the app."
     how_to_verify: "repoguard scan --format json (filter rule `android-build.old-target-sdk`)"
-    sources: []
+    sources:
+      - "https://developer.android.com/google/play/requirements/target-sdk"
   - id: android-build.lint-abort-disabled
     level: low
     public_only: false
@@ -38,4 +42,16 @@ rules:
     why: "With `abortOnError=false` or `checkReleaseBuilds=false`, serious problems get through without blocking the release."
     how_to_fix: "Set `abortOnError` back to `true` and turn on `checkReleaseBuilds`."
     how_to_verify: "repoguard scan --format json (filter rule `android-build.lint-abort-disabled`)"
-    sources: []
+    sources:
+      - "https://developer.android.com/studio/write/lint"
+
+messages:
+  android-build.minify_not_set: "release build type without `isMinifyEnabled`; the Android Gradle Plugin default is false"
+  android-build.target_sdk_below_floor: "targetSdk {target} is below {floor}, the Google Play floor"
+  android-build.setting_in_file: "`{setting}` in `{file}`"
+  android-build.not_literal: "the value is not a literal (variable, version catalog, property or function call), and repo-guard does not run Gradle"
+  android-build.not_declared: "not declared in this app module; it may come from a convention plugin or from the root build"
+  android-build.fix_check_value: "check the effective value by hand"
+  android-build.module_in_file: "module `{module}` (`{file}`)"
+  android-build.module_type_unresolved: "the module has Android configuration, but neither the Android application plugin nor a library plugin was recognized, so release minification and targetSdk were not checked"
+  android-build.fix_module_type: "apply the Android plugin by an id or alias with `application` or `library` in the name, or check minification and targetSdk by hand"

@@ -22,7 +22,13 @@
 //!   `DECLARATIVOS`);
 //! - `code.tls-verify-off`: `secure-defaults`, no código que a parte com o Opengrep confere;
 //! - `config.weak-tls-version`: `secure-defaults`, nos arquivos que os leitores de configuração leem;
-//! - `config.gha-*` da tabela: `actions`, nos workflows e actions.
+//! - `config.gha-*` da tabela: `actions`, nos workflows e actions;
+//! - `mobile.android-debuggable`, `-allow-backup`, `-cleartext` e `-exported-provider`: `android-manifest`,
+//!   nos `AndroidManifest.xml` e `res/xml/*.xml` fora das pastas geradas;
+//! - `mobile.webview-js-bridge` e `mobile.webview-file-access`: `android-webview`, no Kotlin e no Java.
+//!
+//! Além disso, o descarte exige que a stack do dono tenha sido detectada (`descartada_com_stacks`): sem
+//! ela o dono não roda, e o achado sairia de lugar nenhum.
 //!
 //! Fora disso (PHP com `CURLOPT_SSL_VERIFYPEER`, um `site.conf` com TLS antigo) o achado sai como
 //! `patterns.<regra>`: um problema que nenhum outro conector vai relatar nunca some calado. Regra cujo
@@ -31,6 +37,7 @@
 use crate::conectores::actions::workflow;
 use crate::conectores::declarativo::{DECLARATIVOS, ORCAMENTO, conjunto_de_arquivos};
 use crate::conectores::padrao_seguro;
+use crate::conectores::{android_manifest, android_webview};
 use crate::escopo::Escopo;
 use crate::ferramentas::executar::{TIMEOUT_FERRAMENTA, ambiente_isolado_com_git, rodar_em};
 use crate::ferramentas::{self, Ferramenta};
@@ -40,6 +47,7 @@ use crate::materializar::{
     materializar_arvore,
 };
 use crate::modelo::{Critica, Evidencia, ItemFora, NaoVerificado, Nivel, Texto};
+use crate::stack::Stack;
 use crate::validador::{Contexto, Estado, SaidaValidador, Validador, esperado};
 use globset::GlobSet;
 use serde::Deserialize;
@@ -112,7 +120,13 @@ impl Validador for Padroes {
 
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
         let bin = safe_anything().and_then(ferramentas::localizar);
-        varrer_ate(&ctx.escopo, bin.as_deref(), Instant::now() + ORCAMENTO)
+        varrer_ate(
+            &ctx.escopo,
+            bin.as_deref(),
+            Instant::now() + ORCAMENTO,
+            &ctx.stacks,
+            &ctx.config.desligados,
+        )
     }
 }
 
@@ -129,6 +143,11 @@ pub fn dono_externo(regra_sa: &str) -> Option<&'static str> {
         | "config.gha-script-injection"
         | "config.gha-unpinned-action"
         | "config.gha-write-all" => Some("actions"),
+        "mobile.android-debuggable"
+        | "mobile.android-allow-backup"
+        | "mobile.android-cleartext"
+        | "mobile.android-exported-provider" => Some("android-manifest"),
+        "mobile.webview-js-bridge" | "mobile.webview-file-access" => Some("android-webview"),
         _ => None,
     }
 }
@@ -152,6 +171,8 @@ pub fn dono_cobre(regra_sa: &str, caminho: &str) -> bool {
         }
         Some("secure-defaults") => padrao_seguro::configuracao_lida(caminho),
         Some("actions") => workflow::tipo(caminho).is_some(),
+        Some("android-manifest") => android_manifest::arquivo_lido(caminho),
+        Some("android-webview") => android_webview::codigo_lido(caminho),
         _ => false,
     }
 }
@@ -163,6 +184,27 @@ pub fn descartada(regra_sa: &str, caminho: &str) -> bool {
         .and_then(esperado)
         .is_some_and(|e| e.estado == Estado::Ativo)
         && dono_cobre(regra_sa, caminho)
+}
+
+/// Como `descartada`, e também exige que a stack do dono (se ele tiver uma) esteja em `stacks`: sem a
+/// stack o dono não roda, e o achado descartado sumiria calado.
+pub fn descartada_com_stacks(regra_sa: &str, caminho: &str, stacks: &[Stack]) -> bool {
+    descartada_no_contexto(regra_sa, caminho, stacks, &[])
+}
+
+/// Como `descartada_com_stacks`, e também exige que o dono não esteja desligado na configuração
+/// (`disabled`): desligado, ele não roda, e o achado descartado sumiria calado.
+pub fn descartada_no_contexto(
+    regra_sa: &str,
+    caminho: &str,
+    stacks: &[Stack],
+    desligados: &[String],
+) -> bool {
+    descartada(regra_sa, caminho)
+        && dono_externo(regra_sa).is_some_and(|d| !desligados.iter().any(|x| x == d))
+        && dono_externo(regra_sa)
+            .and_then(esperado)
+            .is_some_and(|e| e.stack.is_none_or(|s| stacks.contains(&s)))
 }
 
 /// Um achado do Safe Anything, sem o trecho do código (`snippet`) nem o resto: só o que o repo-guard usa.
@@ -446,6 +488,8 @@ pub fn varrer_ate(
     escopo: &Escopo,
     bin: Option<&Path>,
     prazo: Instant,
+    stacks: &[Stack],
+    desligados: &[String],
 ) -> Result<SaidaValidador, Msg> {
     let bin = bin.ok_or_else(|| {
         msg::validator_tool_missing(FERRAMENTA, safe_anything().map_or("", |f| f.versao))
@@ -481,7 +525,13 @@ pub fn varrer_ate(
         aux.path(),
         resta.min(TIMEOUT_FERRAMENTA),
     )?;
-    montar(rel, &m.origens, m.pasta.path(), base)
+    montar_com_stacks(
+        rel,
+        &m.origens,
+        m.pasta.path(),
+        base,
+        Some((stacks, desligados)),
+    )
 }
 
 /// Junta o relatório da ferramenta à cobertura de `base` (a da materialização):
@@ -498,6 +548,19 @@ pub fn montar(
     origens: &[Origem],
     pasta: &Path,
     base: SaidaValidador,
+) -> Result<SaidaValidador, Msg> {
+    montar_com_stacks(rel, origens, pasta, base, None)
+}
+
+/// `montar` com as stacks detectadas e os conectores desligados: com `Some`, o descarte também exige a
+/// stack do dono e o dono ligado (`descartada_no_contexto`); com `None`, só o caminho decide
+/// (`descartada`).
+pub fn montar_com_stacks(
+    rel: RelatorioSA,
+    origens: &[Origem],
+    pasta: &Path,
+    base: SaidaValidador,
+    contexto: Option<(&[Stack], &[String])>,
 ) -> Result<SaidaValidador, Msg> {
     let mut saida = base;
     let tabela: HashMap<&str, &Origem> = origens
@@ -519,7 +582,11 @@ pub fn montar(
         let Some(o) = achar(&a.caminho) else {
             continue;
         };
-        if descartada(&a.regra, &o.relativo_na_pasta) {
+        let descarta = match contexto {
+            Some((st, des)) => descartada_no_contexto(&a.regra, &o.relativo_na_pasta, st, des),
+            None => descartada(&a.regra, &o.relativo_na_pasta),
+        };
+        if descarta {
             continue;
         }
         let mut local = o.local.clone();

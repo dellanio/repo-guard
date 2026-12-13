@@ -2,7 +2,7 @@ id: android-pipeline
 category: security
 stacks: [android]
 public_only: false
-status: planned
+status: active
 flavor: rust
 tools: []
 order: 180
@@ -14,7 +14,9 @@ rules:
     why: "A Release built by `assemble*Debug` ships a debuggable APK signed with the debug key."
     how_to_fix: "Use the release task in the workflow that publishes Releases."
     how_to_verify: "repoguard scan --format json (filter rule `android-pipeline.release-with-debug`)"
-    sources: []
+    sources:
+      - "https://developer.android.com/studio/publish/preparing"
+      - "https://developer.android.com/studio/publish/app-signing"
   - id: android-pipeline.debug-fallback
     level: critical
     public_only: false
@@ -22,4 +24,20 @@ rules:
     why: "When the signing secret is missing, the workflow publishes a debug build instead of failing."
     how_to_fix: "Make the workflow fail if the signing secret does not exist."
     how_to_verify: "repoguard scan --format json (filter rule `android-pipeline.debug-fallback`)"
-    sources: []
+    sources:
+      - "https://developer.android.com/studio/publish/app-signing"
+      - "https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions"
+
+messages:
+  android-pipeline.release_with_debug: "job `{job}` publishes a Release and uses `{task}`"
+  android-pipeline.release_from_job: "job `{job}` publishes a Release with the artifact of job `{origin}`, which uses `{task}`"
+  android-pipeline.debug_fallback: "job `{job}` runs `{task}` when the signing secret is missing, instead of failing"
+  android-pipeline.no_workflows: "no Android stack, or no GitHub Actions workflow (`.github/workflows/*.yml`)"
+  android-pipeline.invalid_yaml: "not valid YAML, or not a map: this workflow was not checked"
+  android-pipeline.fix_invalid_yaml: "fix the YAML or check the workflow by hand"
+  android-pipeline.job_in_file: "job `{job}` in `{file}`"
+  android-pipeline.reusable_workflow: "in a workflow that publishes, the job calls a reusable workflow, which repo-guard does not follow"
+  android-pipeline.task_from_expression: "in a workflow that publishes, the job runs a Gradle task whose name comes from a workflow expression, which only the run resolves"
+  android-pipeline.fix_check_job: "check by hand that this job does not build or publish a debug variant"
+  android-pipeline.debug_built_release_published: "job `{job}` runs `{task}` but publishes only named files that are not debug builds"
+  android-pipeline.check_published_files: "check that the published files do not include the debug build"

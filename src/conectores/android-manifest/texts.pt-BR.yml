@@ -30,3 +30,17 @@ android-manifest.dangerous-permission:
   title: "Permissão perigosa declarada"
   why: "SMS, notificações e localização exigem justificativa e política de privacidade."
   how_to_fix: "Confirme que a permissão é necessária e documente o uso na política de privacidade."
+
+messages:
+  android-manifest.allow_backup_default: "`android:allowBackup` não está definido, então fica ligado com targetSdk {target}"
+  android-manifest.missing_network_config: "`<application>` sem `android:networkSecurityConfig`"
+  android-manifest.exported_explicit: "{kind} `{name}` tem `android:exported=\"true\"` e nenhuma permissão"
+  android-manifest.exported_implicit: "{kind} `{name}` é exportado pelo `<intent-filter>` ou por padrão (targetSdk {target}) e não tem permissão"
+  android-manifest.item_in_file: "`{item}` em `{file}`"
+  android-manifest.target_sdk_unresolved: "o targetSdk do módulo não é um número literal (variável, catálogo de versões ou convention plugin), e o repo-guard não executa o Gradle"
+  android-manifest.value_not_literal: "o valor é um placeholder ou um recurso que só o build resolve"
+  android-manifest.network_config_not_found: "a configuração de segurança de rede `{reference}` referenciada não foi encontrada no módulo"
+  android-manifest.invalid_xml: "o arquivo não é um XML que o repo-guard consiga ler"
+  android-manifest.fix_check_merged: "confira o valor no manifesto mesclado (Android Studio, aba Merged Manifest)"
+  android-manifest.fix_invalid_xml: "corrija o XML ou confira o arquivo à mão"
+  android-manifest.target_sdk_missing: "o targetSdk não está declarado no arquivo de build do módulo nem no manifesto (pode vir de um convention plugin ou do build da raiz), e o repo-guard não roda o Gradle"

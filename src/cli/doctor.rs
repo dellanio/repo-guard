@@ -32,6 +32,12 @@ pub fn cmd_doctor(install: bool, update_db: bool, idioma: Idioma) -> ExitCode {
         }
     }
     listar_ferramentas(idioma);
+    // Opcional e fora do manifesto (§4.13): só informa onde está.
+    let apksigner = match repoguard::conectores::android_artifact::apksigner::localizar() {
+        Some(c) => msg::android_artifact_doctor_apksigner_found(c.caminho().display()),
+        None => msg::android_artifact_doctor_apksigner_missing(),
+    };
+    println!("{}", t(idioma, &apksigner));
     listar_base_osv(idioma);
     let raiz = match descobrir_raiz(Path::new(".")) {
         Ok(r) => r,

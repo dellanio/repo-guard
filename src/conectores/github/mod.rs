@@ -271,6 +271,12 @@ impl Github {
     pub fn falhou(&self) -> bool {
         matches!(self.estado, Estado::Falhou(_))
     }
+
+    /// O cliente e o token desta execução, para quem também lê o repositório (os Releases do
+    /// `android-artifact`).
+    pub fn acesso(&self) -> (Arc<dyn ClienteHttp>, Option<Token>) {
+        (Arc::clone(&self.cliente), self.token.clone())
+    }
 }
 
 impl Validador for Github {
