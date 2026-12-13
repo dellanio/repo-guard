@@ -296,12 +296,30 @@ allowed_git_emails:
 | `github.human-review` | ⚪ | 合并前不要求人工审查。 |
 | `github.inventory.*` | ⚪ 🌐 | 发布前清单：`actions-runs`、`issues`、`pull-requests`、`comments`、`wiki` 和 `pages`（只列出存在的内容）。 |
 
+#### `android-artifact`：已发布的 APK 和 AAB（无外部工具；`apksigner` 可选）
+
+读取用户真正安装的东西，而不是源码：已发布的 APK 或 AAB。通过 `repoguard artifact check FILE.apk|FILE.aab`（可一次多个文件）运行；在 Android 项目上使用 `scan --github OWNER/REPO` 或 `artifact check --github OWNER/REPO` 时，读取 GitHub 最新 Release 中的 APK 和 AAB 资源。普通的离线 `scan` 从不查找产物，也从不查找 `build/`：此时它为 `skipped`（`poc`、`standard`）或 `not_verified`（`production`），并注明“没有评估任何产物”。
+
+- **读取内容：** 二进制清单（APK）或 protobuf 清单（AAB）、APK Signing Block（v2 和 v3 方案）、`META-INF/` 下的 v1 签名文件以及签名证书。全部解析都在 repo-guard 内完成，并限制大小、条目数、深度和压缩率；无法读取的产物为部分 `not_verified`，绝不是 `ok`。
+- **签名：** 读取证书并与 Android debug 证书（`CN=Android Debug`）比较。安装了 Android SDK build-tools（`PATH`、`ANDROID_HOME` 或 `ANDROID_SDK_ROOT`）时，用 `apksigner verify` 验证签名本身；在 Windows 上运行 `java -jar lib/apksigner.jar`，因此还需要 Java。没有它时（AAB 则始终如此），报告以部分 `not_verified` 写明“已读取证书，签名未经密码学验证”。`doctor` 显示是否找到 `apksigner`；repo-guard 从不下载它。
+- **GitHub Release：** 资源下载到运行结束时删除的临时文件夹，每个资源最多 300 MiB，每次运行最多 1 GiB；token 只发送给 `api.github.com`（下载重定向只去往 GitHub 自己的下载主机，不带 token）。公开扫描时还会读取最近的 Release（`.repoguard.yml` 中的 `public_releases`，默认 20，最多 100）用于 `insecure-old-release`。
+- **过时：** `outdated` 将产物的 `versionCode` 和 `versionName` 与 app 模块 `defaultConfig` 中的字面量比较。任何一方未知时，会在覆盖范围中说明，而不是猜测。
+
+| 规则 | 严重度 | 目标 |
+|---|:---:|---|
+| `android-artifact.debug-certificate` | 🔴 | 已发布的产物使用 debug 证书签名。 |
+| `android-artifact.debuggable` | 🔴 | 已发布的产物可调试。 |
+| `android-artifact.missing-v2-v3-signature` | 🟠 | APK 仅使用 v1 方案签名。 |
+| `android-artifact.insecure-old-release` | 🟠 🌐 | 仍不安全且仍可下载的旧公开 release。 |
+| `android-artifact.allow-backup` | 🟡 | 已发布的 APK 或 AAB 启用了 `allowBackup`。 |
+| `android-artifact.outdated` | 🔵 | 已发布的产物与当前代码不一致。 |
+
 ### 路线图
 
 这些连接器已在目录中（因此 `repoguard explain` 认识它们的规则），但尚未运行。在运行之前，它们在报告中显示为 `not_verified`（“尚不可用”），绝不会显示为 `ok`。
 
 <details>
-<summary><b>Android</b>（<code>android-manifest</code>、<code>android-build</code>、<code>android-webview</code>、<code>android-pipeline</code>、<code>android-artifact</code>，22 条规则）</summary>
+<summary><b>Android</b>（<code>android-manifest</code>、<code>android-build</code>、<code>android-webview</code>、<code>android-pipeline</code>，16 条规则）</summary>
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
@@ -322,12 +340,6 @@ allowed_git_emails:
 | `android-webview.weak-csp` | 🟡 | 内嵌 HTML 没有严格的 Content-Security-Policy。 |
 | `android-pipeline.release-with-debug` | 🔴 | 使用 `assemble*Debug` 任务构建了 release。 |
 | `android-pipeline.debug-fallback` | 🔴 | 缺少签名密钥时，流水线会发布 debug 构建。 |
-| `android-artifact.debug-certificate` | 🔴 | 已发布的产物使用 debug 证书签名。 |
-| `android-artifact.debuggable` | 🔴 | 已发布的产物可调试。 |
-| `android-artifact.missing-v2-v3-signature` | 🟠 | APK 仅使用 v1 方案签名。 |
-| `android-artifact.insecure-old-release` | 🟠 🌐 | 仍不安全且仍可下载的旧公开 release。 |
-| `android-artifact.allow-backup` | 🟡 | 已发布的 APK 或 AAB 启用了 `allowBackup`。 |
-| `android-artifact.outdated` | 🔵 | 已发布的产物与当前代码不一致。 |
 
 </details>
 
@@ -458,6 +470,10 @@ repoguard github check OWNER/REPO --public
 # 在同一份报告中扫描并验证 GitHub（scan 联网的唯一方式）
 repoguard scan --public --github OWNER/REPO
 
+# 检查已发布的 Android 产物（本地文件或 GitHub 最新 Release）
+repoguard artifact check app-release.apk app-release.aab
+repoguard artifact check --github OWNER/REPO --public
+
 # 创建包含配置档、可见性和 GitHub 仓库的 .repoguard.yml
 repoguard init --profile standard --private
 
@@ -487,6 +503,10 @@ repoguard doctor --update-db
 ### `github check` 选项
 
 `repoguard github check [OWNER/REPO]` 接受 `--path <文件夹>`（读取 `.repoguard.yml` 的位置，默认 `.`）、`--public` · `--private`、`--profile`、`--format`、`--out` 和 `--fail-on`，与 `scan` 相同。其报告格式相同，本地覆盖范围为空（`"history": "not_scanned"`）。
+
+### `artifact check` 选项
+
+`repoguard artifact check [FILE...]` 接受 APK 和 AAB 文件以及 `--github <OWNER/REPO>`（至少其一），另有 `--path <文件夹>`（读取 `.repoguard.yml` 和 `outdated` 所用代码的位置，默认 `.`）、`--public` · `--private`、`--profile`、`--format`、`--out` 和 `--fail-on`，与 `scan` 相同。其报告格式相同，只含 `android-artifact`，本地覆盖范围为空（`"history": "artifact_only"`）。没有任何产物可评估时，退出码至少为 `2`。
 
 ### 配置档
 
@@ -579,12 +599,13 @@ cargo test --locked
 
 ## ⚠️ 限制
 
-- 目前只有 `secrets`、`forbidden-files`、`secure-defaults`、`hygiene`、`loose-suppressions`、`waivers`、`sast`、`patterns`、`actions`、`dependencies`、`licenses`、`personal-data`、`authors`、`metadata`、`privacy`、`ai-traces` 和 `github`（通过 `github check` 或 `scan --github`） 会运行。其他连接器（见路线图）显示为 `not_verified`（“尚不可用”）。
+- 目前只有 `secrets`、`forbidden-files`、`secure-defaults`、`hygiene`、`loose-suppressions`、`waivers`、`sast`、`patterns`、`actions`、`dependencies`、`licenses`、`personal-data`、`authors`、`metadata`、`privacy`、`ai-traces`、`github`（通过 `github check` 或 `scan --github`）和 `android-artifact`（通过 `artifact check` 或 `scan --github`） 会运行。其他连接器（见路线图）显示为 `not_verified`（“尚不可用”）。
 - 在应用代码中，`secure-defaults` 只能看到写在代码里的 TLS 设置。程序运行时才读取的值（环境变量、配置文件）不会被检查。这包括从环境变量读取的密钥交换组列表。
 - `secure-defaults` 不会跟随对本身不是候选文件的相对 `include`（例如 nginx 中的 `include snippets/tls.inc;`）。对仓库之外文件的 `include` 同样不会被跟随：它会列在 `coverage.excluded`（覆盖范围之外）下，不影响结论。
 - `secrets` 扫描的是范围的扁平化临时副本，因此 Gitleaks 默认的文件夹排除规则（如 `node_modules/` 和 `vendor/`）不会生效。这可能增加发现，但绝不会隐藏发现。超过 5,000,000 字节的文件会被跳过，并连同原因列在覆盖范围中。
 - 检测到但没有专属连接器的技术栈，评估结果为部分评估。
 - `github` 只与 `api.github.com` 通信（不支持 GitHub Enterprise Server），并且不跟随重定向，因此重命名的仓库需要使用新名称。Dependabot 警报和 Immutable Releases 端点返回的 404 只有在令牌拥有仓库管理员权限时才算“已关闭”；否则记为 `not_verified` 或 `manual_review` 项。组织共享的 runner 不会出现在仓库端点中，会归入 `manual_review`。列表最多读取 10 页和 20 个标签 ruleset。不扫描 issue、评论和 Actions 日志的内容。
+- `android-artifact` 只读取 `.apk` 和 `.aab`（不读取 `.apks`、`.xapk` 或 v4 签名文件），不运行 MobSF，目前也没有针对导出组件的规则。AAB 的签名从不进行密码学验证。当清单以资源引用的形式给出 `debuggable` 或 `allowBackup` 时，不解析其值，该项为部分 `not_verified`；缺少 `allowBackup` 时按开启处理，与平台一致。
 - 仅存在于历史中的内容（大型二进制文件、云客户端配置）暂不评估，会显示在 `manual_review` 中。
 - `sast`、`patterns`、`actions` 以及 `secure-defaults` 的代码部分只查看工作树（已跟踪的文件，以及 Git 没有忽略的未跟踪文件），不查看历史。`secrets`、`forbidden-files`、`personal-data`、`authors`、`ai-traces` 和 `metadata` 会查看历史。
 - `metadata` 只读取 PNG、JPEG、WebP 和 PDF。在 PDF 中，它读取 Info 字典、未压缩的 XMP 以及用 Flate 压缩的元数据流和对象流；以独立对象存放的 `/Author` 和其他图片格式（HEIC、TIFF、GIF）不会被读取。

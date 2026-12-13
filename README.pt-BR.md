@@ -296,12 +296,30 @@ Roda só quando você nomeia o repositório: `repoguard github check DONO/REPO` 
 | `github.human-review` | ⚪ | Revisão humana não exigida antes do merge. |
 | `github.inventory.*` | ⚪ 🌐 | Inventário pré-publicação: `actions-runs`, `issues`, `pull-requests`, `comments`, `wiki` e `pages` (só o que existe). |
 
+#### `android-artifact`: APK e AAB publicados (sem ferramenta externa; `apksigner` opcional)
+
+Lê o que o usuário instala de fato, não o código: o APK ou AAB publicado. Roda com `repoguard artifact check ARQUIVO.apk|ARQUIVO.aab` (vários arquivos de uma vez) e com `scan --github DONO/REPO` ou `artifact check --github DONO/REPO` num projeto Android, que leem os assets APK e AAB do último Release do GitHub. Um `scan` offline comum nunca procura artefatos, e nunca em `build/`: ali ele fica `skipped` (`poc`, `standard`) ou `not_verified` (`production`) com "nenhum artefato avaliado".
+
+- **O que lê:** o manifesto binário (APK) ou o manifesto em protobuf (AAB), o APK Signing Block (esquemas v2 e v3), os arquivos da assinatura v1 em `META-INF/` e o certificado de assinatura. Toda a leitura é feita dentro do repo-guard, com tetos de tamanho, entradas, profundidade e taxa de compressão; um artefato que não pôde ser lido é `not_verified` parcial, nunca `ok`.
+- **Assinatura:** o certificado é lido e comparado com o certificado de debug do Android (`CN=Android Debug`). A assinatura em si é verificada com `apksigner verify` quando o build-tools do Android SDK está instalado (`PATH`, `ANDROID_HOME` ou `ANDROID_SDK_ROOT`; no Windows roda `java -jar lib/apksigner.jar`, então precisa também do Java). Sem ele, e sempre para AAB, o relatório diz "certificado lido, assinatura não verificada criptograficamente" como `not_verified` parcial. O `doctor` mostra se o `apksigner` foi encontrado; o repo-guard nunca o baixa.
+- **Releases do GitHub:** os assets são baixados para uma pasta temporária apagada no fim, até 300 MiB por asset e 1 GiB por execução, com o token enviado só para `api.github.com` (o redirecionamento do download vai só para os hosts de download do próprio GitHub, sem o token). Em varredura pública lê também os Releases mais recentes (`public_releases` no `.repoguard.yml`, padrão 20, no máximo 100) para a `insecure-old-release`.
+- **Defasagem:** a `outdated` compara `versionCode` e `versionName` do artefato com os literais do `defaultConfig` do módulo do app. Quando um dos lados é desconhecido, diz isso na cobertura em vez de adivinhar.
+
+| Regra | Severidade | Objetivo |
+|---|:---:|---|
+| `android-artifact.debug-certificate` | 🔴 | Um artefato publicado assinado com o certificado de debug. |
+| `android-artifact.debuggable` | 🔴 | Um artefato publicado que é depurável. |
+| `android-artifact.missing-v2-v3-signature` | 🟠 | Um APK assinado só com o esquema v1. |
+| `android-artifact.insecure-old-release` | 🟠 🌐 | Releases públicos antigos que continuam inseguros e ainda podem ser baixados. |
+| `android-artifact.allow-backup` | 🟡 | Um APK ou AAB publicado com `allowBackup`. |
+| `android-artifact.outdated` | 🔵 | Um artefato publicado que difere do código atual. |
+
 ### No roteiro
 
 Estes conectores já estão no catálogo (então o `repoguard explain` conhece as regras deles), mas ainda não rodam. Até lá, aparecem no relatório como `not_verified` ("ainda não disponível"), nunca como `ok`.
 
 <details>
-<summary><b>Android</b> (<code>android-manifest</code>, <code>android-build</code>, <code>android-webview</code>, <code>android-pipeline</code>, <code>android-artifact</code>, 22 regras)</summary>
+<summary><b>Android</b> (<code>android-manifest</code>, <code>android-build</code>, <code>android-webview</code>, <code>android-pipeline</code>, 16 regras)</summary>
 
 | Regra | Gravidade | Objetivo |
 |---|:---:|---|
@@ -322,12 +340,6 @@ Estes conectores já estão no catálogo (então o `repoguard explain` conhece a
 | `android-webview.weak-csp` | 🟡 | HTML embutido sem uma Content-Security-Policy restritiva. |
 | `android-pipeline.release-with-debug` | 🔴 | Um release gerado com uma tarefa `assemble*Debug`. |
 | `android-pipeline.debug-fallback` | 🔴 | Um pipeline que publica um build de debug quando falta o segredo de assinatura. |
-| `android-artifact.debug-certificate` | 🔴 | Um artefato publicado assinado com o certificado de debug. |
-| `android-artifact.debuggable` | 🔴 | Um artefato publicado que é depurável. |
-| `android-artifact.missing-v2-v3-signature` | 🟠 | Um APK assinado só com o esquema v1. |
-| `android-artifact.insecure-old-release` | 🟠 🌐 | Releases públicos antigos que continuam inseguros e ainda podem ser baixados. |
-| `android-artifact.allow-backup` | 🟡 | Um APK ou AAB publicado com `allowBackup`. |
-| `android-artifact.outdated` | 🔵 | Um artefato publicado que difere do código atual. |
 
 </details>
 
@@ -458,6 +470,10 @@ repoguard github check DONO/REPO --public
 # Varre e valida o GitHub no mesmo relatório (o único jeito de o scan ficar online)
 repoguard scan --public --github DONO/REPO
 
+# Conferir artefatos Android publicados, locais ou do último Release do GitHub
+repoguard artifact check app-release.apk app-release.aab
+repoguard artifact check --github DONO/REPO --public
+
 # Cria um .repoguard.yml com o perfil, a visibilidade e o repositório do GitHub
 repoguard init --profile standard --private
 
@@ -487,6 +503,10 @@ repoguard doctor --update-db
 ### Opções do `github check`
 
 `repoguard github check [OWNER/REPO]` aceita `--path <pasta>` (de onde o `.repoguard.yml` é lido, padrão `.`), `--public` · `--private`, `--profile`, `--format`, `--out` e `--fail-on`, como o `scan`. O relatório tem o mesmo formato, com a cobertura local vazia (`"history": "not_scanned"`).
+
+### Opções do `artifact check`
+
+O `repoguard artifact check [ARQUIVO...]` recebe arquivos APK e AAB e `--github <DONO/REPO>` (ao menos um dos dois), mais `--path <pasta>` (de onde vêm o `.repoguard.yml` e o código usado pela `outdated`, padrão `.`), `--public` · `--private`, `--profile`, `--format`, `--out` e `--fail-on`, como o `scan`. O relatório tem o mesmo formato, só com o `android-artifact` e a cobertura local vazia (`"history": "artifact_only"`). Sai com pelo menos `2` quando nenhum artefato pôde ser avaliado.
 
 ### Perfis
 
@@ -579,12 +599,13 @@ Os testes que rodam as ferramentas de verdade (Gitleaks, Opengrep, Safe Anything
 
 ## ⚠️ Limitações
 
-- Hoje só rodam `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions`, `waivers`, `sast`, `patterns`, `actions`, `dependencies`, `licenses`, `personal-data`, `authors`, `metadata`, `privacy`, `ai-traces` e `github` (com `github check` ou `scan --github`). Os outros conectores (veja o roteiro) aparecem como `not_verified` ("ainda não disponível").
+- Hoje só rodam `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions`, `waivers`, `sast`, `patterns`, `actions`, `dependencies`, `licenses`, `personal-data`, `authors`, `metadata`, `privacy`, `ai-traces`, `github` (com `github check` ou `scan --github`) e `android-artifact` (com `artifact check` ou `scan --github`). Os outros conectores (veja o roteiro) aparecem como `not_verified` ("ainda não disponível").
 - No código da aplicação, o `secure-defaults` só vê a configuração de TLS escrita no próprio código. Um valor lido quando o programa roda (variável de ambiente, arquivo de configuração) não é conferido. Isso inclui uma lista de grupos de troca de chaves lida de uma variável de ambiente.
 - O `secure-defaults` não segue um `include` relativo de um arquivo que não seja, ele mesmo, um candidato (por exemplo `include snippets/tls.inc;` no nginx). Um `include` de um arquivo fora do repositório também não é seguido: ele aparece em `coverage.excluded` (fora da cobertura) e não muda o veredito.
 - O `secrets` analisa uma cópia temporária achatada do escopo, então as exclusões de pasta padrão do Gitleaks (como `node_modules/` e `vendor/`) não valem. Isso pode acrescentar achados, nunca escondê-los. Arquivos com mais de 5.000.000 de bytes são pulados e listados na cobertura com o motivo.
 - Stacks detectadas sem conector próprio resultam em uma avaliação parcial.
 - O `github` fala só com `api.github.com` (o GitHub Enterprise Server não é suportado) e não segue redirecionamento, então um repositório renomeado precisa do nome novo. Um 404 dos endpoints de alertas do Dependabot e de Immutable Releases só conta como "desligado" quando o token é admin do repositório; senão vira `not_verified` ou item de `manual_review`. Runners compartilhados por uma organização não aparecem no endpoint do repositório e vão para `manual_review`. Listas são lidas até 10 páginas e 20 rulesets de tag. O conteúdo de issues, comentários e logs das Actions não é varrido.
+- O `android-artifact` lê só `.apk` e `.aab` (não `.apks`, `.xapk` nem o arquivo da assinatura v4), não roda o MobSF e ainda não tem regra para componentes exportados. A assinatura de um AAB nunca é verificada criptograficamente. Quando o manifesto traz `debuggable` ou `allowBackup` como referência a recurso, o valor não é resolvido e o item vira `not_verified` parcial; `allowBackup` ausente conta como ligado, como na plataforma.
 - Conteúdo que existe só no histórico (binários grandes, configuração de cliente na nuvem) ainda não é avaliado e aparece em `manual_review`.
 - `sast`, `patterns`, `actions` e a parte de código do `secure-defaults` olham só a árvore de trabalho (arquivos rastreados e arquivos não rastreados que o Git não ignora), não o histórico. O `secrets`, o `forbidden-files`, o `personal-data`, o `authors`, o `ai-traces` e o `metadata` olham o histórico.
 - O `metadata` lê só PNG, JPEG, WebP e PDF. No PDF, lê o dicionário Info, o XMP sem compressão e os streams de metadados e de objetos comprimidos com Flate; um `/Author` guardado como objeto separado e outros formatos de imagem (HEIC, TIFF, GIF) não são lidos.
