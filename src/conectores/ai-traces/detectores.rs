@@ -687,12 +687,9 @@ pub fn eh_binario(bytes: &[u8]) -> bool {
 
 /// Texto UTF-16 com BOM (o `>` do PowerShell 5.1 grava UTF-16LE), convertido para UTF-8.
 fn utf16(bytes: &[u8]) -> Option<Vec<u8>> {
-    let (le, resto) = if let Some(r) = bytes.strip_prefix(&[0xFF, 0xFE]) {
-        (true, r)
-    } else if let Some(r) = bytes.strip_prefix(&[0xFE, 0xFF]) {
-        (false, r)
-    } else {
-        return None;
+    let (le, resto) = match bytes.strip_prefix(&[0xFF, 0xFE]) {
+        Some(r) => (true, r),
+        None => (false, bytes.strip_prefix(&[0xFE, 0xFF])?),
     };
     let unidades: Vec<u16> = resto
         .as_chunks::<2>()
