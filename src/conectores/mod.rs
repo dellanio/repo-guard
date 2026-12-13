@@ -19,6 +19,8 @@ pub mod licenses;
 pub mod actions;
 #[path = "forbidden-files/mod.rs"]
 mod arquivos_proibidos;
+#[path = "authors/mod.rs"]
+mod autores;
 /// Público para os testes dos detectores puros de dados pessoais.
 #[path = "personal-data/mod.rs"]
 pub mod dados_pessoais;
@@ -42,6 +44,7 @@ mod modelo;
 
 pub use actions::Actions;
 pub use arquivos_proibidos::ArquivosProibidos;
+pub use autores::Autores;
 pub use dados_pessoais::DadosPessoais;
 pub use dependencies::Dependencias;
 pub use higiene::Higiene;
@@ -65,6 +68,7 @@ pub fn todos() -> Vec<Box<dyn Validador>> {
     let mut v: Vec<Box<dyn Validador>> = vec![
         Box::new(Actions),
         Box::new(ArquivosProibidos),
+        Box::new(Autores),
         Box::new(DadosPessoais),
         Box::new(Dependencias),
         Box::new(Higiene),

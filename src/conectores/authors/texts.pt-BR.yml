@@ -5,3 +5,7 @@ authors.personal-email:
   title: "E-mail pessoal nos commits"
   why: "Commits públicos com e-mail pessoal expõem o endereço de quem os fez."
   how_to_fix: "Use o e-mail noreply do GitHub e reescreva o histórico com `git filter-repo --mailmap`."
+
+messages:
+  authors.allowed_emails_missing: "a denylist do dono não tem allowed_git_emails"
+  authors.fix_allowed_emails: "liste seus e-mails públicos de commit (por exemplo o endereço noreply do GitHub) em allowed_git_emails"
