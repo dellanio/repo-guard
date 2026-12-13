@@ -229,6 +229,39 @@ allowed_git_emails:
   - "*@users.noreply.github.com"
 ```
 
+#### `ai-traces` : conversations avec une IA et traces de session d'agent (sans outil externe)
+
+Lit en Rust l'arbre (fichiers suivis et non suivis), l'historique, les messages de commit et de tag et les Git Notes, sans outil externe et sans réseau. La preuve n'est que le marqueur, avec la partie variable masquée (par exemple `claude.ai/share/[REDACTED]`) : la conversation n'arrive jamais dans le rapport. Un marqueur cité entre accents graves ou entre guillemets, comme le fait la documentation, n'est pas une trace. Une trace dans une Git Note devient `ai-traces.git-notes`, et une trace dans un message de commit ou de tag devient `ai-traces.commit-message`.
+
+| Règle | Gravité | Objectif |
+|---|:---:|---|
+| `ai-traces.transcript` | 🟠 | Transcriptions et exports de sessions d'IA. |
+| `ai-traces.prompt-envelope` | 🟠 | Enveloppes de prompt ou de système (par exemple `<system-reminder>`) collées dans des fichiers. |
+| `ai-traces.dialogue` | 🟠 | Dialogues `User:` / `Assistant:` collés dans le dépôt. |
+| `ai-traces.conversation-link` | 🟠 | Liens de partage publics vers des conversations avec une IA. |
+| `ai-traces.git-notes` | 🟠 | Conversations stockées dans `refs/notes/*`. |
+| `ai-traces.chat-phrase` | 🟡 | Phrases typiques de réponses de chat (confiance plus faible). |
+| `ai-traces.commit-message` | 🟡 | Messages de commit qui contiennent des extraits de conversation. |
+| `ai-traces.agent-trailer` | 🟡 🌐 | Trailers `Co-Authored-By` et `Generated with ...` d'IA dans des commits publics. |
+| `ai-traces.conversation-note` | 🟡 🌐 | Notes internes comme « décidé dans la conversation ». |
+
+#### `metadata` : métadonnées cachées dans les images et les PDF (sans outil externe)
+
+Lit uniquement les métadonnées des fichiers `.png`, `.jpg`, `.jpeg`, `.webp` et `.pdf` de l'arbre et de l'historique (EXIF, XMP, chunks de texte PNG et dictionnaire Info du PDF), jamais les pixels. Les valeurs ne sont jamais affichées : la preuve est un type masqué, comme `[REDACTED:gps]`. Un fichier qui ne suit pas son format, un PDF chiffré ou une compression inconnue sont listés dans la couverture et rendent le connecteur partiellement `not_verified`. Dans les analyses publiques, les images sous `docs/` ou liées depuis le README vont dans `manual_review`, pour rappeler de regarder les captures elles-mêmes.
+
+| Règle | Gravité | Objectif |
+|---|:---:|---|
+| `metadata.gps` | 🟠 | Coordonnées GPS dans les métadonnées de photos et de fichiers. |
+| `metadata.author-serial-or-path` | 🟡 | Noms d'auteurs, numéros de série ou chemins locaux dans les métadonnées de fichiers. |
+
+#### `privacy` : politique de confidentialité (sans outil externe)
+
+Quelle que soit la visibilité, une app Android avec une permission sensible (SMS, notifications, localisation) ou un projet qui utilise Firebase a besoin d'un `PRIVACY.md`, d'une section de confidentialité dans le README ou d'un lien vers une politique de confidentialité. Dans les analyses publiques, tout projet en a besoin. La section du README est reconnue par un titre contenant le mot confidentialité dans l'une des cinq langues du README, suivi d'un texte.
+
+| Règle | Gravité | Objectif |
+|---|:---:|---|
+| `privacy.missing-policy` | 🟡 | Pas de politique de confidentialité là où il en faut une. |
+
 ### Sur la feuille de route
 
 Ces connecteurs sont déjà dans le catalogue (donc `repoguard explain` connaît leurs règles) mais ne s'exécutent pas encore. D'ici là, ils apparaissent dans le rapport comme `not_verified` (« pas encore disponible »), jamais comme `ok`.
@@ -287,33 +320,6 @@ Ces connecteurs sont déjà dans le catalogue (donc `repoguard explain` connaît
 | `android-artifact.insecure-old-release` | 🟠 🌐 | Anciennes releases publiques encore peu sûres et toujours téléchargeables. |
 | `android-artifact.allow-backup` | 🟡 | Un APK ou AAB publié avec `allowBackup`. |
 | `android-artifact.outdated` | 🔵 | Un artefact publié qui diffère du code actuel. |
-
-</details>
-
-<details>
-<summary><b>Métadonnées et confidentialité</b> (<code>metadata</code>, <code>privacy</code>, 3 règles)</summary>
-
-| Règle | Gravité | Objectif |
-|---|:---:|---|
-| `metadata.gps` | 🟠 | Coordonnées GPS dans les métadonnées de photos et de fichiers. |
-| `metadata.author-serial-or-path` | 🟡 | Noms d'auteurs, numéros de série ou chemins locaux dans les métadonnées de fichiers. |
-| `privacy.missing-policy` | 🟡 | Pas de politique de confidentialité là où il en faut une. |
-</details>
-
-<details>
-<summary><b>Traces d'IA</b> (<code>ai-traces</code>, 9 règles)</summary>
-
-| Règle | Gravité | Objectif |
-|---|:---:|---|
-| `ai-traces.transcript` | 🟠 | Transcriptions et exports de sessions d'IA. |
-| `ai-traces.prompt-envelope` | 🟠 | Enveloppes de prompt ou de système (par exemple `<system-reminder>`) collées dans des fichiers. |
-| `ai-traces.dialogue` | 🟠 | Dialogues `User:` / `Assistant:` collés dans le dépôt. |
-| `ai-traces.conversation-link` | 🟠 | Liens de partage publics vers des conversations avec une IA. |
-| `ai-traces.git-notes` | 🟠 | Conversations stockées dans `refs/notes/*`. |
-| `ai-traces.chat-phrase` | 🟡 | Phrases typiques de réponses de chat (confiance plus faible). |
-| `ai-traces.commit-message` | 🟡 | Messages de commit qui contiennent des extraits de conversation. |
-| `ai-traces.agent-trailer` | 🟡 🌐 | Trailers `Co-Authored-By` et `Generated with ...` d'IA dans des commits publics. |
-| `ai-traces.conversation-note` | 🟡 🌐 | Notes internes comme « décidé dans la conversation ». |
 
 </details>
 
@@ -553,13 +559,15 @@ Les tests qui exécutent les vrais outils (Gitleaks, Opengrep, Safe Anything, zi
 
 ## ⚠️ Limitations
 
-- Seuls `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions`, `waivers`, `sast`, `patterns`, `actions`, `dependencies`, `licenses`, `personal-data` et `authors` s'exécutent aujourd'hui. Les autres connecteurs (voir la feuille de route) apparaissent comme `not_verified` (« pas encore disponible »).
+- Seuls `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions`, `waivers`, `sast`, `patterns`, `actions`, `dependencies`, `licenses`, `personal-data`, `authors`, `metadata`, `privacy` et `ai-traces` s'exécutent aujourd'hui. Les autres connecteurs (voir la feuille de route) apparaissent comme `not_verified` (« pas encore disponible »).
 - Dans le code de l'application, `secure-defaults` ne voit que la configuration TLS écrite dans le code lui-même. Une valeur lue à l'exécution du programme (une variable d'environnement, un fichier de configuration) n'est pas vérifiée. Cela inclut une liste de groupes d'échange de clés lue depuis une variable d'environnement.
 - `secure-defaults` ne suit pas un `include` relatif vers un fichier qui n'est pas lui-même un candidat (par exemple `include snippets/tls.inc;` dans nginx). Un `include` vers un fichier situé hors du dépôt n'est pas suivi non plus : il est listé sous `coverage.excluded` (hors couverture) et ne change pas le verdict.
 - `secrets` analyse une copie temporaire aplatie du périmètre, donc les exclusions de dossiers par défaut de Gitleaks (comme `node_modules/` et `vendor/`) ne s'appliquent pas. Cela peut ajouter des constats, jamais en masquer. Les fichiers de plus de 5 000 000 d'octets sont ignorés et listés dans la couverture avec le motif.
 - Les stacks détectées sans connecteur propre donnent une évaluation partielle.
 - Le contenu qui n'existe que dans l'historique (gros binaires, configuration de client cloud) n'est pas encore évalué et apparaît dans `manual_review`.
-- `sast`, `patterns`, `actions` et la partie code de `secure-defaults` ne regardent que l'arbre de travail (fichiers suivis, et fichiers non suivis que Git n'ignore pas), pas l'historique. `secrets`, `forbidden-files`, `personal-data` et `authors` regardent bien l'historique.
+- `sast`, `patterns`, `actions` et la partie code de `secure-defaults` ne regardent que l'arbre de travail (fichiers suivis, et fichiers non suivis que Git n'ignore pas), pas l'historique. `secrets`, `forbidden-files`, `personal-data`, `authors`, `ai-traces` et `metadata` regardent bien l'historique.
+- `metadata` ne lit que PNG, JPEG, WebP et PDF. Dans un PDF, il lit le dictionnaire Info, le XMP non compressé et les streams de métadonnées et d'objets compressés en Flate ; un `/Author` stocké comme objet séparé et les autres formats d'image (HEIC, TIFF, GIF) ne sont pas lus.
+- `ai-traces` ne signale une transcription JSON que dans les fichiers de données (`.json`, `.jsonl`, `.log`, `.txt`, `.md` et fichiers sans extension) qui contiennent les deux côtés de la conversation, pour ne pas signaler du code qui appelle une API d'IA. `privacy` reconnaît la section du README à son titre seulement, pas à son contenu.
 - Les fichiers qui configurent les outils ne leur parviennent jamais : `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `osv-scanner.toml`, `zizmor.yml`/`zizmor.yaml` et `actionlint.yml`/`actionlint.yaml`, dans n'importe quel dossier. Un workflow sous `.github/workflows/` fait exception : il n'est jamais retenu, même nommé `zizmor.yml` ou `actionlint.yml`, car zizmor et actionlint tournent avec leur propre configuration désactivée et auditent quand même ce fichier. Chaque fichier retenu est listé dans la couverture (`coverage.tool_config_withheld`), donc un dépôt ne peut pas masquer des constats en embarquant l'un d'eux.
 - Opengrep s'exécute avec sa liste d'exclusions par défaut désactivée, donc `tests/`, `vendor/` et les dossiers semblables sont analysés. Opengrep ignore toujours les fichiers `*.min.js` ; ils sont listés dans la couverture (`coverage.tool_skipped`).
 - Safe Anything n'a pas d'option pour désactiver son commentaire de suppression en ligne, donc un constat réduit au silence ainsi n'est pas signalé. `loose-suppressions` signale ces commentaires.
