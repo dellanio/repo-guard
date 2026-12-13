@@ -19,7 +19,7 @@ android-artifact.missing-v2-v3-signature:
 android-artifact.allow-backup:
   title: "Artefact avec `allowBackup`"
   why: "L'APK ou l'AAB publié autorise la sauvegarde des données de l'application."
-  how_to_fix: "Désactivez `allowBackup` dans le manifeste et reconstruisez l'artefact."
+  how_to_fix: "Désactivez `allowBackup` dans le manifeste, ou gardez-le activé avec des règles `dataExtractionRules` (Android 12+) et `fullBackupContent` qui excluent les données sensibles ; puis reconstruisez l'artefact."
 
 android-artifact.outdated:
   title: "Artefact en retard sur le code"
@@ -72,3 +72,4 @@ messages:
   android-artifact.doctor_apksigner_found: "apksigner (facultatif, android-artifact) : {path}"
   android-artifact.doctor_apksigner_missing: "apksigner (facultatif, android-artifact) : introuvable ; la signature des APK est signalée comme non vérifiée cryptographiquement"
   android-artifact.history_not_scanned: "dépôt local non analysé : `artifact check` ne lit que les artefacts"
+  android-artifact.temp_folder_left: "le dossier temporaire des téléchargements {folder} n'a pas pu être supprimé car un processus y retient encore un fichier ; supprimez-le à la main"

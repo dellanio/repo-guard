@@ -18,7 +18,7 @@ android-artifact.missing-v2-v3-signature:
 android-artifact.allow-backup:
   title: "带有 `allowBackup` 的构件"
   why: "已发布的 APK 或 AAB 允许备份应用的数据。"
-  how_to_fix: "在清单中关闭 `allowBackup`，并重新构建该构件。"
+  how_to_fix: "在清单中关闭 `allowBackup`，或保持开启，但用 `dataExtractionRules`（Android 12+）和 `fullBackupContent` 规则排除敏感数据；然后重新构建该构件。"
 
 android-artifact.outdated:
   title: "与代码不一致的过期构件"
@@ -71,3 +71,4 @@ messages:
   android-artifact.doctor_apksigner_found: "apksigner（可选，android-artifact）：{path}"
   android-artifact.doctor_apksigner_missing: "apksigner（可选，android-artifact）：未找到；APK 签名将报告为未经密码学验证"
   android-artifact.history_not_scanned: "未扫描本地仓库：`artifact check` 只读取构件"
+  android-artifact.temp_folder_left: "无法删除临时下载文件夹 {folder}，因为仍有进程占用其中的文件；请手动删除"

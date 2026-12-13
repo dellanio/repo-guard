@@ -338,12 +338,18 @@ impl AndroidArtifact {
                 Ok(bytes) => {
                     b.orcamento = b.orcamento.saturating_sub(bytes);
                     let leitura = ler_arquivo(&destino, a.tipo);
-                    let verificacao = if verificar {
+                    let verificacao = if verificar && !b.area.cancelada() {
                         self.verificar(a.tipo, &destino, &leitura)
                     } else {
                         ResultadoApksigner::Ausente
                     };
-                    let _ = std::fs::remove_file(&destino);
+                    // O `apksigner` acabou ou foi morto pelo tempo-limite; no Windows o arquivo pode
+                    // ficar preso por um instante.
+                    releases::apagar_com_tentativas(&destino, 40);
+                    if b.area.cancelada() {
+                        // O orquestrador já desistiu de esperar: a pasta sai daqui.
+                        releases::apagar_com_tentativas(&b.area.pasta, 40);
+                    }
                     lidos.push(Avaliado {
                         nome,
                         leitura,
@@ -352,7 +358,7 @@ impl AndroidArtifact {
                     });
                 }
                 Err(e) => {
-                    let _ = std::fs::remove_file(&destino);
+                    releases::apagar_com_tentativas(&destino, 40);
                     pular(c, releases::motivo_do_download(e, limite >> 20));
                 }
             }

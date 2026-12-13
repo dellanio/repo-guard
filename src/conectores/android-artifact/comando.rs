@@ -112,7 +112,9 @@ pub fn executar_artifact_check(
     let avaliado = resultados
         .iter()
         .any(|r| r.cobertura.itens_varridos > 0 && !matches!(r.estado, EstadoValidador::Pulado(_)));
-    drop(area_de_download);
+    if let Some(m) = super::releases::encerrar_area(area_de_download) {
+        observacoes.push(m);
+    }
     let mut avaliacao = avaliar(&resultados, perfil, visibilidade, &cfg, o.fail_on, hoje);
     // Aqui o artefato é o assunto do comando: arquivo ilegível ou só em parte verificado (fora o que um
     // waiver aceitou) nunca deixa o resumo de segurança em "safe".

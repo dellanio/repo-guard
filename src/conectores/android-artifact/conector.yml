@@ -42,7 +42,7 @@ rules:
     public_only: false
     title: "Artifact with `allowBackup`"
     why: "The published APK or AAB allows backup of the app's data."
-    how_to_fix: "Turn off `allowBackup` in the manifest and build the artifact again."
+    how_to_fix: "Turn off `allowBackup` in the manifest, or keep it on with `dataExtractionRules` (Android 12+) and `fullBackupContent` rules that exclude sensitive data; then build the artifact again."
     how_to_verify: "repoguard artifact check FILE --format json (filter rule `android-artifact.allow-backup`)"
     sources:
       - "https://developer.android.com/guide/topics/manifest/application-element#allowbackup"
@@ -107,3 +107,4 @@ messages:
   android-artifact.doctor_apksigner_found: "apksigner (optional, android-artifact): {path}"
   android-artifact.doctor_apksigner_missing: "apksigner (optional, android-artifact): not found; APK signatures are reported as not cryptographically verified"
   android-artifact.history_not_scanned: "local repository not scanned: `artifact check` reads only the artifacts"
+  android-artifact.temp_folder_left: "the temporary download folder {folder} could not be deleted because a process still holds a file in it; delete it by hand"

@@ -1528,3 +1528,117 @@ fn i4_pasta_some_quando_o_validador_estoura_o_tempo() {
     assert!(parou.load(Ordering::Relaxed), "o download não parou");
     assert_eq!(lento.destinos.lock().unwrap().len(), 1);
 }
+
+// ---- Segunda revisão (R1, R2) ----
+
+/// R1: o manifesto da revisão (2,27 MB, 40 pools) é recusado logo no segundo pool: o orçamento de
+/// decodificação é do manifesto inteiro, e um segundo pool é malformado.
+#[test]
+fn r1_varios_pools_sao_recusados_rapido() {
+    let m = axml_varios_pools(40, 1024, 16_000);
+    assert!(m.len() > 2_000_000, "{}", m.len());
+    let ini = std::time::Instant::now();
+    assert_eq!(
+        ler_axml(&m).unwrap_err(),
+        Falha::Malformado("axml: more than one string pool")
+    );
+    let leitura = ini.elapsed();
+    assert!(leitura < Duration::from_millis(200), "{leitura:?}");
+    // Pelo validador, com o APK montado antes de medir o tempo.
+    let z = com_bloco(
+        zip(&[("AndroidManifest.xml", &m)]),
+        &bloco(&[(ID_V2, valor_v2(&[certificado("Loja", "Loja")]))]),
+    );
+    let ini = std::time::Instant::now();
+    let r = rodar_apk(&z);
+    assert!(
+        textos_nv(&r)
+            .iter()
+            .any(|t| t.contains("manifest: axml: more than one string pool")),
+        "{:?}",
+        textos_nv(&r)
+    );
+    assert!(
+        ini.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        ini.elapsed()
+    );
+    // Um pool só continua valendo.
+    assert!(ler_axml(&axml_varios_pools(1, 16, 100)).is_ok());
+}
+
+/// R2: a pasta que não pôde ser apagada vira aviso com o caminho, nunca some calada.
+#[cfg(windows)]
+#[test]
+fn r2_pasta_presa_vira_aviso_com_o_caminho() {
+    use repoguard::conectores::android_artifact::releases::encerrar_area;
+    use std::os::windows::fs::OpenOptionsExt;
+    let dono = DonoDaArea::criar().unwrap().com_tentativas(3);
+    let pasta = dono.area().pasta;
+    let arquivo = pasta.join("1.apk");
+    std::fs::write(&arquivo, b"PK").unwrap();
+    // Sem compartilhar nada: como um processo que ainda segura o arquivo.
+    let preso = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&arquivo)
+        .unwrap();
+    let aviso = encerrar_area(Some(dono)).expect("a pasta presa precisa gerar aviso");
+    assert!(
+        t(Idioma::En, &aviso).contains(&*pasta.to_string_lossy()),
+        "{}",
+        t(Idioma::En, &aviso)
+    );
+    drop(preso);
+    std::fs::remove_dir_all(&pasta).unwrap();
+    // Sem nada preso, nenhum aviso.
+    assert!(encerrar_area(Some(DonoDaArea::criar().unwrap())).is_none());
+    assert!(encerrar_area(None).is_none());
+}
+
+/// R2: o `apksigner` que acaba deixando o arquivo preso por um instante: o validador tenta de novo e o
+/// arquivo baixado some.
+#[cfg(windows)]
+#[test]
+fn r2_arquivo_preso_depois_do_apksigner_e_apagado_com_novas_tentativas() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let bytes = apk(&manifesto(None, Some(false)), "Loja", false, true);
+    let f = Arc::new(
+        base()
+            .com(
+                "/repos/dono/app/releases/latest",
+                200,
+                release(1, "v1", &[(7, "app.apk", bytes.len() as u64)]),
+            )
+            .asset(7, bytes),
+    );
+    let v: Verificador = Arc::new(|apk: &Path| {
+        let preso = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(apk)
+            .unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            drop(preso);
+        });
+        ResultadoApksigner::Verificado
+    });
+    let d = tempfile::tempdir().unwrap();
+    let c = ctx_em(
+        d.path(),
+        vec![],
+        Perfil::Padrao,
+        Visibilidade::Privada,
+        vec![Stack::Android],
+    );
+    let dono = DonoDaArea::criar().unwrap();
+    let a = AndroidArtifact::padrao()
+        .com_github(fonte(Arc::clone(&f), &dono))
+        .com_verificador(v);
+    let r = rodar(a, c);
+    assert_eq!(r.estado, EstadoValidador::Ok, "{r:?}");
+    let destino = f.destinos.lock().unwrap()[0].clone();
+    assert!(!destino.exists(), "o arquivo baixado ficou: {destino:?}");
+    assert!(dono.encerrar().is_none());
+}

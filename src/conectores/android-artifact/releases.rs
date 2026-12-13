@@ -8,7 +8,7 @@ use crate::conectores::github::api::{Api, Falha, Lido};
 use crate::conectores::github::http::{ClienteHttp, ErroDownload, ErroHttp, Token};
 use crate::i18n::{Msg, msg};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -46,6 +46,29 @@ impl AreaDeDownload {
 pub struct DonoDaArea {
     area: AreaDeDownload,
     _pasta: tempfile::TempDir,
+    /// Tentativas de apagar (de 50 ms em 50 ms).
+    tentativas: u32,
+    encerrada: bool,
+}
+
+/// Apaga `p` (arquivo ou pasta), tentando de novo `tentativas` vezes, de 50 ms em 50 ms, enquanto um
+/// processo ainda segura um arquivo (no Windows, o `apksigner` que acabou de ser morto, por exemplo).
+/// `true` quando `p` não existe mais.
+pub fn apagar_com_tentativas(p: &Path, tentativas: u32) -> bool {
+    for i in 0..tentativas.max(1) {
+        let r = if p.is_dir() {
+            std::fs::remove_dir_all(p)
+        } else {
+            std::fs::remove_file(p)
+        };
+        match r {
+            Ok(()) => return true,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return true,
+            Err(_) if i + 1 < tentativas => std::thread::sleep(Duration::from_millis(50)),
+            Err(_) => {}
+        }
+    }
+    !p.exists()
 }
 
 impl DonoDaArea {
@@ -59,25 +82,47 @@ impl DonoDaArea {
                 cancelar: Arc::new(AtomicBool::new(false)),
             },
             _pasta: pasta,
+            tentativas: 100,
+            encerrada: false,
         })
+    }
+
+    /// Muda o número de tentativas de apagar (os testes usam poucas).
+    pub fn com_tentativas(mut self, n: u32) -> DonoDaArea {
+        self.tentativas = n;
+        self
     }
 
     pub fn area(&self) -> AreaDeDownload {
         self.area.clone()
     }
+
+    /// Liga o sinal de parada e apaga a pasta. Devolve a pasta quando ela não pôde ser apagada (um
+    /// processo ainda segura um arquivo), para o orquestrador avisar no relatório.
+    pub fn encerrar(mut self) -> Option<PathBuf> {
+        self.encerrada = true;
+        self.area.cancelar.store(true, Ordering::Relaxed);
+        if apagar_com_tentativas(&self.area.pasta, self.tentativas) {
+            None
+        } else {
+            Some(self.area.pasta.clone())
+        }
+    }
 }
 
 impl Drop for DonoDaArea {
     fn drop(&mut self) {
-        self.area.cancelar.store(true, Ordering::Relaxed);
-        for _ in 0..100 {
-            match std::fs::remove_dir_all(&self.area.pasta) {
-                Ok(()) => return,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
-                Err(_) => std::thread::sleep(Duration::from_millis(50)),
-            }
+        if !self.encerrada {
+            self.area.cancelar.store(true, Ordering::Relaxed);
+            apagar_com_tentativas(&self.area.pasta, self.tentativas);
         }
     }
+}
+
+/// O aviso do relatório para a pasta que sobrou, quando houver.
+pub fn encerrar_area(dono: Option<DonoDaArea>) -> Option<Msg> {
+    dono.and_then(DonoDaArea::encerrar)
+        .map(|p| msg::android_artifact_temp_folder_left(p.display()))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

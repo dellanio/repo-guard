@@ -398,7 +398,9 @@ pub fn executar_scan_completo(
     }
     let mut resultados = executar_todos(validadores, ctx, TEMPO_LIMITE);
     // Os validadores voltaram ou estouraram o tempo: os downloads param e a pasta some.
-    drop(area_de_download);
+    if let Some(m) = conectores::android_artifact::releases::encerrar_area(area_de_download) {
+        observacoes.push(m);
+    }
     github::ajustar_como_resolver(&mut resultados, como_github);
     let avaliacao = avaliar(&resultados, perfil, visibilidade, &cfg, o.fail_on, hoje);
     conferir_a_mao.extend(
