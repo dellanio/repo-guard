@@ -3,6 +3,7 @@
 pub mod catalogo;
 pub mod conectores;
 pub mod config;
+pub mod denylist;
 pub mod escopo;
 pub mod ferramentas;
 pub mod i18n;

@@ -438,3 +438,15 @@ fn idioma_do_repo_e_tolerante() {
     std::fs::write(d.path().join(".repoguard.yml"), "language: pt\n").unwrap();
     assert_eq!(idioma_do_repo(d.path()), Some("pt".to_string()));
 }
+
+#[test]
+fn denylist_com_regex_invalida_e_erro_sem_mostrar_o_padrao() {
+    let d = tempdir().unwrap();
+    let p = d.path().join("d.yml");
+    fs::write(&p, "regex: [\"ok\", \"(abc\"]\n").unwrap();
+    let e = carregar_denylist_de(&p).unwrap_err();
+    assert!(matches!(e, ErroConfig::Invalida(_)));
+    let texto = e.texto(Idioma::En);
+    assert!(texto.contains('2'), "{texto}");
+    assert!(!texto.contains("(abc"), "{texto}");
+}

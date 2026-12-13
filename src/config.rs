@@ -655,5 +655,9 @@ pub fn carregar_denylist_de(caminho: &Path) -> Result<Option<Denylist>, ErroConf
     let Some(texto) = ler(caminho)? else {
         return Ok(None);
     };
-    parse_yaml_sem_valores(caminho, &texto).map(Some)
+    let d: Denylist = parse_yaml_sem_valores(caminho, &texto)?;
+    // Regex inválida é erro de configuração (exit 3); a mensagem traz só o número da entrada.
+    crate::denylist::compilar(&d)
+        .map_err(|i| ErroConfig::Invalida(msg::config_denylist_invalid_regex(i + 1)))?;
+    Ok(Some(d))
 }

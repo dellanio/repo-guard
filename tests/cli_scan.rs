@@ -589,6 +589,20 @@ fn denylist_malformada_nao_vaza_valor_no_doctor_nem_no_scan() {
 }
 
 #[test]
+fn denylist_com_regex_invalida_sai_3_sem_mostrar_o_padrao() {
+    let r = repo(true);
+    let arq = r.caminho().join("..").join("denylist-regex-ruim-teste.yml");
+    std::fs::write(&arq, "regex: [\"ok\", \"(abc\"]\n").unwrap();
+    let mut c = rg(r.caminho());
+    c.env("REPOGUARD_DENYLIST", &arq).arg("scan");
+    let o = c.output().unwrap();
+    let _ = std::fs::remove_file(&arq);
+    assert_eq!(o.status.code(), Some(3));
+    assert!(!String::from_utf8_lossy(&o.stderr).contains("(abc"));
+    assert!(!String::from_utf8_lossy(&o.stdout).contains("(abc"));
+}
+
+#[test]
 fn waiver_add_recusa_caminhos_inseguros_e_campos_em_branco() {
     let r = repo(true);
     for extra in [
