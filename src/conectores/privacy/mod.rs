@@ -62,14 +62,18 @@ fn rx(p: &str) -> Regex {
     Regex::new(p).expect("regex fixa do validador privacy")
 }
 
-static PERMISSAO: LazyLock<Regex> = LazyLock::new(|| {
-    rx(
-        r#"<uses-permission(?:-sdk-23)?\b[^>]*?android:name\s*=\s*["']android\.permission\.([A-Z_]+)["']"#,
-    )
+static PERMISSAO: LazyLock<Regex> = LazyLock::new(|| rx(r"<uses-permission(?:-sdk-23)?\b[^>]*>"));
+static NOME_PERMISSAO: LazyLock<Regex> =
+    LazyLock::new(|| rx(r#"android:name\s*=\s*["']android\.permission\.([A-Z_]+)["']"#));
+/// `tools:node="remove"`: a permissão de uma biblioteca é tirada do manifesto final.
+static REMOVIDA: LazyLock<Regex> = LazyLock::new(|| rx(r#"tools:node\s*=\s*["']remove["']"#));
+static COMENTARIO_XML: LazyLock<Regex> = LazyLock::new(|| rx(r"(?s)<!--.*?-->"));
+static GRADLE_FIREBASE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(r"com\.google\.firebase|com\.google\.gms[.:]google-services|plugins\.google\.services\b")
 });
-static GRADLE_FIREBASE: LazyLock<Regex> =
-    LazyLock::new(|| rx(r"com\.google\.firebase|com\.google\.gms[.:]google-services"));
-static NPM_FIREBASE: LazyLock<Regex> = LazyLock::new(|| rx(r#""(?:firebase|firebase-admin)"\s*:"#));
+static NPM_FIREBASE: LazyLock<Regex> =
+    LazyLock::new(|| rx(r#""(?:firebase|firebase-admin|@react-native-firebase/[a-z0-9\-]+)"\s*:"#));
+static PUB_FIREBASE: LazyLock<Regex> = LazyLock::new(|| rx(r"(?m)^[ \t]+firebase_[a-z_]+[ \t]*:"));
 static LINK_MD: LazyLock<Regex> = LazyLock::new(|| rx(r"\[([^\]]*)\]\(\s*<?([^)\s>]*)"));
 static LINK_HTML: LazyLock<Regex> =
     LazyLock::new(|| rx(r#"(?is)<a\b[^>]*?\bhref\s*=\s*["']([^"']*)["'][^>]*>(.*?)</a>"#));
@@ -270,9 +274,12 @@ fn tem_politica(caminhos: &[&String], leitor: &mut Leitor) -> bool {
 fn gatilho(caminhos: &[&String], leitor: &mut Leitor) -> Option<(String, Msg)> {
     for c in caminhos.iter().filter(|c| nome(c) == "AndroidManifest.xml") {
         let Some(t) = leitor.ler(c) else { continue };
+        let t = COMENTARIO_XML.replace_all(&t, "");
         let sensivel = PERMISSAO
-            .captures_iter(&t)
-            .filter_map(|m| m.get(1))
+            .find_iter(&t)
+            .map(|m| m.as_str())
+            .filter(|tag| !REMOVIDA.is_match(tag))
+            .filter_map(|tag| NOME_PERMISSAO.captures(tag).and_then(|n| n.get(1)))
             .map(|g| g.as_str())
             .find(|p| PERMISSOES_SENSIVEIS.contains(p));
         if let Some(p) = sensivel {
@@ -285,9 +292,10 @@ fn gatilho(caminhos: &[&String], leitor: &mut Leitor) -> Option<(String, Msg)> {
             | "firestore.rules"
             | "google-services.json"
             | "GoogleService-Info.plist" => true,
-            "build.gradle" | "build.gradle.kts" => {
+            "build.gradle" | "build.gradle.kts" | "libs.versions.toml" => {
                 leitor.ler(c).is_some_and(|t| GRADLE_FIREBASE.is_match(&t))
             }
+            "pubspec.yaml" => leitor.ler(c).is_some_and(|t| PUB_FIREBASE.is_match(&t)),
             "package.json" if !c.split('/').any(|p| p == "node_modules") => {
                 leitor.ler(c).is_some_and(|t| NPM_FIREBASE.is_match(&t))
             }

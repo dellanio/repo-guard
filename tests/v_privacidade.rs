@@ -258,3 +258,36 @@ fn link_relativo_para_arquivo_de_politica_do_repo_conta() {
         assert!(s.criticas.is_empty(), "{readme:?}: {:?}", s.criticas);
     }
 }
+
+#[test]
+fn permissao_removida_ou_comentada_nao_e_gatilho() {
+    for manifesto in [
+        "<manifest>\n<uses-permission tools:node=\"remove\" android:name=\"android.permission.ACCESS_FINE_LOCATION\"/>\n</manifest>\n",
+        "<manifest>\n<!--\n<uses-permission android:name=\"android.permission.SEND_SMS\"/>\n-->\n</manifest>\n",
+    ] {
+        let s = rodar(&[(MANIFESTO, manifesto)], Visibilidade::Privada);
+        assert!(s.criticas.is_empty(), "{manifesto:?}: {:?}", s.criticas);
+    }
+}
+
+#[test]
+fn firebase_em_catalogo_flutter_e_react_native_e_gatilho() {
+    for (arquivo, conteudo) in [
+        (
+            "gradle/libs.versions.toml",
+            "[libraries]\nfirebase-bom = { module = \"com.google.firebase:firebase-bom\", version = \"33.0.0\" }\n",
+        ),
+        (
+            "app/build.gradle.kts",
+            "plugins {\n    alias(libs.plugins.google.services)\n}\n",
+        ),
+        (
+            "package.json",
+            "{\"dependencies\": {\"@react-native-firebase/app\": \"^20.0.0\"}}\n",
+        ),
+        ("pubspec.yaml", "dependencies:\n  firebase_core: ^3.0.0\n"),
+    ] {
+        let s = rodar(&[(arquivo, conteudo)], Visibilidade::Privada);
+        assert!(acusa(&s), "{arquivo}: {:?}", s.criticas);
+    }
+}
