@@ -52,7 +52,7 @@ Each of these needs a different tool, a different configuration and a different 
 
 - 📦 **Single binary, written in Rust:** no runtime, no installer, no administrator rights. Runs on Windows x64, Linux x64 and Linux ARM64.
 - 🛡️ **Never executes the scanned repository:** no build scripts, no hooks, no `git` binary. Git is read in-process with [gix](https://github.com/GitoxideLabs/gitoxide).
-- 🔌 **100% offline scan:** `scan` never touches the network. Only `doctor` (`--install` and `--update-db`) downloads anything.
+- 🔌 **Offline scan by default:** `scan` never touches the network unless you pass `--github OWNER/REPO`; `github.repo` in `.repoguard.yml` alone never makes it go online. Besides that, only `github check` (which reads `api.github.com`) and `doctor` (`--install` and `--update-db`) use the network.
 - 🔐 **Verified external tools:** a built-in manifest pins each tool's version, URL and SHA-256 per platform. The hash is checked before the package is opened; a mismatch installs nothing.
 - 🙈 **Secrets never leave the scanner:** Gitleaks runs with `--redact`, and the report shows `[REDACTED:gitleaks:<rule>]` instead of the value.
 - 🚫 **The scanned repository cannot switch checks off:** its `.gitleaks.toml`, `.gitleaksignore` and inline Gitleaks suppressions are ignored. Only waivers with an author, a reason and an expiry date (90 days at most) count.
@@ -229,12 +229,16 @@ allowed_git_emails:
   - "*@users.noreply.github.com"
 ```
 
-### On the roadmap
+#### `github`: GitHub repository settings (GitHub REST API)
 
-These connectors are already in the catalog (so `repoguard explain` knows their rules) but do not run yet. Until they do, they appear in the report as `not_verified` ("not available yet"), never as `ok`.
+Runs only when you name the repository: `repoguard github check OWNER/REPO` or `repoguard scan --github OWNER/REPO` (`github.repo` in `.repoguard.yml` is the default target of `github check` only). It reads the default branch's classic protection together with its effective rulesets, `security_and_analysis` (including non-provider patterns and validity checks), Dependabot alerts, the default permission of the Actions token, the fork pull request approval policy, self-hosted runners, the rulesets of the `v*` release tags and Immutable Releases. With `--public` it also lists a pre-publication inventory and, when GitHub still says the repository is private, looks for issues, closed pull requests, comments and old Actions runs that would become public with it.
 
-<details>
-<summary><b>GitHub repository settings</b> (<code>github</code>, 18 rules)</summary>
+- **Token:** `GH_TOKEN`, then `GITHUB_TOKEN`, then the output of `gh auth token` (the `gh` binary runs with a time limit and no shell). Read access is enough for most checks; the settings that only admins see need `Administration: read` (fine-grained token) or the `repo` scope (classic token). The token never appears in a log, an error or a report.
+- **Without a token or without permission:** each setting that cannot be read is a partial `not_verified` that names the missing permission, never `ok`. It weighs on the verdict with `production` and on `can_publish` with `--public`; with `standard`, only a repository that could not be read at all makes the verdict `not_verified`.
+- **No repository given, or repository not found:** the report ends with `GitHub not validated: not provided` or `GitHub not validated: repository does not exist`, and the verdict does not change. `github check` exits with `2` in those cases. Without a token, a 404 may be a private repository, so it is `not_verified` instead.
+- **Visibility:** with no `--public`/`--private` and no `visibility:` in `.repoguard.yml`, the visibility GitHub reports is used.
+- **Free plan:** on a private repository of a free account, branch protection and rulesets are not enforced; that is reported once as `github.plan-without-protection` instead of the branch rules.
+- **Waivers:** `target: github` covers these findings, and a waiver with `id: github` and `target: github` covers its `not_verified` items.
 
 | Rule | Severity | Objective |
 |---|:---:|---|
@@ -255,9 +259,11 @@ These connectors are already in the catalog (so `repoguard explain` knows their 
 | `github.secret-scanning-without-extras` | 🔵 🌐 | Secret scanning without custom patterns or validity checks. |
 | `github.mutable-releases` | 🔵 🌐 | Releases whose binaries can be replaced after publication. |
 | `github.human-review` | ⚪ | Human review not required before merging. |
-| `github.inventory.*` | ⚪ 🌐 | Pre-publication inventory of Actions runs, issues, PRs, wiki and Pages. |
+| `github.inventory.*` | ⚪ 🌐 | Pre-publication inventory: `actions-runs`, `issues`, `pull-requests`, `comments`, `wiki` and `pages` (only what exists). |
 
-</details>
+### On the roadmap
+
+These connectors are already in the catalog (so `repoguard explain` knows their rules) but do not run yet. Until they do, they appear in the report as `not_verified` ("not available yet"), never as `ok`.
 
 <details>
 <summary><b>Android</b> (<code>android-manifest</code>, <code>android-build</code>, <code>android-webview</code>, <code>android-pipeline</code>, <code>android-artifact</code>, 22 rules)</summary>
@@ -437,6 +443,13 @@ repoguard detect
 # Explain a rule: why it matters, how to fix it, how to verify, sources
 repoguard explain secrets.secret-in-history
 
+# Check the repository's settings on GitHub (needs GH_TOKEN, GITHUB_TOKEN or gh auth login)
+repoguard github check OWNER/REPO
+repoguard github check OWNER/REPO --public
+
+# Scan and validate GitHub in the same report (the only way scan goes online)
+repoguard scan --public --github OWNER/REPO
+
 # Create a .repoguard.yml with the profile, visibility and GitHub repository
 repoguard init --profile standard --private
 
@@ -460,7 +473,12 @@ repoguard doctor --update-db
 | `--format <text\|json\|markdown>` | Report format (default: `text`) |
 | `--out <file>` | Writes the full report to a file and prints only the summary |
 | `--fail-on <critical\|high\|medium\|low\|never>` | Changes only the exit code threshold |
+| `--github <OWNER/REPO>` | Also validates the repository's settings on GitHub (see the `github` connector above). Without it, `scan` stays offline |
 | `--lang <en\|pt-BR\|es\|fr\|zh-CN>` | Language of the report and messages (global option, works on any command; default `en`). See [Report language](#report-language) |
+
+### `github check` options
+
+`repoguard github check [OWNER/REPO]` takes `--path <folder>` (where `.repoguard.yml` is read from, default `.`), `--public` · `--private`, `--profile`, `--format`, `--out` and `--fail-on`, as `scan` does. Its report has the same format, with the local coverage empty (`"history": "not_scanned"`).
 
 ### Profiles
 
@@ -553,11 +571,12 @@ The tests that run the real tools (Gitleaks, Opengrep, Safe Anything, zizmor, ac
 
 ## ⚠️ Limitations
 
-- Only `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions`, `waivers`, `sast`, `patterns`, `actions`, `dependencies`, `licenses`, `personal-data` and `authors` run today. The other connectors (see the roadmap) appear as `not_verified` ("not available yet").
+- Only `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions`, `waivers`, `sast`, `patterns`, `actions`, `dependencies`, `licenses`, `personal-data`, `authors` and `github` (with `github check` or `scan --github`) run today. The other connectors (see the roadmap) appear as `not_verified` ("not available yet").
 - In application code, `secure-defaults` only sees TLS settings written in the code itself. A value read when the program runs (an environment variable, a configuration file) is not checked. This includes a key-exchange group list read from an environment variable.
 - `secure-defaults` does not follow a relative `include` of a file that is not itself a candidate (for example `include snippets/tls.inc;` in nginx). An `include` of a file outside the repository is not followed either: it is listed under `coverage.excluded` (out of coverage) and does not change the verdict.
 - `secrets` scans a flattened temporary copy of the scope, so Gitleaks' default folder exclusions (such as `node_modules/` and `vendor/`) do not apply. This can add findings, never hide them. Files over 5,000,000 bytes are skipped and listed in the coverage with the reason.
 - Detected stacks without their own connector come out as a partial evaluation.
+- `github` talks only to `api.github.com` (GitHub Enterprise Server is not supported) and does not follow redirects, so a renamed repository needs its new name. With a token, a 404 is reported as "repository does not exist" even when the token simply cannot see a private repository. A 404 from the Dependabot alerts and Immutable Releases endpoints counts as "off" only when the token has admin rights on the repository; otherwise it is `not_verified` or a `manual_review` item. Runners shared by an organization are not listed by the repository endpoint and go to `manual_review`. Lists are read up to 10 pages and 20 tag rulesets. The content of issues, comments and Actions logs is not scanned.
 - Content that exists only in history (large binaries, cloud client config) is not evaluated yet and shows up in `manual_review`.
 - `sast`, `patterns`, `actions` and the code part of `secure-defaults` look only at the working tree (tracked files, and untracked files that Git does not ignore), not at history. `secrets`, `forbidden-files`, `personal-data` and `authors` do look at history.
 - The files that configure the tools never reach them: `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `osv-scanner.toml`, `zizmor.yml`/`zizmor.yaml` and `actionlint.yml`/`actionlint.yaml`, in any folder. A workflow under `.github/workflows/` is the exception: it is never withheld, even when it is named `zizmor.yml` or `actionlint.yml`, because zizmor and actionlint run with their own configuration switched off and still audit it. Each withheld file is listed in the coverage (`coverage.tool_config_withheld`), so a repository cannot hide findings by shipping one of them.
