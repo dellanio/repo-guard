@@ -298,3 +298,31 @@ fn versoes_de_pacote_nao_sao_email() {
     }
     acusa(&["fulano", "@v1.empresa.com"].concat(), EMAIL);
 }
+
+#[test]
+fn dominios_publicos_e_de_exemplo_sao_ignorados_sem_denylist() {
+    for v in [
+        "eu@users.noreply.github.com",
+        "Eu@Users.Noreply.GitHub.com",
+        "a@exemplo.com",
+        "a@exemplo.org",
+        "a@exemplo.net",
+        "a@ejemplo.com",
+        "a@qualquer.exemplo",
+    ] {
+        assert!(detectar_linha(v.as_bytes(), None).is_empty(), "{v}");
+    }
+    // Só o domínio exato é público: um subdomínio de terceiros continua acusado.
+    let alheio = ["a", "@users.noreply.github.com.evil", ".org"].concat();
+    assert_eq!(detectar_linha(alheio.as_bytes(), None).len(), 1);
+}
+
+#[test]
+fn placeholders_em_portugues_nao_acusam_caminho_de_usuario() {
+    for nome in ["nome", "Nome", "usuario", "USUARIO"] {
+        let win = [r"C:\Us", r"ers\", nome, r"\proj"].concat();
+        let unix = ["/ho", "me/", nome, "/proj"].concat();
+        assert!(detectar_linha(win.as_bytes(), None).is_empty(), "{nome}");
+        assert!(detectar_linha(unix.as_bytes(), None).is_empty(), "{nome}");
+    }
+}

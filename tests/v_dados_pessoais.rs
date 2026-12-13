@@ -348,3 +348,15 @@ fn dois_valores_na_mesma_linha_da_arvore_nao_reaparecem_no_historico() {
     assert_eq!(c.len(), 1, "{:?}", s.criticas);
     assert_eq!(c[0].local.grupo, Grupo::Rastreado);
 }
+
+#[test]
+fn email_ignorado_nunca_vira_fixture() {
+    let r = RepoTeste::novo();
+    r.escrever(
+        "tests/dados.txt",
+        "eu@users.noreply.github.com\na@exemplo.com\n",
+    );
+    r.commit("c");
+    let s = rodar(&r);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+}

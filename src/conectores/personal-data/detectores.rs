@@ -144,9 +144,20 @@ fn emails(l: &[u8], denylist: Option<&DenylistCompilada>, saida: &mut Vec<Achado
             || matches!(local, "noreply" | "no-reply" | "donotreply" | "git")
             || matches!(
                 dominio,
-                "example.com" | "example.org" | "example.net" | "localhost"
+                "example.com"
+                    | "example.org"
+                    | "example.net"
+                    | "exemplo.com"
+                    | "exemplo.org"
+                    | "exemplo.net"
+                    | "ejemplo.com"
+                    | "users.noreply.github.com"
+                    | "localhost"
             )
-            || matches!(tld, "example" | "test" | "invalid" | "localhost")
+            || matches!(
+                tld,
+                "example" | "exemplo" | "test" | "invalid" | "localhost"
+            )
             || matches!(tld, "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp")
             || texto.contains("${")
             || texto.contains("{{")
@@ -222,6 +233,8 @@ const NOMES_GENERICOS: &[&[u8]] = &[
     b"you",
     b"example",
     b"name",
+    b"nome",
+    b"usuario",
     b"public",
     b"default",
 ];
