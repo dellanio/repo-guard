@@ -4,3 +4,11 @@ privacy.missing-policy:
   title: "没有隐私政策"
   why: "敏感应用、使用 Firebase 的应用以及任何公开项目，都需要说明存储了什么、连接了什么。"
   how_to_fix: "创建 `PRIVACY.md`，或在 README 中增加一个明确说明所存数据和外部连接的部分。"
+
+messages:
+  privacy.sensitive_permission: "Android 权限 `{permission}` 没有隐私政策"
+  privacy.firebase: "项目使用 Firebase 但没有隐私政策"
+  privacy.public_project: "公开项目没有 `PRIVACY.md`，README 中也没有隐私章节或链接"
+  privacy.unread_files:
+    other: "{count} 个本检查需要的文件无法读取"
+  privacy.fix_unread_files: "手动检查列为扫描范围之外的文件"

@@ -2,7 +2,7 @@ id: ai-traces
 category: administrative
 stacks: [universal]
 public_only: false
-status: planned
+status: active
 flavor: rust
 tools: []
 order: 120
@@ -79,3 +79,12 @@ rules:
     how_to_fix: "Rewrite the text without the reference to the conversation."
     how_to_verify: "repoguard scan --format json (filter rule `ai-traces.conversation-note`)"
     sources: []
+
+messages:
+  ai-traces.too_many_findings:
+    one: "{count} more finding of this rule was not listed"
+    other: "{count} more findings of this rule were not listed"
+  ai-traces.unread_items:
+    one: "{count} file or blob that could not be read"
+    other: "{count} files or blobs that could not be read"
+  ai-traces.fix_unread_items: "check the files listed as outside the scan and read them by hand"
