@@ -2,7 +2,7 @@ id: android-webview
 category: security
 stacks: [android]
 public_only: false
-status: planned
+status: active
 flavor: rust
 tools: []
 order: 170
@@ -55,3 +55,10 @@ rules:
     how_to_verify: "repoguard scan --format json (filter rule `android-webview.weak-csp`)"
     sources:
       - "https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html"
+
+messages:
+  android-webview.bridge_methods: "interface `{name}` exposes `{class}` to page JavaScript: {methods}"
+  android-webview.bridge_no_methods: "interface `{name}` exposes `{class}`, with no `@JavascriptInterface` method found"
+  android-webview.bridge_unresolved: "interface `{name}` exposes an object whose class was not found in the same file or package"
+  android-webview.check_bridge: "list by hand the `@JavascriptInterface` methods of the object passed to the bridge"
+  android-webview.weak_csp: "meta Content-Security-Policy with {tokens}"

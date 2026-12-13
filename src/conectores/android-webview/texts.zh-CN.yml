@@ -24,3 +24,10 @@ android-webview.weak-csp:
   title: "嵌入式 HTML 中的 CSP 过弱"
   why: "没有严格的 Content-Security-Policy 时，注入的脚本可以自由运行。"
   how_to_fix: "为嵌入式 HTML 添加严格的 CSP，不使用 `unsafe-inline` 或 `unsafe-eval`。"
+
+messages:
+  android-webview.bridge_methods: "接口 `{name}` 向页面 JavaScript 暴露了 `{class}`：{methods}"
+  android-webview.bridge_no_methods: "接口 `{name}` 暴露了 `{class}`，未找到 `@JavascriptInterface` 方法"
+  android-webview.bridge_unresolved: "接口 `{name}` 暴露的对象，其类在同一文件或包中未找到"
+  android-webview.check_bridge: "手动列出传给桥接的对象的 `@JavascriptInterface` 方法"
+  android-webview.weak_csp: "meta Content-Security-Policy 含有 {tokens}"

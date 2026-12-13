@@ -137,7 +137,8 @@ impl Arquivo {
         &self.limpo
     }
 
-    fn codigo(&self, i: usize) -> bool {
+    /// `true` se o byte `i` é código (fora de cadeia; comentário já virou espaço).
+    pub fn em_codigo(&self, i: usize) -> bool {
         !self.em_cadeia.get(i).copied().unwrap_or(false)
     }
 
@@ -156,7 +157,7 @@ impl Arquivo {
         let mut pilha: Vec<usize> = Vec::new();
         let mut blocos: Vec<Bloco> = Vec::new();
         for i in 0..b.len() {
-            if !self.codigo(i) {
+            if !self.em_codigo(i) {
                 continue;
             }
             match b[i] {
@@ -187,12 +188,12 @@ impl Arquivo {
             j -= 1;
         }
         let mut argumento: Option<String> = None;
-        if j > 0 && b[j - 1] == b')' && self.codigo(j - 1) {
+        if j > 0 && b[j - 1] == b')' && self.em_codigo(j - 1) {
             // Volta até o `(` que casa, fora de cadeia.
             let mut prof = 0i32;
             let mut k = j - 1;
             loop {
-                if self.codigo(k) {
+                if self.em_codigo(k) {
                     match b[k] {
                         b')' => prof += 1,
                         b'(' => {
@@ -247,6 +248,26 @@ impl Arquivo {
         nomes
     }
 
+    /// As posições dos `{` dos blocos que envolvem `pos`, do mais interno ao mais externo.
+    pub fn aberturas(&self, pos: usize) -> Vec<usize> {
+        let mut v: Vec<usize> = self
+            .blocos
+            .iter()
+            .filter(|bl| bl.abre < pos && pos < bl.fecha)
+            .map(|bl| bl.abre)
+            .collect();
+        v.sort_unstable_by(|a, b| b.cmp(a));
+        v
+    }
+
+    /// Onde fecha o bloco que abre em `abre` (o fim do texto se nunca fecha).
+    pub fn fecha(&self, abre: usize) -> Option<usize> {
+        self.blocos
+            .iter()
+            .find(|bl| bl.abre == abre)
+            .map(|bl| bl.fecha)
+    }
+
     /// Os nomes dos blocos que envolvem `pos`, do mais externo ao mais interno, já achatados.
     pub fn ancestrais(&self, pos: usize) -> Vec<&str> {
         let mut v: Vec<&Bloco> = self
@@ -280,7 +301,7 @@ impl Arquivo {
     pub fn atribuicoes(&self, chaves: &[&str]) -> Vec<Atribuicao> {
         let mut v = Vec::new();
         for m in IDENT.find_iter(&self.limpo) {
-            if !self.codigo(m.start()) {
+            if !self.em_codigo(m.start()) {
                 continue;
             }
             let palavra = m.as_str();

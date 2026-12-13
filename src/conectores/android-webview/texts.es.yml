@@ -25,3 +25,10 @@ android-webview.weak-csp:
   title: "CSP débil en HTML embebido"
   why: "Sin una Content-Security-Policy restrictiva, los scripts inyectados se ejecutan sin límite."
   how_to_fix: "Agregue una CSP restrictiva al HTML embebido, sin `unsafe-inline` ni `unsafe-eval`."
+
+messages:
+  android-webview.bridge_methods: "la interfaz `{name}` expone `{class}` al JavaScript de la página: {methods}"
+  android-webview.bridge_no_methods: "la interfaz `{name}` expone `{class}`, sin ningún método `@JavascriptInterface` encontrado"
+  android-webview.bridge_unresolved: "la interfaz `{name}` expone un objeto cuya clase no se encontró en el mismo archivo o paquete"
+  android-webview.check_bridge: "liste a mano los métodos `@JavascriptInterface` del objeto pasado al puente"
+  android-webview.weak_csp: "meta Content-Security-Policy con {tokens}"
