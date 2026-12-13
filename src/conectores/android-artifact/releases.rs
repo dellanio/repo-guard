@@ -8,7 +8,10 @@ use crate::conectores::github::api::{Api, Falha, Lido};
 use crate::conectores::github::http::{ClienteHttp, ErroDownload, ErroHttp, Token};
 use crate::i18n::{Msg, msg};
 use serde_json::Value;
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 /// Teto de `public_releases`.
 pub const MAX_RELEASES: u32 = 100;
@@ -19,6 +22,62 @@ pub struct FonteGithub {
     pub alvo: Alvo,
     pub cliente: Arc<dyn ClienteHttp>,
     pub token: Option<Token>,
+    /// Onde baixar: a pasta do orquestrador. Sem ela, nada é baixado.
+    pub area: Option<AreaDeDownload>,
+}
+
+/// A pasta dos downloads e o sinal de parada, ambos do orquestrador (fora da thread do validador).
+#[derive(Clone, Debug)]
+pub struct AreaDeDownload {
+    pub pasta: PathBuf,
+    pub cancelar: Arc<AtomicBool>,
+}
+
+impl AreaDeDownload {
+    pub fn cancelada(&self) -> bool {
+        self.cancelar.load(Ordering::Relaxed)
+    }
+}
+
+/// O dono da pasta dos downloads: o orquestrador cria antes de rodar os validadores e o solta depois
+/// que eles voltam ou estouram o tempo. Ao ser solto, liga o sinal de parada (o download em andamento
+/// para no próximo pedaço) e apaga a pasta, tentando de novo por alguns segundos enquanto um arquivo
+/// ainda está aberto.
+pub struct DonoDaArea {
+    area: AreaDeDownload,
+    _pasta: tempfile::TempDir,
+}
+
+impl DonoDaArea {
+    pub fn criar() -> std::io::Result<DonoDaArea> {
+        let pasta = tempfile::Builder::new()
+            .prefix("repoguard-artefato")
+            .tempdir()?;
+        Ok(DonoDaArea {
+            area: AreaDeDownload {
+                pasta: pasta.path().to_path_buf(),
+                cancelar: Arc::new(AtomicBool::new(false)),
+            },
+            _pasta: pasta,
+        })
+    }
+
+    pub fn area(&self) -> AreaDeDownload {
+        self.area.clone()
+    }
+}
+
+impl Drop for DonoDaArea {
+    fn drop(&mut self) {
+        self.area.cancelar.store(true, Ordering::Relaxed);
+        for _ in 0..100 {
+            match std::fs::remove_dir_all(&self.area.pasta) {
+                Ok(()) => return,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+                Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,7 +150,7 @@ fn detalhe_da_recusa(l: &Lido) -> String {
 
 /// Confere que o repositório pode ser lido (sem isso, um 404 em `/releases/latest` seria ambíguo).
 pub fn conferir_repositorio(api: &Api, alvo: &Alvo) -> Result<(), Msg> {
-    let erro = |d: String| msg::android_artifact_releases_unreadable(alvo, d);
+    let erro = |d: String| msg::android_artifact_releases_unreadable(d, alvo);
     match api.get(&format!("/repos/{alvo}")) {
         Ok(l) if l.sucesso() => Ok(()),
         Ok(l) => Err(erro(detalhe_da_recusa(&l))),
@@ -101,7 +160,7 @@ pub fn conferir_repositorio(api: &Api, alvo: &Alvo) -> Result<(), Msg> {
 
 /// O último Release publicado; `None` quando o repositório não tem nenhum (404).
 pub fn ler_ultimo(api: &Api, alvo: &Alvo) -> Result<Option<Release>, Msg> {
-    let erro = |d: String| msg::android_artifact_releases_unreadable(alvo, d);
+    let erro = |d: String| msg::android_artifact_releases_unreadable(d, alvo);
     match api.get(&format!("/repos/{alvo}/releases/latest")) {
         Ok(l) if l.status == 404 => Ok(None),
         Ok(l) if l.sucesso() => release_de_json(&l.json)
@@ -115,7 +174,7 @@ pub fn ler_ultimo(api: &Api, alvo: &Alvo) -> Result<Option<Release>, Msg> {
 /// Os `n` Releases mais recentes (uma página, sem rascunhos).
 pub fn ler_recentes(api: &Api, alvo: &Alvo, n: u32) -> Result<Vec<Release>, Msg> {
     let n = n.clamp(1, MAX_RELEASES);
-    let erro = |d: String| msg::android_artifact_releases_unreadable(alvo, d);
+    let erro = |d: String| msg::android_artifact_releases_unreadable(d, alvo);
     match api.get(&format!("/repos/{alvo}/releases?per_page={n}")) {
         Ok(l) if l.sucesso() => l
             .json
@@ -142,5 +201,8 @@ pub fn motivo_do_download(e: ErroDownload, limite_mib: u64) -> Msg {
             msg::android_artifact_download_failed("redirect outside GitHub download hosts")
         }
         ErroDownload::Gravacao => msg::android_artifact_download_failed("cannot write the file"),
+        ErroDownload::Cancelado => {
+            msg::android_artifact_download_failed("stopped at the validator time limit")
+        }
     }
 }

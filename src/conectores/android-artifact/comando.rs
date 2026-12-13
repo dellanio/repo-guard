@@ -2,7 +2,7 @@
 //! mesmo relatório do `scan` (cobertura local vazia, `history = artifact_only`). Nenhum artefato avaliado
 //! leva o código de saída a pelo menos 2, como o `github check` sem nada validado.
 
-use super::releases::FonteGithub;
+use super::releases::{DonoDaArea, FonteGithub};
 use super::{AndroidArtifact, Entrada, ID, escopo_do_codigo};
 use crate::conectores::github::Acesso;
 use crate::conectores::github::alvo::Alvo;
@@ -10,7 +10,7 @@ use crate::config::carregar_config;
 use crate::escopo::{Escopo, descobrir_raiz};
 use crate::i18n::{Idioma, Msg, msg};
 use crate::modelo::{Perfil, Visibilidade};
-use crate::politica::{LimiteFalha, avaliar};
+use crate::politica::{LimiteFalha, Veredito, avaliar};
 use crate::relatorio::{CoberturaEscopo, Relatorio};
 use crate::scan::{ErroScan, nome_perfil};
 use crate::stack::Stack;
@@ -82,12 +82,16 @@ pub fn executar_artifact_check(
         ));
     }
     let mut v = AndroidArtifact::de_arquivos(entradas);
+    // A pasta dos downloads é desta função, fora da thread do validador: apagada ao sair.
+    let mut area_de_download: Option<DonoDaArea> = None;
     if let Some(alvo) = alvo {
         let Acesso { cliente, token } = acesso();
+        area_de_download = DonoDaArea::criar().ok();
         v = v.com_github(FonteGithub {
             alvo,
             cliente,
             token,
+            area: area_de_download.as_ref().map(DonoDaArea::area),
         });
     }
     let mut cobertura = CoberturaEscopo::de(&Escopo::vazio(raiz.clone()));
@@ -108,8 +112,20 @@ pub fn executar_artifact_check(
     let avaliado = resultados
         .iter()
         .any(|r| r.cobertura.itens_varridos > 0 && !matches!(r.estado, EstadoValidador::Pulado(_)));
+    drop(area_de_download);
     let mut avaliacao = avaliar(&resultados, perfil, visibilidade, &cfg, o.fail_on, hoje);
-    if !avaliado && o.fail_on != Some(LimiteFalha::Nunca) {
+    // Aqui o artefato é o assunto do comando: arquivo ilegível ou só em parte verificado (fora o que um
+    // waiver aceitou) nunca deixa o resumo de segurança em "safe".
+    let parcial = avaliacao.nao_verificados.iter().any(|n| n.validador == ID);
+    if (parcial || !avaliado)
+        && matches!(
+            avaliacao.veredito,
+            Veredito::Seguro | Veredito::ComRessalvas
+        )
+    {
+        avaliacao.veredito = Veredito::NaoVerificado;
+    }
+    if avaliacao.veredito == Veredito::NaoVerificado && o.fail_on != Some(LimiteFalha::Nunca) {
         avaliacao.codigo_saida = avaliacao.codigo_saida.max(2);
     }
     let conferir_a_mao = resultados

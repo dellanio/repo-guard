@@ -5,8 +5,9 @@
 //! Fontes: arquivos (`repoguard artifact check`), o último Release do GitHub (`scan --github` numa
 //! stack Android e `artifact check --github`) ou nenhuma (o `scan` offline). A coleta (listar, baixar,
 //! ler e verificar) acontece uma vez, no `aplica`, para que "nenhum artefato" possa sair como `pulado`
-//! em `poc`/`standard` e como `not_verified` em `production`. Os downloads vão para uma pasta temporária
-//! apagada ao fim da coleta.
+//! em `poc`/`standard` e como `not_verified` em `production`. Os downloads vão para a pasta temporária
+//! do orquestrador ([`releases::DonoDaArea`]), que a apaga depois que o validador volta ou estoura o
+//! tempo; cada arquivo também é apagado logo depois de lido.
 
 pub mod apksigner;
 pub mod artefato;
@@ -22,7 +23,7 @@ pub mod versao;
 pub use apksigner::ResultadoApksigner;
 use artefato::{Leitura, MAX_ARQUIVO, Parte, Tipo, ler_arquivo};
 use manifesto::Campo;
-use releases::{FonteGithub, Release};
+use releases::{AreaDeDownload, FonteGithub, Release};
 use versao::{Defasagem, VersaoCodigo, comparar, versao_do_codigo};
 
 use crate::conectores::github::api::Api;
@@ -210,8 +211,10 @@ impl AndroidArtifact {
         })
     }
 
+    /// O `apksigner` em todo `.apk` com alguma assinatura (v1, v2 ou v3), mesmo quando nenhum certificado
+    /// pôde ser extraído: é ele quem decide se uma assinatura que este leitor não entendeu vale.
     fn verificar(&self, tipo: Tipo, caminho: &Path, l: &Leitura) -> ResultadoApksigner {
-        if tipo != Tipo::Apk || l.certificados.is_empty() {
+        if tipo != Tipo::Apk || !(l.v1 || l.v2 || l.v3) {
             return ResultadoApksigner::Ausente;
         }
         (self.verificador)(caminho)
@@ -224,44 +227,24 @@ impl AndroidArtifact {
             return;
         }
         let ultimo = match releases::ler_ultimo(&api, &g.alvo) {
-            Ok(Some(r)) => r,
-            Ok(None) => {
-                c.sem_artefato = Some(msg::android_artifact_no_release(&g.alvo));
-                return;
-            }
+            Ok(r) => r,
             Err(m) => {
                 c.erro = Some(m);
                 return;
             }
         };
-        if ultimo.assets.is_empty() {
-            c.sem_artefato = Some(msg::android_artifact_no_asset(&ultimo.tag));
-        }
-        c.tentados += ultimo.assets.len();
-        let Ok(pasta) = tempfile::Builder::new()
-            .prefix("repoguard-artefato")
-            .tempdir()
-        else {
-            c.erro = Some(msg::android_artifact_download_failed(
-                "cannot create a temporary folder",
-            ));
-            return;
-        };
-        let mut baixa = Baixa {
-            fonte: g,
-            pasta: pasta.path(),
-            n: 0,
-            orcamento: MAX_DOWNLOAD_TOTAL,
-        };
-        let atuais = self.baixar_release(&mut baixa, &ultimo, c, true);
-        c.atuais.extend(atuais);
+        // Em público, os N mais recentes (pré-releases incluídos) são lidos sempre, tenha ou não o
+        // último um artefato, e mesmo sem "latest" (repositório só com pré-releases).
+        let mut antigos: Vec<Release> = Vec::new();
+        let mut lista_lida = false;
         if ctx.visibilidade == Visibilidade::Publica {
             match releases::ler_recentes(&api, &g.alvo, ctx.config.releases_publicos) {
                 Ok(lista) => {
-                    for r in lista.into_iter().filter(|r| r.id != ultimo.id) {
-                        let lidos = self.baixar_release(&mut baixa, &r, c, false);
-                        c.antigos.push((r, lidos));
-                    }
+                    lista_lida = true;
+                    antigos = lista
+                        .into_iter()
+                        .filter(|r| ultimo.as_ref().is_none_or(|u| u.id != r.id))
+                        .collect();
                 }
                 Err(m) => c.nao_verificados.push(nv(
                     Texto::Msg(msg::android_artifact_old_releases()),
@@ -270,7 +253,39 @@ impl AndroidArtifact {
                 )),
             }
         }
-        // `pasta` sai de escopo aqui: os downloads somem antes do relatório.
+        let n_ultimo = ultimo.as_ref().map_or(0, |u| u.assets.len());
+        let n_antigos: usize = antigos.iter().map(|r| r.assets.len()).sum();
+        c.tentados += n_ultimo + n_antigos;
+        if n_ultimo + n_antigos == 0 {
+            c.sem_artefato = Some(match &ultimo {
+                Some(u) => msg::android_artifact_no_asset(&u.tag),
+                None if lista_lida && !antigos.is_empty() => {
+                    msg::android_artifact_no_asset(&antigos[0].tag)
+                }
+                None => msg::android_artifact_no_release(&g.alvo),
+            });
+            return;
+        }
+        let Some(area) = &g.area else {
+            c.erro = Some(msg::android_artifact_download_failed(
+                "cannot create a temporary folder",
+            ));
+            return;
+        };
+        let mut baixa = Baixa {
+            fonte: g,
+            area,
+            n: 0,
+            orcamento: MAX_DOWNLOAD_TOTAL,
+        };
+        if let Some(u) = &ultimo {
+            let atuais = self.baixar_release(&mut baixa, u, c, true);
+            c.atuais.extend(atuais);
+        }
+        for r in antigos {
+            let lidos = self.baixar_release(&mut baixa, &r, c, false);
+            c.antigos.push((r, lidos));
+        }
     }
 
     /// Baixa e lê os assets de um Release. Só os do último passam pelo `apksigner`.
@@ -283,6 +298,9 @@ impl AndroidArtifact {
     ) -> Vec<Avaliado> {
         let mut lidos = Vec::new();
         for a in &r.assets {
+            if b.area.cancelada() {
+                break;
+            }
             let nome = format!("{}/{}", r.tag, a.nome);
             let pular = |c: &mut Coleta, m: Msg| {
                 c.nao_verificados.push(nv(
@@ -307,14 +325,16 @@ impl AndroidArtifact {
                 Tipo::Apk => "apk",
                 Tipo::Aab => "aab",
             };
-            let destino = b.pasta.join(format!("{}.{ext}", b.n));
+            let destino = b.area.pasta.join(format!("{}.{ext}", b.n));
             let caminho = format!("/repos/{}/releases/assets/{}", b.fonte.alvo, a.id);
             let limite = MAX_ARQUIVO.min(b.orcamento);
-            match b
-                .fonte
-                .cliente
-                .baixar(&caminho, b.fonte.token.as_ref(), &destino, limite)
-            {
+            match b.fonte.cliente.baixar(
+                &caminho,
+                b.fonte.token.as_ref(),
+                &destino,
+                limite,
+                &b.area.cancelar,
+            ) {
                 Ok(bytes) => {
                     b.orcamento = b.orcamento.saturating_sub(bytes);
                     let leitura = ler_arquivo(&destino, a.tipo);
@@ -344,7 +364,7 @@ impl AndroidArtifact {
 /// Estado dos downloads de uma coleta.
 struct Baixa<'a> {
     fonte: &'a FonteGithub,
-    pasta: &'a Path,
+    area: &'a AreaDeDownload,
     /// Contador para o nome do arquivo temporário (nunca o nome do asset).
     n: usize,
     /// Bytes que ainda podem ser baixados.
@@ -462,10 +482,11 @@ impl Validador for AndroidArtifact {
                 s.criticas.push(critica(
                     "android-artifact.insecure-old-release",
                     &r.tag,
+                    // Argumentos em ordem alfabética do marcador: assets, problems, tag.
                     msg::android_artifact_evidence_old_release(
-                        &r.tag,
-                        problemas.join(", "),
                         assets.join(", "),
+                        problemas.join(", "),
+                        &r.tag,
                     ),
                 ));
             }
@@ -478,7 +499,8 @@ fn registrar_falhas(a: &Avaliado, s: &mut SaidaValidador) {
     for (parte, f) in &a.leitura.falhas {
         s.nao_verificados.push(nv(
             Texto::literal(&a.nome),
-            msg::android_artifact_unreadable(nome_da_parte(*parte), f.detalhe()),
+            // Ordem alfabética do marcador: detail, part.
+            msg::android_artifact_unreadable(f.detalhe(), nome_da_parte(*parte)),
             msg::android_artifact_fix_unreadable(),
         ));
     }
@@ -500,11 +522,23 @@ fn avaliar(
     let nome = a.nome.as_str();
     let falhou = |p: Parte| l.falhas.iter().any(|(x, _)| *x == p);
 
-    if let Some(c) = l.certificados.iter().find(|c| c.e_debug()) {
+    // Um certificado de debug em qualquer signatário de qualquer esquema.
+    let debug: Vec<_> = l.certificados.iter().filter(|c| c.e_debug()).collect();
+    if let Some(c) = debug.first() {
+        let mut esquemas: Vec<&str> = Vec::new();
+        for e in debug.iter().flat_map(|d| d.esquemas.iter()) {
+            if !esquemas.contains(e) {
+                esquemas.push(e);
+            }
+        }
         s.criticas.push(critica(
             "android-artifact.debug-certificate",
             nome,
-            msg::android_artifact_evidence_debug_certificate(c.subject_texto()),
+            // Ordem alfabética do marcador: schemes, subject.
+            msg::android_artifact_evidence_debug_certificate(
+                esquemas.join(", "),
+                c.subject_texto(),
+            ),
         ));
     }
     if let Some(m) = &l.manifesto {
@@ -561,14 +595,25 @@ fn avaliar(
     defasagem(a, codigo, head, s);
 }
 
-/// Sem `apksigner` (e sempre no `.aab`), o certificado foi lido mas a assinatura não foi conferida.
+/// Sem `apksigner` (e sempre no `.aab`), o certificado foi lido mas a assinatura não foi conferida. Um
+/// `.apk` só fica sem `not_verified` com ao menos um certificado lido e o `apksigner` aprovando, ou com o
+/// `apksigner` aprovando quando nenhum certificado pôde ser extraído.
 fn verificacao_criptografica(a: &Avaliado, s: &mut SaidaValidador) {
     let l = &a.leitura;
     let nome = a.nome.as_str();
     let item = |motivo: Msg, como: Msg| nv(Texto::literal(nome), motivo, como);
-    if l.certificados.is_empty() {
-        let falhou_cert = l.falhas.iter().any(|(p, _)| *p == Parte::Certificado);
-        if l.tipo == Tipo::Aab && !falhou_cert {
+    // Falha já registrada na assinatura ou num certificado: o `not_verified` dela basta.
+    let falhou = l
+        .falhas
+        .iter()
+        .any(|(p, _)| matches!(p, Parte::Assinatura | Parte::Certificado));
+    if l.tipo == Tipo::Aab {
+        if !l.certificados.is_empty() {
+            s.nao_verificados.push(item(
+                msg::android_artifact_signature_not_verified(),
+                msg::android_artifact_fix_aab_signature(),
+            ));
+        } else if !falhou {
             s.nao_verificados.push(item(
                 msg::android_artifact_no_certificate(),
                 msg::android_artifact_fix_aab_signature(),
@@ -576,15 +621,16 @@ fn verificacao_criptografica(a: &Avaliado, s: &mut SaidaValidador) {
         }
         return;
     }
-    if l.tipo == Tipo::Aab {
-        s.nao_verificados.push(item(
-            msg::android_artifact_signature_not_verified(),
-            msg::android_artifact_fix_aab_signature(),
-        ));
-        return;
-    }
     match &a.verificacao {
         ResultadoApksigner::Verificado => {}
+        ResultadoApksigner::Ausente if l.certificados.is_empty() => {
+            if !falhou {
+                s.nao_verificados.push(item(
+                    msg::android_artifact_no_certificate(),
+                    msg::android_artifact_fix_apksigner(),
+                ));
+            }
+        }
         ResultadoApksigner::Ausente => s.nao_verificados.push(item(
             msg::android_artifact_signature_not_verified(),
             msg::android_artifact_fix_apksigner(),
@@ -633,12 +679,13 @@ fn defasagem(
         Defasagem::Defasado { artefato, codigo } => {
             let release = a.release.as_ref().and_then(data_do_release);
             let ev = match (release, head) {
+                // Ordem alfabética do marcador: artifact, code, file, head, release.
                 (Some(r), Some(h)) => msg::android_artifact_evidence_outdated_dates(
                     artefato,
                     codigo,
                     &cod.arquivo,
-                    r,
                     h,
+                    r,
                 ),
                 _ => msg::android_artifact_evidence_outdated(artefato, codigo, &cod.arquivo),
             };

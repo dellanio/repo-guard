@@ -8,6 +8,7 @@ use crate::ferramentas::executar::rodar_em;
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// O único host que o conector chama.
@@ -138,6 +139,8 @@ pub enum ErroDownload {
     AcimaDoLimite,
     /// Não foi possível gravar o arquivo de destino.
     Gravacao,
+    /// O orquestrador pediu a parada (tempo-limite do validador).
+    Cancelado,
 }
 
 /// Hosts para onde o download de asset pode ser redirecionado (sempre em HTTPS e sem o token).
@@ -164,16 +167,18 @@ pub trait ClienteHttp: Send + Sync {
     fn get(&self, caminho: &str, token: Option<&Token>) -> Result<Resposta, ErroHttp>;
 
     /// Baixa o corpo binário de `caminho` (um asset: `/repos/{o}/{r}/releases/assets/{id}`) para
-    /// `destino`, com no máximo `limite` bytes. O padrão falha: só o cliente real e os falsos dos testes
-    /// que o implementam baixam algo.
+    /// `destino`, com no máximo `limite` bytes. `cancelar` é conferido entre os pedaços do corpo: ligado,
+    /// o arquivo parcial é apagado e o download volta com [`ErroDownload::Cancelado`]. O padrão falha:
+    /// só o cliente real e os falsos dos testes que o implementam baixam algo.
     fn baixar(
         &self,
         caminho: &str,
         token: Option<&Token>,
         destino: &Path,
         limite: u64,
+        cancelar: &AtomicBool,
     ) -> Result<u64, ErroDownload> {
-        let _ = (caminho, token, destino, limite);
+        let _ = (caminho, token, destino, limite, cancelar);
         Err(ErroDownload::Rede(ErroHttp::Conexao))
     }
 }
@@ -251,6 +256,7 @@ impl ClienteHttp for ClienteUreq {
         token: Option<&Token>,
         destino: &Path,
         limite: u64,
+        cancelar: &AtomicBool,
     ) -> Result<u64, ErroDownload> {
         if !caminho.starts_with('/') {
             return Err(ErroDownload::Rede(ErroHttp::Conexao));
@@ -297,14 +303,31 @@ impl ClienteHttp for ClienteUreq {
             return Err(ErroDownload::Status(r.status().as_u16()));
         }
         let mut arquivo = std::fs::File::create(destino).map_err(|_| ErroDownload::Gravacao)?;
-        let mut leitor = std::io::Read::take(r.body_mut().as_reader(), limite + 1);
-        let n = std::io::copy(&mut leitor, &mut arquivo)
-            .map_err(|_| ErroDownload::Rede(ErroHttp::Conexao))?;
-        if n > limite {
+        let mut leitor = r.body_mut().as_reader();
+        let mut pedaco = vec![0u8; 64 << 10];
+        let mut n: u64 = 0;
+        let resultado = loop {
+            if cancelar.load(Ordering::Relaxed) {
+                break Err(ErroDownload::Cancelado);
+            }
+            let lidos = match std::io::Read::read(&mut leitor, &mut pedaco) {
+                Ok(0) => break Ok(n),
+                Ok(k) => k,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break Err(ErroDownload::Rede(ErroHttp::Conexao)),
+            };
+            n += lidos as u64;
+            if n > limite {
+                break Err(ErroDownload::AcimaDoLimite);
+            }
+            if std::io::Write::write_all(&mut arquivo, &pedaco[..lidos]).is_err() {
+                break Err(ErroDownload::Gravacao);
+            }
+        };
+        if resultado.is_err() {
             drop(arquivo);
             let _ = std::fs::remove_file(destino);
-            return Err(ErroDownload::AcimaDoLimite);
         }
-        Ok(n)
+        resultado
     }
 }
