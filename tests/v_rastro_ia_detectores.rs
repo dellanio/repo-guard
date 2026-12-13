@@ -1,0 +1,354 @@
+//! Detectores puros de rastro de IA. Todo marcador é montado em tempo de execução, para que a
+//! auto-varredura do repo-guard não acuse este arquivo.
+
+use repoguard::conectores::rastro_ia::detectores::*;
+
+const TRANSCRIPT: &str = "ai-traces.transcript";
+const ENVELOPE: &str = "ai-traces.prompt-envelope";
+const DIALOGUE: &str = "ai-traces.dialogue";
+const LINK: &str = "ai-traces.conversation-link";
+const PHRASE: &str = "ai-traces.chat-phrase";
+const NOTE: &str = "ai-traces.conversation-note";
+const TRAILER: &str = "ai-traces.agent-trailer";
+
+fn regras(caminho: Option<&str>, texto: &str) -> Vec<&'static str> {
+    detectar_conteudo(caminho, texto.as_bytes())
+        .iter()
+        .map(|a| a.regra)
+        .collect()
+}
+
+fn acusa(caminho: Option<&str>, texto: &str, regra: &str) {
+    let r = regras(caminho, texto);
+    assert!(
+        r.contains(&regra),
+        "esperava {regra} em {texto:?}, veio {r:?}"
+    );
+}
+
+fn ignora(caminho: Option<&str>, texto: &str) {
+    let r = regras(caminho, texto);
+    assert!(r.is_empty(), "nao esperava achado em {texto:?}, veio {r:?}");
+}
+
+fn tag(nome: &str) -> String {
+    ["<", nome, ">"].concat()
+}
+fn fecha(nome: &str) -> String {
+    ["</", nome, ">"].concat()
+}
+fn papel(p: &str) -> String {
+    ["{\"ro", "le\": \"", p, "\", \"content\": \"oi\"}"].concat()
+}
+fn rotulo(r: &str) -> String {
+    [r, ":"].concat()
+}
+
+#[test]
+fn transcricao_json_com_os_dois_lados() {
+    let t = format!("[{},\n{}]\n", papel("user"), papel("assistant"));
+    acusa(Some("dump/sessao.json"), &t, TRANSCRIPT);
+    acusa(Some("sessao.jsonl"), &t, TRANSCRIPT);
+    acusa(Some("LOG"), &t, TRANSCRIPT);
+    acusa(None, &t, TRANSCRIPT);
+}
+
+#[test]
+fn transcricao_com_tool_use() {
+    let t = ["{\"ty", "pe\": \"tool", "_use\", \"name\": \"x\"}"].concat();
+    acusa(Some("a.jsonl"), &t, TRANSCRIPT);
+}
+
+#[test]
+fn transcricao_um_lado_so_ou_em_codigo_nao_acusa() {
+    ignora(Some("a.json"), &papel("user"));
+    let t = format!("msgs = [{}, {}]\n", papel("user"), papel("assistant"));
+    ignora(Some("cliente.py"), &t);
+    ignora(Some("src/chat.ts"), &t);
+}
+
+#[test]
+fn conversations_json_com_um_lado_acusa() {
+    acusa(
+        Some("export/conversations.json"),
+        &papel("user"),
+        TRANSCRIPT,
+    );
+}
+
+#[test]
+fn envelope_de_prompt_colado() {
+    for nome in [
+        ["USER", "_REQUEST"].concat(),
+        ["SYSTEM", "_MESSAGE"].concat(),
+        ["EXTREMELY", "_IMPORTANT"].concat(),
+        ["system", "-reminder"].concat(),
+        ["pasted", "_content"].concat(),
+    ] {
+        let t = format!("texto\n{}\nconteudo\n{}\n", tag(&nome), fecha(&nome));
+        acusa(Some("notas.md"), &t, ENVELOPE);
+    }
+    acusa(
+        Some("a.txt"),
+        &["ver ", "conversation", "://abc123"].concat(),
+        ENVELOPE,
+    );
+    acusa(
+        Some("a.txt"),
+        &["Dispatch", " ID: d-12345678"].concat(),
+        ENVELOPE,
+    );
+}
+
+#[test]
+fn envelope_citado_entre_crases_ou_aspas_nao_acusa() {
+    let nome = ["system", "-reminder"].concat();
+    ignora(
+        Some("README.md"),
+        &format!("Marcadores como `{}` mostram texto colado.", tag(&nome)),
+    );
+    ignora(
+        Some("conector.yml"),
+        &format!("why: \"Markers such as \\\"{}\\\" show\"", tag(&nome)),
+    );
+    ignora(Some("a.txt"), "conversation:// sozinho");
+}
+
+#[test]
+fn envelope_evidencia_e_so_a_tag() {
+    let nome = ["EXTREMELY", "_IMPORTANT"].concat();
+    let segredo = "conteudo-que-nao-pode-sair";
+    let t = format!("{}\n{segredo}\n{}\n", tag(&nome), fecha(&nome));
+    let a = detectar_conteudo(Some("a.md"), t.as_bytes());
+    assert!(!a.is_empty());
+    for x in &a {
+        assert!(!x.evidencia.contains(segredo), "{}", x.evidencia);
+    }
+    assert_eq!(a[0].linha, 1);
+    assert_eq!(a[0].evidencia, tag(&nome));
+}
+
+#[test]
+fn dialogo_com_duas_alternancias() {
+    let t = format!(
+        "{} oi\n{} ola\n{} tudo bem?\n",
+        rotulo("User"),
+        rotulo("Assistant"),
+        rotulo("User")
+    );
+    acusa(Some("conversa.md"), &t, DIALOGUE);
+    let t = format!(
+        "**{}** a\n\n**{}** b\n\n**{}** c\n",
+        rotulo("Usuário"),
+        rotulo("Claude"),
+        rotulo("Usuário")
+    );
+    acusa(Some("x.md"), &t, DIALOGUE);
+    let t = format!(
+        "> {} a\n> {} b\n> {} c\n> {} d\n",
+        rotulo("Human"),
+        rotulo("Codex"),
+        rotulo("Human"),
+        rotulo("Hermes")
+    );
+    acusa(Some("x.md"), &t, DIALOGUE);
+}
+
+#[test]
+fn dialogo_com_uma_troca_so_ou_no_meio_da_linha_nao_acusa() {
+    ignora(
+        Some("x.md"),
+        &format!("{} a\n{} b\n", rotulo("User"), rotulo("Assistant")),
+    );
+    ignora(
+        Some("x.md"),
+        &format!(
+            "Trocas entre `{}` e `{}` e `{}`.\n",
+            rotulo("User"),
+            rotulo("Assistant"),
+            rotulo("User")
+        ),
+    );
+    ignora(
+        Some("x.yml"),
+        &format!(
+            "{} a\n{} b\n{} c\n",
+            rotulo("user"),
+            rotulo("assistant"),
+            rotulo("user")
+        ),
+    );
+}
+
+#[test]
+fn dialogo_evidencia_mascarada() {
+    let t = format!(
+        "{} segredo1\n{} segredo2\n{} segredo3\n",
+        rotulo("User"),
+        rotulo("Assistant"),
+        rotulo("User")
+    );
+    let a = detectar_conteudo(Some("x.md"), t.as_bytes());
+    let d: Vec<_> = a.iter().filter(|x| x.regra == DIALOGUE).collect();
+    assert_eq!(d.len(), 1);
+    assert!(!d[0].evidencia.contains("segredo"));
+    assert_eq!(d[0].linha, 1);
+}
+
+#[test]
+fn links_de_conversa() {
+    for base in [
+        ["https://chat", "gpt.com/share/"].concat(),
+        ["https://chat.open", "ai.com/share/"].concat(),
+        ["https://cla", "ude.ai/share/"].concat(),
+        ["https://cla", "ude.ai/chat/"].concat(),
+        ["https://g.co/gem", "ini/share/"].concat(),
+        ["https://gemini.goo", "gle.com/share/"].concat(),
+        ["https://aistudio.goo", "gle.com/app/prompts/"].concat(),
+    ] {
+        let t = format!("veja {base}0a1b2c3d4e5f6789\n");
+        acusa(Some("README.md"), &t, LINK);
+        let a = detectar_conteudo(Some("README.md"), t.as_bytes());
+        assert!(!a[0].evidencia.contains("0a1b2c3d"), "{}", a[0].evidencia);
+    }
+}
+
+#[test]
+fn link_sem_id_ou_so_dominio_nao_acusa() {
+    ignora(
+        Some("README.md"),
+        &[
+            "links como `cla",
+            "ude.ai/share/` e https://aistudio.goo",
+            "gle.com/",
+        ]
+        .concat(),
+    );
+    ignora(
+        Some("README.md"),
+        &["https://notchat", "gpt.com/share/0a1b2c3d4e5f"].concat(),
+    );
+}
+
+#[test]
+fn frases_de_chat() {
+    for f in [
+        ["As an AI ", "language model, I cannot"].concat(),
+        ["Claro! Aqui ", "está o código"].concat(),
+        ["Certainly! Here's ", "the fix"].concat(),
+        ["Bien sûr ! ", "Voici le code"].concat(),
+        ["作为一个AI", "语言模型"].concat(),
+    ] {
+        acusa(Some("a.md"), &f, PHRASE);
+    }
+}
+
+#[test]
+fn frase_citada_nao_acusa() {
+    ignora(
+        Some("conector.yml"),
+        &[
+            "why: \"Text like \\\"Of course! ",
+            "Here is...\\\" suggests\"",
+        ]
+        .concat(),
+    );
+    ignora(
+        Some("texts.yml"),
+        &["Texto como \"Claro! ", "Aqui está...\" sugere"].concat(),
+    );
+}
+
+#[test]
+fn nota_de_conversa() {
+    acusa(
+        Some("docs/a.md"),
+        &["Isso foi decidiu ", "na conversa de ontem"].concat(),
+        NOTE,
+    );
+    acusa(
+        Some("a.md"),
+        &["texto colado ", "na sessão anterior"].concat(),
+        NOTE,
+    );
+    acusa(
+        Some("a.md"),
+        &["We decided ", "in the conversation to drop it"].concat(),
+        NOTE,
+    );
+    ignora(
+        Some("README.md"),
+        &[
+            "Internal notes such as \"decided ",
+            "in the conversation\".",
+        ]
+        .concat(),
+    );
+    ignora(
+        Some("README.pt-BR.md"),
+        &["Notas como “decidiu ", "na conversa”."].concat(),
+    );
+}
+
+#[test]
+fn trailers_de_agente() {
+    let msg = [
+        "fix: algo\n\nCo-Authored-By: Cla",
+        "ude Opus <noreply@anthro",
+        "pic.com>\n",
+    ]
+    .concat();
+    let a = detectar_mensagem(msg.as_bytes());
+    assert!(a.iter().any(|x| x.regra == TRAILER), "{a:?}");
+    assert!(!a.iter().any(|x| x.evidencia.contains("noreply")));
+    let msg = ["feat\n\n🤖 Generated ", "with [Claude Code](https://x)\n"].concat();
+    assert!(
+        detectar_mensagem(msg.as_bytes())
+            .iter()
+            .any(|x| x.regra == TRAILER)
+    );
+    let msg = [
+        "feat\n\nCo-authored-by: ",
+        "Copilot <1+Copilot@users.noreply.github.com>\n",
+    ]
+    .concat();
+    assert!(
+        detectar_mensagem(msg.as_bytes())
+            .iter()
+            .any(|x| x.regra == TRAILER)
+    );
+}
+
+#[test]
+fn trailer_humano_ou_generated_sem_agente_nao_acusa() {
+    let msg = "fix\n\nCo-authored-by: Maria <maria@users.noreply.github.com>\n";
+    assert!(detectar_mensagem(msg.as_bytes()).is_empty());
+    let msg = "chore\n\nGenerated with cargo-dist\n";
+    assert!(detectar_mensagem(msg.as_bytes()).is_empty());
+    let msg = "docs: CONTRIBUTING proíbe Co-Authored-By e Generated with nas mensagens\n";
+    assert!(detectar_mensagem(msg.as_bytes()).is_empty());
+}
+
+#[test]
+fn mensagem_com_frase_de_chat() {
+    let msg = ["Of course! Here ", "is the updated function.\n"].concat();
+    let a = detectar_mensagem(msg.as_bytes());
+    assert!(a.iter().any(|x| x.regra == PHRASE), "{a:?}");
+}
+
+#[test]
+fn chave_muda_com_a_linha() {
+    let l1 = ["https://cla", "ude.ai/share/0a1b2c3d4e5f6789\n"].concat();
+    let l2 = ["https://cla", "ude.ai/share/ffffffff4e5f6789\n"].concat();
+    let a = detectar_conteudo(Some("a"), l1.as_bytes());
+    let b = detectar_conteudo(Some("a"), l2.as_bytes());
+    assert_ne!(a[0].chave, b[0].chave);
+}
+
+#[test]
+fn texto_limpo() {
+    ignora(
+        Some("README.md"),
+        "# Projeto\n\nUse `cargo test`. User: admin\nO assistente de instalação.\n",
+    );
+}

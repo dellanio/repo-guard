@@ -33,6 +33,9 @@ mod padrao_seguro;
 /// Público para os testes do parser, do mapeamento e do ambiente do Safe Anything.
 #[path = "patterns/mod.rs"]
 pub mod padroes;
+/// Público para os testes dos detectores puros de rastro de IA.
+#[path = "ai-traces/mod.rs"]
+pub mod rastro_ia;
 /// Público para os testes do parser e do mapeamento do relatório do Gitleaks.
 #[path = "secrets/mod.rs"]
 pub mod segredos;
