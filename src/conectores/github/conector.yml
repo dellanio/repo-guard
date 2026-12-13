@@ -169,6 +169,7 @@ rules:
 messages:
   github.invalid_target: "invalid GitHub repository `{value}`: use OWNER/REPO"
   github.not_validated_missing: "GitHub not validated: repository does not exist"
+  github.not_validated_failed: "GitHub not validated: {repository} could not be read (see not_verified)"
   github.validated: "GitHub validated: {repository} (visibility {visibility}, default branch {branch}, plan {plan})"
   github.unknown: "unknown"
   github.history_not_scanned: "local repository not scanned: `github check` reads only the GitHub settings"

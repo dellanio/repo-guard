@@ -93,6 +93,7 @@ github.inventory.*:
 messages:
   github.invalid_target: "无效的 GitHub 仓库 `{value}`：请使用 OWNER/REPO"
   github.not_validated_missing: "未验证 GitHub：仓库不存在"
+  github.not_validated_failed: "未验证 GitHub：无法读取 {repository}(见 not_verified)"
   github.validated: "已验证 GitHub：{repository}(可见性 {visibility}，默认分支 {branch}，套餐 {plan})"
   github.unknown: "未知"
   github.history_not_scanned: "未扫描本地仓库：`github check` 只读取 GitHub 设置"

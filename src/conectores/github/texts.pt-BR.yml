@@ -94,6 +94,7 @@ github.inventory.*:
 messages:
   github.invalid_target: "repositório do GitHub inválido `{value}`: use DONO/REPO"
   github.not_validated_missing: "GitHub não validado: repositório não existe"
+  github.not_validated_failed: "GitHub não validado: não foi possível ler {repository} (veja not_verified)"
   github.validated: "GitHub validado: {repository} (visibilidade {visibility}, branch padrão {branch}, plano {plan})"
   github.unknown: "desconhecido"
   github.history_not_scanned: "repositório local não varrido: o `github check` lê só as configurações do GitHub"

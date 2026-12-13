@@ -358,3 +358,743 @@ fn api_conta_pelo_rel_last() {
         Contagem::Recusada(_)
     ));
 }
+
+// ---- Cenários do §6: respostas gravadas da API ----
+
+use chrono::NaiveDate;
+use repoguard::conectores::github::{Preparado, preparar, ruleset_protege_v};
+use repoguard::config::{AlcanceWaiver, ConfigProjeto, Waiver};
+use repoguard::escopo::Escopo;
+use repoguard::modelo::{Perfil, Visibilidade};
+use repoguard::politica::{Avaliacao, EstadoCritica, PodePublicar, Tipo, Veredito, avaliar};
+use repoguard::validador::{
+    Contexto, EstadoValidador, ResultadoValidador, Validador, executar_todos,
+};
+use serde_json::{Value, json};
+use std::sync::Arc;
+use std::time::Duration;
+
+const R: &str = "/repos/dono/repo";
+
+fn hoje() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2026, 12, 13).unwrap()
+}
+
+fn repo_json(visibilidade: &str, admin: bool) -> Value {
+    json!({
+        "full_name": "dono/repo",
+        "visibility": visibilidade,
+        "private": visibilidade != "public",
+        "default_branch": "main",
+        "owner": {"login": "dono", "type": "User"},
+        "permissions": {"admin": admin, "push": true, "pull": true},
+        "has_wiki": false,
+        "has_pages": false,
+        "open_issues_count": 0,
+        "security_and_analysis": {
+            "secret_scanning": {"status": "enabled"},
+            "secret_scanning_push_protection": {"status": "enabled"},
+            "secret_scanning_non_provider_patterns": {"status": "enabled"},
+            "secret_scanning_validity_checks": {"status": "enabled"},
+            "dependabot_security_updates": {"status": "enabled"}
+        }
+    })
+}
+
+fn protecao_completa() -> Value {
+    json!({
+        "required_status_checks": {"strict": true, "contexts": ["ci"], "checks": [{"context": "ci"}]},
+        "required_pull_request_reviews": {"required_approving_review_count": 1},
+        "allow_force_pushes": {"enabled": false},
+        "allow_deletions": {"enabled": false},
+        "enforce_admins": {"enabled": true}
+    })
+}
+
+fn ruleset_de_tag(include: &str, regras: &[&str]) -> Value {
+    json!({
+        "id": 7, "target": "tag", "enforcement": "active",
+        "conditions": {"ref_name": {"include": [include], "exclude": []}},
+        "rules": regras.iter().map(|t| json!({"type": t})).collect::<Vec<_>>()
+    })
+}
+
+/// Um contador de `per_page=1` com `n` itens (cabeçalho `Link` com `rel="last"`).
+fn contagem(caminho: &str, n: u64) -> Result<Resposta, ErroHttp> {
+    let corpo = if n == 0 { "[]" } else { "[{}]" };
+    Ok(Resposta {
+        status: 200,
+        corpo: corpo.to_string(),
+        link: (n > 1).then(|| format!(r#"<https://api.github.com{caminho}&page={n}>; rel="last""#)),
+        ..Default::default()
+    })
+}
+
+/// Repositório público, token de admin, tudo ligado: nenhuma crítica.
+fn tudo_certo(visibilidade: &str) -> ClienteFalso {
+    let mut c = ClienteFalso::default()
+        .com(R, 200, repo_json(visibilidade, true))
+        .com("/user", 200, json!({"login": "dono", "plan": {"name": "pro"}}))
+        .com(&format!("{R}/branches/main/protection"), 200, protecao_completa())
+        .com(&format!("{R}/rules/branches/main?per_page=100"), 200, json!([]))
+        .com(&format!("{R}/vulnerability-alerts"), 204, Value::Null)
+        .com(
+            &format!("{R}/actions/permissions/workflow"),
+            200,
+            json!({"default_workflow_permissions": "read", "can_approve_pull_request_reviews": false}),
+        )
+        .com(&format!("{R}/private-vulnerability-reporting"), 200, json!({"enabled": true}))
+        .com(
+            &format!("{R}/actions/permissions/fork-pr-contributor-approval"),
+            200,
+            json!({"approval_policy": "all_external_contributors"}),
+        )
+        .com(
+            &format!("{R}/actions/runners?per_page=100"),
+            200,
+            json!({"total_count": 0, "runners": []}),
+        )
+        .com(
+            &format!("{R}/rulesets?targets=tag&includes_parents=true&per_page=100"),
+            200,
+            json!([{"id": 7, "target": "tag", "enforcement": "active"}]),
+        )
+        .com(
+            &format!("{R}/rulesets/7"),
+            200,
+            ruleset_de_tag("refs/tags/v*", &["creation", "update", "deletion"]),
+        )
+        .com(
+            &format!("{R}/immutable-releases"),
+            200,
+            json!({"enabled": true, "enforced_by_owner": false}),
+        )
+        .com(
+            &format!("{R}/actions/runs?per_page=1"),
+            200,
+            json!({"total_count": 0, "workflow_runs": []}),
+        );
+    for p in [
+        "/issues?state=all&per_page=1",
+        "/pulls?state=all&per_page=1",
+        "/pulls?state=closed&per_page=1",
+        "/issues/comments?per_page=1",
+    ] {
+        let caminho = format!("{R}{p}");
+        c = c.com_resposta(&caminho, contagem(&caminho, 0));
+    }
+    c
+}
+
+struct Rodada {
+    cliente: Arc<ClienteFalso>,
+    preparado_nota: String,
+    visibilidade_api: Option<Visibilidade>,
+    resultados: Vec<ResultadoValidador>,
+    avaliacao: Avaliacao,
+}
+
+impl Rodada {
+    fn regras(&self) -> Vec<String> {
+        self.avaliacao
+            .criticas
+            .iter()
+            .map(|c| c.critica.regra.clone())
+            .collect()
+    }
+
+    fn github(&self) -> &ResultadoValidador {
+        self.resultados.iter().find(|r| r.id == "github").unwrap()
+    }
+
+    fn nv_motivos(&self) -> Vec<String> {
+        self.avaliacao
+            .nao_verificados
+            .iter()
+            .map(|n| repoguard::i18n::t(repoguard::i18n::Idioma::En, &n.motivo))
+            .collect()
+    }
+}
+
+fn rodar_com(
+    c: ClienteFalso,
+    token: bool,
+    vis: Option<Visibilidade>,
+    perfil: Perfil,
+    cfg: ConfigProjeto,
+) -> Rodada {
+    let cliente = Arc::new(c);
+    let dyn_cliente: Arc<dyn ClienteHttp> = cliente.clone();
+    let alvo = Alvo::ler("dono/repo").unwrap();
+    let Preparado {
+        validador,
+        nota,
+        visibilidade,
+    } = preparar(&alvo, dyn_cliente, token.then(self::token));
+    let vis_efetiva = vis.or(visibilidade).unwrap_or(Visibilidade::Privada);
+    let d = tempfile::tempdir().unwrap();
+    let ctx = Arc::new(Contexto {
+        escopo: Escopo::para_teste(d.path().to_path_buf(), vec![], vec![]),
+        stacks: vec![],
+        perfil,
+        visibilidade: vis_efetiva,
+        config: cfg.clone(),
+        denylist: None,
+    });
+    let lista: Vec<Box<dyn Validador>> = validador
+        .map(|g| vec![Box::new(g) as Box<dyn Validador>])
+        .unwrap_or_default();
+    let resultados = executar_todos(lista, ctx, Duration::from_secs(60))
+        .into_iter()
+        .filter(|r| r.id == "github")
+        .collect::<Vec<_>>();
+    let avaliacao = avaliar(&resultados, perfil, vis_efetiva, &cfg, None, hoje());
+    Rodada {
+        cliente,
+        preparado_nota: repoguard::i18n::t(repoguard::i18n::Idioma::En, &nota),
+        visibilidade_api: visibilidade,
+        resultados,
+        avaliacao,
+    }
+}
+
+fn rodar(c: ClienteFalso, vis: Option<Visibilidade>, perfil: Perfil) -> Rodada {
+    rodar_com(c, true, vis, perfil, ConfigProjeto::default())
+}
+
+#[test]
+fn tudo_ligado_em_publico_sai_seguro_e_pode_publicar() {
+    let r = rodar(tudo_certo("public"), None, Perfil::Producao);
+    assert_eq!(r.visibilidade_api, Some(Visibilidade::Publica));
+    assert!(r.regras().is_empty(), "{:?}", r.regras());
+    assert!(
+        r.avaliacao.nao_verificados.is_empty(),
+        "{:?}",
+        r.nv_motivos()
+    );
+    assert_eq!(r.github().estado, EstadoValidador::Ok);
+    assert_eq!(r.avaliacao.veredito, Veredito::Seguro);
+    assert_eq!(r.avaliacao.pode_publicar, Some(PodePublicar::Sim));
+    assert!(
+        r.preparado_nota.starts_with("GitHub validated: dono/repo"),
+        "{}",
+        r.preparado_nota
+    );
+    assert!(
+        r.preparado_nota.contains("plan pro"),
+        "{}",
+        r.preparado_nota
+    );
+    // Toda requisição levou o token, e nenhuma saiu do repositório pedido (salvo `/user`).
+    for (c, t) in r.cliente.pedidos() {
+        assert_eq!(t.as_deref(), Some(TOKEN_FALSO), "{c}");
+        assert!(c.starts_with(R) || c == "/user", "{c}");
+    }
+}
+
+#[test]
+fn protecao_so_por_rulesets_cumpre_os_criterios() {
+    let c = tudo_certo("public")
+        .com(
+            &format!("{R}/branches/main/protection"),
+            404,
+            json!({"message": "Branch not protected"}),
+        )
+        .com(
+            &format!("{R}/rules/branches/main?per_page=100"),
+            200,
+            json!([
+                {"type": "pull_request", "parameters": {"required_approving_review_count": 1}},
+                {"type": "non_fast_forward"},
+                {"type": "deletion"},
+                {"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "ci"}]}}
+            ]),
+        );
+    let r = rodar(c, None, Perfil::Producao);
+    assert!(r.regras().is_empty(), "{:?}", r.regras());
+    assert!(r.avaliacao.nao_verificados.is_empty());
+}
+
+#[test]
+fn sem_protecao_nenhuma_sai_so_branch_desprotegida() {
+    let c = tudo_certo("public").com(
+        &format!("{R}/branches/main/protection"),
+        404,
+        json!({"message": "Branch not protected"}),
+    );
+    let r = rodar(c, None, Perfil::Padrao);
+    assert_eq!(r.regras(), vec!["github.unprotected-branch"]);
+    let c = &r.avaliacao.criticas[0];
+    assert_eq!(
+        c.critica.local.arquivo.as_deref(),
+        Some("dono/repo/branches/main")
+    );
+    assert_eq!(c.estado, EstadoCritica::Ativa(Tipo::Erro));
+    assert_eq!(r.avaliacao.veredito, Veredito::Inseguro);
+}
+
+#[test]
+fn protecao_parcial_aponta_cada_criterio_que_falta() {
+    let c = tudo_certo("public").com(
+        &format!("{R}/branches/main/protection"),
+        200,
+        json!({
+            "required_pull_request_reviews": {"required_approving_review_count": 0},
+            "allow_force_pushes": {"enabled": true},
+            "allow_deletions": {"enabled": false}
+        }),
+    );
+    let mut regras = rodar(c, None, Perfil::Producao).regras();
+    regras.sort();
+    assert_eq!(
+        regras,
+        vec![
+            "github.force-push-allowed",
+            "github.human-review",
+            "github.missing-status-checks"
+        ]
+    );
+}
+
+#[test]
+fn privado_em_plano_gratuito_sai_plano_sem_protecao() {
+    let c = tudo_certo("private")
+        .com("/user", 200, json!({"login": "dono", "plan": {"name": "free"}}))
+        .com(
+            &format!("{R}/branches/main/protection"),
+            403,
+            json!({"message": "Upgrade to GitHub Pro or make this repository public to enable this feature."}),
+        )
+        .com(
+            &format!("{R}/rules/branches/main?per_page=100"),
+            403,
+            json!({"message": "Upgrade to GitHub Pro or make this repository public to enable this feature."}),
+        );
+    let r = rodar(c, None, Perfil::Padrao);
+    assert_eq!(r.visibilidade_api, Some(Visibilidade::Privada));
+    assert_eq!(r.regras(), vec!["github.plan-without-protection"]);
+    let ev = r.avaliacao.criticas[0]
+        .critica
+        .evidencia
+        .em(repoguard::i18n::Idioma::En);
+    assert!(ev.contains("free") && ev.contains("not enforced"), "{ev}");
+    assert!(r.avaliacao.nao_verificados.is_empty());
+}
+
+#[test]
+fn token_sem_permissao_vira_nao_verificado_com_a_permissao() {
+    let sem_admin = repo_json("public", false)
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(k, _)| *k != "security_and_analysis")
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect::<serde_json::Map<_, _>>();
+    let proibido = json!({"message": "Resource not accessible by personal access token"});
+    let mut c = tudo_certo("public").com(R, 200, Value::Object(sem_admin));
+    for p in [
+        "/branches/main/protection",
+        "/vulnerability-alerts",
+        "/actions/permissions/workflow",
+        "/actions/permissions/fork-pr-contributor-approval",
+        "/actions/runners?per_page=100",
+        "/private-vulnerability-reporting",
+    ] {
+        c = c.com(&format!("{R}{p}"), 403, proibido.clone());
+    }
+    let r = rodar(c, None, Perfil::Padrao);
+    // Nada de crítica de branch sem prova (rulesets vazios + clássica ilegível).
+    assert!(r.regras().is_empty(), "{:?}", r.regras());
+    let motivos = r.nv_motivos();
+    assert!(
+        motivos
+            .iter()
+            .any(|m| m.contains("403") && m.contains("Administration: read")),
+        "{motivos:?}"
+    );
+    assert!(
+        motivos.iter().any(|m| m.contains("security_and_analysis")),
+        "{motivos:?}"
+    );
+    assert!(matches!(r.github().estado, EstadoValidador::Ok));
+    // `standard`: o parcial não muda o veredito; em público, `pode_publicar` fica `not_verified`.
+    assert_eq!(r.avaliacao.veredito, Veredito::Seguro);
+    assert_eq!(r.avaliacao.pode_publicar, Some(PodePublicar::NaoVerificado));
+}
+
+#[test]
+fn parcial_conta_para_o_veredito_em_producao() {
+    let c = tudo_certo("private").com(
+        &format!("{R}/branches/main/protection"),
+        403,
+        json!({"message": "Resource not accessible by personal access token"}),
+    );
+    let r = rodar(c, None, Perfil::Producao);
+    assert!(r.regras().is_empty(), "{:?}", r.regras());
+    assert_eq!(r.avaliacao.veredito, Veredito::NaoVerificado);
+    // Em `standard` e privado, o mesmo parcial não pesa.
+    let c = tudo_certo("private").com(
+        &format!("{R}/branches/main/protection"),
+        403,
+        json!({"message": "Resource not accessible by personal access token"}),
+    );
+    let r = rodar(c, None, Perfil::Padrao);
+    assert_eq!(r.avaliacao.veredito, Veredito::Seguro);
+    assert_eq!(r.avaliacao.pode_publicar, None);
+}
+
+#[test]
+fn sem_token_nao_chama_o_que_exige_autenticacao() {
+    let mut repo = repo_json("public", false);
+    repo.as_object_mut()
+        .unwrap()
+        .remove("security_and_analysis");
+    repo.as_object_mut().unwrap().remove("permissions");
+    let c = tudo_certo("public").com(R, 200, repo);
+    let r = rodar_com(c, false, None, Perfil::Padrao, ConfigProjeto::default());
+    for p in [
+        "/branches/main/protection",
+        "/vulnerability-alerts",
+        "/actions/permissions",
+        "/actions/runners",
+        "/immutable-releases",
+    ] {
+        assert!(
+            !r.cliente.pediu(&format!("{R}{p}")),
+            "{p} não devia ser chamado"
+        );
+    }
+    assert!(!r.cliente.pediu("/user"));
+    assert!(r.cliente.pedidos().iter().all(|(_, t)| t.is_none()));
+    let motivos = r.nv_motivos();
+    assert!(
+        motivos
+            .iter()
+            .any(|m| m == "needs a GitHub token with Administration: read"),
+        "{motivos:?}"
+    );
+    let resolver = r
+        .avaliacao
+        .nao_verificados
+        .iter()
+        .map(|n| repoguard::i18n::t(repoguard::i18n::Idioma::En, &n.como_resolver))
+        .collect::<Vec<_>>();
+    assert!(
+        resolver.iter().any(|m| m.contains("GH_TOKEN")),
+        "{resolver:?}"
+    );
+    assert_eq!(r.avaliacao.pode_publicar, Some(PodePublicar::NaoVerificado));
+}
+
+#[test]
+fn repositorio_inexistente_com_token_so_deixa_a_nota() {
+    let c = ClienteFalso::default();
+    let r = rodar(c, Some(Visibilidade::Publica), Perfil::Producao);
+    assert_eq!(
+        r.preparado_nota,
+        "GitHub not validated: repository does not exist"
+    );
+    assert!(r.resultados.is_empty());
+    assert_eq!(r.avaliacao.veredito, Veredito::Seguro);
+    assert_eq!(r.avaliacao.pode_publicar, Some(PodePublicar::Sim));
+}
+
+#[test]
+fn sem_token_404_pode_ser_privado_e_fica_nao_verificado() {
+    let r = rodar_com(
+        ClienteFalso::default(),
+        false,
+        None,
+        Perfil::Padrao,
+        ConfigProjeto::default(),
+    );
+    assert!(
+        r.preparado_nota.contains("could not be read"),
+        "{}",
+        r.preparado_nota
+    );
+    assert!(matches!(
+        r.github().estado,
+        EstadoValidador::NaoVerificado(_)
+    ));
+    assert_eq!(r.avaliacao.veredito, Veredito::NaoVerificado);
+    assert!(r.nv_motivos()[0].contains("may be private"));
+}
+
+#[test]
+fn falha_de_rede_ou_token_recusado_deixa_o_github_inteiro_nao_verificado() {
+    let c = ClienteFalso::default().com_resposta(R, Err(ErroHttp::Conexao));
+    let r = rodar(c, None, Perfil::Padrao);
+    assert!(matches!(
+        r.github().estado,
+        EstadoValidador::NaoVerificado(_)
+    ));
+    assert_eq!(r.avaliacao.veredito, Veredito::NaoVerificado);
+    let c = ClienteFalso::default().com(R, 401, json!({"message": "Bad credentials"}));
+    let r = rodar(c, None, Perfil::Padrao);
+    assert_eq!(r.nv_motivos(), vec!["GitHub rejected the token (401)"]);
+    // `poc`: só segredos e arquivos proibidos pesam.
+    let c = ClienteFalso::default().com_resposta(R, Err(ErroHttp::TempoEsgotado));
+    assert_eq!(
+        rodar(c, None, Perfil::Poc).avaliacao.veredito,
+        Veredito::Seguro
+    );
+}
+
+#[test]
+fn tags_v_protegidas_ou_nao() {
+    assert!(ruleset_protege_v(&ruleset_de_tag(
+        "refs/tags/v*",
+        &["creation"]
+    )));
+    assert!(ruleset_protege_v(&ruleset_de_tag("v*", &["update"])));
+    assert!(ruleset_protege_v(&ruleset_de_tag("~ALL", &["update"])));
+    assert!(ruleset_protege_v(&ruleset_de_tag(
+        "refs/tags/**",
+        &["creation"]
+    )));
+    assert!(!ruleset_protege_v(&ruleset_de_tag(
+        "refs/tags/v*",
+        &["deletion"]
+    )));
+    assert!(!ruleset_protege_v(&ruleset_de_tag(
+        "refs/tags/release-*",
+        &["creation"]
+    )));
+    let mut excluido = ruleset_de_tag("~ALL", &["creation"]);
+    excluido["conditions"]["ref_name"]["exclude"] = json!(["refs/tags/v*"]);
+    assert!(!ruleset_protege_v(&excluido));
+    let mut avaliando = ruleset_de_tag("refs/tags/v*", &["creation"]);
+    avaliando["enforcement"] = json!("evaluate");
+    assert!(!ruleset_protege_v(&avaliando));
+
+    let c = tudo_certo("public").com(
+        &format!("{R}/rulesets/7"),
+        200,
+        ruleset_de_tag("refs/tags/v*", &["deletion"]),
+    );
+    let r = rodar(c, None, Perfil::Padrao);
+    assert_eq!(r.regras(), vec!["github.unprotected-release-tags"]);
+    assert_eq!(r.avaliacao.pode_publicar, Some(PodePublicar::Nao));
+    let c = tudo_certo("public").com(
+        &format!("{R}/rulesets?targets=tag&includes_parents=true&per_page=100"),
+        200,
+        json!([]),
+    );
+    assert_eq!(
+        rodar(c, None, Perfil::Padrao).regras(),
+        vec!["github.unprotected-release-tags"]
+    );
+}
+
+#[test]
+fn pvr_desligado_impede_publicar() {
+    let c = tudo_certo("public").com(
+        &format!("{R}/private-vulnerability-reporting"),
+        200,
+        json!({"enabled": false}),
+    );
+    let r = rodar(c, None, Perfil::Padrao);
+    assert_eq!(r.regras(), vec!["github.pvr-disabled"]);
+    assert_eq!(r.avaliacao.pode_publicar, Some(PodePublicar::Nao));
+    // Em privado as regras `pub` nem são lidas.
+    let c = tudo_certo("private").com(
+        &format!("{R}/private-vulnerability-reporting"),
+        200,
+        json!({"enabled": false}),
+    );
+    let r = rodar(c, None, Perfil::Padrao);
+    assert!(r.regras().is_empty());
+    assert!(
+        !r.cliente
+            .pediu(&format!("{R}/private-vulnerability-reporting"))
+    );
+}
+
+#[test]
+fn configuracoes_desligadas_viram_criticas() {
+    let mut repo = repo_json("public", true);
+    let sa = &mut repo["security_and_analysis"];
+    sa["secret_scanning"]["status"] = json!("disabled");
+    sa["secret_scanning_push_protection"]["status"] = json!("disabled");
+    sa["secret_scanning_validity_checks"]["status"] = json!("disabled");
+    let c = tudo_certo("public")
+        .com(R, 200, repo)
+        .com(
+            &format!("{R}/vulnerability-alerts"),
+            404,
+            json!({"message": "Not Found"}),
+        )
+        .com(
+            &format!("{R}/actions/permissions/workflow"),
+            200,
+            json!({"default_workflow_permissions": "write"}),
+        )
+        .com(
+            &format!("{R}/actions/permissions/fork-pr-contributor-approval"),
+            200,
+            json!({"approval_policy": "first_time_contributors"}),
+        )
+        .com(
+            &format!("{R}/actions/runners?per_page=100"),
+            200,
+            json!({"total_count": 1, "runners": [{"id": 1}]}),
+        )
+        .com(
+            &format!("{R}/immutable-releases"),
+            200,
+            json!({"enabled": false, "enforced_by_owner": false}),
+        );
+    let r = rodar(c, None, Perfil::Padrao);
+    let mut regras = r.regras();
+    regras.sort();
+    assert_eq!(
+        regras,
+        vec![
+            "github.actions-token-write",
+            "github.dependabot-disabled",
+            "github.fork-pr-without-approval",
+            "github.mutable-releases",
+            "github.push-protection-disabled",
+            "github.secret-scanning-disabled",
+            "github.secret-scanning-without-extras",
+            "github.self-hosted-runner",
+        ]
+    );
+    assert_eq!(r.avaliacao.veredito, Veredito::Inseguro);
+}
+
+#[test]
+fn releases_imutaveis_sem_prova_vao_para_conferir_a_mao() {
+    // 404 sem admin: pode ser "desligado" ou "sem permissão".
+    let mut repo = repo_json("public", false);
+    repo["permissions"]["admin"] = json!(false);
+    let c = tudo_certo("public")
+        .com(R, 200, repo)
+        .com(
+            &format!("{R}/immutable-releases"),
+            404,
+            json!({"message": "Not Found"}),
+        )
+        .com(&format!("{R}/vulnerability-alerts"), 204, Value::Null);
+    let r = rodar(c, None, Perfil::Padrao);
+    assert!(!r.regras().contains(&"github.mutable-releases".to_string()));
+    assert_eq!(r.github().conferir_a_mao.len(), 1);
+    assert_eq!(r.avaliacao.veredito, Veredito::ComRessalvas);
+    // Com admin, o 404 é "desligado" (documentação da API).
+    let c = tudo_certo("public").com(
+        &format!("{R}/immutable-releases"),
+        404,
+        json!({"message": "Not Found"}),
+    );
+    assert_eq!(
+        rodar(c, None, Perfil::Padrao).regras(),
+        vec!["github.mutable-releases"]
+    );
+}
+
+#[test]
+fn armadilha_privado_para_publico() {
+    let mut c = tudo_certo("private");
+    for (p, n) in [
+        ("/issues?state=all&per_page=1", 3),
+        ("/pulls?state=closed&per_page=1", 1),
+        ("/pulls?state=all&per_page=1", 2),
+        ("/issues/comments?per_page=1", 4),
+    ] {
+        let caminho = format!("{R}{p}");
+        c = c.com_resposta(&caminho, contagem(&caminho, n));
+    }
+    let c = c.com(
+        &format!("{R}/actions/runs?per_page=1"),
+        200,
+        json!({"total_count": 5, "workflow_runs": [{}]}),
+    );
+    let r = rodar(c, Some(Visibilidade::Publica), Perfil::Padrao);
+    let regras = r.regras();
+    assert!(
+        regras.contains(&"github.history-outside-git".to_string()),
+        "{regras:?}"
+    );
+    for inv in [
+        "github.inventory.actions-runs",
+        "github.inventory.issues",
+        "github.inventory.pull-requests",
+        "github.inventory.comments",
+    ] {
+        assert!(regras.contains(&inv.to_string()), "{inv}: {regras:?}");
+    }
+    let hist = r
+        .avaliacao
+        .criticas
+        .iter()
+        .find(|c| c.critica.regra == "github.history-outside-git")
+        .unwrap();
+    let ev = hist.critica.evidencia.em(repoguard::i18n::Idioma::En);
+    assert!(ev.contains("issues and pull requests: 3"), "{ev}");
+    assert!(ev.contains("Actions runs: 5"), "{ev}");
+    assert_eq!(r.avaliacao.pode_publicar, Some(PodePublicar::Nao));
+
+    // Privado sem nada fora do Git: sem armadilha.
+    let r = rodar(
+        tudo_certo("private"),
+        Some(Visibilidade::Publica),
+        Perfil::Padrao,
+    );
+    assert!(r.regras().is_empty(), "{:?}", r.regras());
+    assert_eq!(r.avaliacao.pode_publicar, Some(PodePublicar::Sim));
+
+    // Repositório já público: inventário, nunca a armadilha.
+    let caminho = format!("{R}/issues?state=all&per_page=1");
+    let c = tudo_certo("public").com_resposta(&caminho, contagem(&caminho, 2));
+    let regras = rodar(c, None, Perfil::Padrao).regras();
+    assert_eq!(regras, vec!["github.inventory.issues"]);
+}
+
+#[test]
+fn armadilha_sem_leitura_fica_nao_verificada() {
+    let c = tudo_certo("private").com(
+        &format!("{R}/issues?state=all&per_page=1"),
+        403,
+        json!({"message": "Resource not accessible by personal access token"}),
+    );
+    let r = rodar(c, Some(Visibilidade::Publica), Perfil::Padrao);
+    assert!(r.regras().is_empty(), "{:?}", r.regras());
+    assert!(r.nv_motivos().iter().any(|m| m.contains("Issues: read")));
+    assert_eq!(r.avaliacao.pode_publicar, Some(PodePublicar::NaoVerificado));
+}
+
+#[test]
+fn waiver_alvo_github_cobre_critica_e_nao_verificado() {
+    let w = |id: &str| Waiver {
+        id: id.to_string(),
+        alcance: AlcanceWaiver::Github,
+        motivo: Some("controle compensatório registrado".into()),
+        autor: Some("teste".into()),
+        expira_em: NaiveDate::from_ymd_opt(2027, 1, 31),
+    };
+    let cfg = ConfigProjeto {
+        waivers: vec![w("github.unprotected-branch"), w("github")],
+        ..Default::default()
+    };
+    let c = tudo_certo("private")
+        .com(
+            &format!("{R}/branches/main/protection"),
+            404,
+            json!({"message": "Branch not protected"}),
+        )
+        .com(
+            &format!("{R}/actions/permissions/workflow"),
+            403,
+            json!({"message": "Resource not accessible by personal access token"}),
+        );
+    let r = rodar_com(c, true, None, Perfil::Producao, cfg);
+    assert_eq!(r.regras(), vec!["github.unprotected-branch"]);
+    assert!(matches!(
+        r.avaliacao.criticas[0].estado,
+        EstadoCritica::Aceita { .. }
+    ));
+    assert!(r.avaliacao.nao_verificados.is_empty());
+    assert_eq!(r.avaliacao.nao_verificados_aceitos.len(), 1);
+    assert_eq!(r.avaliacao.veredito, Veredito::ComRessalvas);
+}

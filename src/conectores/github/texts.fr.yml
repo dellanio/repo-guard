@@ -94,6 +94,7 @@ github.inventory.*:
 messages:
   github.invalid_target: "dépôt GitHub invalide `{value}` : utilisez PROPRIÉTAIRE/DÉPÔT"
   github.not_validated_missing: "GitHub non validé : le dépôt n'existe pas"
+  github.not_validated_failed: "GitHub non validé : impossible de lire {repository} (voir not_verified)"
   github.validated: "GitHub validé : {repository} (visibilité {visibility}, branche par défaut {branch}, offre {plan})"
   github.unknown: "inconnue"
   github.history_not_scanned: "dépôt local non analysé : `github check` ne lit que les paramètres GitHub"
