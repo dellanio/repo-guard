@@ -29,7 +29,7 @@ static CPF_FMT: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)\d{3}\.\d{3}\.\d{3}
 static CNPJ_FMT: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}"));
 static DIGITOS: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)\d+"));
 static PALAVRA_DOC: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)(?i)cpf|cnpj|documento"));
-static PALAVRA_PIX: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)(?i:pix)(?:[^a-z]|$)"));
+static PALAVRA_PIX: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)(?i:pix)"));
 static UUID_V4: LazyLock<Regex> = LazyLock::new(|| {
     rx(r"(?-u)(?i)[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 });
@@ -149,8 +149,24 @@ pub fn dominio_ignorado(dominio: &str) -> bool {
     )
 }
 
+/// "pix" como palavra: não seguida de letra minúscula (`pixKey` vale, `pixels` não) nem de "el" em
+/// qualquer caixa (`PIXEL`).
+fn tem_palavra_pix(l: &[u8]) -> bool {
+    PALAVRA_PIX.find_iter(l).any(|m| {
+        let resto = &l[m.end()..];
+        let pixel = resto.len() >= 2 && resto[..2].eq_ignore_ascii_case(b"el");
+        !pixel && resto.first().is_none_or(|b| !b.is_ascii_lowercase())
+    })
+}
+
 fn emails(l: &[u8], denylist: Option<&DenylistCompilada>, saida: &mut Vec<Achado>) {
     for m in EMAIL_RX.find_iter(l) {
+        // O TLD não pode continuar em letra, dígito ou `_` (`user@host.com1`, `a@b.com_x`).
+        if l.get(m.end())
+            .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        {
+            continue;
+        }
         let v = m.as_bytes();
         let Ok(texto) = std::str::from_utf8(v) else {
             continue;
@@ -358,7 +374,7 @@ pub fn detectar_linha_em(
         emails(linha, denylist, &mut v);
     }
     telefones(linha, &mut v);
-    if PALAVRA_PIX.is_match(linha) {
+    if tem_palavra_pix(linha) {
         for a in &mut v {
             a.regra = PIX;
         }

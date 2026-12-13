@@ -72,7 +72,8 @@ fn email_fora_da_lista_acusa_uma_vez() {
     assert_eq!(c.local.grupo, Grupo::Historico);
     assert!(c.local.arquivo.is_none() && c.local.linha.is_none());
     let commit = c.local.commit.as_deref().unwrap();
-    assert!(commit == segundo || commit == primeiro, "{commit}");
+    assert_eq!(commit, segundo, "o commit mais novo é o primeiro lido");
+    assert_ne!(commit, primeiro);
     assert_eq!(
         c.evidencia,
         repoguard::modelo::Evidencia::mascarada("email")
@@ -86,9 +87,13 @@ fn email_permitido_por_glob_nao_acusa() {
     let r = base(&["Fulano", "@Users.Noreply", ".GitHub.com"].concat());
     let s = rodar(&r, lista(&["*@users.noreply.github.com"]));
     assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    // Endereço que não é noreply nem de domínio de exemplo: só o glob o libera.
     let r = base(&pessoal("Fulano"));
     let s = rodar(&r, lista(&[&["*@EMPRESA", ".com"].concat()]));
     assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    // Controle: sem um glob que case, o mesmo endereço acusa.
+    let s = rodar(&r, lista(&[&["*@outra", ".com"].concat()]));
+    assert_eq!(s.criticas.len(), 1, "{:?}", s.criticas);
 }
 
 #[test]
@@ -165,6 +170,8 @@ fn privado_e_pulado() {
         .output()
         .unwrap();
     let v: Value = serde_json::from_slice(&saida.stdout).unwrap();
+    // A repo foi mesmo avaliada como privada (e não por falha de leitura da configuração).
+    assert_eq!(v["visibility"], "private", "{}", v["visibility"]);
     // O núcleo nem lista um validador só público numa repo privada: ele não roda e não acusa.
     let ids: Vec<&str> = v["validators"]
         .as_array()

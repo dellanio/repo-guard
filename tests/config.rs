@@ -451,3 +451,39 @@ fn denylist_com_regex_invalida_e_erro_sem_mostrar_o_padrao() {
     assert!(texto.contains('2'), "{texto}");
     assert!(!texto.contains("(abc"), "{texto}");
 }
+
+fn denylist_com_entrada_gigante(chave: &str, ok: &str, gigante: String) -> String {
+    format!("{chave}: [\"{ok}\", \"{gigante}\"]\n")
+}
+
+#[test]
+fn denylist_com_literal_acima_do_limite_e_erro_sem_mostrar_o_valor() {
+    let d = tempdir().unwrap();
+    let p = d.path().join("d.yml");
+    let gigante = "zq".repeat(1_000_000);
+    fs::write(&p, denylist_com_entrada_gigante("literals", "ok", gigante)).unwrap();
+    let e = carregar_denylist_de(&p).unwrap_err();
+    assert!(matches!(e, ErroConfig::Invalida(_)));
+    let texto = e.texto(Idioma::En);
+    assert!(texto.contains("entry 2"), "{texto}");
+    assert!(texto.contains("literals"), "{texto}");
+    assert!(!texto.contains("zqzq"), "{texto}");
+}
+
+#[test]
+fn denylist_com_glob_de_email_acima_do_limite_e_erro_sem_mostrar_o_valor() {
+    let d = tempdir().unwrap();
+    let p = d.path().join("d.yml");
+    let gigante = format!("{}*@x.test", "zq".repeat(1_000_000));
+    fs::write(
+        &p,
+        denylist_com_entrada_gigante("allowed_git_emails", "ok@x.test", gigante),
+    )
+    .unwrap();
+    let e = carregar_denylist_de(&p).unwrap_err();
+    assert!(matches!(e, ErroConfig::Invalida(_)));
+    let texto = e.texto(Idioma::En);
+    assert!(texto.contains("entry 2"), "{texto}");
+    assert!(texto.contains("allowed_git_emails"), "{texto}");
+    assert!(!texto.contains("zqzq"), "{texto}");
+}

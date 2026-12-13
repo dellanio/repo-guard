@@ -1052,6 +1052,15 @@ fn termo_privado() -> String {
 
 #[test]
 fn mascaramento_em_todos_os_formatos() {
+    const REGRAS_ESPERADAS: [&str; 7] = [
+        "personal-data.tax-id",
+        "personal-data.email",
+        "personal-data.phone",
+        "personal-data.private-ip",
+        "personal-data.user-path",
+        "personal-data.private-term",
+        "authors.personal-email",
+    ];
     let r = RepoTeste::novo();
     let autor = email_pessoal("autor");
     let dados = [
@@ -1099,8 +1108,9 @@ fn mascaramento_em_todos_os_formatos() {
             "{formato}: saída {:?}",
             o.status.code()
         );
+        // Texto e markdown citam o id de toda regra que o JSON reporta.
         if formato != "json" {
-            for regra in ["personal-data.tax-id", "authors.personal-email"] {
+            for regra in REGRAS_ESPERADAS {
                 assert!(tudo.contains(regra), "{formato}: falta {regra}");
             }
         }
@@ -1112,15 +1122,7 @@ fn mascaramento_em_todos_os_formatos() {
         }
         if formato == "json" {
             let v: Value = serde_json::from_slice(&o.stdout).unwrap();
-            for regra in [
-                "personal-data.tax-id",
-                "personal-data.email",
-                "personal-data.phone",
-                "personal-data.private-ip",
-                "personal-data.user-path",
-                "personal-data.private-term",
-                "authors.personal-email",
-            ] {
+            for regra in REGRAS_ESPERADAS {
                 assert!(tem_regra(&v, regra), "falta {regra}");
             }
         }

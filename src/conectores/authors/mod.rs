@@ -36,7 +36,7 @@ impl Validador for Autores {
 
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
         let denylist = match &ctx.denylist {
-            Some(d) => Some(compilar(d).map_err(|i| msg::config_denylist_invalid_regex(i + 1))?),
+            Some(d) => Some(compilar(d).map_err(|e| e.mensagem())?),
             None => None,
         };
         let sem_historico = |motivo, como_resolver| {
