@@ -34,7 +34,7 @@ static UUID_V4: LazyLock<Regex> = LazyLock::new(|| {
     rx(r"(?-u)(?i)[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 });
 static EMAIL_RX: LazyLock<Regex> =
-    LazyLock::new(|| rx(r"(?-u)[A-Za-z0-9._%+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+"));
+    LazyLock::new(|| rx(r"(?-u)[A-Za-z0-9._%+\-]+@(?:[A-Za-z0-9\-]+\.)+[A-Za-z]{2,}"));
 static PHONE_RX: LazyLock<Regex> = LazyLock::new(|| {
     rx(
         r"(?-u)\+55[ .\-]?(?:\(\d{2}\)|\d{2})[ .\-]?9?\d{4}[ .\-]?\d{4}|\(\d{2}\)[ ]?9?\d{4}[ .\-]?\d{4}",
@@ -42,7 +42,7 @@ static PHONE_RX: LazyLock<Regex> = LazyLock::new(|| {
 });
 static IP_RX: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)\d{1,3}(?:\.\d{1,3}){3}"));
 static WIN_PATH: LazyLock<Regex> = LazyLock::new(|| {
-    rx(r#"(?-u)[A-Za-z]:[\\/][^\\/\s"'`<>|*?:,;()\[\]]+(?:[\\/][^\\/\s"'`<>|*?:,;()\[\]]+)?"#)
+    rx(r#"(?-u)[A-Za-z]:[\\/]+[^\\/\s"'`<>|*?:,;()\[\]]+(?:[\\/]+[^\\/\s"'`<>|*?:,;()\[\]]+)?"#)
 });
 static UNIX_PATH: LazyLock<Regex> =
     LazyLock::new(|| rx(r#"(?-u)/(?:home|Users)/[^/\\\s"'`:,;()\[\]]+"#));
@@ -121,6 +121,12 @@ fn tax_ids(l: &[u8], saida: &mut Vec<Achado>) {
     }
 }
 
+/// Rótulo que parece versão (`4`, `v1`): `lodash@4.17.21` não é e-mail.
+fn token_de_versao(r: &str) -> bool {
+    let n = r.strip_prefix('v').unwrap_or(r);
+    !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn emails(l: &[u8], denylist: Option<&DenylistCompilada>, saida: &mut Vec<Achado>) {
     for m in EMAIL_RX.find_iter(l) {
         let v = m.as_bytes();
@@ -130,8 +136,12 @@ fn emails(l: &[u8], denylist: Option<&DenylistCompilada>, saida: &mut Vec<Achado
         let minusculo = texto.to_ascii_lowercase();
         let (local, dominio) = minusculo.split_once('@').unwrap_or(("", ""));
         let tld = dominio.rsplit('.').next().unwrap_or("");
+        let so_versao = dominio
+            .rsplit_once('.')
+            .is_some_and(|(rotulos, _)| rotulos.split('.').all(token_de_versao));
         let antes = &l[m.start().saturating_sub(2)..m.start()];
-        let ignorar = matches!(local, "noreply" | "no-reply" | "donotreply" | "git")
+        let ignorar = so_versao
+            || matches!(local, "noreply" | "no-reply" | "donotreply" | "git")
             || matches!(
                 dominio,
                 "example.com" | "example.org" | "example.net" | "localhost"
@@ -249,7 +259,17 @@ fn caminhos_de_usuario(l: &[u8], base: usize, saida: &mut Vec<Achado>) {
     let mut cobertos: Vec<(usize, usize)> = Vec::new();
     for m in WIN_PATH.find_iter(l) {
         let v = m.as_bytes();
-        let segs: Vec<&[u8]> = v[3..].split(|b| separador(*b)).collect();
+        let unidade_ok = m.start() == 0 || {
+            let a = l[m.start() - 1];
+            !(a.is_ascii_alphanumeric() || matches!(a, b'.' | b'_' | b'-' | b'/' | b'\\' | b'$'))
+        };
+        if !unidade_ok {
+            continue;
+        }
+        let segs: Vec<&[u8]> = v[2..]
+            .split(|b| separador(*b))
+            .filter(|x| !x.is_empty())
+            .collect();
         let usuarios = segs[0].eq_ignore_ascii_case(b"users");
         let acusa = if usuarios {
             segs.get(1).is_some_and(|n| !nome_generico(n))

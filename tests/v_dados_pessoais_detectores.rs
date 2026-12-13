@@ -108,14 +108,20 @@ fn email() {
 #[test]
 fn email_permitido_pela_denylist() {
     let d = compilar(&Denylist {
-        allowed_git_emails: vec!["*@users.noreply.github.com".into(), "ok@empresa.com".into()],
+        allowed_git_emails: vec![
+            "*@users.noreply.github.com".into(),
+            ["ok", "@empresa.com"].concat(),
+        ],
         ..Default::default()
     })
     .unwrap();
     let a = ["Fulano", "@Users.Noreply.GitHub.com"].concat();
     assert!(detectar_linha(a.as_bytes(), Some(&d)).is_empty());
-    assert!(detectar_linha(b"ok@empresa.com", Some(&d)).is_empty());
-    assert_eq!(detectar_linha(b"outro@empresa.com", Some(&d)).len(), 1);
+    assert!(detectar_linha(["ok", "@empresa.com"].concat().as_bytes(), Some(&d)).is_empty());
+    assert_eq!(
+        detectar_linha(["outro", "@empresa.com"].concat().as_bytes(), Some(&d)).len(),
+        1
+    );
 }
 
 #[test]
@@ -263,4 +269,32 @@ fn tipos() {
     assert_eq!(tipo_da_regra("personal-data.private-term"), "denylist");
     assert_eq!(tipo_da_regra("personal-data.pix-key"), "pix-key");
     assert_eq!(tipo_da_regra("personal-data.user-path"), "user-path");
+}
+
+#[test]
+fn caminho_com_ancora_a_esquerda() {
+    ignora("PATH=$PATH:/usr/local/bin");
+    ignora("volumes: - ./data:/var/lib/x");
+    assert!(detectar_binario(b"PATH=$PATH:/usr/local/bin ./data:/var/lib/x").is_empty());
+}
+
+#[test]
+fn caminho_windows_com_barra_dobrada() {
+    let v = ["\"C:\\\\Users", "\\\\fulano\""].concat();
+    acusa(&v, UP);
+    acusa(&["d:\\\\Ambi", "ente\\\\x"].concat(), UP);
+}
+
+#[test]
+fn versoes_de_pacote_nao_sao_email() {
+    for v in [
+        "core@7.22.5",
+        "lodash@4.17.21",
+        "module@v1.2.3",
+        "/pkg@1.0.0:",
+        "a@1.2",
+    ] {
+        ignora(v);
+    }
+    acusa(&["fulano", "@v1.empresa.com"].concat(), EMAIL);
 }
