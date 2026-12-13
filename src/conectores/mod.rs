@@ -24,6 +24,9 @@ mod autores;
 /// Público para os testes dos detectores puros de dados pessoais.
 #[path = "personal-data/mod.rs"]
 pub mod dados_pessoais;
+/// Dono de núcleo (`kind: core`): não está em `todos()`; o `scan --github` e o `github check` o montam
+/// com o alvo e o cliente HTTP.
+pub mod github;
 #[path = "hygiene/mod.rs"]
 mod higiene;
 #[path = "loose-suppressions/mod.rs"]
