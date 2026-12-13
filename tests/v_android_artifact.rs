@@ -1584,11 +1584,18 @@ fn r2_pasta_presa_vira_aviso_com_o_caminho() {
         .open(&arquivo)
         .unwrap();
     let aviso = encerrar_area(Some(dono)).expect("a pasta presa precisa gerar aviso");
+    let texto_aviso = t(Idioma::En, &aviso);
+    let nome = pasta.file_name().unwrap().to_string_lossy().into_owned();
     assert!(
-        t(Idioma::En, &aviso).contains(&*pasta.to_string_lossy()),
-        "{}",
-        t(Idioma::En, &aviso)
+        texto_aviso.contains(&format!("<TEMP>/{nome}/")),
+        "{texto_aviso}"
     );
+    // Nem a pasta temporária do sistema nem a pasta pessoal aparecem.
+    let temp = std::env::temp_dir();
+    let temp = temp.to_string_lossy();
+    let temp = temp.trim_end_matches(['\\', '/']);
+    assert!(!texto_aviso.contains(temp), "{texto_aviso}");
+    assert!(!texto_aviso.contains(&*pasta.parent().unwrap().to_string_lossy()));
     drop(preso);
     std::fs::remove_dir_all(&pasta).unwrap();
     // Sem nada preso, nenhum aviso.

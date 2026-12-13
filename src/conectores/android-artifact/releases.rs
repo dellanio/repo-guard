@@ -119,10 +119,21 @@ impl Drop for DonoDaArea {
     }
 }
 
-/// O aviso do relatório para a pasta que sobrou, quando houver.
+/// O aviso do relatório para a pasta que sobrou, quando houver. O caminho sai relativo à pasta
+/// temporária do sistema (`<TEMP>/repoguard-artefatoXYZ/`): o caminho completo pode trazer o nome do
+/// usuário para um relatório publicado.
 pub fn encerrar_area(dono: Option<DonoDaArea>) -> Option<Msg> {
     dono.and_then(DonoDaArea::encerrar)
-        .map(|p| msg::android_artifact_temp_folder_left(p.display()))
+        .map(|p| msg::android_artifact_temp_folder_left(pasta_no_relatorio(&p)))
+}
+
+/// `<TEMP>/<nome>/`, só com o nome da pasta (nunca o caminho do sistema).
+fn pasta_no_relatorio(p: &Path) -> String {
+    let nome = p
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "repoguard-artefato".to_string());
+    format!("<TEMP>/{nome}/")
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
