@@ -138,7 +138,7 @@ fn dialogo_com_duas_alternancias() {
     );
     acusa(Some("conversa.md"), &t, DIALOGUE);
     let t = format!(
-        "**{}** a\n\n**{}** b\n\n**{}** c\n",
+        "{} a\n\n{} b\n\n{} c\n",
         rotulo("Usuário"),
         rotulo("Claude"),
         rotulo("Usuário")
@@ -509,4 +509,57 @@ fn trailer_de_pessoa_nao_acusa() {
     assert!(!tem_trailer(
         &["fix\n\nGenerated with Cla", "ude Dupont's script\n"].concat()
     ));
+}
+
+#[test]
+fn dialogo_em_titulos_ou_listas_nao_acusa() {
+    let t = format!(
+        "## {} setup\nSet key.\n\n**{}** the account\n\n## {} setup\n",
+        rotulo("Gemini"),
+        rotulo("User"),
+        rotulo("Claude")
+    );
+    ignora(Some("docs/setup.md"), &t);
+    let t = format!(
+        "- **{}** login screen\n- **{}** JS engine enabled\n- **{}** profile\n",
+        rotulo("User"),
+        rotulo("Hermes"),
+        rotulo("User")
+    );
+    ignora(Some("README.md"), &t);
+    let t = format!(
+        "**{}** a\n\n**{}** b\n\n**{}** c\n",
+        rotulo("Usuário"),
+        rotulo("Claude"),
+        rotulo("Usuário")
+    );
+    ignora(Some("x.md"), &t);
+}
+
+#[test]
+fn dialogo_precisa_de_turnos_proximos_sem_titulo_no_meio() {
+    let longe = "texto\n".repeat(7);
+    let t = format!(
+        "{} a\n{longe}{} b\n{longe}{} c\n",
+        rotulo("User"),
+        rotulo("Assistant"),
+        rotulo("User")
+    );
+    ignora(Some("x.md"), &t);
+    let t = format!(
+        "{} a\n{} b\n# Outra parte\n{} c\n",
+        rotulo("User"),
+        rotulo("Assistant"),
+        rotulo("User")
+    );
+    ignora(Some("x.md"), &t);
+    // Um diálogo real, com respostas de várias linhas, continua acusado.
+    let perto = "linha\n".repeat(5);
+    let t = format!(
+        "# Sessão\n\n{} como faço o deploy?\n\n{} Rode o script.\n{perto}\n{} e depois?\n",
+        rotulo("User"),
+        rotulo("Assistant"),
+        rotulo("User")
+    );
+    acusa(Some("notas.md"), &t, DIALOGUE);
 }

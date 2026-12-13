@@ -190,6 +190,8 @@ const IAS: &[&str] = &[
     "Gemini",
 ];
 
+/// Rótulo de turno só no início da linha: espaços, uma `>` de citação opcional, o rótulo e dois-pontos.
+/// Título, marcador de lista e negrito não contam.
 static ROTULO: LazyLock<Regex> = LazyLock::new(|| {
     let todos: Vec<String> = HUMANOS
         .iter()
@@ -197,10 +199,17 @@ static ROTULO: LazyLock<Regex> = LazyLock::new(|| {
         .map(|r| regex::escape(r))
         .collect();
     rx(&format!(
-        r"(?m)^[ \t]*(?:>[ \t]*)*(?:[-*+][ \t]+)?(?:\#{{1,6}}[ \t]+)?(?:\*\*|__)?({})(?:\*\*|__)?[ \t]*:",
+        r"(?m)^[ \t]*(?:>[ \t]*)?({})[ \t]*:",
         todos.join("|")
     ))
 });
+
+/// Linha de título Markdown, que separa blocos de diálogo.
+static TITULO: LazyLock<Regex> =
+    LazyLock::new(|| rx(r"(?m)^[ \t]*(?:>[ \t]*)?\#{1,6}(?:[ \t]|\r?$)"));
+
+/// Máximo de linhas sem rótulo entre dois turnos do mesmo diálogo.
+const LINHAS_ENTRE_TURNOS: u32 = 6;
 
 static PAPEL: LazyLock<Regex> = LazyLock::new(|| {
     rx(&format!(
@@ -528,14 +537,27 @@ fn envelopes(texto: &[u8], l: &mut Linhas, saida: &mut Vec<Achado>) {
 }
 
 fn dialogo(texto: &[u8], l: &mut Linhas, saida: &mut Vec<Achado>) {
-    // (lado: true = IA, rótulo, posição)
+    // (lado: true = IA, rótulo, posição) dos turnos do bloco atual.
     let mut turnos: Vec<(bool, String, usize)> = Vec::new();
+    let titulos: Vec<usize> = TITULO.find_iter(texto).map(|m| m.start()).collect();
+    // (posição, linha) do último rótulo visto.
+    let mut ultimo: Option<(usize, u32)> = None;
     for c in ROTULO.captures_iter(texto) {
+        let pos = c.get(0).expect("grupo 0").start();
+        let (n, _, _) = l.de(pos);
+        if let Some((p, ln)) = ultimo {
+            let titulo_no_meio =
+                titulos.partition_point(|&t| t < pos) > titulos.partition_point(|&t| t <= p);
+            if titulo_no_meio || n.saturating_sub(ln).saturating_sub(1) > LINHAS_ENTRE_TURNOS {
+                turnos.clear();
+            }
+        }
+        ultimo = Some((pos, n));
         let g = c.get(1).expect("grupo 1");
         let rotulo = String::from_utf8_lossy(g.as_bytes()).into_owned();
         let ia = IAS.contains(&rotulo.as_str());
         if turnos.last().is_none_or(|t| t.0 != ia) {
-            turnos.push((ia, rotulo, c.get(0).expect("grupo 0").start()));
+            turnos.push((ia, rotulo, pos));
         }
         if turnos.len() >= 3 {
             break;
