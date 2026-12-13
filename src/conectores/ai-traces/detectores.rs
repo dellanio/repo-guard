@@ -410,6 +410,8 @@ fn transcricao(caminho: Option<&str>, texto: &[u8], l: &mut Linhas, saida: &mut 
 }
 
 fn envelopes(texto: &[u8], l: &mut Linhas, saida: &mut Vec<Achado>) {
+    // Um envelope aberto e depois fechado é um achado só: o fechamento de uma tag já acusada é pulado.
+    let mut abertas: Vec<String> = Vec::new();
     for c in ENVELOPE_RX.captures_iter(texto) {
         let m = c.get(0).expect("grupo 0");
         let (n, ini, fim) = l.de(m.start());
@@ -418,11 +420,14 @@ fn envelopes(texto: &[u8], l: &mut Linhas, saida: &mut Vec<Achado>) {
             continue;
         }
         let nome = String::from_utf8_lossy(c.get(2).expect("grupo 2").as_bytes()).into_owned();
-        let barra = if c.get(1).is_some_and(|g| !g.is_empty()) {
-            "/"
-        } else {
-            ""
-        };
+        let fecha = c.get(1).is_some_and(|g| !g.is_empty());
+        if fecha && abertas.contains(&nome) {
+            continue;
+        }
+        if !fecha {
+            abertas.push(nome.clone());
+        }
+        let barra = if fecha { "/" } else { "" };
         saida.push(achado(ENVELOPE, n, format!("<{barra}{nome}>"), sha(linha)));
     }
     for (re, rotulo) in [

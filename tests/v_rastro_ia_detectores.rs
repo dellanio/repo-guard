@@ -372,3 +372,16 @@ fn citacao_com_aspas_francesas_e_espaco_nao_acusa() {
         .concat(),
     );
 }
+
+#[test]
+fn envelope_aberto_e_fechado_vira_um_achado() {
+    let nome = ["system", "-reminder"].concat();
+    let t = format!("{}\nx\n{}\n", tag(&nome), fecha(&nome));
+    let a: Vec<_> = detectar_conteudo(Some("a.md"), t.as_bytes())
+        .into_iter()
+        .filter(|x| x.regra == ENVELOPE)
+        .collect();
+    assert_eq!(a.len(), 1, "{a:?}");
+    let so_fecha = format!("x\n{}\n", fecha(&nome));
+    assert_eq!(regras(Some("a.md"), &so_fecha), vec![ENVELOPE]);
+}
