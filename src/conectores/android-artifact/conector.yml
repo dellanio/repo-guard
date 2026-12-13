@@ -13,7 +13,7 @@ rules:
     title: "Artifact signed with a debug certificate"
     why: "Anyone can build an APK with the same debug key and impersonate the app."
     how_to_fix: "Sign the release with the production key and republish the artifact."
-    how_to_verify: "repoguard scan --format json (filter rule `android-artifact.debug-certificate`)"
+    how_to_verify: "repoguard artifact check FILE --format json (filter rule `android-artifact.debug-certificate`)"
     sources:
       - "https://developer.android.com/studio/publish/app-signing"
       - "https://source.android.com/docs/security/features/apksigning"
@@ -23,7 +23,7 @@ rules:
     title: "`debuggable` artifact"
     why: "The published artifact allows debugging and data extraction on users' devices."
     how_to_fix: "Build the release without `debuggable` and replace the published artifact."
-    how_to_verify: "repoguard scan --format json (filter rule `android-artifact.debuggable`)"
+    how_to_verify: "repoguard artifact check FILE --format json (filter rule `android-artifact.debuggable`)"
     sources:
       - "https://developer.android.com/privacy-and-security/risks/android-debuggable"
       - "https://developer.android.com/guide/topics/manifest/application-element#debug"
@@ -33,7 +33,7 @@ rules:
     title: "APK without a v2 or v3 signature"
     why: "A v1-only signature is fragile and points to an old or debug APK."
     how_to_fix: "Sign the APK with the v2 or v3 scheme (`apksigner` or a recent Gradle)."
-    how_to_verify: "repoguard scan --format json (filter rule `android-artifact.missing-v2-v3-signature`)"
+    how_to_verify: "repoguard artifact check FILE --format json (filter rule `android-artifact.missing-v2-v3-signature`)"
     sources:
       - "https://source.android.com/docs/security/features/apksigning/v2"
       - "https://source.android.com/docs/security/features/apksigning/v3"
@@ -43,7 +43,7 @@ rules:
     title: "Artifact with `allowBackup`"
     why: "The published APK or AAB allows backup of the app's data."
     how_to_fix: "Turn off `allowBackup` in the manifest and build the artifact again."
-    how_to_verify: "repoguard scan --format json (filter rule `android-artifact.allow-backup`)"
+    how_to_verify: "repoguard artifact check FILE --format json (filter rule `android-artifact.allow-backup`)"
     sources:
       - "https://developer.android.com/guide/topics/manifest/application-element#allowbackup"
       - "https://developer.android.com/privacy-and-security/risks/backup-best-practices"
@@ -53,7 +53,7 @@ rules:
     title: "Artifact out of date with the code"
     why: "The Release differs from the current code, so users install something nobody reviewed."
     how_to_fix: "Build and publish a new Release from HEAD."
-    how_to_verify: "repoguard scan --format json (filter rule `android-artifact.outdated`)"
+    how_to_verify: "repoguard artifact check FILE --format json (filter rule `android-artifact.outdated`)"
     sources:
       - "https://developer.android.com/studio/publish/versioning"
   - id: android-artifact.insecure-old-release
@@ -63,7 +63,7 @@ rules:
     title: "Old insecure release still published"
     why: "Old public Releases with debug or weak signing are still available for install."
     how_to_fix: "Delete or republish the listed Releases with fixed artifacts."
-    how_to_verify: "repoguard scan --format json (filter rule `android-artifact.insecure-old-release`)"
+    how_to_verify: "repoguard artifact check --github OWNER/REPO --public --format json (filter rule `android-artifact.insecure-old-release`)"
     sources:
       - "https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository"
 messages:
@@ -106,3 +106,4 @@ messages:
   android-artifact.cli_missing_file: "{file}: file not found"
   android-artifact.doctor_apksigner_found: "apksigner (optional, android-artifact): {path}"
   android-artifact.doctor_apksigner_missing: "apksigner (optional, android-artifact): not found; APK signatures are reported as not cryptographically verified"
+  android-artifact.history_not_scanned: "local repository not scanned: `artifact check` reads only the artifacts"

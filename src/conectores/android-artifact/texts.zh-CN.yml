@@ -70,3 +70,4 @@ messages:
   android-artifact.cli_missing_file: "{file}：找不到文件"
   android-artifact.doctor_apksigner_found: "apksigner（可选，android-artifact）：{path}"
   android-artifact.doctor_apksigner_missing: "apksigner（可选，android-artifact）：未找到；APK 签名将报告为未经密码学验证"
+  android-artifact.history_not_scanned: "未扫描本地仓库：`artifact check` 只读取构件"

@@ -71,3 +71,4 @@ messages:
   android-artifact.cli_missing_file: "{file} : fichier introuvable"
   android-artifact.doctor_apksigner_found: "apksigner (facultatif, android-artifact) : {path}"
   android-artifact.doctor_apksigner_missing: "apksigner (facultatif, android-artifact) : introuvable ; la signature des APK est signalée comme non vérifiée cryptographiquement"
+  android-artifact.history_not_scanned: "dépôt local non analysé : `artifact check` ne lit que les artefacts"

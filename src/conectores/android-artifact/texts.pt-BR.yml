@@ -71,3 +71,4 @@ messages:
   android-artifact.cli_missing_file: "{file}: arquivo não encontrado"
   android-artifact.doctor_apksigner_found: "apksigner (opcional, android-artifact): {path}"
   android-artifact.doctor_apksigner_missing: "apksigner (opcional, android-artifact): não encontrado; a assinatura de APK sai como não verificada criptograficamente"
+  android-artifact.history_not_scanned: "repositório local não varrido: o `artifact check` lê só os artefatos"

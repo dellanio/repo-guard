@@ -67,8 +67,10 @@ pub fn ler_axml(b: &[u8]) -> Result<Vec<Elemento>, Falha> {
             STRING_POOL => strings = ler_pool(bloco)?,
             RESOURCE_MAP => {
                 ids = bloco[cab_bloco..]
-                    .chunks_exact(4)
-                    .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|c| u32::from_le_bytes(*c))
                     .collect();
             }
             START_ELEMENT => {
@@ -209,8 +211,10 @@ fn ler_utf16(d: &[u8], off: usize) -> Result<String, Falha> {
         .filter(|&f| f <= d.len())
         .ok_or(mal("axml: utf-16 string"))?;
     let unidades: Vec<u16> = d[p..fim]
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
         .collect();
     Ok(String::from_utf16_lossy(&unidades))
 }

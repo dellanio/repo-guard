@@ -1,5 +1,5 @@
 //! `repoguard artifact check FILE... [--github OWNER/REPO]` (§4.11): só o `android-artifact`, com o
-//! mesmo relatório do `scan` (cobertura local vazia, `history = not_scanned`). Nenhum artefato avaliado
+//! mesmo relatório do `scan` (cobertura local vazia, `history = artifact_only`). Nenhum artefato avaliado
 //! leva o código de saída a pelo menos 2, como o `github check` sem nada validado.
 
 use super::releases::FonteGithub;
@@ -91,7 +91,7 @@ pub fn executar_artifact_check(
         });
     }
     let mut cobertura = CoberturaEscopo::de(&Escopo::vazio(raiz.clone()));
-    cobertura.historico = "not_scanned";
+    cobertura.historico = "artifact_only";
     let ctx = Arc::new(Contexto {
         escopo: escopo_do_codigo(&o.pasta),
         stacks: vec![Stack::Android],
