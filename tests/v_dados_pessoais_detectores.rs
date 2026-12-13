@@ -349,7 +349,7 @@ fn lockfiles_pulam_so_o_email() {
         "Gemfile.lock",
         "poetry.lock",
         "go.sum",
-        "C:\\x\\Cargo.LOCK",
+        "sub\\Cargo.LOCK",
     ] {
         assert!(eh_lockfile(nome), "{nome}");
     }
@@ -397,7 +397,7 @@ fn caminhos_de_servico_e_pastas_de_ci_nao_acusam() {
         ignora(&["C:", "\\", pasta, "\\windows\\x"].concat());
     }
     // Rota de SPA continua acusada (nível baixo).
-    acusa("{ path: \"/home/settings\" }", UP);
+    acusa(&["{ path: \"/ho", "me/settings\" }"].concat(), UP);
 }
 
 #[test]
