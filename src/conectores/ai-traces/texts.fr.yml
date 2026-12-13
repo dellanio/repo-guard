@@ -45,3 +45,12 @@ ai-traces.conversation-note:
   title: "Note interne de conversation"
   why: "Des phrases comme « décidé dans la conversation » ou « collé dans la session » révèlent le processus de travail."
   how_to_fix: "Réécrivez le texte sans la référence à la conversation."
+
+messages:
+  ai-traces.too_many_findings:
+    one: "{count} résultat de plus de cette règle n'a pas été listé"
+    other: "{count} résultats de plus de cette règle n'ont pas été listés"
+  ai-traces.unread_items:
+    one: "{count} fichier ou blob illisible"
+    other: "{count} fichiers ou blobs illisibles"
+  ai-traces.fix_unread_items: "vérifiez les fichiers listés comme hors analyse et lisez-les à la main"

@@ -55,6 +55,7 @@ pub use ignores_soltos::IgnoresSoltos;
 pub use licenses::Licenses;
 pub use padrao_seguro::PadraoSeguro;
 pub use padroes::Padroes;
+pub use rastro_ia::RastroIa;
 pub use segredos::Segredos;
 
 use crate::validador::Validador;
@@ -79,6 +80,7 @@ pub fn todos() -> Vec<Box<dyn Validador>> {
         Box::new(Licenses),
         Box::new(PadraoSeguro),
         Box::new(Padroes),
+        Box::new(RastroIa),
         Box::new(Segredos),
     ];
     for d in declarativo::DECLARATIVOS {

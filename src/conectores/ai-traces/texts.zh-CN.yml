@@ -44,3 +44,10 @@ ai-traces.conversation-note:
   title: "内部对话备注"
   why: "类似“在对话中决定”或“粘贴自会话”的措辞会泄露工作过程。"
   how_to_fix: "重写该文字，去掉对对话的引用。"
+
+messages:
+  ai-traces.too_many_findings:
+    other: "还有 {count} 条该规则的发现未列出"
+  ai-traces.unread_items:
+    other: "{count} 个无法读取的文件或 blob"
+  ai-traces.fix_unread_items: "检查列为扫描范围之外的文件并手动阅读"

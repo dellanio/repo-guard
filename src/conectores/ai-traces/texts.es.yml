@@ -45,3 +45,12 @@ ai-traces.conversation-note:
   title: "Nota interna de conversación"
   why: "Frases como \"decidido en la conversación\" o \"pegado en la sesión\" filtran el proceso de trabajo."
   how_to_fix: "Reescriba el texto sin la referencia a la conversación."
+
+messages:
+  ai-traces.too_many_findings:
+    one: "{count} hallazgo más de esta regla no se listó"
+    other: "{count} hallazgos más de esta regla no se listaron"
+  ai-traces.unread_items:
+    one: "{count} archivo o blob que no se pudo leer"
+    other: "{count} archivos o blobs que no se pudieron leer"
+  ai-traces.fix_unread_items: "revise los archivos listados como fuera del análisis y léalos a mano"
