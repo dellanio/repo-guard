@@ -410,3 +410,23 @@ fn email_so_em_lockfile_no_historico_nao_acusa() {
     let s = rodar(&r);
     assert!(da_regra(&s, "personal-data.email").is_empty());
 }
+
+#[test]
+fn caminho_em_imagem_ou_pdf_e_do_metadata() {
+    let r = base();
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\0".to_vec();
+    png.extend(caminho_win("fulano").bytes());
+    r.escrever("docs/print.png", &png);
+    r.escrever(
+        "manual.PDF",
+        format!("%PDF-1.4\n/Title ({})\n", caminho_win("beltrano")),
+    );
+    r.escrever("notas.txt", caminho_win("sicrano"));
+    r.commit("arquivos");
+    let s = rodar(&r);
+    let achados: Vec<_> = da_regra(&s, "personal-data.user-path")
+        .iter()
+        .filter_map(|c| c.local.arquivo.clone())
+        .collect();
+    assert_eq!(achados, vec!["notas.txt".to_string()], "{:?}", s.criticas);
+}
