@@ -87,7 +87,7 @@ Runs the manifest's Gitleaks on a temporary copy of the scope (tree, history and
 | `forbidden-files.committed-env` | 🟠 | Committed `.env` files, which usually hold credentials and infrastructure addresses. |
 | `forbidden-files.google-services-server-key` | 🟠 | A Firebase server key inside a client config file, which lets others abuse the project. |
 | `forbidden-files.agent-trace` | 🟠 | AI agent folders and files (`.claude/`, `AGENTS.md`, `docs/superpowers/`…) that expose conversations and internal work. |
-| `personal-data.private-term` | 🟠 | Any term from your private denylist (kept outside every repository) showing up in the repository. |
+| `forbidden-files.owner-denylist` | 🟠 | A denylist file committed to the repository, which would publish every private term of its owner at once. |
 | `forbidden-files.local-properties` | 🟡 | `local.properties`, which carries local machine paths and sometimes API keys. |
 | `forbidden-files.build-artifact` | 🟡 | Committed APK, AAB and JAR files, which may hide outdated or debug code and bloat the repository. |
 | `forbidden-files.cloud-client-config` | 🟡 🌐 | `google-services.json`, `GoogleService-Info.plist` and similar files exposing cloud project identifiers. |
@@ -249,13 +249,14 @@ These connectors are already in the catalog (so `repoguard explain` knows their 
 </details>
 
 <details>
-<summary><b>Personal data, metadata, authors and privacy</b> (<code>personal-data</code>, <code>metadata</code>, <code>authors</code>, <code>privacy</code>, 11 rules)</summary>
+<summary><b>Personal data, metadata, authors and privacy</b> (<code>personal-data</code>, <code>metadata</code>, <code>authors</code>, <code>privacy</code>, 12 rules)</summary>
 
 | Rule | Severity | Objective |
 |---|:---:|---|
 | `personal-data.tax-id` | 🟠 | Brazilian CPF or CNPJ numbers. |
 | `personal-data.real-data-in-fixture` | 🟠 | Real personal data inside test fixtures. |
 | `personal-data.pix-key` | 🟠 | Pix keys, which identify a person and can receive payments. |
+| `personal-data.private-term` | 🟠 | Any term from your private denylist (kept outside every repository) showing up in the repository. |
 | `personal-data.email` | 🟡 | Personal e-mail addresses. |
 | `personal-data.phone` | 🟡 | Phone numbers. |
 | `personal-data.private-ip` | 🔵 | Private or Tailscale IP addresses that reveal your network layout. |

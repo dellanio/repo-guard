@@ -16,10 +16,8 @@ pub const DONOS_DO_NUCLEO: &[&str] = &["github", "waivers"];
 /// contrato público (`explain`, waivers), então mover o dono não o renomeia. A regra precisa também
 /// declarar `outside_prefix` com a justificativa no `conector.yml`.
 ///
-/// - `personal-data.private-term`: decisão do Plano 2a. A denylist versionada é presença de arquivo,
-///   não conteúdo, e o `forbidden-files` já a emite. Custo se errado: mover a regra no Plano 3.
-pub const EXCECOES_DE_PREFIXO: &[(&str, &str)] =
-    &[("personal-data.private-term", "forbidden-files")];
+/// A tabela está vazia hoje; o mecanismo segue testado com um id fictício.
+pub const EXCECOES_DE_PREFIXO: &[(&str, &str)] = &[];
 
 /// Stacks aceitas em `stacks:` e a variante de `Stack` que cada uma gera; `universal` é `None`.
 pub const STACKS: &[(&str, Option<&str>)] = &[

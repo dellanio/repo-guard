@@ -87,7 +87,7 @@ Roda o Gitleaks do manifesto em uma cópia temporária do escopo (árvore, hist�
 | `forbidden-files.committed-env` | 🟠 | Arquivos `.env` no commit, que costumam guardar credenciais e endereços de infraestrutura. |
 | `forbidden-files.google-services-server-key` | 🟠 | Uma chave de servidor do Firebase dentro de um arquivo de configuração de cliente, que permite a outras pessoas abusar do projeto. |
 | `forbidden-files.agent-trace` | 🟠 | Pastas e arquivos de agentes de IA (`.claude/`, `AGENTS.md`, `docs/superpowers/`…) que expõem conversas e trabalho interno. |
-| `personal-data.private-term` | 🟠 | Qualquer termo da sua lista privada de bloqueio (guardada fora de todo repositório) aparecendo no repositório. |
+| `forbidden-files.owner-denylist` | 🟠 | Um arquivo de denylist commitado no repositório, o que publicaria de uma vez todos os termos privados do dono. |
 | `forbidden-files.local-properties` | 🟡 | `local.properties`, que traz caminhos da sua máquina e, às vezes, chaves de API. |
 | `forbidden-files.build-artifact` | 🟡 | Arquivos APK, AAB e JAR no commit, que podem esconder código antigo ou de depuração e incham o repositório. |
 | `forbidden-files.cloud-client-config` | 🟡 🌐 | `google-services.json`, `GoogleService-Info.plist` e arquivos parecidos que expõem identificadores de projetos na nuvem. |
@@ -256,6 +256,7 @@ Estes conectores já estão no catálogo (então o `repoguard explain` conhece a
 | `personal-data.tax-id` | 🟠 | Números de CPF ou CNPJ. |
 | `personal-data.real-data-in-fixture` | 🟠 | Dados pessoais reais dentro de fixtures de teste. |
 | `personal-data.pix-key` | 🟠 | Chaves Pix, que identificam uma pessoa e podem receber pagamentos. |
+| `personal-data.private-term` | 🟠 | Qualquer termo da sua lista privada de bloqueio (guardada fora de todo repositório) aparecendo no repositório. |
 | `personal-data.email` | 🟡 | Endereços de e-mail pessoais. |
 | `personal-data.phone` | 🟡 | Números de telefone. |
 | `personal-data.private-ip` | 🔵 | Endereços IP privados ou do Tailscale, que revelam o desenho da sua rede. |

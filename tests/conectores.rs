@@ -252,22 +252,20 @@ fn excecao_de_prefixo_so_vale_para_a_lista_do_nucleo() {
     );
     let e = erro(&alheia);
     assert!(e.contains("outside_prefix"), "{e}");
-    // Na lista: aceita só no conector listado e com a justificativa escrita.
-    assert_eq!(
-        esquema::EXCECOES_DE_PREFIXO,
-        &[("personal-data.private-term", "forbidden-files")]
-    );
-    let base = VALIDO
+    // A tabela real está vazia: nenhuma regra pode declarar `outside_prefix`, nem com justificativa.
+    assert!(esquema::EXCECOES_DE_PREFIXO.is_empty());
+    let alheia_do_dono = VALIDO
         .replace("id: example\n", "id: forbidden-files\n")
         .replace("example.alguma-coisa", "personal-data.private-term");
     let arq = "src/conectores/forbidden-files/conector.yml";
-    let e = esquema::ler(arq, "forbidden-files", &base).unwrap_err();
-    assert!(e.contains("outside_prefix"), "{e}");
-    let com = base.replace(
+    let e = esquema::ler(arq, "forbidden-files", &alheia_do_dono).unwrap_err();
+    assert!(e.contains("does not start with"), "{e}");
+    let com = alheia_do_dono.replace(
         "  - id: personal-data.private-term\n",
-        "  - id: personal-data.private-term\n    outside_prefix: \"denylist é presença de arquivo\"\n",
+        "  - id: personal-data.private-term\n    outside_prefix: \"justificativa\"\n",
     );
-    esquema::ler(arq, "forbidden-files", &com).unwrap();
+    let e = esquema::ler(arq, "forbidden-files", &com).unwrap_err();
+    assert!(e.contains("outside_prefix"), "{e}");
     // Justificativa inútil numa regra que já está no prefixo: rejeitada.
     let inutil = VALIDO.replace(
         "  - id: example.alguma-coisa\n",
@@ -310,9 +308,11 @@ fn modelo_e_ignorado_pelo_build() {
 }
 
 #[test]
-fn termo_privado_pertence_a_arquivos_proibidos() {
+fn termo_privado_pertence_a_dados_pessoais() {
     let r = catalogo::buscar("personal-data.private-term").unwrap();
-    assert_eq!(r.dono, "forbidden-files");
+    assert_eq!(r.dono, "personal-data");
+    let d = catalogo::buscar("forbidden-files.owner-denylist").unwrap();
+    assert_eq!(d.dono, "forbidden-files");
     assert_eq!(
         catalogo::buscar("personal-data.tax-id").unwrap().dono,
         "personal-data"

@@ -71,7 +71,7 @@ An unknown field is an error: the schema rejects any key that is not on this lis
 | `how_to_fix` | What to do to fix it. |
 | `how_to_verify` | How to check after fixing, for example `repoguard scan --format json (filter the rule ...)`. |
 | `sources` | A list of `https://` URLs. On a `security` rule, at least one checked primary source (below). |
-| `outside_prefix` | A prefix exception, with the justification in writing. Only valid for the rules listed in `EXCECOES_DE_PREFIXO`, in `src/conectores/esquema.rs`: today, `personal-data.private-term`, which lives in `forbidden-files`. On a rule that already starts with the connector id, the field is an error. Growing that list is a core decision, reviewed separately. |
+| `outside_prefix` | A prefix exception, with the justification in writing. Only valid for the rules listed in `EXCECOES_DE_PREFIXO`, in `src/conectores/esquema.rs`: today the list is empty. On a rule that already starts with the connector id, the field is an error. Growing that list is a core decision, reviewed separately. |
 
 The English texts (`title`, `why`, `how_to_fix`, `how_to_verify`) live only in the owner `conector.yml`.
 No rule text in Rust code. Translations live next to it (see "Translating" below).

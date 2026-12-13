@@ -60,15 +60,14 @@ rules:
     sources:
       - "https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases"
       - "https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github"
-  - id: personal-data.private-term
-    outside_prefix: "Matches a tracked file against the denylist: file presence, not content. Decision of Plan 2a; the rule public id does not change."
+  - id: forbidden-files.owner-denylist
     level: high
     category: publication
     public_only: false
-    title: "Denylist term found"
-    why: "A term the owner marked as private appeared in the repository."
-    how_to_fix: "Remove or replace the term and rewrite the history if it was already committed."
-    how_to_verify: "repoguard scan --format json (filter rule `personal-data.private-term`)"
+    title: "Owner denylist committed to the repository"
+    why: "The denylist holds the owner's private terms; committing it publishes all of them at once."
+    how_to_fix: "Remove the file from the repository, keep it only in the user configuration folder and rewrite the history if it was committed."
+    how_to_verify: "repoguard scan --format json (filter rule `forbidden-files.owner-denylist`)"
     sources: []
   - id: forbidden-files.cloud-client-config
     level: medium

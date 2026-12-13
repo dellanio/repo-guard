@@ -35,3 +35,8 @@ personal-data.user-path:
   title: "Ruta de la máquina del usuario"
   why: "Rutas como `C:\\Users\\name` revelan el usuario y la estructura de la máquina."
   how_to_fix: "Use rutas relativas o variables de entorno, y genere los archivos `.map` y `.pdb` sin rutas absolutas."
+
+personal-data.private-term:
+  title: "Término de la denylist encontrado"
+  why: "Un término que el propietario marcó como privado apareció en el repositorio."
+  how_to_fix: "Quite o reemplace el término y reescriba el historial si ya se hizo commit."

@@ -87,7 +87,7 @@ Ejecuta el Gitleaks del manifiesto sobre una copia temporal del alcance (árbol,
 | `forbidden-files.committed-env` | 🟠 | Archivos `.env` en un commit, que suelen contener credenciales y direcciones de infraestructura. |
 | `forbidden-files.google-services-server-key` | 🟠 | Una clave de servidor de Firebase dentro de un archivo de configuración de cliente, que permite a terceros abusar del proyecto. |
 | `forbidden-files.agent-trace` | 🟠 | Carpetas y archivos de agentes de IA (`.claude/`, `AGENTS.md`, `docs/superpowers/`…) que exponen conversaciones y trabajo interno. |
-| `personal-data.private-term` | 🟠 | Cualquier término de tu lista de bloqueo privada (guardada fuera de todo repositorio) que aparezca en el repositorio. |
+| `forbidden-files.owner-denylist` | 🟠 | Un archivo de denylist subido al repositorio, lo que publicaría de una vez todos los términos privados de su propietario. |
 | `forbidden-files.local-properties` | 🟡 | `local.properties`, que contiene rutas de la máquina local y a veces claves de API. |
 | `forbidden-files.build-artifact` | 🟡 | Archivos APK, AAB y JAR en un commit, que pueden esconder código desactualizado o de depuración e inflar el repositorio. |
 | `forbidden-files.cloud-client-config` | 🟡 🌐 | `google-services.json`, `GoogleService-Info.plist` y archivos similares que exponen identificadores de proyectos en la nube. |
@@ -249,13 +249,14 @@ Estos conectores ya están en el catálogo (por eso `repoguard explain` conoce s
 </details>
 
 <details>
-<summary><b>Datos personales, metadatos, autores y privacidad</b> (<code>personal-data</code>, <code>metadata</code>, <code>authors</code>, <code>privacy</code>, 11 reglas)</summary>
+<summary><b>Datos personales, metadatos, autores y privacidad</b> (<code>personal-data</code>, <code>metadata</code>, <code>authors</code>, <code>privacy</code>, 12 reglas)</summary>
 
 | Regla | Severidad | Objetivo |
 |---|:---:|---|
 | `personal-data.tax-id` | 🟠 | Números de CPF o CNPJ brasileños. |
 | `personal-data.real-data-in-fixture` | 🟠 | Datos personales reales dentro de fixtures de pruebas. |
 | `personal-data.pix-key` | 🟠 | Claves Pix, que identifican a una persona y pueden recibir pagos. |
+| `personal-data.private-term` | 🟠 | Cualquier término de tu lista de bloqueo privada (guardada fuera de todo repositorio) que aparezca en el repositorio. |
 | `personal-data.email` | 🟡 | Direcciones de correo personales. |
 | `personal-data.phone` | 🟡 | Números de teléfono. |
 | `personal-data.private-ip` | 🔵 | Direcciones IP privadas o de Tailscale que revelan la estructura de tu red. |

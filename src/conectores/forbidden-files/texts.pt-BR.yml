@@ -26,10 +26,10 @@ forbidden-files.build-artifact:
   why: "APK, AAB e JAR no Git podem esconder código desatualizado ou de debug e incham o repositório."
   how_to_fix: "Remova os artefatos do Git e publique-os somente em Releases geradas pelo pipeline."
 
-personal-data.private-term:
-  title: "Termo da denylist encontrado"
-  why: "Um termo que o dono marcou como privado apareceu no repositório."
-  how_to_fix: "Remova ou troque o termo e reescreva o histórico se ele já foi commitado."
+forbidden-files.owner-denylist:
+  title: "Denylist do dono commitada no repositório"
+  why: "A denylist guarda os termos privados do dono; commitá-la publica todos de uma vez."
+  how_to_fix: "Remova o arquivo do repositório, mantenha-o só na pasta de configuração do usuário e reescreva o histórico se ele foi commitado."
 
 forbidden-files.cloud-client-config:
   title: "Configuração de cliente de nuvem versionada"

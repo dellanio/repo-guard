@@ -87,7 +87,7 @@
 | `forbidden-files.committed-env` | 🟠 | 已提交的 `.env` 文件，通常包含凭据和基础设施地址。 |
 | `forbidden-files.google-services-server-key` | 🟠 | 客户端配置文件中的 Firebase 服务器密钥，他人可借此滥用该项目。 |
 | `forbidden-files.agent-trace` | 🟠 | AI 智能体的目录和文件（`.claude/`、`AGENTS.md`、`docs/superpowers/`……），会暴露对话和内部工作。 |
-| `personal-data.private-term` | 🟠 | 你的私有黑名单（保存在所有仓库之外）中的任何词条出现在仓库里。 |
+| `forbidden-files.owner-denylist` | 🟠 | 提交到仓库中的拒绝列表文件，会一次性公开其所有者的全部私有词条。 |
 | `forbidden-files.local-properties` | 🟡 | `local.properties`，包含本机路径，有时还有 API 密钥。 |
 | `forbidden-files.build-artifact` | 🟡 | 已提交的 APK、AAB 和 JAR 文件，可能隐藏过时或调试代码，并使仓库膨胀。 |
 | `forbidden-files.cloud-client-config` | 🟡 🌐 | `google-services.json`、`GoogleService-Info.plist` 及类似文件，会暴露云项目标识符。 |
@@ -249,13 +249,14 @@
 </details>
 
 <details>
-<summary><b>个人数据、元数据、作者与隐私</b>（<code>personal-data</code>、<code>metadata</code>、<code>authors</code>、<code>privacy</code>，11 条规则）</summary>
+<summary><b>个人数据、元数据、作者与隐私</b>（<code>personal-data</code>、<code>metadata</code>、<code>authors</code>、<code>privacy</code>，12 条规则）</summary>
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
 | `personal-data.tax-id` | 🟠 | 巴西 CPF 或 CNPJ 号码。 |
 | `personal-data.real-data-in-fixture` | 🟠 | 测试 fixture 中的真实个人数据。 |
 | `personal-data.pix-key` | 🟠 | Pix 密钥，可识别个人并接收付款。 |
+| `personal-data.private-term` | 🟠 | 你的私有黑名单（保存在所有仓库之外）中的任何词条出现在仓库里。 |
 | `personal-data.email` | 🟡 | 个人电子邮箱地址。 |
 | `personal-data.phone` | 🟡 | 电话号码。 |
 | `personal-data.private-ip` | 🔵 | 私有 IP 或 Tailscale IP 地址，会暴露你的网络布局。 |

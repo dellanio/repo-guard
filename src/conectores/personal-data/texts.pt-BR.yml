@@ -35,3 +35,8 @@ personal-data.user-path:
   title: "Caminho de máquina do usuário"
   why: "Caminhos como `C:\\Users\\nome` revelam o usuário e a estrutura da máquina."
   how_to_fix: "Use caminhos relativos ou variáveis de ambiente, e gere `.map` e `.pdb` sem caminhos absolutos."
+
+personal-data.private-term:
+  title: "Termo da denylist encontrado"
+  why: "Um termo que o dono marcou como privado apareceu no repositório."
+  how_to_fix: "Remova ou troque o termo e reescreva o histórico se ele já foi commitado."
