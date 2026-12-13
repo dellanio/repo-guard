@@ -4,7 +4,9 @@
 //!   projeto com Firebase, sem `PRIVACY.md` e sem link ou seção de privacidade no README da raiz.
 //! - Só em público: qualquer projeto sem `PRIVACY.md` nem seção ou link de privacidade.
 //!
-//! A seção é reconhecida pela palavra no título (`#`), nos 5 idiomas do README, com algum texto abaixo.
+//! A seção é reconhecida pela palavra no título (`#`, fora de bloco de código), nos 5 idiomas do README,
+//! com algum texto abaixo. O link conta só se for relativo para um arquivo de política do repositório ou
+//! absoluto com o texto exato de "política de privacidade", sem posse nem terceiro em volta.
 
 use crate::escopo::Escopo;
 use crate::i18n::{Msg, msg};
@@ -107,9 +109,27 @@ fn eh_arquivo_de_politica(caminho: &str) -> bool {
     )
 }
 
-/// Título com palavra de privacidade e algum texto antes do próximo título.
+/// Linhas fora de blocos de código cercados (` ``` ` ou `~~~`).
+fn fora_de_codigo(texto: &str) -> Vec<&str> {
+    let mut cerca: Option<&str> = None;
+    let mut v = Vec::new();
+    for l in texto.lines() {
+        let t = l.trim_start();
+        let marca = ["```", "~~~"].into_iter().find(|m| t.starts_with(m));
+        match (cerca, marca) {
+            (None, Some(m)) => cerca = Some(m),
+            (Some(c), Some(m)) if c == m => cerca = None,
+            (None, None) => v.push(l),
+            _ => {}
+        }
+    }
+    v
+}
+
+/// Título Markdown fora de bloco de código, com palavra de privacidade e algum texto antes do próximo
+/// título.
 fn tem_secao(texto: &str) -> bool {
-    let linhas: Vec<&str> = texto.lines().collect();
+    let linhas = fora_de_codigo(texto);
     for (i, l) in linhas.iter().enumerate() {
         let t = l.trim_start();
         if !t.starts_with('#') {
@@ -131,15 +151,88 @@ fn tem_secao(texto: &str) -> bool {
     false
 }
 
-fn tem_link(texto: &str) -> bool {
-    let tem = |s: &str| {
-        let s = s.to_lowercase();
-        PALAVRAS_LINK.iter().any(|p| s.contains(p))
-    };
-    LINK_MD
-        .captures_iter(texto)
-        .chain(LINK_HTML.captures_iter(texto))
-        .any(|c| c.iter().skip(1).flatten().any(|g| tem(g.as_str())))
+/// Textos de link absoluto que contam como a política do próprio projeto (comparação exata, sem
+/// diferenciar maiúsculas, depois de aparar espaços).
+const TEXTOS_POLITICA: &[&str] = &[
+    "privacy policy",
+    "política de privacidade",
+    "política de privacidad",
+    "politique de confidentialité",
+    "隐私政策",
+];
+
+static POSSE_ANTES: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)(?:['’]s|s['’])\s*$"));
+static TERCEIRO_DEPOIS: LazyLock<Regex> =
+    LazyLock::new(|| rx(r"(?i)^\s+(?:of|from|by|de|do|da|dos|das|del|du|des|von)\s+\S"));
+static TAG: LazyLock<Regex> = LazyLock::new(|| rx(r"<[^>]*>"));
+
+fn eh_absoluto(destino: &str) -> bool {
+    destino.starts_with("//")
+        || destino.split_once(':').is_some_and(|(esquema, _)| {
+            !esquema.is_empty()
+                && esquema
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+        })
+}
+
+/// Destino relativo (a partir da raiz, onde está o README) sem `./`, âncora ou consulta.
+fn relativo(destino: &str) -> String {
+    let d = destino.split(['#', '?']).next().unwrap_or("");
+    let mut d = d.trim_start_matches('/');
+    while let Some(r) = d.strip_prefix("./") {
+        d = r;
+    }
+    d.to_string()
+}
+
+/// Um link conta como política só se for (1) relativo para um arquivo do repositório cujo nome tem
+/// a palavra de privacidade, ou (2) absoluto com o texto exato de "política de privacidade", sem posse
+/// ("Google's") antes nem complemento de terceiro ("of Google") depois.
+fn tem_link(texto: &str, caminhos: &[&String]) -> bool {
+    let linhas = fora_de_codigo(texto).join("\n");
+    let links = LINK_MD
+        .captures_iter(&linhas)
+        .map(|c| (c.get(0), c.get(1), c.get(2)))
+        .chain(
+            LINK_HTML
+                .captures_iter(&linhas)
+                .map(|c| (c.get(0), c.get(2), c.get(1))),
+        );
+    for (inteiro, rotulo, destino) in links {
+        let (Some(inteiro), Some(rotulo), Some(destino)) = (inteiro, rotulo, destino) else {
+            continue;
+        };
+        let destino = destino.as_str().trim();
+        if eh_absoluto(destino) {
+            let rotulo = TAG.replace_all(rotulo.as_str(), "");
+            let rotulo = rotulo.trim().to_lowercase();
+            if !TEXTOS_POLITICA.contains(&rotulo.as_str()) {
+                continue;
+            }
+            let antes = &linhas[..inteiro.start()];
+            let antes = antes.rsplit('\n').next().unwrap_or("");
+            let mut depois = linhas[inteiro.end()..].split('\n').next().unwrap_or("");
+            // O casamento do link Markdown termina no destino, antes do `)` que o fecha.
+            if inteiro.as_str().starts_with('[') {
+                depois = depois.split_once(')').map_or("", |(_, d)| d);
+            }
+            if POSSE_ANTES.is_match(antes) || TERCEIRO_DEPOIS.is_match(depois) {
+                continue;
+            }
+            return true;
+        }
+        let alvo = relativo(destino);
+        if alvo.is_empty() {
+            continue;
+        }
+        let nome = nome(&alvo).to_lowercase();
+        let existe = caminhos.iter().any(|c| c.eq_ignore_ascii_case(&alvo));
+        if existe && PALAVRAS_LINK.iter().any(|p| nome.contains(p)) {
+            return true;
+        }
+    }
+    false
 }
 
 struct Leitor<'a> {
@@ -170,7 +263,7 @@ fn tem_politica(caminhos: &[&String], leitor: &mut Leitor) -> bool {
         .iter()
         .filter(|c| eh_readme_da_raiz(c))
         .filter_map(|c| leitor.ler(c))
-        .any(|t| tem_secao(&t) || tem_link(&t))
+        .any(|t| tem_secao(&t) || tem_link(&t, caminhos))
 }
 
 /// O primeiro gatilho sensível: (arquivo, evidência).

@@ -133,7 +133,7 @@ fn politica_presente_nao_acusa() {
         ),
         (
             "README.md",
-            "# App\n\n<a href=\"https://exemplo.invalid/privacy-policy\">policy</a>\n",
+            "# App\n\n<a href=\"https://exemplo.invalid/privacy-policy\"> Privacy Policy </a>\n",
         ),
     ];
     for (arquivo, conteudo) in politicas {
@@ -204,4 +204,57 @@ fn com_politica_o_ilegivel_nao_importa() {
     );
     assert!(s.criticas.is_empty());
     assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+}
+
+#[test]
+fn titulo_em_bloco_de_codigo_nao_e_secao() {
+    let m = manifesto("ACCESS_FINE_LOCATION");
+    for cerca in ["```", "~~~"] {
+        let readme = format!(
+            "# App\n\n## Build\n\n{cerca}bash\n# disable privacy telemetry of gradle\n./gradlew build\n{cerca}\n"
+        );
+        let s = rodar(
+            &[(MANIFESTO, &m), ("README.md", &readme)],
+            Visibilidade::Privada,
+        );
+        assert!(acusa(&s), "{cerca}: {:?}", s.criticas);
+    }
+}
+
+#[test]
+fn link_para_politica_de_terceiro_nao_conta() {
+    let m = manifesto("ACCESS_FINE_LOCATION");
+    for readme in [
+        "Uses the [Google Maps SDK](https://policies.google.com/privacy) for maps.\n",
+        "See Google's [Privacy Policy](https://policies.google.com/privacy).\n",
+        "Read the [Privacy Policy](https://policies.google.com/privacy) of Google.\n",
+        "Veja a [política](legal/privacy-notice.md).\n",
+        "Veja o [aviso](legal/LEIAME.md).\n",
+    ] {
+        let s = rodar(
+            &[(MANIFESTO, &m), ("README.md", readme)],
+            Visibilidade::Privada,
+        );
+        assert!(acusa(&s), "{readme:?}: {:?}", s.criticas);
+    }
+}
+
+#[test]
+fn link_relativo_para_arquivo_de_politica_do_repo_conta() {
+    let m = manifesto("ACCESS_FINE_LOCATION");
+    for readme in [
+        "Veja o [aviso](legal/privacy-notice.md).\n",
+        "Veja o [aviso](./legal/privacy-notice.md#dados).\n",
+        "Read our [Privacy Policy](https://exemplo.invalid/p).\n",
+    ] {
+        let s = rodar(
+            &[
+                (MANIFESTO, &m),
+                ("README.md", readme),
+                ("legal/privacy-notice.md", "Nada sai do aparelho."),
+            ],
+            Visibilidade::Privada,
+        );
+        assert!(s.criticas.is_empty(), "{readme:?}: {:?}", s.criticas);
+    }
 }

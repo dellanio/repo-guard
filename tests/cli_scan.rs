@@ -1280,3 +1280,21 @@ fn spec_rastros_metadados_e_privacidade_ponta_a_ponta() {
         }
     }
 }
+
+/// Os dois READMEs que antes passavam por política: um comentário de shell em bloco de código e o link
+/// para a política de um terceiro. Os dois saem `privacy.missing-policy`.
+#[test]
+fn privacy_nao_aceita_titulo_em_codigo_nem_politica_de_terceiro() {
+    let manifesto = "<manifest>\n<uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\"/>\n</manifest>\n";
+    for readme in [
+        "# App\n\n## Build\n\n```bash\n# disable privacy telemetry of gradle\n./gradlew build\n```\n",
+        "# App\n\nUses the [Google Maps SDK](https://policies.google.com/privacy) for maps.\n",
+    ] {
+        let r = repo(true);
+        r.escrever("app/src/main/AndroidManifest.xml", manifesto);
+        r.escrever("README.md", readme);
+        r.commit("app");
+        let (_, v) = json(&r, &[]);
+        assert!(tem_regra(&v, "privacy.missing-policy"), "{readme:?}: {v}");
+    }
+}
