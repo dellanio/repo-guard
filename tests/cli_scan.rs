@@ -1041,8 +1041,10 @@ fn telefone() -> String {
 fn ip_privado() -> String {
     ["100.101", ".102.", "103"].concat()
 }
+/// Nome incomum de propósito: a busca só pelo nome não pode acertar nem errar por acaso.
+const NOME_NO_CAMINHO: &str = "qvzkjx7w";
 fn caminho_usuario() -> String {
-    ["C:\\Us", "ers\\", "fulano", "\\proj"].concat()
+    ["C:\\Us", "ers\\", NOME_NO_CAMINHO, "\\proj"].concat()
 }
 fn termo_privado() -> String {
     ["zq", "xk-", "dono"].concat()
@@ -1077,6 +1079,10 @@ fn mascaramento_em_todos_os_formatos() {
 
     let mut plantados: Vec<String> = dados.to_vec();
     plantados.push(autor);
+    // O caminho tem barras invertidas: um vazamento em JSON apareceria escapado, e só o nome sobrevive
+    // a qualquer escape.
+    plantados.push(caminho_usuario().replace('\\', "\\\\"));
+    plantados.push(NOME_NO_CAMINHO.to_string());
     for formato in ["text", "json", "markdown"] {
         let mut c = rg(r.caminho());
         c.env("REPOGUARD_DENYLIST", &arq)
@@ -1087,6 +1093,17 @@ fn mascaramento_em_todos_os_formatos() {
             String::from_utf8_lossy(&o.stdout),
             String::from_utf8_lossy(&o.stderr)
         );
+        // O scan rodou e apresentou os achados (1 ou 2), não um erro de uso ou de configuração.
+        assert!(
+            matches!(o.status.code(), Some(1 | 2)),
+            "{formato}: saída {:?}",
+            o.status.code()
+        );
+        if formato != "json" {
+            for regra in ["personal-data.tax-id", "authors.personal-email"] {
+                assert!(tudo.contains(regra), "{formato}: falta {regra}");
+            }
+        }
         for v in &plantados {
             assert!(
                 !tudo.contains(v.as_str()),
