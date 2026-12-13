@@ -164,3 +164,42 @@ fn certificados_do_esquema(valor: &[u8]) -> Result<Vec<Vec<u8>>, Falha> {
     }
     Ok(saida)
 }
+
+/// Os nomes de todas as entradas do diretório central, como estão gravados (com repetição). O crate
+/// `zip` guarda as entradas por nome e esconde a duplicata; este leitor não esconde.
+pub fn nomes_do_diretorio<R: Read + Seek>(
+    r: &mut R,
+    tamanho: u64,
+    max_entradas: usize,
+) -> Result<Vec<String>, Falha> {
+    let (off, tam) = diretorio_central(r, tamanho)?;
+    if tam > 64 << 20 {
+        return Err(Falha::Limite("zip: central directory too large"));
+    }
+    let mut cd = vec![0u8; tam as usize];
+    r.seek(SeekFrom::Start(off))
+        .and_then(|_| r.read_exact(&mut cd))
+        .map_err(|_| mal("zip: read failed"))?;
+    let mut nomes = Vec::new();
+    let mut p = 0usize;
+    while p < cd.len() {
+        if nomes.len() >= max_entradas {
+            return Err(Falha::Limite("zip: too many entries"));
+        }
+        let cab = cd
+            .get(p..p + 46)
+            .ok_or(mal("zip: central directory entry"))?;
+        if cab[..4] != [0x50, 0x4b, 0x01, 0x02] {
+            return Err(mal("zip: central directory entry"));
+        }
+        let n = u16::from_le_bytes([cab[28], cab[29]]) as usize;
+        let extra = u16::from_le_bytes([cab[30], cab[31]]) as usize;
+        let comentario = u16::from_le_bytes([cab[32], cab[33]]) as usize;
+        let nome = cd
+            .get(p + 46..p + 46 + n)
+            .ok_or(mal("zip: central directory entry"))?;
+        nomes.push(String::from_utf8_lossy(nome).into_owned());
+        p += 46 + n + extra + comentario;
+    }
+    Ok(nomes)
+}

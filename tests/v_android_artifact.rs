@@ -249,3 +249,134 @@ fn proto_malformado_ou_profundo_vira_erro_sem_panico() {
         Falha::Limite("xml: too deep")
     );
 }
+
+// ---- Artefato inteiro (ZIP com limites) ----
+
+use repoguard::conectores::android_artifact::artefato::{Parte, Tipo, ler};
+
+fn ler_bytes(b: &[u8], tipo: Tipo) -> repoguard::conectores::android_artifact::artefato::Leitura {
+    ler(Cursor::new(b.to_vec()), b.len() as u64, tipo)
+}
+
+#[test]
+fn apk_de_debug_completo() {
+    let l = ler_bytes(
+        &apk(&manifesto(Some(true), None), "Android Debug", true, true),
+        Tipo::Apk,
+    );
+    assert!(l.falhas.is_empty(), "{:?}", l.falhas);
+    assert!(l.v1 && l.v2 && !l.v3);
+    let m = l.manifesto.unwrap();
+    assert_eq!(m.debuggable, Campo::Valor(true));
+    assert_eq!(l.certificados.len(), 1);
+    assert!(l.certificados[0].e_debug());
+}
+
+#[test]
+fn apk_so_com_v1_e_apk_sem_assinatura() {
+    let l = ler_bytes(&apk(&manifesto(None, None), "Loja", true, false), Tipo::Apk);
+    assert!(l.v1 && !l.v2 && !l.v3);
+    assert_eq!(l.certificados.len(), 1);
+    let l = ler_bytes(
+        &apk(&manifesto(None, None), "Loja", false, false),
+        Tipo::Apk,
+    );
+    assert!(!l.v1 && !l.v2 && !l.v3);
+    assert!(l.certificados.is_empty());
+    assert!(l.manifesto.is_some());
+}
+
+#[test]
+fn aab_com_certificado_de_debug() {
+    let l = ler_bytes(
+        &aab(&manifesto(Some(false), Some(true)), "Android Debug"),
+        Tipo::Aab,
+    );
+    assert!(l.falhas.is_empty(), "{:?}", l.falhas);
+    let m = l.manifesto.unwrap();
+    assert_eq!(m.allow_backup, Campo::Valor(true));
+    assert_eq!(m.debuggable, Campo::Valor(false));
+    assert!(l.certificados[0].e_debug());
+}
+
+#[test]
+fn tipo_trocado_ou_sem_manifesto_vira_falha() {
+    let l = ler_bytes(&aab(&manifesto(None, None), "X"), Tipo::Apk);
+    assert!(l.manifesto.is_none());
+    assert!(
+        l.falhas.iter().any(|(p, _)| *p == Parte::Manifesto),
+        "{:?}",
+        l.falhas
+    );
+    let l = ler_bytes(&apk(&manifesto(None, None), "X", true, true), Tipo::Aab);
+    assert!(l.manifesto.is_none());
+    let l = ler_bytes(b"isto nao e zip", Tipo::Apk);
+    assert!(
+        l.falhas.iter().any(|(p, _)| *p == Parte::Arquivo),
+        "{:?}",
+        l.falhas
+    );
+    assert!(l.manifesto.is_none() && l.certificados.is_empty());
+}
+
+#[test]
+fn manifesto_duplicado_e_recusado() {
+    let m = axml(&manifesto(Some(false), Some(false)), false);
+    let mut w = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    let o =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    use std::io::Write;
+    w.start_file("AndroidManifest.xml", o).unwrap();
+    w.write_all(&m).unwrap();
+    // O zip crate recusa nome repetido; a segunda cópia entra com outro nome e é renomeada no CD.
+    w.start_file("AndroidManifest.xmm", o).unwrap();
+    w.write_all(&m).unwrap();
+    let mut z = w.finish().unwrap().into_inner();
+    let alvo = b"AndroidManifest.xmm";
+    let pos: Vec<usize> = (0..z.len() - alvo.len())
+        .filter(|&i| &z[i..i + alvo.len()] == alvo)
+        .collect();
+    for p in pos {
+        z[p + alvo.len() - 1] = b'l';
+    }
+    let l = ler_bytes(&z, Tipo::Apk);
+    assert!(l.manifesto.is_none());
+    assert!(
+        l.falhas
+            .iter()
+            .any(|(_, f)| *f == Falha::Malformado("zip: duplicate entry")),
+        "{:?}",
+        l.falhas
+    );
+}
+
+#[test]
+fn zip_bomb_no_manifesto_e_recusada() {
+    let grande = vec![0u8; 9 << 20];
+    let z = zip_deflate(&[("AndroidManifest.xml", &grande)]);
+    let l = ler_bytes(&z, Tipo::Apk);
+    assert!(l.manifesto.is_none());
+    assert!(
+        l.falhas.iter().any(|(_, f)| matches!(f, Falha::Limite(_))),
+        "{:?}",
+        l.falhas
+    );
+}
+
+#[test]
+fn artefato_cortado_ou_alterado_nao_entra_em_panico() {
+    let bom = apk(
+        &manifesto(Some(true), Some(true)),
+        "Android Debug",
+        true,
+        true,
+    );
+    for n in (0..bom.len()).step_by(7) {
+        let _ = ler_bytes(&bom[..n], Tipo::Apk);
+    }
+    for i in (0..bom.len()).step_by(3) {
+        let mut m = bom.clone();
+        m[i] ^= 0xff;
+        let _ = ler_bytes(&m, Tipo::Apk);
+    }
+}

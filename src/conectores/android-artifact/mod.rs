@@ -2,6 +2,7 @@
 //! aponta certificado de debug, `debuggable`, `allowBackup`, APK sem assinatura v2/v3, artefato
 //! defasado e, em público, Releases antigos inseguros.
 
+pub mod artefato;
 pub mod assinatura;
 pub mod axml;
 pub mod der;
