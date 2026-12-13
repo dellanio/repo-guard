@@ -17,6 +17,9 @@ pub mod licenses;
 /// Público para os testes das regras próprias e da leitura do zizmor e do actionlint.
 #[path = "actions/mod.rs"]
 pub mod actions;
+/// Público para os testes dos leitores de APK e AAB.
+#[path = "android-artifact/mod.rs"]
+pub mod android_artifact;
 /// Público para o `android-manifest` (leitura do `targetSdk`) e para os testes do leitor Gradle.
 #[path = "android-build/mod.rs"]
 pub mod android_build;
@@ -65,6 +68,7 @@ pub mod segredos;
 mod modelo;
 
 pub use actions::Actions;
+pub use android_artifact::AndroidArtifact;
 pub use android_build::AndroidBuild;
 pub use android_manifest::AndroidManifesto;
 pub use android_pipeline::AndroidPipeline;
@@ -100,6 +104,7 @@ pub fn todos() -> Vec<Box<dyn Validador>> {
         Box::new(AndroidManifesto),
         Box::new(AndroidPipeline),
         Box::new(AndroidWebview),
+        Box::new(AndroidArtifact::padrao()),
         Box::new(ArquivosProibidos),
         Box::new(Autores),
         Box::new(DadosPessoais),
