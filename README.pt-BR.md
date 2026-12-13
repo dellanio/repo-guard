@@ -249,7 +249,7 @@ Estes conectores já estão no catálogo (então o `repoguard explain` conhece a
 </details>
 
 <details>
-<summary><b>Dados pessoais, metadados, autores e privacidade</b> (<code>personal-data</code>, <code>metadata</code>, <code>authors</code>, <code>privacy</code>, 11 regras)</summary>
+<summary><b>Dados pessoais, metadados, autores e privacidade</b> (<code>personal-data</code>, <code>metadata</code>, <code>authors</code>, <code>privacy</code>, 12 regras)</summary>
 
 | Regra | Gravidade | Objetivo |
 |---|:---:|---|

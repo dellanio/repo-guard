@@ -266,6 +266,29 @@ fn excecao_de_prefixo_so_vale_para_a_lista_do_nucleo() {
     );
     let e = esquema::ler(arq, "forbidden-files", &com).unwrap_err();
     assert!(e.contains("outside_prefix"), "{e}");
+    // Com uma tabela fictícia injetada, a regra listada é aceita só no conector listado e com a
+    // justificativa escrita.
+    let tabela: &[(&str, &str)] = &[("example.alguma-coisa", "outro")];
+    let listada = VALIDO.replace("id: example\n", "id: outro\n").replace(
+        "  - id: example.alguma-coisa\n",
+        "  - id: example.alguma-coisa\n    outside_prefix: \"justificativa\"\n",
+    );
+    let arq_outro = "src/conectores/outro/conector.yml";
+    esquema::ler_com(arq_outro, "outro", &listada, tabela).unwrap();
+    // Sem justificativa: rejeitada.
+    let sem = listada.replace("    outside_prefix: \"justificativa\"\n", "");
+    let e = esquema::ler_com(arq_outro, "outro", &sem, tabela).unwrap_err();
+    assert!(e.contains("outside_prefix"), "{e}");
+    // Em outro conector que não o listado: rejeitada.
+    let outro_dono = listada.replace("id: outro\n", "id: terceiro\n");
+    let e = esquema::ler_com(
+        "src/conectores/terceiro/conector.yml",
+        "terceiro",
+        &outro_dono,
+        tabela,
+    )
+    .unwrap_err();
+    assert!(e.contains("does not start with"), "{e}");
     // Justificativa inútil numa regra que já está no prefixo: rejeitada.
     let inutil = VALIDO.replace(
         "  - id: example.alguma-coisa\n",
