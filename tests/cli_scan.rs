@@ -1165,3 +1165,112 @@ fn privado_sem_authors() {
     assert!(!ids.iter().any(|i| *i == "authors"), "{ids:?}");
     assert!(ids.iter().any(|i| *i == "personal-data"), "{ids:?}");
 }
+
+/// JPEG mínimo com um APP1 EXIF cujo IFD de GPS tem latitude e longitude não nulas.
+fn jpeg_com_gps() -> Vec<u8> {
+    let mut t = b"II*\0".to_vec();
+    t.extend(8u32.to_le_bytes());
+    t.extend(1u16.to_le_bytes());
+    t.extend(0x8825u16.to_le_bytes());
+    t.extend(4u16.to_le_bytes());
+    t.extend(1u32.to_le_bytes());
+    t.extend(26u32.to_le_bytes());
+    t.extend(0u32.to_le_bytes());
+    t.extend(2u16.to_le_bytes());
+    for (i, tag) in [0x0002u16, 0x0004].iter().enumerate() {
+        t.extend(tag.to_le_bytes());
+        t.extend(5u16.to_le_bytes());
+        t.extend(3u32.to_le_bytes());
+        t.extend((56 + 24 * i as u32).to_le_bytes());
+    }
+    t.extend(0u32.to_le_bytes());
+    for n in [23u32, 33, 12, 46, 38, 1] {
+        t.extend(n.to_le_bytes());
+        t.extend(1u32.to_le_bytes());
+    }
+    let mut app1 = b"Exif\0\0".to_vec();
+    app1.extend(t);
+    let mut v = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    v.extend(((app1.len() + 2) as u16).to_be_bytes());
+    v.extend(app1);
+    v.extend([0xFF, 0xDA, 0, 2, 0xFF, 0xD9]);
+    v
+}
+
+/// Spec §6: rastros de agente e de conversa e imagem com GPS, em público e em privado, com a busca
+/// literal dos valores plantados nas três saídas. Todo marcador é montado em tempo de execução.
+#[test]
+fn spec_rastros_metadados_e_privacidade_ponta_a_ponta() {
+    let r = repo(true);
+    let conversa = "conteudo-secreto-da-conversa";
+    let id_link = "segredo1234abcd";
+    let autor = "Fulano-Segredo-Autor";
+    let imp = ["EXTREMELY", "_IMPORTANT"].concat();
+    r.escrever(
+        "notas.md",
+        format!(
+            "{}: {conversa}\n{}: ok\n{}: ok\n<{imp}>\n{conversa}\n</{imp}>\n",
+            "User",
+            ["Assis", "tant"].concat(),
+            "User"
+        ),
+    );
+    r.escrever(
+        "README.md",
+        format!("{README}\nVeja {}\n", ["https://cla", "ude.ai/share/", id_link].concat()),
+    );
+    r.escrever("fotos/praia.jpg", jpeg_com_gps());
+    r.escrever(
+        "docs/manual.pdf",
+        format!("%PDF-1.4\n1 0 obj\n<< /Author ({autor}) >>\nendobj\n%%EOF\n"),
+    );
+    r.commit(&format!("fix: ajuste\n\n{}\n", ["Of course! ", "Here is the fix."].concat()));
+    r.nota(&format!(
+        "{{\"ro{}\": \"user\", \"c\": \"{conversa}\"}}\n{{\"ro{}\": \"assistant\"}}\n",
+        "le", "le"
+    ));
+    r.escrever("b.txt", "b");
+    r.commit(&format!(
+        "feat: b\n\n{}\n",
+        ["Co-Authored-By: Cla", "ude <noreply@anthro", "pic.com>"].concat()
+    ));
+
+    let (_, publico) = json(&r, &["--public"]);
+    for regra in [
+        "ai-traces.dialogue",
+        "ai-traces.prompt-envelope",
+        "ai-traces.conversation-link",
+        "ai-traces.commit-message",
+        "ai-traces.git-notes",
+        "ai-traces.agent-trailer",
+        "metadata.gps",
+        "metadata.author-serial-or-path",
+        "privacy.missing-policy",
+    ] {
+        assert!(tem_regra(&publico, regra), "{regra}: {publico}");
+    }
+    assert_eq!(publico["summary"]["can_publish"], "no", "{publico}");
+    let lembrete = publico["manual_review"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["code"] == "metadata.review_screenshot");
+    assert!(!lembrete, "nenhuma imagem em docs/ nem ligada pelo README");
+
+    let (_, privado) = json(&r, &[]);
+    assert!(tem_regra(&privado, "ai-traces.dialogue"));
+    assert!(tem_regra(&privado, "metadata.gps"));
+    assert!(!tem_regra(&privado, "ai-traces.agent-trailer"));
+    assert!(!tem_regra(&privado, "privacy.missing-policy"));
+
+    for formato in ["text", "json", "markdown"] {
+        let o = rg(r.caminho())
+            .args(["scan", "--public", "--format", formato])
+            .output()
+            .unwrap();
+        let s = String::from_utf8_lossy(&o.stdout);
+        for plantado in [conversa, id_link, autor] {
+            assert!(!s.contains(plantado), "{formato} vazou {plantado}");
+        }
+    }
+}
