@@ -235,8 +235,8 @@ allowed_git_emails:
 
 - **令牌：** 依次为 `GH_TOKEN`、`GITHUB_TOKEN`、`gh auth token` 的输出（`gh` 二进制在时间限制内运行，不经过 shell）。大多数检查（经典保护、Dependabot 警报、Actions 权限、fork 审批、runner、Immutable Releases 和 `security_and_analysis`）需要 `Administration: read`（fine-grained 令牌）、`repo` 范围（经典令牌）或管理员权限；只有 rulesets、issue、pull request 和 Actions 运行记录用读取权限即可。令牌绝不会出现在日志、错误或报告中。
 - **没有令牌或没有权限：** 每个无法读取的设置都会成为部分 `not_verified`，并写明缺少的权限，绝不会是 `ok`。在 `production` 下它影响结论，在 `--public` 下影响 `can_publish`；在 `standard` 下，只有完全无法读取的仓库才会让结论变为 `not_verified`。
-- **未提供仓库或仓库不存在：** 没有目标时，报告以 `GitHub not validated: not provided`（使用报告语言）结尾，结论不变。只有当令牌的登录名（`GET /user`）就是所有者本人时，404 才表示“不存在”：报告以 `GitHub not validated: repository does not exist` 结尾，结论不变。其他情况下（没有令牌、其他登录名、所有者是组织），可能只是令牌看不到该仓库：报告以 `GitHub not validated: repository does not exist or the token cannot see it` 结尾，整个 `github` 记为 `not_verified`。只要没有验证任何内容，`github check` 的退出码至少为 `2`。
-- **套餐和可见性限制：** GitHub 不向此私有仓库提供的功能（“Upgrade to GitHub Pro”答复、只在公开仓库存在的 Private Vulnerability Reporting 和 fork 审批，或管理员也拿不到的 `security_and_analysis`）会连同功能名和限制归入 `manual_review`，绝不会当作缺少权限。其他拒绝会在 `not_verified` 的原因中保留 GitHub 的消息（一行，最多 200 个字符）和端点。
+- **未提供仓库或仓库不存在：** 没有目标时，报告以 `GitHub not validated: not provided`（使用报告语言）结尾，结论不变。只有当令牌的登录名（`GET /user`）就是所有者本人，且令牌是带 `repo` 范围的经典令牌（`X-OAuth-Scopes` 响应头）时，404 才表示“不存在”：报告以 `GitHub not validated: repository does not exist` 结尾，结论不变。其他情况下（没有令牌、其他登录名、所有者是组织、fine-grained 令牌或只有 `public_repo` 的令牌），可能只是令牌看不到该仓库：报告以 `GitHub not validated: repository does not exist or the token cannot see it` 结尾，整个 `github` 记为 `not_verified`。只要没有验证任何内容，`github check` 的退出码至少为 `2`。
+- **套餐和可见性限制：** GitHub 不向此私有仓库提供的功能（“Upgrade to GitHub Pro”答复、只在公开仓库存在的 Private Vulnerability Reporting 和 fork 审批，或管理员也拿不到的 `security_and_analysis`）会连同功能名和限制一起报告，绝不会当作缺少权限：使用 `--public` 时它是部分 `not_verified`，因此缺少该检查时 `can_publish` 绝不会是 `yes`；在私有报告中它归入 `manual_review`。其他拒绝会在 `not_verified` 的原因中保留 GitHub 的消息（一行，最多 200 个字符）和端点。
 - **计数：** 按游标分页的列表（如 issue）会逐页读取；超过 10 页上限时，计数显示为 `≥N`。
 - **可见性：** 没有 `--public`/`--private`，且 `.repoguard.yml` 中没有 `visibility:` 时，使用 GitHub 报告的可见性。
 - **免费套餐：** 在免费账户的私有仓库上，分支保护和 rulesets 不会生效；这会以 `github.plan-without-protection` 报告一次，取代各项分支规则。
