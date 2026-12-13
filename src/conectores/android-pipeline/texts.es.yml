@@ -10,3 +10,11 @@ android-pipeline.debug-fallback:
   title: "El pipeline recurre a debug sin el secreto"
   why: "Cuando falta el secreto de firma, el workflow publica un build de depuración en lugar de fallar."
   how_to_fix: "Haga que el workflow falle si el secreto de firma no existe."
+
+messages:
+  android-pipeline.release_with_debug: "el job `{job}` publica un Release y usa `{task}`"
+  android-pipeline.release_from_job: "el job `{job}` publica un Release con el artefacto del job `{origin}`, que usa `{task}`"
+  android-pipeline.debug_fallback: "el job `{job}` ejecuta `{task}` cuando falta el secreto de firma, en lugar de fallar"
+  android-pipeline.no_workflows: "ningún workflow de GitHub Actions (`.github/workflows/*.yml`)"
+  android-pipeline.invalid_yaml: "no es YAML válido, o no es un mapa: este workflow no se revisó"
+  android-pipeline.fix_invalid_yaml: "corrija el YAML o revise el workflow a mano"

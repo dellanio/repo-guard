@@ -2,7 +2,7 @@ id: android-pipeline
 category: security
 stacks: [android]
 public_only: false
-status: planned
+status: active
 flavor: rust
 tools: []
 order: 180
@@ -27,3 +27,11 @@ rules:
     sources:
       - "https://developer.android.com/studio/publish/app-signing"
       - "https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions"
+
+messages:
+  android-pipeline.release_with_debug: "job `{job}` publishes a Release and uses `{task}`"
+  android-pipeline.release_from_job: "job `{job}` publishes a Release with the artifact of job `{origin}`, which uses `{task}`"
+  android-pipeline.debug_fallback: "job `{job}` runs `{task}` when the signing secret is missing, instead of failing"
+  android-pipeline.no_workflows: "no GitHub Actions workflow (`.github/workflows/*.yml`)"
+  android-pipeline.invalid_yaml: "not valid YAML, or not a map: this workflow was not checked"
+  android-pipeline.fix_invalid_yaml: "fix the YAML or check the workflow by hand"

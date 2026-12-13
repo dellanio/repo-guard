@@ -23,6 +23,8 @@ pub mod android_build;
 /// Público para o `patterns` (dono único dos achados `mobile.android-*`).
 #[path = "android-manifest/mod.rs"]
 pub mod android_manifest;
+#[path = "android-pipeline/mod.rs"]
+mod android_pipeline;
 /// Público para o `patterns` (dono único dos achados `mobile.webview-*`).
 #[path = "android-webview/mod.rs"]
 pub mod android_webview;
@@ -65,6 +67,7 @@ mod modelo;
 pub use actions::Actions;
 pub use android_build::AndroidBuild;
 pub use android_manifest::AndroidManifesto;
+pub use android_pipeline::AndroidPipeline;
 pub use android_webview::AndroidWebview;
 pub use arquivos_proibidos::ArquivosProibidos;
 pub use autores::Autores;
@@ -95,6 +98,7 @@ pub fn todos() -> Vec<Box<dyn Validador>> {
         Box::new(Actions),
         Box::new(AndroidBuild),
         Box::new(AndroidManifesto),
+        Box::new(AndroidPipeline),
         Box::new(AndroidWebview),
         Box::new(ArquivosProibidos),
         Box::new(Autores),
