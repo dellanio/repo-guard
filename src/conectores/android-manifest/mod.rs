@@ -9,8 +9,9 @@
 //! - `missing-network-security-config`: `main` de um módulo de app sem `android:networkSecurityConfig`.
 //! - `exported-without-permission`: componente exportado (explícito; implícito por `<intent-filter>` com
 //!   `targetSdk < 31`; `<provider>` sem `exported` com `targetSdk < 17`) sem `android:permission`, fora os
-//!   que precisam ser exportados: a atividade de entrada (`MAIN` + `LAUNCHER`), a atividade de deep link
-//!   (`BROWSABLE`) e o receptor cujos filtros só têm broadcasts protegidos do sistema (`BOOT_COMPLETED`...).
+//!   que precisam ser exportados: a atividade cujos filtros são todos de entrada (`MAIN` + `LAUNCHER`) ou de
+//!   deep link (`VIEW` + `BROWSABLE` + `<data android:scheme>`), e o receptor cujos filtros só têm broadcasts
+//!   protegidos do sistema (`BOOT_COMPLETED`...).
 //!
 //! Módulo de app: o Gradle do módulo aplica o plugin de app (ver `gradle::Arquivo::tipo`); sem Gradle, ou
 //! com tipo indefinido, o manifesto que tem a atividade de entrada. Os testes de ausência e o
@@ -51,8 +52,9 @@ const TARGET_PROVIDER_FECHADO: u32 = 17;
 /// Pastas de saída gerada, iguais às que a detecção de stack ignora.
 const PASTAS_GERADAS: &[&str] = &["build", ".gradle", "node_modules", "target", ".git"];
 
-/// Broadcasts que só o sistema envia: o receptor que só escuta estes precisa ser exportado e não é
-/// acionável por outro app.
+/// Broadcasts que só o sistema envia. O receptor que só escuta estes precisa ser exportado, e a isenção é
+/// uma decisão de ruído, não uma garantia: outro app ainda pode mandar uma `Intent` explícita (sem ação ou
+/// com outra) a um receptor exportado, então o `onReceive` precisa conferir a ação.
 const BROADCASTS_PROTEGIDOS: &[&str] = &[
     "android.intent.action.BOOT_COMPLETED",
     "android.intent.action.LOCKED_BOOT_COMPLETED",
@@ -423,8 +425,7 @@ impl Execucao<'_> {
 
     fn componente(&mut self, caminho: &str, c: &Elemento, m: &Modulo) {
         if removido(c)
-            || entrada(c)
-            || deep_link(c)
+            || so_entrada_e_deep_link(c)
             || so_broadcasts_protegidos(c)
             || tem_permissao(c)
         {
@@ -588,31 +589,44 @@ fn entrada(c: &Elemento) -> bool {
     if c.nome != "activity" && c.nome != "activity-alias" {
         return false;
     }
-    c.filhos_de("intent-filter").any(|f| {
-        let acao = f
-            .filhos_de("action")
-            .any(|a| a.atributo("android:name") == Some("android.intent.action.MAIN"));
-        let categoria = f.filhos_de("category").any(|a| {
-            matches!(
-                a.atributo("android:name"),
-                Some(
-                    "android.intent.category.LAUNCHER"
-                        | "android.intent.category.LEANBACK_LAUNCHER"
-                )
-            )
-        });
-        acao && categoria
-    })
+    c.filhos_de("intent-filter").any(filtro_de_entrada)
 }
 
-/// Atividade (ou alias) com um `<intent-filter>` de categoria `BROWSABLE`: deep link, exportada por
-/// necessidade.
-fn deep_link(c: &Elemento) -> bool {
-    (c.nome == "activity" || c.nome == "activity-alias")
-        && c.filhos_de("intent-filter").any(|f| {
-            f.filhos_de("category")
-                .any(|a| a.atributo("android:name") == Some("android.intent.category.BROWSABLE"))
+/// Filtro de entrada: `MAIN` + `LAUNCHER` (ou `LEANBACK_LAUNCHER`).
+fn filtro_de_entrada(f: &Elemento) -> bool {
+    let acao = f
+        .filhos_de("action")
+        .any(|a| a.atributo("android:name") == Some("android.intent.action.MAIN"));
+    let categoria = f.filhos_de("category").any(|a| {
+        matches!(
+            a.atributo("android:name"),
+            Some("android.intent.category.LAUNCHER" | "android.intent.category.LEANBACK_LAUNCHER")
+        )
+    });
+    acao && categoria
+}
+
+/// Filtro de deep link real: ação `VIEW`, categoria `BROWSABLE` e um `<data>` com `android:scheme`.
+fn filtro_de_deep_link(f: &Elemento) -> bool {
+    f.filhos_de("action")
+        .any(|a| a.atributo("android:name") == Some("android.intent.action.VIEW"))
+        && f.filhos_de("category")
+            .any(|a| a.atributo("android:name") == Some("android.intent.category.BROWSABLE"))
+        && f.filhos_de("data").any(|d| {
+            d.atributo("android:scheme")
+                .is_some_and(|v| !v.trim().is_empty())
         })
+}
+
+/// Atividade (ou alias) exportada por necessidade: tem filtro, e **todo** `<intent-filter>` é de entrada
+/// ou de deep link real. Um filtro a mais (ação própria, `BROWSABLE` sem `VIEW` ou sem esquema) mantém a
+/// crítica.
+fn so_entrada_e_deep_link(c: &Elemento) -> bool {
+    if c.nome != "activity" && c.nome != "activity-alias" {
+        return false;
+    }
+    let mut filtros = c.filhos_de("intent-filter").peekable();
+    filtros.peek().is_some() && filtros.all(|f| filtro_de_entrada(f) || filtro_de_deep_link(f))
 }
 
 /// Receptor cujos filtros só têm ações protegidas do sistema (e pelo menos uma).

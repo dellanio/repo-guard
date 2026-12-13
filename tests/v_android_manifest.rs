@@ -527,3 +527,51 @@ fn exportados_por_necessidade_nao_acusam() {
     assert!(e.iter().any(|x| x.contains("`.Misto`")), "{e:?}");
     assert!(e.iter().any(|x| x.contains("`.Visualizar`")), "{e:?}");
 }
+
+/// R-1: a atividade só fica isenta se todo filtro for de entrada ou de deep link real (`VIEW` +
+/// `BROWSABLE` + `<data android:scheme>`).
+#[test]
+fn deep_link_so_com_todos_os_filtros_legitimos() {
+    let corpo = format!(
+        "{LANCADOR}\n\
+<activity android:name=\".DeepPlusPay\" android:exported=\"true\">\n\
+  <intent-filter>\n\
+    <action android:name=\"android.intent.action.VIEW\"/>\n\
+    <category android:name=\"android.intent.category.BROWSABLE\"/>\n\
+    <data android:scheme=\"https\"/>\n\
+  </intent-filter>\n\
+  <intent-filter>\n\
+    <action android:name=\"com.example.ACTION_PAY\"/>\n\
+    <category android:name=\"android.intent.category.DEFAULT\"/>\n\
+  </intent-filter>\n\
+</activity>\n\
+<activity android:name=\".BrowsableNoView\" android:exported=\"true\">\n\
+  <intent-filter>\n\
+    <action android:name=\"com.example.INTERNAL_ADMIN\"/>\n\
+    <category android:name=\"android.intent.category.BROWSABLE\"/>\n\
+  </intent-filter>\n\
+</activity>\n\
+<activity android:name=\".SoDeepLink\" android:exported=\"true\">\n\
+  <intent-filter android:autoVerify=\"true\">\n\
+    <action android:name=\"android.intent.action.VIEW\"/>\n\
+    <category android:name=\"android.intent.category.DEFAULT\"/>\n\
+    <category android:name=\"android.intent.category.BROWSABLE\"/>\n\
+    <data android:scheme=\"https\" android:host=\"exemplo.com\"/>\n\
+  </intent-filter>\n\
+  <intent-filter>\n\
+    <action android:name=\"android.intent.action.VIEW\"/>\n\
+    <category android:name=\"android.intent.category.BROWSABLE\"/>\n\
+    <data android:scheme=\"meuapp\"/>\n\
+  </intent-filter>\n\
+</activity>\n"
+    );
+    let m = manifesto("", APP_LIMPO, &corpo);
+    let s = rodar(&[(MAIN, &m), (GRADLE, &gradle("34")), (NSC, NSC_LIMPO)]);
+    let e: Vec<String> = regras(&s, "android-manifest.exported-without-permission")
+        .iter()
+        .map(|c| evid(c))
+        .collect();
+    assert_eq!(e.len(), 2, "{e:?}");
+    assert!(e.iter().any(|x| x.contains("`.DeepPlusPay`")), "{e:?}");
+    assert!(e.iter().any(|x| x.contains("`.BrowsableNoView`")), "{e:?}");
+}
