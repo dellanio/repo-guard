@@ -542,8 +542,9 @@ impl Arquivo {
     }
 
     /// `true` se o lado direito da atribuição tem uma cadeia literal não vazia, sem interpolação, usada como
-    /// valor: sozinha, como reserva (`?:`, `||`, `.orElse(...)`, `getOrElse { ... }`) ou concatenada (`+`).
-    /// Cadeia que é argumento de chamada (`System.getenv("X")`, `props["x"]`) não conta.
+    /// valor: sozinha, como reserva (`?:`, `||`, `.orElse(...)`, `getOrElse { ... }`), concatenada (`+`), num
+    /// ramo de `if/else`, `when` ou ternário, ou como padrão de `getProperty(chave, "lit")`. Cadeia que é a
+    /// chave de uma leitura (`System.getenv("X")`, `props["x"]`) ou parte da condição não conta.
     pub fn tem_literal_no_valor(&self, at: &Atribuicao) -> bool {
         let b = self.limpo.as_bytes();
         let ini = at.inicio_valor;
@@ -587,7 +588,10 @@ impl Arquivo {
         false
     }
 
-    /// `true` se o que vem antes de `q` (dentro do valor, que começa em `ini`) faz da cadeia um valor.
+    /// `true` se o que vem antes de `q` (dentro do valor, que começa em `ini`) faz da cadeia um valor:
+    /// início do valor; reserva (`?:`, `||`, `.orElse(`, `getOrElse {`); concatenação (`+`); ramo de
+    /// `if (…) "lit"`, `else "lit"`, `-> "lit"` (`when`) ou do ternário (`? "lit"`, `: "lit"`); ou o padrão de
+    /// `getProperty(chave, "lit")`.
     fn antes_e_valor(&self, ini: usize, q: usize) -> bool {
         let b = self.limpo.as_bytes();
         let mut k = q;
@@ -598,28 +602,81 @@ impl Arquivo {
             return true;
         }
         let antes = &self.limpo[ini..k];
-        if antes.ends_with("?:") || antes.ends_with("||") || antes.ends_with('+') {
+        if antes.ends_with("?:")
+            || antes.ends_with("||")
+            || antes.ends_with('+')
+            || antes.ends_with("->")
+            || antes.ends_with('?')
+            || antes.ends_with(':')
+        {
             return true;
         }
-        if antes.ends_with('(') || antes.ends_with('{') {
-            let abre = k - 1;
-            let mut j = abre;
-            while j > ini && b[j - 1].is_ascii_whitespace() {
-                j -= 1;
-            }
-            let mut s = j;
-            while s > ini && eh_ident(b[s - 1]) {
-                s -= 1;
-            }
-            let nome = &self.limpo[s..j];
-            return match nome {
-                "orElse" | "getOrElse" | "getOrDefault" => true,
-                // Parêntese de agrupamento: vale o que vem antes dele.
-                "" if b[abre] == b'(' => self.antes_e_valor(ini, abre),
-                _ => false,
-            };
+        if self.identificador_antes(ini, k) == "else" {
+            return true;
         }
-        false
+        match b[k - 1] {
+            // `if (cond) "lit"`: o `(` que casa vem depois de `if`.
+            b')' => self
+                .parenteses
+                .get(&(k - 1))
+                .is_some_and(|&abre| abre >= ini && self.identificador_antes(ini, abre) == "if"),
+            // Segundo argumento de `getProperty(chave, "lit")` e afins.
+            b',' => self.abre_da_chamada(ini, k - 1).is_some_and(|abre| {
+                matches!(
+                    self.identificador_antes(ini, abre),
+                    "getProperty" | "getOrDefault"
+                )
+            }),
+            b'(' | b'{' => {
+                let abre = k - 1;
+                let nome = self.identificador_antes(ini, abre);
+                match nome {
+                    "orElse" | "getOrElse" | "getOrDefault" | "else" => true,
+                    "" if b[abre] == b'{' => {
+                        // `-> { "lit" }`
+                        self.limpo[ini..abre].trim_end().ends_with("->")
+                    }
+                    // Parêntese de agrupamento: vale o que vem antes dele.
+                    "" => self.antes_e_valor(ini, abre),
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// O identificador que termina em `fim` (ignorando espaços antes de `fim`), dentro de `[ini, fim)`.
+    fn identificador_antes(&self, ini: usize, fim: usize) -> &str {
+        let b = self.limpo.as_bytes();
+        let mut j = fim;
+        while j > ini && b[j - 1].is_ascii_whitespace() {
+            j -= 1;
+        }
+        let mut s = j;
+        while s > ini && eh_ident(b[s - 1]) {
+            s -= 1;
+        }
+        &self.limpo[s..j]
+    }
+
+    /// O `(` da chamada que envolve `pos`, dentro de `[ini, pos)`.
+    fn abre_da_chamada(&self, ini: usize, pos: usize) -> Option<usize> {
+        let b = self.limpo.as_bytes();
+        let mut prof = 0i32;
+        let mut k = pos;
+        while k > ini {
+            k -= 1;
+            if !self.em_codigo(k) {
+                continue;
+            }
+            match b[k] {
+                b')' | b']' | b'}' => prof += 1,
+                b'(' if prof == 0 => return Some(k),
+                b'(' | b'[' | b'{' => prof -= 1,
+                _ => {}
+            }
+        }
+        None
     }
 
     /// `true` se depois de `j` (fim da cadeia) vem um `+`.

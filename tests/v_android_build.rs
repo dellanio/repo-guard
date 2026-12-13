@@ -463,3 +463,41 @@ fn gradle_grande_e_linear_e_nv_agregado() {
     // para runner de CI carregado (cerca de 1 s numa máquina livre, em build de teste).
     assert!(tempo.as_secs_f64() < 10.0, "{tempo:?}");
 }
+
+/// R-2: literal num ramo de `if/else` ou `when`, ou como padrão de `getProperty(chave, "lit")`, é crítico e
+/// mascarado.
+#[test]
+fn senha_literal_em_ramo_ou_padrao_de_propriedade() {
+    let p = senha();
+    let casos = [
+        format!("keyPassword = if (isCi) System.getenv(\"KP\") else \"{p}\""),
+        format!("keyPassword = if (isCi) \"{p}\" else System.getenv(\"KP\")"),
+        format!("keyPassword = if (isCi) {{ System.getenv(\"KP\") }} else {{ \"{p}\" }}"),
+        format!("keyPassword = when {{ isCi -> System.getenv(\"KP\")\n else -> \"{p}\" }}"),
+        format!("keyPassword = props.getProperty(\"keyPassword\", \"{p}\")"),
+        format!("keyPassword = project.findProperty(\"kp\") ?: \"{p}\""),
+        format!("keyPassword = isCi ? System.getenv('KP') : '{p}'"),
+    ];
+    for caso in &casos {
+        let extra = format!(
+            "    signingConfigs {{\n        create(\"release\") {{\n            {caso}\n        }}\n    }}"
+        );
+        let s = rodar(&[(KTS, &kts("            isMinifyEnabled = true", &extra))]);
+        let c = regras(&s, SENHA);
+        assert_eq!(c.len(), 1, "{caso}: {:?}", s.criticas);
+        let e = c[0].evidencia.em(Idioma::En);
+        assert_eq!(e, "[REDACTED:keyPassword]");
+    }
+    // A chave de `getProperty` e a condição não são a senha.
+    for caso in [
+        "keyPassword = props.getProperty(\"keyPassword\")",
+        "keyPassword = if (env == \"ci\") System.getenv(\"KP\") else props.getProperty(\"kp\")",
+        "keyPassword = when (env) { \"ci\" -> System.getenv(\"KP\")\n else -> props[\"kp\"] as String }",
+    ] {
+        let extra = format!(
+            "    signingConfigs {{\n        create(\"release\") {{\n            {caso}\n        }}\n    }}"
+        );
+        let s = rodar(&[(KTS, &kts("            isMinifyEnabled = true", &extra))]);
+        assert!(regras(&s, SENHA).is_empty(), "{caso}: {:?}", s.criticas);
+    }
+}
