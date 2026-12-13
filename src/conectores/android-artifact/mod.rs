@@ -648,6 +648,13 @@ fn defasagem(
     }
 }
 
+/// No `scan --github`: troca a instância offline do conector pela que lê os Releases de `fonte`.
+pub fn usar_github(validadores: &mut [Box<dyn Validador>], fonte: FonteGithub) {
+    for v in validadores.iter_mut().filter(|v| v.id() == ID) {
+        *v = Box::new(AndroidArtifact::padrao().com_github(fonte.clone()));
+    }
+}
+
 /// O escopo para a defasagem no `artifact check`: o da pasta pedida, só se ela estiver num repositório
 /// Git (sem Git, varrer a pasta inteira poderia ser a pasta pessoal).
 pub fn escopo_do_codigo(pasta: &Path) -> Escopo {

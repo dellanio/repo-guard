@@ -78,7 +78,8 @@ fn e_gradle(caminho: &str) -> bool {
 /// módulo de app com versões diferentes, ou nenhuma versão literal, dá `None`.
 pub fn versao_do_codigo(escopo: &Escopo) -> Option<VersaoCodigo> {
     let mut achadas: Vec<VersaoCodigo> = Vec::new();
-    for caminho in escopo.rastreados.iter().filter(|c| e_gradle(c)).take(200) {
+    let arquivos = escopo.rastreados.iter().chain(escopo.nao_rastreados.iter());
+    for caminho in arquivos.filter(|c| e_gradle(c)).take(200) {
         let Some(bytes) = escopo.ler(caminho) else {
             continue;
         };

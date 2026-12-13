@@ -367,6 +367,23 @@ pub fn executar_scan_completo(
         &mut observacoes,
     );
     let mut validadores = conectores::todos();
+    // Com `--github`, o `android-artifact` lê o último Release pelo mesmo cliente (só numa stack Android).
+    if let (Some(g), Some(alvo)) = (
+        github.as_ref(),
+        o.github
+            .as_deref()
+            .and_then(|s| github::alvo::Alvo::ler(s).ok()),
+    ) {
+        let (cliente, token) = g.acesso();
+        conectores::android_artifact::usar_github(
+            &mut validadores,
+            conectores::android_artifact::releases::FonteGithub {
+                alvo,
+                cliente,
+                token,
+            },
+        );
+    }
     let como_github = github
         .as_ref()
         .filter(|g| g.falhou())
