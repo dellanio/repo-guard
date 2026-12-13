@@ -65,13 +65,28 @@ pub enum Parte {
     Certificado,
 }
 
+/// Um certificado de signatário e os esquemas em que ele aparece (`"v1"`, `"v2"`, `"v3"`, `"v3.1"`).
+#[derive(Clone, Debug)]
+pub struct Assinante {
+    pub certificado: Certificado,
+    pub esquemas: Vec<&'static str>,
+}
+
+impl std::ops::Deref for Assinante {
+    type Target = Certificado;
+    fn deref(&self) -> &Certificado {
+        &self.certificado
+    }
+}
+
 /// O que foi lido de um artefato.
 #[derive(Clone, Debug)]
 pub struct Leitura {
     pub tipo: Tipo,
     pub manifesto: Option<Manifesto>,
-    /// Certificados dos signatários: do bloco v2/v3 e da assinatura v1, sem repetição.
-    pub certificados: Vec<Certificado>,
+    /// Certificados dos signatários, sem repetição: de todos os signatários dos esquemas v2, v3 e v3.1 do
+    /// APK; da assinatura v1 (JAR) quando não há v2 nem v3, e sempre no AAB.
+    pub certificados: Vec<Assinante>,
     pub v1: bool,
     pub v2: bool,
     pub v3: bool,
@@ -96,13 +111,19 @@ impl Leitura {
         self.manifesto.is_some() || !self.certificados.is_empty()
     }
 
-    fn acrescentar_certificado(&mut self, der: &[u8]) {
+    fn acrescentar_certificado(&mut self, der: &[u8], esquema: &'static str) {
         match ler_certificado(der) {
-            Ok(c) => {
-                if !self.certificados.iter().any(|x| x.sha256 == c.sha256) {
-                    self.certificados.push(c);
+            Ok(c) => match self.certificados.iter_mut().find(|x| x.sha256 == c.sha256) {
+                Some(a) => {
+                    if !a.esquemas.contains(&esquema) {
+                        a.esquemas.push(esquema);
+                    }
                 }
-            }
+                None => self.certificados.push(Assinante {
+                    certificado: c,
+                    esquemas: vec![esquema],
+                }),
+            },
             Err(f) => self.falhas.push((Parte::Certificado, f)),
         }
     }
@@ -156,9 +177,11 @@ pub fn ler<R: Read + Seek>(mut r: R, tamanho: u64, tipo: Tipo) -> Leitura {
             Ok(Some(b)) => {
                 l.v2 = b.v2;
                 l.v3 = b.v3;
-                for c in &b.certificados {
-                    l.acrescentar_certificado(c);
+                for (esquema, c) in &b.certificados {
+                    l.acrescentar_certificado(c, esquema);
                 }
+                l.falhas
+                    .extend(b.falhas.into_iter().map(|f| (Parte::Assinatura, f)));
             }
             Ok(None) => {}
             Err(f) => l.falhas.push((Parte::Assinatura, f)),
@@ -227,11 +250,18 @@ pub fn ler<R: Read + Seek>(mut r: R, tamanho: u64, tipo: Tipo) -> Leitura {
             .push((Parte::Manifesto, Falha::Malformado("zip: duplicate entry"))),
     }
     l.v1 = !indices_v1.is_empty();
+    // Com v2 ou v3, o Android (7+) não usa a v1; ela só é lida no APK sem esses esquemas e no AAB.
+    let ler_v1 = tipo == Tipo::Aab || (!l.v2 && !l.v3);
+    let indices_v1 = if ler_v1 { indices_v1 } else { vec![] };
     for &i in indices_v1.iter().take(MAX_ASSINATURAS_V1) {
         match ler_entrada(&mut z, i, MAX_CERTIFICADO).and_then(|b| certificados_pkcs7(&b)) {
+            Ok(certs) if certs.is_empty() => l.falhas.push((
+                Parte::Certificado,
+                Falha::Malformado("pkcs7: no certificate"),
+            )),
             Ok(certs) => {
                 for c in &certs {
-                    l.acrescentar_certificado(c);
+                    l.acrescentar_certificado(c, "v1");
                 }
             }
             Err(f) => l.falhas.push((Parte::Certificado, f)),

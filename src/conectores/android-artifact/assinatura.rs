@@ -1,6 +1,8 @@
-//! APK Signing Block (esquemas v2 e v3): achado pelo EOCD do ZIP e pelo offset do diretório central,
-//! com a magia `APK Sig Block 42` logo antes dele. Só os certificados do signatário são extraídos; as
-//! assinaturas não são conferidas aqui (isso é do `apksigner`).
+//! APK Signing Block (esquemas v2, v3 e v3.1): achado pelo EOCD do ZIP e pelo offset do diretório
+//! central, com a magia `APK Sig Block 42` logo antes dele. Os certificados de todos os signatários de
+//! todos os esquemas presentes são extraídos, cada um com o esquema; as assinaturas não são conferidas
+//! aqui (isso é do `apksigner`). Um esquema que não pôde ser lido vira uma falha própria, sem apagar os
+//! outros; um esquema presente sem nenhum certificado também.
 
 use super::Falha;
 use std::io::{Read, Seek, SeekFrom};
@@ -21,8 +23,11 @@ pub struct BlocoAssinatura {
     pub v2: bool,
     /// v3 ou v3.1.
     pub v3: bool,
-    /// DER dos certificados do primeiro signatário do esquema mais novo presente.
-    pub certificados: Vec<Vec<u8>>,
+    /// `(esquema, DER)` de cada certificado de cada signatário, na ordem do bloco: `"v2"`, `"v3"` ou
+    /// `"v3.1"`.
+    pub certificados: Vec<(&'static str, Vec<u8>)>,
+    /// Esquemas presentes que não puderam ser lidos (ou que não trazem certificado).
+    pub falhas: Vec<Falha>,
 }
 
 const fn mal(o_que: &'static str) -> Falha {
@@ -97,8 +102,7 @@ pub fn ler_bloco<R: Read + Seek>(
 
 /// Os pares `(u64 tamanho, u32 id, valor)` do bloco.
 fn interpretar(mut pares: &[u8]) -> Result<BlocoAssinatura, Falha> {
-    let mut v2: Option<&[u8]> = None;
-    let mut v3: Option<&[u8]> = None;
+    let mut esquemas: Vec<(&'static str, &[u8])> = Vec::new();
     let mut n = 0;
     while !pares.is_empty() {
         n += 1;
@@ -116,21 +120,36 @@ fn interpretar(mut pares: &[u8]) -> Result<BlocoAssinatura, Falha> {
         let (par, depois) = resto.split_at(tam as usize);
         let id = u32::from_le_bytes(par[..4].try_into().unwrap_or([0; 4]));
         match id {
-            ID_V2 => v2 = Some(&par[4..]),
-            ID_V3 | ID_V31 => v3 = v3.or(Some(&par[4..])),
+            ID_V2 => esquemas.push(("v2", &par[4..])),
+            ID_V3 => esquemas.push(("v3", &par[4..])),
+            ID_V31 => esquemas.push(("v3.1", &par[4..])),
             _ => {}
         }
         pares = depois;
     }
     let mut bloco = BlocoAssinatura {
-        v2: v2.is_some(),
-        v3: v3.is_some(),
-        certificados: vec![],
+        v2: esquemas.iter().any(|(e, _)| *e == "v2"),
+        v3: esquemas.iter().any(|(e, _)| *e != "v2"),
+        ..Default::default()
     };
-    if let Some(valor) = v3.or(v2) {
-        bloco.certificados = certificados_do_esquema(valor)?;
+    for (esquema, valor) in esquemas {
+        match certificados_do_esquema(valor) {
+            Ok(certs) if certs.is_empty() => bloco.falhas.push(sem_certificado(esquema)),
+            Ok(certs) => bloco
+                .certificados
+                .extend(certs.into_iter().map(|c| (esquema, c))),
+            Err(f) => bloco.falhas.push(f),
+        }
     }
     Ok(bloco)
+}
+
+fn sem_certificado(esquema: &str) -> Falha {
+    mal(match esquema {
+        "v2" => "apk sig block: v2 without certificate",
+        "v3" => "apk sig block: v3 without certificate",
+        _ => "apk sig block: v3.1 without certificate",
+    })
 }
 
 /// Um campo prefixado por `u32` (little-endian); devolve o campo e o resto.
@@ -146,21 +165,30 @@ fn prefixado(b: &[u8]) -> Result<(&[u8], &[u8]), Falha> {
     Ok(resto.split_at(n))
 }
 
-/// v2 e v3: `signers` → primeiro `signer` → `signed data` → `digests`, `certificates`.
+/// v2 e v3: `signers` → cada `signer` → `signed data` → `digests`, `certificates`. Os certificados de
+/// todos os signatários.
 fn certificados_do_esquema(valor: &[u8]) -> Result<Vec<Vec<u8>>, Falha> {
-    let (signers, _) = prefixado(valor)?;
-    let (signer, _) = prefixado(signers)?;
-    let (signed, _) = prefixado(signer)?;
-    let (_digests, resto) = prefixado(signed)?;
-    let (mut certs, _) = prefixado(resto)?;
+    let (mut signers, _) = prefixado(valor)?;
     let mut saida = Vec::new();
-    while !certs.is_empty() {
-        if saida.len() >= MAX_ITENS {
-            return Err(Falha::Limite("apk sig block: too many certificates"));
+    let mut n = 0;
+    while !signers.is_empty() {
+        n += 1;
+        if n > MAX_ITENS {
+            return Err(Falha::Limite("apk sig block: too many signers"));
         }
-        let (c, r) = prefixado(certs)?;
-        saida.push(c.to_vec());
-        certs = r;
+        let (signer, resto_signers) = prefixado(signers)?;
+        let (signed, _) = prefixado(signer)?;
+        let (_digests, resto) = prefixado(signed)?;
+        let (mut certs, _) = prefixado(resto)?;
+        while !certs.is_empty() {
+            if saida.len() >= MAX_ITENS {
+                return Err(Falha::Limite("apk sig block: too many certificates"));
+            }
+            let (c, r) = prefixado(certs)?;
+            saida.push(c.to_vec());
+            certs = r;
+        }
+        signers = resto_signers;
     }
     Ok(saida)
 }
