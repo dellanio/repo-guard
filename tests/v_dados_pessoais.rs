@@ -337,3 +337,14 @@ fn repositorio_limpo_sem_falso_positivo() {
     let s = rodar(&r);
     assert!(s.criticas.is_empty(), "{:?}", s.criticas);
 }
+
+#[test]
+fn dois_valores_na_mesma_linha_da_arvore_nao_reaparecem_no_historico() {
+    let r = RepoTeste::novo();
+    r.escrever("README.md", format!("{} e {}", email("ana"), email("bia")));
+    r.commit(&format!("contatos {} {}", email("ana"), email("bia")));
+    let s = rodar(&r);
+    let c = da_regra(&s, "personal-data.email");
+    assert_eq!(c.len(), 1, "{:?}", s.criticas);
+    assert_eq!(c[0].local.grupo, Grupo::Rastreado);
+}

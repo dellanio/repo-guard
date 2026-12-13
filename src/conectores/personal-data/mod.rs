@@ -117,10 +117,10 @@ impl Acumulador {
                 origem.arquivo.clone().unwrap_or_default(),
                 linha,
             );
+            self.da_arvore.insert((regra.to_string(), hash(valor)));
             if !self.linhas_da_arvore.insert(chave) {
                 return;
             }
-            self.da_arvore.insert((regra.to_string(), hash(valor)));
         } else {
             let chave = (regra.to_string(), hash(valor));
             if self.da_arvore.contains(&chave) || !self.do_historico.insert(chave) {
