@@ -29,7 +29,7 @@ static CPF_FMT: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)\d{3}\.\d{3}\.\d{3}
 static CNPJ_FMT: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}"));
 static DIGITOS: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)\d+"));
 static PALAVRA_DOC: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)(?i)cpf|cnpj|documento"));
-static PALAVRA_PIX: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)(?i)(?:^|[^a-z])pix(?:[^a-z]|$)"));
+static PALAVRA_PIX: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)(?i:pix)(?:[^a-z]|$)"));
 static UUID_V4: LazyLock<Regex> = LazyLock::new(|| {
     rx(r"(?-u)(?i)[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 });

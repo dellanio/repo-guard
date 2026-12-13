@@ -335,6 +335,10 @@ fn pix_so_como_palavra() {
     acusa(&format!("chave pix: {uuid}"), PIX);
     acusa(&format!("CHAVE PIX={uuid}"), PIX);
     acusa(&format!("pix_key {uuid}"), PIX);
+    ignora(&format!("pixels {uuid}"));
+    acusa(&format!("pixKey: {uuid}"), PIX);
+    acusa(&format!("chavePix = {uuid}"), PIX);
+    acusa(&format!("PIX: {uuid}"), PIX);
 }
 
 #[test]
