@@ -215,6 +215,7 @@
 `personal-data.private-term` 规则和 `authors` 验证器需要你的**私有黑名单**：这是属于你的 YAML 文件，**绝不能放进仓库**（误提交的副本会被 `forbidden-files.owner-denylist` 标出）。repo-guard 只在内存中读取它，绝不写入磁盘或报告。
 
 - **存放位置：**Windows 上为 `%LOCALAPPDATA%\repoguard\owner-denylist.yml`，Linux 上为 `~/.config/repoguard/owner-denylist.yml`，也可以用环境变量 `REPOGUARD_DENYLIST` 指定路径。
+- **有意公开的邮箱：**把它们列入 `allowed_git_emails`。`personal-data.email` 规则也遵守这个列表，所以已公开的地址不会在文件、提交信息或备注中被标出。锁文件（`Cargo.lock`、`package-lock.json`、`yarn.lock`、`composer.lock` 等）里的邮箱不检查，因为它们属于第三方。
 - **字段：**`literals`（精确词条，不区分大小写）、`regex`（正则表达式）和 `allowed_git_emails`（可以公开的提交邮箱模式）。
 - **无效正则：**无法编译的正则表达式属于配置错误（退出码 3），输出中不会重复该模式。
 - **没有黑名单：**公开扫描无法证明仓库里没有你的私有词条，也无法证明提交里没有个人邮箱，所以 `personal-data` 和 `authors` 会显示为 `not_verified`，仓库也永远得不到“可以发布”的结论。
@@ -558,7 +559,7 @@ cargo test --locked
 - `secrets` 扫描的是范围的扁平化临时副本，因此 Gitleaks 默认的文件夹排除规则（如 `node_modules/` 和 `vendor/`）不会生效。这可能增加发现，但绝不会隐藏发现。超过 5,000,000 字节的文件会被跳过，并连同原因列在覆盖范围中。
 - 检测到但没有专属连接器的技术栈，评估结果为部分评估。
 - 仅存在于历史中的内容（大型二进制文件、云客户端配置）暂不评估，会显示在 `manual_review` 中。
-- `sast`、`patterns`、`actions` 以及 `secure-defaults` 的代码部分只查看工作树（已跟踪的文件，以及 Git 没有忽略的未跟踪文件），不查看历史。`secrets` 和 `forbidden-files` 会查看历史。
+- `sast`、`patterns`、`actions` 以及 `secure-defaults` 的代码部分只查看工作树（已跟踪的文件，以及 Git 没有忽略的未跟踪文件），不查看历史。`secrets`、`forbidden-files`、`personal-data` 和 `authors` 会查看历史。
 - 用于配置工具的文件不会交给这些工具：`.gitignore`、`.semgrepignore`、`.safe-anything-ignore`、`osv-scanner.toml`、`zizmor.yml`/`zizmor.yaml` 和 `actionlint.yml`/`actionlint.yaml`，任何文件夹中的都一样。`.github/workflows/` 下的工作流是例外：即使名为 `zizmor.yml` 或 `actionlint.yml` 也从不扣留，因为 zizmor 和 actionlint 运行时已关闭自身配置，仍会审计这个文件。每个被扣留的文件都会列在覆盖范围中（`coverage.tool_config_withheld`），因此仓库无法靠附带其中之一来隐藏发现。
 - Opengrep 运行时关闭了默认的忽略列表，因此 `tests/`、`vendor/` 等文件夹也会被扫描。Opengrep 始终跳过 `*.min.js` 文件，它们会列在覆盖范围中（`coverage.tool_skipped`）。
 - Safe Anything 没有关闭行内抑制注释的选项，因此以这种方式被静默的发现不会被报告。`loose-suppressions` 会指出这些注释。

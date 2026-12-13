@@ -360,3 +360,53 @@ fn email_ignorado_nunca_vira_fixture() {
     let s = rodar(&r);
     assert!(s.criticas.is_empty(), "{:?}", s.criticas);
 }
+
+#[test]
+fn ref_quebrada_vira_nao_verificado_parcial() {
+    let r = base();
+    r.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/nao-existe",
+    ]);
+    let s = rodar_com(&r, Visibilidade::Privada, None);
+    assert!(
+        s.nao_verificados
+            .iter()
+            .any(|n| n.o_que.codigo() == Some("personal-data.unread_items")
+                && n.como_resolver.chave() == "personal-data.fix_unread_items"),
+        "{:?}",
+        s.nao_verificados
+    );
+    assert!(!s.cobertura.fora.is_empty());
+}
+
+#[test]
+fn email_em_lockfile_nao_acusa_mas_no_manifesto_e_em_authors_sim() {
+    let r = base();
+    let linha = format!("authors = [\"{}\"]\n", email("jane"));
+    r.escrever("Cargo.lock", &linha);
+    r.escrever("composer.lock", &linha);
+    r.escrever("Cargo.toml", &linha);
+    r.escrever("AUTHORS", format!("{}\n", email("jane")));
+    r.commit("manifestos");
+    let s = rodar(&r);
+    let achados: Vec<_> = da_regra(&s, "personal-data.email")
+        .iter()
+        .filter_map(|c| c.local.arquivo.clone())
+        .collect();
+    assert!(achados.iter().any(|a| a == "Cargo.toml"), "{achados:?}");
+    assert!(achados.iter().any(|a| a == "AUTHORS"), "{achados:?}");
+    assert!(!achados.iter().any(|a| a.ends_with(".lock")), "{achados:?}");
+}
+
+#[test]
+fn email_so_em_lockfile_no_historico_nao_acusa() {
+    let r = base();
+    r.escrever("package-lock.json", format!("\"{}\"\n", email("maint")));
+    r.commit("lock");
+    r.remover("package-lock.json");
+    r.commit("remove");
+    let s = rodar(&r);
+    assert!(da_regra(&s, "personal-data.email").is_empty());
+}

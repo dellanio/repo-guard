@@ -130,7 +130,9 @@ fn raso_e_sem_git_sao_nao_verificado_inteiro() {
     let r = base(&pessoal("fulano"));
     r.commit_como(&pessoal("fulano"), "dois");
     let raso = r.clonar_raso();
-    assert!(Autores.executar(&contexto(&raso, lista(&["*"]))).is_err());
+    let s = Autores.executar(&contexto(&raso, lista(&["*"]))).unwrap();
+    assert_eq!(s.cobertura.itens_varridos, 0);
+    assert!(!s.nao_verificados.is_empty());
 
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "x").unwrap();
@@ -143,7 +145,9 @@ fn raso_e_sem_git_sao_nao_verificado_inteiro() {
         config: ConfigProjeto::default(),
         denylist: lista(&["*"]),
     };
-    assert!(Autores.executar(&ctx).is_err());
+    let s = Autores.executar(&ctx).unwrap();
+    assert_eq!(s.cobertura.itens_varridos, 0);
+    assert_eq!(s.nao_verificados[0].motivo.chave(), "history.no_git");
 }
 
 #[test]
@@ -176,4 +180,53 @@ fn privado_e_pulado() {
             .iter()
             .all(|c| c["rule"] != "authors.personal-email")
     );
+}
+
+#[test]
+fn dominios_de_exemplo_e_teste_nao_acusam() {
+    for e in [
+        "a@b.invalid",
+        "a@host.test",
+        "a@example.com",
+        "a@test.com",
+        "a@foo.example",
+    ] {
+        let r = base(e);
+        let s = rodar(&r, lista(&["*@users.noreply.github.com"]));
+        assert!(s.criticas.is_empty(), "{e}: {:?}", s.criticas);
+    }
+}
+
+#[test]
+fn raso_usa_o_mesmo_motivo_e_fix_do_personal_data() {
+    let r = base(&pessoal("fulano"));
+    r.commit_como(&pessoal("fulano"), "dois");
+    let raso = r.clonar_raso();
+    let s = Autores.executar(&contexto(&raso, lista(&["*"]))).unwrap();
+    let nv = s
+        .nao_verificados
+        .iter()
+        .find(|n| n.o_que.codigo() == Some("scope.history"))
+        .expect("parcial de histórico");
+    assert_eq!(nv.motivo.chave(), "history.shallow");
+    assert_eq!(nv.como_resolver.chave(), "history.fix_shallow");
+}
+
+#[test]
+fn ref_quebrada_vira_nao_verificado() {
+    let r = base(&pessoal("fulano"));
+    r.git(&[
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/nao-existe",
+    ]);
+    let s = rodar(&r, lista(&["*@users.noreply.github.com"]));
+    assert!(
+        s.nao_verificados
+            .iter()
+            .any(|n| n.o_que.codigo() == Some("personal-data.unread_items")),
+        "{:?}",
+        s.nao_verificados
+    );
+    assert!(!s.cobertura.fora.is_empty());
 }

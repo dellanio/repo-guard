@@ -29,7 +29,7 @@ static CPF_FMT: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)\d{3}\.\d{3}\.\d{3}
 static CNPJ_FMT: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}"));
 static DIGITOS: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)\d+"));
 static PALAVRA_DOC: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)(?i)cpf|cnpj|documento"));
-static PALAVRA_PIX: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)(?i)pix"));
+static PALAVRA_PIX: LazyLock<Regex> = LazyLock::new(|| rx(r"(?-u)(?i)(?:^|[^a-z])pix(?:[^a-z]|$)"));
 static UUID_V4: LazyLock<Regex> = LazyLock::new(|| {
     rx(r"(?-u)(?i)[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 });
@@ -127,6 +127,28 @@ fn token_de_versao(r: &str) -> bool {
     !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// Domínios e TLDs de exemplo, teste ou reservados: nunca identificam uma pessoa. Também vale para
+/// o validador `authors`. `dominio` já vem em minúsculas.
+pub fn dominio_ignorado(dominio: &str) -> bool {
+    let tld = dominio.rsplit('.').next().unwrap_or("");
+    matches!(
+        dominio,
+        "example.com"
+            | "example.org"
+            | "example.net"
+            | "exemplo.com"
+            | "exemplo.org"
+            | "exemplo.net"
+            | "ejemplo.com"
+            | "test.com"
+            | "users.noreply.github.com"
+            | "localhost"
+    ) || matches!(
+        tld,
+        "example" | "exemplo" | "test" | "invalid" | "localhost"
+    )
+}
+
 fn emails(l: &[u8], denylist: Option<&DenylistCompilada>, saida: &mut Vec<Achado>) {
     for m in EMAIL_RX.find_iter(l) {
         let v = m.as_bytes();
@@ -142,22 +164,7 @@ fn emails(l: &[u8], denylist: Option<&DenylistCompilada>, saida: &mut Vec<Achado
         let antes = &l[m.start().saturating_sub(2)..m.start()];
         let ignorar = so_versao
             || matches!(local, "noreply" | "no-reply" | "donotreply" | "git")
-            || matches!(
-                dominio,
-                "example.com"
-                    | "example.org"
-                    | "example.net"
-                    | "exemplo.com"
-                    | "exemplo.org"
-                    | "exemplo.net"
-                    | "ejemplo.com"
-                    | "users.noreply.github.com"
-                    | "localhost"
-            )
-            || matches!(
-                tld,
-                "example" | "exemplo" | "test" | "invalid" | "localhost"
-            )
+            || dominio_ignorado(dominio)
             || matches!(tld, "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp")
             || texto.contains("${")
             || texto.contains("{{")
@@ -219,6 +226,7 @@ fn ips(l: &[u8], saida: &mut Vec<Achado>) {
             .collect();
         if let Ok(o) = <[u32; 4]>::try_from(partes)
             && o.iter().all(|x| *x <= 255)
+            && o[3] != 0
             && ip_privado(o)
         {
             saida.push(achado(IP, i, f));
@@ -237,6 +245,16 @@ const NOMES_GENERICOS: &[&[u8]] = &[
     b"usuario",
     b"public",
     b"default",
+    b"node",
+    b"root",
+    b"vscode",
+    b"linuxbrew",
+    b"ubuntu",
+    b"codespace",
+    b"gitpod",
+    b"circleci",
+    b"jenkins",
+    b"app",
 ];
 const PASTAS_DE_SISTEMA: &[&[u8]] = &[
     b"windows",
@@ -252,6 +270,10 @@ const PASTAS_DE_SISTEMA: &[&[u8]] = &[
     b"msys64",
     b"dir",
     b"folder",
+    b"hostedtoolcache",
+    b"vcpkg",
+    b"actions-runner",
+    b"tools",
 ];
 
 fn nome_generico(nome: &[u8]) -> bool {
@@ -321,9 +343,20 @@ fn caminhos_de_usuario(l: &[u8], base: usize, saida: &mut Vec<Achado>) {
 /// Todos os achados de uma linha. Um achado de `pix-key` substitui, no mesmo intervalo, o de
 /// `email`, `phone` ou `tax-id` quando a linha menciona Pix.
 pub fn detectar_linha(linha: &[u8], denylist: Option<&DenylistCompilada>) -> Vec<Achado> {
+    detectar_linha_em(linha, denylist, true)
+}
+
+/// Como `detectar_linha`; com `com_emails` falso, a detecção de e-mail é pulada (lockfiles).
+pub fn detectar_linha_em(
+    linha: &[u8],
+    denylist: Option<&DenylistCompilada>,
+    com_emails: bool,
+) -> Vec<Achado> {
     let mut v = Vec::new();
     tax_ids(linha, &mut v);
-    emails(linha, denylist, &mut v);
+    if com_emails {
+        emails(linha, denylist, &mut v);
+    }
     telefones(linha, &mut v);
     if PALAVRA_PIX.is_match(linha) {
         for a in &mut v {
@@ -363,6 +396,27 @@ pub fn detectar_binario(bytes: &[u8]) -> Vec<Achado> {
         }
     }
     v
+}
+
+/// Lockfiles de gerenciadores de pacote: os e-mails ali são de terceiros, não do dono.
+pub fn eh_lockfile(caminho: &str) -> bool {
+    let nome = caminho
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        nome.as_str(),
+        "cargo.lock"
+            | "package-lock.json"
+            | "npm-shrinkwrap.json"
+            | "yarn.lock"
+            | "pnpm-lock.yaml"
+            | "composer.lock"
+            | "gemfile.lock"
+            | "poetry.lock"
+            | "go.sum"
+    )
 }
 
 pub fn eh_binario(bytes: &[u8]) -> bool {

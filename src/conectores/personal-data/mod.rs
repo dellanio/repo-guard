@@ -14,7 +14,9 @@ use crate::modelo::{
     Visibilidade,
 };
 use crate::validador::{Contexto, SaidaValidador, Validador};
-use detectores::{Achado, detectar_binario, detectar_linha, eh_binario, eh_fixture, tipo_da_regra};
+use detectores::{
+    Achado, detectar_binario, detectar_linha_em, eh_binario, eh_fixture, eh_lockfile, tipo_da_regra,
+};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 use std::ops::ControlFlow;
@@ -34,6 +36,8 @@ struct Origem {
     commit: Option<String>,
     /// Arquivo de fixture de teste (só vale para árvore e blobs).
     fixture: bool,
+    /// Lockfile: o e-mail não é detectado.
+    lockfile: bool,
 }
 
 #[derive(Default)]
@@ -96,7 +100,7 @@ impl Acumulador {
         for (i, linha) in bytes.split(|&b| b == b'\n').enumerate() {
             let linha = linha.strip_suffix(b"\r").unwrap_or(linha);
             let numero = u32::try_from(i + 1).ok();
-            for a in detectar_linha(linha, denylist) {
+            for a in detectar_linha_em(linha, denylist, !origem.lockfile) {
                 self.achado(&a, &linha[a.inicio..a.fim], numero, origem, na_arvore);
             }
         }
@@ -186,6 +190,7 @@ fn varrer_arvore(escopo: &Escopo, denylist: Option<&DenylistCompilada>, acc: &mu
                 arquivo: Some(caminho.clone()),
                 commit: None,
                 fixture: eh_fixture(caminho),
+                lockfile: eh_lockfile(caminho),
             };
             acc.varrer_conteudo(&bytes, &origem, denylist, true);
         }
@@ -216,12 +221,14 @@ fn varrer_historico(
         EstadoHistorico::Completo(h) => h,
     };
 
+    acc.fora.extend(h.fora().iter().cloned());
     let mut lidos = 0u64;
     let blobs = h.blobs_introduzidos(&mut |b| {
         lidos += 1;
         let origem = Origem {
             grupo: Grupo::Historico,
             fixture: eh_fixture(&b.caminho),
+            lockfile: eh_lockfile(&b.caminho),
             arquivo: Some(b.caminho),
             commit: Some(b.commit),
         };
@@ -245,6 +252,7 @@ fn varrer_historico(
                     arquivo: None,
                     commit: Some(c.id),
                     fixture: false,
+                    lockfile: false,
                 };
                 acc.varrer_texto(c.mensagem.as_bytes(), &origem, denylist, false);
             }
@@ -263,6 +271,7 @@ fn varrer_historico(
                     arquivo: None,
                     commit: Some(t.nome),
                     fixture: false,
+                    lockfile: false,
                 };
                 acc.varrer_texto(t.mensagem.as_bytes(), &origem, denylist, false);
             }
@@ -281,6 +290,7 @@ fn varrer_historico(
                     arquivo: Some(n.referencia),
                     commit: Some(n.alvo),
                     fixture: false,
+                    lockfile: false,
                 };
                 acc.varrer_texto(n.texto.as_bytes(), &origem, denylist, false);
             }

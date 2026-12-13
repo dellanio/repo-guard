@@ -326,3 +326,92 @@ fn placeholders_em_portugues_nao_acusam_caminho_de_usuario() {
         assert!(detectar_linha(unix.as_bytes(), None).is_empty(), "{nome}");
     }
 }
+
+#[test]
+fn pix_so_como_palavra() {
+    let uuid = "123e4567-e89b-42d3-a456-426614174000";
+    ignora(&format!("PixelEngine {uuid}"));
+    ignora(&format!("const pixelRatio = 2; const id = \"{uuid}\";"));
+    acusa(&format!("chave pix: {uuid}"), PIX);
+    acusa(&format!("CHAVE PIX={uuid}"), PIX);
+    acusa(&format!("pix_key {uuid}"), PIX);
+}
+
+#[test]
+fn lockfiles_pulam_so_o_email() {
+    for nome in [
+        "Cargo.lock",
+        "sub/package-lock.json",
+        "npm-shrinkwrap.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+        "composer.lock",
+        "Gemfile.lock",
+        "poetry.lock",
+        "go.sum",
+        "C:\\x\\Cargo.LOCK",
+    ] {
+        assert!(eh_lockfile(nome), "{nome}");
+    }
+    for nome in [
+        "Cargo.toml",
+        "package.json",
+        "AUTHORS",
+        ".mailmap",
+        "lock.txt",
+    ] {
+        assert!(!eh_lockfile(nome), "{nome}");
+    }
+    let linha = format!("autor {}", ["jane", "@empresa", ".com"].concat());
+    assert!(!detectar_linha_em(linha.as_bytes(), None, true).is_empty());
+    assert!(detectar_linha_em(linha.as_bytes(), None, false).is_empty());
+    let cpf_linha = format!("doc {}", cpf());
+    assert!(!detectar_linha_em(cpf_linha.as_bytes(), None, false).is_empty());
+}
+
+#[test]
+fn caminhos_de_servico_e_pastas_de_ci_nao_acusam() {
+    for nome in [
+        "node",
+        "root",
+        "vscode",
+        "linuxbrew",
+        "ubuntu",
+        "codespace",
+        "gitpod",
+        "circleci",
+        "jenkins",
+        "app",
+        "Node",
+        "VSCODE",
+    ] {
+        ignora(&format!("WORKDIR /home/{nome}/app"));
+    }
+    for pasta in [
+        "hostedtoolcache",
+        "vcpkg",
+        "actions-runner",
+        "tools",
+        "VcPkg",
+    ] {
+        ignora(&["C:", "\\", pasta, "\\windows\\x"].concat());
+    }
+    // Rota de SPA continua acusada (nível baixo).
+    acusa("{ path: \"/home/settings\" }", UP);
+}
+
+#[test]
+fn ip_terminado_em_zero_nao_acusa() {
+    ignora("Version=10.0.0.0");
+    ignora("oldVersion=\"0.0.0.0-10.0.0.0\"");
+    acusa(&["host 10.0", ".0.5"].concat(), IP);
+}
+
+#[test]
+fn dominio_test_com_e_ignorado() {
+    ignora("contato test@test.com");
+    assert!(dominio_ignorado("test.com"));
+    assert!(dominio_ignorado("a.invalid"));
+    assert!(dominio_ignorado("example.com"));
+    assert!(!dominio_ignorado("empresa.com"));
+}

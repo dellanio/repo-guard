@@ -3,6 +3,7 @@
 //! Roda só em repositório público (`public_only` no `conector.yml`). Nenhum e-mail sai daqui: a
 //! evidência é sempre mascarada.
 
+use crate::conectores::dados_pessoais::detectores::dominio_ignorado;
 use crate::denylist::compilar;
 use crate::escopo::EstadoHistorico;
 use crate::i18n::{Msg, msg};
@@ -15,12 +16,13 @@ const REGRA: &str = "authors.personal-email";
 
 pub struct Autores;
 
-/// E-mails que nunca identificam uma pessoa: `noreply`/`no-reply` e o domínio de noreply do GitHub.
+/// E-mails que nunca identificam uma pessoa: `noreply`/`no-reply`, o noreply do GitHub e os domínios de
+/// exemplo, teste ou reservados que `personal-data` também ignora.
 fn eh_noreply(email_minusculo: &str) -> bool {
     let (local, dominio) = email_minusculo
         .rsplit_once('@')
         .unwrap_or((email_minusculo, ""));
-    local == "noreply" || local == "no-reply" || dominio == "users.noreply.github.com"
+    local == "noreply" || local == "no-reply" || dominio_ignorado(dominio)
 }
 
 impl Validador for Autores {
@@ -37,10 +39,24 @@ impl Validador for Autores {
             Some(d) => Some(compilar(d).map_err(|i| msg::config_denylist_invalid_regex(i + 1))?),
             None => None,
         };
+        let sem_historico = |motivo, como_resolver| {
+            let mut saida = SaidaValidador::default();
+            saida.nao_verificados.push(NaoVerificado {
+                validador: ID.to_string(),
+                o_que: Texto::Msg(msg::scope_history()),
+                motivo,
+                como_resolver,
+            });
+            Ok(saida)
+        };
         let h = match &ctx.escopo.historico {
             EstadoHistorico::Completo(h) => h,
-            EstadoHistorico::Raso => return Err(msg::history_shallow()),
-            EstadoHistorico::SemGit => return Err(msg::history_no_git()),
+            EstadoHistorico::Raso => {
+                return sem_historico(msg::history_shallow(), msg::history_fix_shallow());
+            }
+            EstadoHistorico::SemGit => {
+                return sem_historico(msg::history_no_git(), msg::history_fix_no_git());
+            }
         };
         let commits = h.commits()?;
         let tags = h.tags_anotadas()?;
@@ -89,9 +105,18 @@ impl Validador for Autores {
                 como_resolver: msg::authors_fix_allowed_emails(),
             });
         }
+        let fora = h.fora().to_vec();
+        if !fora.is_empty() {
+            saida.nao_verificados.push(NaoVerificado {
+                validador: ID.to_string(),
+                o_que: Texto::Msg(msg::personal_data_unread_items(fora.len() as u64)),
+                motivo: msg::coverage_unreadable(),
+                como_resolver: msg::personal_data_fix_unread_items(),
+            });
+        }
         saida.cobertura = Cobertura {
             itens_varridos: (commits.len() + tags.len()) as u64,
-            fora: Vec::new(),
+            fora,
         };
         Ok(saida)
     }
