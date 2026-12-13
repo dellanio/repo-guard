@@ -510,3 +510,23 @@ fn pdf_autor_indireto_e_resolvido_ou_nao_suportado() {
     let p = pdf(b"2 0 obj\n<< /Author 12 0 R >>\nendobj\n");
     assert_eq!(ler(Formato::Pdf, &p), Err(Falha::NaoSuportado));
 }
+
+#[test]
+fn caminho_em_qualquer_trecho_de_texto_das_imagens() {
+    let c = caminho();
+    // JPEG: APP13 (IPTC) e APP2 (ICC).
+    let j = jpeg(&[(0xED, [b"Photoshop 3.0\0".as_slice(), c.as_bytes()].concat())]);
+    assert_eq!(tipos(Formato::Jpeg, &j), vec![Tipo::Caminho]);
+    let j = jpeg(&[(0xE2, [b"ICC_PROFILE\0".as_slice(), c.as_bytes()].concat())]);
+    assert_eq!(tipos(Formato::Jpeg, &j), vec![Tipo::Caminho]);
+    // PNG: chunk privado que não é de texto.
+    let p = png(&[(b"prVt", c.as_bytes().to_vec())]);
+    assert_eq!(tipos(Formato::Png, &p), vec![Tipo::Caminho]);
+    // WebP: chunk ICCP.
+    let w = webp(&[(b"ICCP", c.as_bytes().to_vec())]);
+    assert_eq!(tipos(Formato::Webp, &w), vec![Tipo::Caminho]);
+    // EXIF: XPComment em UCS-2.
+    let t = tiff(vec![ucs2(0x9C9C, &c)], None, None);
+    let j = jpeg(&[(0xE1, exif_app1(&t))]);
+    assert_eq!(tipos(Formato::Jpeg, &j), vec![Tipo::Caminho]);
+}

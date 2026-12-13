@@ -6,7 +6,7 @@
 
 pub mod detectores;
 
-use crate::conectores::metadados::formatos::formato;
+use crate::conectores::metadados::formatos::caminhos_sao_do_metadata;
 use crate::denylist::{DenylistCompilada, compilar};
 use crate::escopo::{Escopo, EstadoHistorico};
 use crate::i18n::{Msg, msg};
@@ -40,7 +40,7 @@ struct Origem {
     fixture: bool,
     /// Lockfile: o e-mail não é detectado.
     lockfile: bool,
-    /// Imagem ou PDF lido pelo `metadata`: o caminho de usuário ali é dele, não deste validador.
+    /// PNG, JPEG ou WebP lido pelo `metadata`: o caminho de usuário ali é dele, não deste validador.
     metadados: bool,
 }
 
@@ -198,7 +198,7 @@ fn varrer_arvore(escopo: &Escopo, denylist: Option<&DenylistCompilada>, acc: &mu
                 commit: None,
                 fixture: eh_fixture(caminho),
                 lockfile: eh_lockfile(caminho),
-                metadados: formato(caminho).is_some(),
+                metadados: caminhos_sao_do_metadata(caminho),
             };
             acc.varrer_conteudo(&bytes, &origem, denylist, true);
         }
@@ -237,7 +237,7 @@ fn varrer_historico(
             grupo: Grupo::Historico,
             fixture: eh_fixture(&b.caminho),
             lockfile: eh_lockfile(&b.caminho),
-            metadados: formato(&b.caminho).is_some(),
+            metadados: caminhos_sao_do_metadata(&b.caminho),
             arquivo: Some(b.caminho),
             commit: Some(b.commit),
         };

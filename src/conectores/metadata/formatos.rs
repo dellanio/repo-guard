@@ -52,6 +52,16 @@ pub fn formato(caminho: &str) -> Option<Formato> {
     }
 }
 
+/// Imagens cujos caminhos de usuário ficam com o `metadata`: o leitor delas roda o detector de
+/// caminho em todo trecho que não é pixel (chunks, segmentos APPn, EXIF, XMP). O PDF fica de fora: o
+/// leitor dele não olha o arquivo inteiro, então o `personal-data` continua dono dos caminhos ali.
+pub fn caminhos_sao_do_metadata(caminho: &str) -> bool {
+    matches!(
+        formato(caminho),
+        Some(Formato::Png | Formato::Jpeg | Formato::Webp)
+    )
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Tipo {
     Gps,
@@ -313,6 +323,12 @@ fn exif(c: &mut Coletor, b: &[u8]) -> Result<(), Falha> {
         match campo.tag {
             0x013B => c.valor(Tipo::Autor, campo.valor.ok_or(Falha::Malformado)?),
             0x9C9D => c.valor(Tipo::Autor, &ucs2_le(campo.valor.ok_or(Falha::Malformado)?)),
+            // XPTitle, XPComment, XPKeywords e XPSubject: texto em UCS-2.
+            0x9C9B | 0x9C9C | 0x9C9E | 0x9C9F => {
+                if let Some(v) = campo.valor {
+                    c.caminhos(&ucs2_le(v));
+                }
+            }
             0xC62F => c.valor(Tipo::Serial, campo.valor.ok_or(Falha::Malformado)?),
             0x8769 => p_exif = Some(t.ponteiro(&campo)?),
             0x8825 => p_gps = Some(t.ponteiro(&campo)?),
@@ -508,7 +524,10 @@ fn png(c: &mut Coletor, b: &[u8]) -> Result<(), Falha> {
             }
             b"eXIf" => exif_com_prefixo(c, dados)?,
             b"IEND" => return Ok(()),
-            _ => {}
+            // Pixels e estrutura da imagem não têm texto.
+            b"IHDR" | b"PLTE" | b"IDAT" | b"fdAT" | b"tRNS" | b"acTL" | b"fcTL" => {}
+            // Qualquer outro chunk (iCCP, privados) pode guardar texto cru.
+            _ => c.caminhos(dados),
         }
         p += 12 + tam;
     }
@@ -554,9 +573,12 @@ fn jpeg(c: &mut Coletor, b: &[u8]) -> Result<(), Falha> {
                 } else if let Some(x) = dados.strip_prefix(XMP_ESTENDIDO_JPEG) {
                     // GUID (32) + tamanho total (4) + deslocamento (4).
                     xmp(c, x.get(40..).ok_or(Falha::Malformado)?);
+                } else {
+                    c.caminhos(dados);
                 }
             }
-            0xFE => c.caminhos(dados),
+            // Comentário e os demais segmentos APPn (IPTC no APP13, ICC no APP2...): texto cru.
+            0xFE | 0xE0..=0xEF => c.caminhos(dados),
             _ => {}
         }
     }
@@ -580,7 +602,10 @@ fn webp(c: &mut Coletor, b: &[u8]) -> Result<(), Falha> {
         match tipo {
             b"EXIF" => exif_com_prefixo(c, dados)?,
             b"XMP " => xmp(c, dados),
-            _ => {}
+            // Pixels, alfa e animação não têm texto.
+            b"VP8 " | b"VP8L" | b"VP8X" | b"ALPH" | b"ANIM" | b"ANMF" => {}
+            // ICCP e chunks desconhecidos podem guardar texto cru.
+            _ => c.caminhos(dados),
         }
         p = p + 8 + tam + (tam & 1);
     }
