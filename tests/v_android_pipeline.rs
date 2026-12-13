@@ -3,7 +3,7 @@
 use repoguard::conectores::{AndroidPipeline, todos};
 use repoguard::config::ConfigProjeto;
 use repoguard::escopo::Escopo;
-use repoguard::i18n::Idioma;
+use repoguard::i18n::{Idioma, t};
 use repoguard::modelo::{Critica, Perfil, Visibilidade};
 use repoguard::stack::{self, Stack};
 use repoguard::validador::{Contexto, Estado, SaidaValidador, Validador, esperado};
@@ -119,7 +119,7 @@ fn release_limpo_nao_acusa() {
 }
 
 #[test]
-fn fallback_por_if_por_ou_e_por_shell() {
+fn fallback_por_if_e_por_shell() {
     let publica =
         "      - uses: softprops/action-gh-release@v2\n        with:\n          files: '*.apk'\n";
     let casos = [
@@ -127,7 +127,6 @@ fn fallback_por_if_por_ou_e_por_shell() {
             "      - if: ${{{{ secrets.KEYSTORE == '' }}}}\n        run: ./gradlew assembleRelease\n{publica}"
         )
         .replace("assembleRelease", "assembleDebug"),
-        format!("      - run: ./gradlew assembleRelease || ./gradlew assembleDebug\n{publica}"),
         format!(
             "      - run: |\n          if [ -z \"$KEYSTORE_B64\" ]; then\n            ./gradlew assembleDebug\n          \
              else\n            ./gradlew assembleRelease\n          fi\n{publica}"
@@ -184,7 +183,7 @@ fn sem_workflow_fica_pulado() {
 #[test]
 fn mensagens_nos_cinco_idiomas() {
     let wf = "on: push\njobs:\n  r:\n    runs-on: ubuntu-latest\n    steps:\n      \
-              - run: ./gradlew assembleRelease || ./gradlew assembleDebug\n      - run: gh release create v1 x-debug.apk\n";
+              - if: ${{ secrets.KEYSTORE == '' }}\n        run: ./gradlew assembleDebug\n      - run: gh release create v1 x-debug.apk\n";
     let s = rodar(wf);
     assert_eq!(s.criticas.len(), 2, "{:?}", s.criticas);
     for c in &s.criticas {
@@ -220,4 +219,109 @@ fn nao_aplica_sem_stack_android() {
     };
     assert!(!ctx.stacks.contains(&Stack::Android));
     assert!(!AndroidPipeline.aplica(&ctx));
+}
+
+fn nv_textos(s: &SaidaValidador) -> Vec<String> {
+    s.nao_verificados
+        .iter()
+        .map(|n| format!("{} | {}", n.o_que.em(Idioma::En), t(Idioma::En, &n.motivo)))
+        .collect()
+}
+
+/// I-2: tarefa Gradle montada por expressão e job que chama workflow reutilizável, num workflow que
+/// publica, viram `not_verified` parcial que nomeia o job.
+#[test]
+fn tarefa_por_expressao_e_workflow_reutilizavel_nao_verificados() {
+    let casos = [
+        (
+            "on: push\njobs:\n  apk:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        variant: [Debug, Release]\n    \
+             steps:\n      - run: ./gradlew assemble${{ matrix.variant }}\n      - uses: softprops/action-gh-release@v2\n        \
+             with:\n          files: app/build/outputs/apk/**/*.apk\n",
+            "`apk`",
+        ),
+        (
+            "on: push\njobs:\n  tarefas:\n    runs-on: ubuntu-latest\n    strategy:\n      matrix:\n        task: [assembleDebug, assembleRelease]\n    \
+             steps:\n      - run: ./gradlew ${{ matrix.task }} --stacktrace\n      - run: gh release upload v1 app.apk\n",
+            "`tarefas`",
+        ),
+        (
+            "on: push\njobs:\n  build:\n    uses: ./.github/workflows/build.yml\n    with:\n      variant: debug\n  \
+             publish:\n    needs: build\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/download-artifact@v4\n      \
+             - uses: softprops/action-gh-release@v2\n",
+            "`build`",
+        ),
+    ];
+    for (wf, job) in casos {
+        let s = rodar(wf);
+        let nv = nv_textos(&s);
+        assert_eq!(nv.len(), 1, "{wf}\n{nv:?}");
+        assert!(nv[0].contains(job), "{nv:?}");
+    }
+    // Expressão só em propriedade (`-P`) não é tarefa; workflow que não publica não conta.
+    let wf = "on: push\njobs:\n  r:\n    runs-on: ubuntu-latest\n    steps:\n      \
+              - run: ./gradlew assembleRelease -PversionCode=${{ github.run_number }}\n      \
+              - uses: softprops/action-gh-release@v2\n        with:\n          files: app-release.apk\n";
+    assert!(rodar(wf).nao_verificados.is_empty());
+    let wf = "on: pull_request\njobs:\n  ci:\n    uses: ./.github/workflows/ci.yml\n  t:\n    runs-on: ubuntu-latest\n    \
+              steps:\n      - run: ./gradlew ${{ matrix.task }}\n";
+    assert!(rodar(wf).nao_verificados.is_empty());
+}
+
+/// I-5: só segredo ou variável de assinatura vazio, e só no job que publica ou num job de que ele depende.
+#[test]
+fn fallback_exige_segredo_de_assinatura_e_caminho_de_publicacao() {
+    // Repro da revisão: `!env.ACT` num job de teste.
+    let wf = "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - if: ${{ !env.ACT }}\n        \
+              run: ./gradlew assembleDebug\n  release:\n    runs-on: ubuntu-latest\n    steps:\n      \
+              - run: ./gradlew bundleRelease\n      - uses: r0adkll/upload-google-play@v1\n";
+    let s = rodar(wf);
+    assert!(regras(&s, FALLBACK).is_empty(), "{:?}", s.criticas);
+    // Segredo que não é de assinatura, no job que publica.
+    let wf = "on: push\njobs:\n  r:\n    runs-on: ubuntu-latest\n    steps:\n      - if: ${{ !secrets.GITHUB_TOKEN }}\n        \
+              run: ./gradlew assembleDebug\n      - uses: r0adkll/upload-google-play@v1\n";
+    assert!(regras(&rodar(wf), FALLBACK).is_empty());
+    // `||` sem testar segredo não é este caso.
+    let wf = "on: push\njobs:\n  r:\n    runs-on: ubuntu-latest\n    steps:\n      \
+              - run: ./gradlew assembleRelease || ./gradlew assembleDebug\n      - uses: r0adkll/upload-google-play@v1\n";
+    assert!(regras(&rodar(wf), FALLBACK).is_empty());
+    // Segredo de assinatura num job de que o publicador depende: acusa.
+    let wf = "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - if: ${{ env.SIGNING_KEY == '' }}\n        \
+              run: ./gradlew assembleDebug\n  publicar:\n    needs: [build]\n    runs-on: ubuntu-latest\n    steps:\n      \
+              - uses: r0adkll/upload-google-play@v1\n";
+    let s = rodar(wf);
+    let f = regras(&s, FALLBACK);
+    assert_eq!(f.len(), 1, "{:?}", s.criticas);
+    assert!(f[0].evidencia.em(Idioma::En).contains("`build`"));
+    // O mesmo num job solto, fora do caminho da publicação: nada.
+    let wf = "on: push\njobs:\n  solto:\n    runs-on: ubuntu-latest\n    steps:\n      - if: ${{ secrets.KEY_ALIAS == '' }}\n        \
+              run: ./gradlew assembleDebug\n  publicar:\n    runs-on: ubuntu-latest\n    steps:\n      \
+              - uses: r0adkll/upload-google-play@v1\n";
+    assert!(regras(&rodar(wf), FALLBACK).is_empty());
+}
+
+/// M-7: job que gera debug mas publica só arquivos de release nomeados vai para conferência manual.
+#[test]
+fn debug_com_publicacao_so_de_release_vai_para_conferir() {
+    let wf = "on: push\njobs:\n  r:\n    runs-on: ubuntu-latest\n    steps:\n      \
+              - run: ./gradlew testDebugUnitTest assembleDebug assembleRelease\n      - uses: softprops/action-gh-release@v2\n        \
+              with:\n          files: app/build/outputs/apk/release/app-release.apk\n";
+    let s = rodar(wf);
+    assert!(regras(&s, RELEASE).is_empty(), "{:?}", s.criticas);
+    assert_eq!(s.conferir_a_mao.len(), 1);
+}
+
+/// M-8: mais ações de publicação.
+#[test]
+fn outras_acoes_de_publicacao() {
+    for acao in [
+        "svenstaro/upload-release-action@v2",
+        "marvinpinto/action-automatic-releases@latest",
+        "wzieba/Firebase-Distribution-Github-Action@v1",
+    ] {
+        let wf = format!(
+            "on: push\njobs:\n  r:\n    runs-on: ubuntu-latest\n    steps:\n      - run: ./gradlew assembleDebug\n      \
+             - uses: {acao}\n        with:\n          file: app/build/outputs/apk/debug/app-debug.apk\n"
+        );
+        assert_eq!(regras(&rodar(&wf), RELEASE).len(), 1, "{acao}");
+    }
 }

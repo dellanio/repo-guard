@@ -1,24 +1,31 @@
 //! Conector `android-pipeline` (§4.4, "Android (stack)"): workflows do GitHub Actions
 //! (`.github/workflows/*.yml|yaml`) que publicam um build de debug. Só lê o YAML; nada roda.
 //!
-//! - **Publica Release:** passo com `softprops/action-gh-release`, `actions/create-release`,
-//!   `actions/upload-release-asset`, `ncipollo/release-action` ou `r0adkll/upload-google-play`, ou `run`
-//!   com `gh release create|upload`.
+//! - **Publica Release:** passo com uma das `ACOES_DE_RELEASE`, ou `run` com `gh release create|upload` ou
+//!   `firebase appdistribution:distribute`.
 //! - **Debug:** tarefa `(assemble|bundle)<Variante>Debug` ou arquivo `*-debug.apk|aab` em qualquer texto do
 //!   passo (`run`, `with`).
 //! - `release-with-debug`: um job que publica e usa debug; ou que publica, baixa artefato
 //!   (`actions/download-artifact`) e depende (`needs`, transitivo) de um job que usa debug e sobe artefato
 //!   (`actions/upload-artifact`). Um job de teste com `assembleDebug` antes do release, sem artefato, não conta.
-//! - `debug-fallback`: num workflow que publica, um passo com tarefa debug sob `if:` que testa segredo vazio
-//!   (`secrets.X == ''`, `!secrets.X`, também `env.`), um `|| gradlew …Debug`, ou um `run` que testa variável
-//!   vazia no shell (`-z`/`-n`) e escolhe entre debug e release/assinatura.
+//!   Quando o job gera debug, mas todos os passos que publicam nomeiam arquivos literais que não são de debug,
+//!   o caso vai para `conferir_a_mao` em vez de crítica.
+//! - `debug-fallback`: uma tarefa debug sob uma condição que testa um segredo ou variável de assinatura
+//!   (nome com `KEYSTORE`, `SIGN`, `STORE_PASS`, `KEY_PASS` ou `KEY_ALIAS`) vazio ou ausente: `if:` com
+//!   `secrets.X == ''` ou `!env.X`, ou um teste `-z`/`-n` do shell no `run`. Só no job que publica ou num job
+//!   de que ele depende (`needs`, transitivo). `!env.ACT` e afins não contam.
+//!
+//! Num workflow que publica, um job que chama workflow reutilizável (`uses:` no job) ou roda tarefa Gradle
+//! montada por expressão (`assemble${{ matrix.variant }}`) vira `not_verified` parcial que nomeia o job.
 //!
 //! Sem workflow o validador fica `pulado`; YAML ilegível vira `not_verified` parcial daquele arquivo. A
 //! evidência traz o job e a tarefa, nunca o nome do segredo.
 
 use crate::conectores::actions::workflow::{self, Tipo, linhas_das_chaves};
 use crate::i18n::{Msg, msg};
-use crate::modelo::{Cobertura, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Texto};
+use crate::modelo::{
+    Cobertura, ConferirAMao, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Texto,
+};
 use crate::stack::Stack;
 use crate::validador::{Contexto, SaidaValidador, Validador};
 use regex::Regex;
@@ -36,7 +43,16 @@ const ACOES_DE_RELEASE: &[&str] = &[
     "actions/upload-release-asset",
     "ncipollo/release-action",
     "r0adkll/upload-google-play",
+    "svenstaro/upload-release-action",
+    "marvinpinto/action-automatic-releases",
+    "wzieba/firebase-distribution-github-action",
 ];
+
+/// Entradas (`with:`) em que as ações de publicação nomeiam os arquivos publicados.
+const CAMPOS_DE_ARQUIVO: &[&str] = &["files", "file", "releaseFiles", "artifacts", "asset_path"];
+
+/// Partes de nome que fazem de um segredo ou variável um dado de assinatura.
+const NOMES_DE_ASSINATURA: &[&str] = &["KEYSTORE", "SIGN", "STORE_PASS", "KEY_PASS", "KEY_ALIAS"];
 
 pub struct AndroidPipeline;
 
@@ -47,16 +63,48 @@ fn rx(p: &str) -> Regex {
 static TAREFA_DEBUG: LazyLock<Regex> =
     LazyLock::new(|| rx(r"\b(?:assemble|bundle)[A-Za-z0-9]*Debug\b"));
 static APK_DEBUG: LazyLock<Regex> = LazyLock::new(|| rx(r"[A-Za-z0-9_.*-]*-debug\.(?:apk|aab)\b"));
-static GH_RELEASE: LazyLock<Regex> = LazyLock::new(|| rx(r"\bgh\s+release\s+(?:create|upload)\b"));
+static GH_RELEASE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(r"\bgh\s+release\s+(?:create|upload)\b|\bfirebase\s+appdistribution:distribute\b")
+});
+/// Segredo ou variável vazio (`== ''`) ou ausente (`!x`) numa condição; o grupo 1 ou 2 é o nome.
 static SEGREDO_VAZIO: LazyLock<Regex> = LazyLock::new(|| {
-    rx(r#"(?:secrets|env)\.[A-Za-z_][A-Za-z0-9_]*\s*==\s*(?:''|"")|!\s*(?:secrets|env)\.[A-Za-z_]"#)
+    rx(
+        r#"(?:secrets|env)\.([A-Za-z_][A-Za-z0-9_]*)\s*==\s*(?:''|"")|!\s*(?:secrets|env)\.([A-Za-z_][A-Za-z0-9_]*)"#,
+    )
 });
-static OU_DEBUG: LazyLock<Regex> = LazyLock::new(|| {
-    rx(r"\|\|\s*(?:\./)?gradlew(?:\.bat)?\b[^\n]*\b(?:assemble|bundle)[A-Za-z0-9]*Debug\b")
+/// Teste `-z`/`-n` do shell sobre uma variável ou expressão; o grupo 1 é o nome.
+static TESTE_SHELL: LazyLock<Regex> = LazyLock::new(|| {
+    rx(r#"(?:\[\[?|\btest)\s+-[zn]\s+"?\$\{?\{?\s*(?:secrets\.|env\.)?([A-Za-z_][A-Za-z0-9_]*)"#)
 });
-static TESTE_SHELL: LazyLock<Regex> = LazyLock::new(|| rx(r"(?:\[\[?|\btest)\s+-[zn]\s"));
-static RELEASE_OU_ASSINATURA: LazyLock<Regex> =
-    LazyLock::new(|| rx(r"(?i)release|keystore|signing|store_?pass|key_?alias|secrets\."));
+
+/// `true` se o nome é de segredo ou variável de assinatura.
+fn de_assinatura(nome: &str) -> bool {
+    let n = nome.to_ascii_uppercase();
+    NOMES_DE_ASSINATURA.iter().any(|p| n.contains(p))
+}
+
+/// `true` se a condição testa segredo ou variável de assinatura vazio ou ausente.
+fn condicao_de_assinatura(cond: &str) -> bool {
+    SEGREDO_VAZIO.captures_iter(cond).any(|c| {
+        c.get(1)
+            .or_else(|| c.get(2))
+            .is_some_and(|g| de_assinatura(g.as_str()))
+    })
+}
+
+/// `true` se uma linha do `run` chama o Gradle com uma tarefa montada por expressão do workflow
+/// (`assemble${{ … }}` ou `${{ matrix.task }}`); `-P…=${{ … }}` e `--opção` não são tarefa.
+fn tarefa_por_expressao(run: &str) -> bool {
+    run.lines().any(|l| {
+        let Some(i) = l.find("gradlew") else {
+            return false;
+        };
+        l[i..]
+            .split_ascii_whitespace()
+            .skip(1)
+            .any(|t| t.contains("${{") && !t.starts_with('-'))
+    })
+}
 
 /// `true` se `rel` é um workflow (`.github/workflows/*.yml|yaml`).
 fn eh_workflow(rel: &str) -> bool {
@@ -102,6 +150,8 @@ struct Passo {
     se: String,
     /// `run`, `with` e o resto: onde procurar tarefa ou arquivo de debug.
     tudo: String,
+    /// Os arquivos que o passo publica, como escritos (`with.files` e afins, ou o `run` do `gh release`).
+    arquivos: String,
 }
 
 impl Passo {
@@ -120,6 +170,15 @@ impl Passo {
     fn publica(&self) -> bool {
         ACOES_DE_RELEASE.iter().any(|a| self.usa(a)) || GH_RELEASE.is_match(&self.run)
     }
+
+    /// `true` se o passo publica só arquivos nomeados por literal que não são de debug.
+    fn publica_so_literais_sem_debug(&self) -> bool {
+        let a = &self.arquivos;
+        !a.trim().is_empty()
+            && !a.to_ascii_lowercase().contains("debug")
+            && !a.contains('*')
+            && !a.contains('$')
+    }
 }
 
 struct Job {
@@ -127,6 +186,8 @@ struct Job {
     se: String,
     needs: Vec<String>,
     passos: Vec<Passo>,
+    /// Workflow reutilizável chamado (`uses:` no nível do job).
+    uses: String,
 }
 
 impl Job {
@@ -162,11 +223,24 @@ fn ler_jobs(raiz: &Value, texto_wf: &str) -> BTreeMap<String, Job> {
                 .map(|p| {
                     let mut tudo = Vec::new();
                     textos(p, &mut tudo);
+                    let run = campo(p, "run").and_then(texto).unwrap_or_default();
+                    let mut arquivos: Vec<String> = campo(p, "with")
+                        .map(|w| {
+                            CAMPOS_DE_ARQUIVO
+                                .iter()
+                                .filter_map(|c| campo(w, c).and_then(texto))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    if GH_RELEASE.is_match(&run) {
+                        arquivos.push(run.clone());
+                    }
                     Passo {
                         uses: campo(p, "uses").and_then(texto).unwrap_or_default(),
-                        run: campo(p, "run").and_then(texto).unwrap_or_default(),
+                        run,
                         se: campo(p, "if").and_then(texto).unwrap_or_default(),
                         tudo: tudo.join("\n"),
+                        arquivos: arquivos.join("\n"),
                     }
                 })
                 .collect(),
@@ -180,6 +254,7 @@ fn ler_jobs(raiz: &Value, texto_wf: &str) -> BTreeMap<String, Job> {
                 se: campo(v, "if").and_then(texto).unwrap_or_default(),
                 needs,
                 passos,
+                uses: campo(v, "uses").and_then(texto).unwrap_or_default(),
             },
         );
     }
@@ -200,21 +275,16 @@ fn dependencias(jobs: &BTreeMap<String, Job>, id: &str) -> BTreeSet<String> {
     vistos
 }
 
-/// A tarefa debug de um passo que cai em debug quando falta o segredo, ou `None`.
+/// A tarefa debug de um passo que cai em debug quando falta o segredo de assinatura, ou `None`.
 fn fallback(job: &Job, p: &Passo) -> Option<String> {
     let tarefa = TAREFA_DEBUG.find(&p.tudo).map(|m| m.as_str().to_string())?;
-    if SEGREDO_VAZIO.is_match(&p.se) || SEGREDO_VAZIO.is_match(&job.se) {
+    if condicao_de_assinatura(&p.se) || condicao_de_assinatura(&job.se) {
         return Some(tarefa);
     }
-    if let Some(m) = OU_DEBUG.find(&p.run) {
-        return TAREFA_DEBUG
-            .find(m.as_str())
-            .map(|t| t.as_str().to_string());
-    }
-    if TESTE_SHELL.is_match(&p.run)
-        && TAREFA_DEBUG.is_match(&p.run)
-        && RELEASE_OU_ASSINATURA.is_match(&TAREFA_DEBUG.replace_all(&p.run, ""))
-    {
+    let shell = TESTE_SHELL
+        .captures_iter(&p.run)
+        .any(|c| de_assinatura(&c[1]));
+    if shell && TAREFA_DEBUG.is_match(&p.run) {
         return Some(tarefa);
     }
     None
@@ -235,21 +305,75 @@ fn critica(rel: &str, grupo: Grupo, regra: &str, linha: Option<u32>, m: Msg) -> 
     }
 }
 
-/// As críticas de um workflow já lido.
-fn avaliar(rel: &str, grupo: Grupo, raiz: &Value, texto_wf: &str) -> Vec<Critica> {
+/// O que sai de um workflow já lido.
+#[derive(Default)]
+struct Avaliacao {
+    criticas: Vec<Critica>,
+    nao_verificados: Vec<NaoVerificado>,
+    conferir: Vec<ConferirAMao>,
+}
+
+fn nv_job(rel: &str, id: &str, motivo: Msg) -> NaoVerificado {
+    NaoVerificado {
+        validador: ID.to_string(),
+        o_que: Texto::Msg(msg::android_pipeline_job_in_file(rel, id)),
+        motivo,
+        como_resolver: msg::android_pipeline_fix_check_job(),
+    }
+}
+
+fn avaliar(rel: &str, grupo: Grupo, raiz: &Value, texto_wf: &str) -> Avaliacao {
     let jobs = ler_jobs(raiz, texto_wf);
-    let mut v = Vec::new();
+    let mut r = Avaliacao::default();
+    let v = &mut r.criticas;
     let publica = jobs.values().any(Job::publica);
+    // Os jobs que publicam e os de que eles dependem: onde um fallback para debug chega à publicação.
+    let mut caminho: BTreeSet<String> = BTreeSet::new();
     for (id, job) in &jobs {
         if job.publica() {
-            if let Some(t) = job.debug() {
-                v.push(critica(
+            caminho.insert(id.clone());
+            caminho.extend(dependencias(&jobs, id));
+        }
+    }
+    for (id, job) in &jobs {
+        if publica {
+            if !job.uses.is_empty() {
+                r.nao_verificados
+                    .push(nv_job(rel, id, msg::android_pipeline_reusable_workflow()));
+            } else if job.passos.iter().any(|p| tarefa_por_expressao(&p.run)) {
+                r.nao_verificados.push(nv_job(
                     rel,
-                    grupo,
-                    RELEASE,
-                    job.linha,
-                    msg::android_pipeline_release_with_debug(id, &t),
+                    id,
+                    msg::android_pipeline_task_from_expression(),
                 ));
+            }
+        }
+        if job.publica() {
+            if let Some(t) = job.debug() {
+                let so_release = job
+                    .passos
+                    .iter()
+                    .filter(|p| p.publica())
+                    .all(Passo::publica_so_literais_sem_debug);
+                if so_release {
+                    r.conferir.push(ConferirAMao {
+                        validador: ID.to_string(),
+                        o_que: Texto::Msg(msg::android_pipeline_debug_built_release_published(
+                            id, &t,
+                        )),
+                        motivo: msg::android_pipeline_check_published_files(),
+                        arquivo: Some(rel.to_string()),
+                        linha: job.linha,
+                    });
+                } else {
+                    v.push(critica(
+                        rel,
+                        grupo,
+                        RELEASE,
+                        job.linha,
+                        msg::android_pipeline_release_with_debug(id, &t),
+                    ));
+                }
             } else if job.usa("actions/download-artifact") {
                 let origem = dependencias(&jobs, id).into_iter().find_map(|d| {
                     let j = jobs.get(&d)?;
@@ -269,7 +393,9 @@ fn avaliar(rel: &str, grupo: Grupo, raiz: &Value, texto_wf: &str) -> Vec<Critica
                 }
             }
         }
-        if publica && let Some(t) = job.passos.iter().find_map(|p| fallback(job, p)) {
+        if caminho.contains(id)
+            && let Some(t) = job.passos.iter().find_map(|p| fallback(job, p))
+        {
             v.push(critica(
                 rel,
                 grupo,
@@ -279,7 +405,7 @@ fn avaliar(rel: &str, grupo: Grupo, raiz: &Value, texto_wf: &str) -> Vec<Critica
             ));
         }
     }
-    v
+    r
 }
 
 impl Validador for AndroidPipeline {
@@ -321,7 +447,10 @@ impl Validador for AndroidPipeline {
             let t = String::from_utf8_lossy(&b);
             match serde_yaml_ng::from_str::<Value>(&t) {
                 Ok(raiz @ Value::Mapping(_)) => {
-                    saida.criticas.extend(avaliar(rel, grupo, &raiz, &t));
+                    let a = avaliar(rel, grupo, &raiz, &t);
+                    saida.criticas.extend(a.criticas);
+                    saida.nao_verificados.extend(a.nao_verificados);
+                    saida.conferir_a_mao.extend(a.conferir);
                 }
                 _ => saida.nao_verificados.push(NaoVerificado {
                     validador: ID.to_string(),
