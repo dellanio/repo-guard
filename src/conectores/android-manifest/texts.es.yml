@@ -30,3 +30,16 @@ android-manifest.dangerous-permission:
   title: "Permiso peligroso declarado"
   why: "SMS, notificaciones y ubicación requieren una justificación y una política de privacidad."
   how_to_fix: "Confirme que el permiso es necesario y documente su uso en la política de privacidad."
+
+messages:
+  android-manifest.allow_backup_default: "`android:allowBackup` no está definido, así que queda activado con targetSdk {target}"
+  android-manifest.missing_network_config: "`<application>` sin `android:networkSecurityConfig`"
+  android-manifest.exported_explicit: "{kind} `{name}` tiene `android:exported=\"true\"` y ningún permiso"
+  android-manifest.exported_implicit: "{kind} `{name}` queda exportado por su `<intent-filter>` o por defecto (targetSdk {target}) y no tiene permiso"
+  android-manifest.item_in_file: "`{item}` en `{file}`"
+  android-manifest.target_sdk_unresolved: "el targetSdk del módulo no es un número literal (variable, catálogo de versiones o convention plugin), y repo-guard no ejecuta Gradle"
+  android-manifest.value_not_literal: "el valor es un placeholder o un recurso que solo el build resuelve"
+  android-manifest.network_config_not_found: "no se encontró en el módulo la configuración de seguridad de red `{reference}` referenciada"
+  android-manifest.invalid_xml: "el archivo no es un XML que repo-guard pueda leer"
+  android-manifest.fix_check_merged: "revise el valor en el manifiesto fusionado (Android Studio, pestaña Merged Manifest)"
+  android-manifest.fix_invalid_xml: "corrija el XML o revise el archivo a mano"

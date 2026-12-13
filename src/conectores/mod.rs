@@ -17,6 +17,12 @@ pub mod licenses;
 /// Público para os testes das regras próprias e da leitura do zizmor e do actionlint.
 #[path = "actions/mod.rs"]
 pub mod actions;
+/// Público para o `android-manifest` (leitura do `targetSdk`) e para os testes do leitor Gradle.
+#[path = "android-build/mod.rs"]
+pub mod android_build;
+/// Público para o `patterns` (dono único dos achados `mobile.android-*`).
+#[path = "android-manifest/mod.rs"]
+pub mod android_manifest;
 #[path = "forbidden-files/mod.rs"]
 mod arquivos_proibidos;
 #[path = "authors/mod.rs"]
@@ -54,6 +60,7 @@ pub mod segredos;
 mod modelo;
 
 pub use actions::Actions;
+pub use android_manifest::AndroidManifesto;
 pub use arquivos_proibidos::ArquivosProibidos;
 pub use autores::Autores;
 pub use dados_pessoais::DadosPessoais;
@@ -81,6 +88,7 @@ pub(crate) mod gerado {
 pub fn todos() -> Vec<Box<dyn Validador>> {
     let mut v: Vec<Box<dyn Validador>> = vec![
         Box::new(Actions),
+        Box::new(AndroidManifesto),
         Box::new(ArquivosProibidos),
         Box::new(Autores),
         Box::new(DadosPessoais),

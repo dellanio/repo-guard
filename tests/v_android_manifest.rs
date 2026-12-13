@@ -1,0 +1,387 @@
+//! Conector `android-manifest` (Plano 2e-1): leitura própria do `AndroidManifest.xml`, sem executar nada.
+
+use repoguard::conectores::{AndroidManifesto, todos};
+use repoguard::config::ConfigProjeto;
+use repoguard::escopo::Escopo;
+use repoguard::i18n::{Idioma, t};
+use repoguard::modelo::{Critica, Perfil, Visibilidade};
+use repoguard::stack::{self, Stack};
+use repoguard::validador::{Contexto, Estado, SaidaValidador, Validador, esperado};
+use std::fs;
+use tempfile::TempDir;
+
+const MAIN: &str = "app/src/main/AndroidManifest.xml";
+const GRADLE: &str = "app/build.gradle.kts";
+const NS: &str = "xmlns:android=\"http://schemas.android.com/apk/res/android\" \
+                  xmlns:tools=\"http://schemas.android.com/tools\"";
+
+fn rodar(arquivos: &[(&str, &str)]) -> SaidaValidador {
+    let d = TempDir::new().unwrap();
+    let mut caminhos = Vec::new();
+    for (rel, conteudo) in arquivos {
+        let p = d.path().join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, conteudo).unwrap();
+        caminhos.push(rel.to_string());
+    }
+    caminhos.sort();
+    let escopo = Escopo::para_teste(d.path().to_path_buf(), caminhos, vec![]);
+    let ctx = Contexto {
+        stacks: stack::detectar(&escopo),
+        escopo,
+        perfil: Perfil::Padrao,
+        visibilidade: Visibilidade::Privada,
+        config: ConfigProjeto::default(),
+        denylist: None,
+    };
+    assert!(ctx.stacks.contains(&Stack::Android));
+    AndroidManifesto.executar(&ctx).unwrap()
+}
+
+/// Manifesto com `<application>` de atributos `app` e filhos `corpo`, mais `antes` fora dela.
+fn manifesto(antes: &str, app: &str, corpo: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest {NS}>\n{antes}\n\
+         <application android:label=\"x\" {app}>\n{corpo}\n</application>\n</manifest>\n"
+    )
+}
+
+/// Um `<application>` sem nenhum problema de atributo.
+const APP_LIMPO: &str = "android:allowBackup=\"false\" android:networkSecurityConfig=\"@xml/nsc\"";
+const NSC_LIMPO: &str = "<network-security-config><base-config cleartextTrafficPermitted=\"false\"/>\
+                         </network-security-config>";
+const NSC: &str = "app/src/main/res/xml/nsc.xml";
+
+fn gradle(target: &str) -> String {
+    format!(
+        "plugins {{ id(\"com.android.application\") }}\nandroid {{\n  defaultConfig {{\n    \
+         targetSdk = {target}\n  }}\n}}\n"
+    )
+}
+
+fn regras<'a>(s: &'a SaidaValidador, regra: &str) -> Vec<&'a Critica> {
+    s.criticas.iter().filter(|c| c.regra == regra).collect()
+}
+
+fn evid(c: &Critica) -> String {
+    c.evidencia.em(Idioma::En)
+}
+
+#[test]
+fn registrado_e_ativo() {
+    assert!(todos().iter().any(|x| x.id() == "android-manifest"));
+    let e = esperado("android-manifest").unwrap();
+    assert_eq!(e.estado, Estado::Ativo);
+    assert_eq!(e.stack, Some(Stack::Android));
+}
+
+#[test]
+fn limpo_nao_acusa_e_conta() {
+    let m = manifesto("", APP_LIMPO, "<activity android:name=\".A\"/>");
+    let g = gradle("34");
+    let s = rodar(&[(MAIN, &m), (GRADLE, &g), (NSC, NSC_LIMPO)]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+    assert!(s.cobertura.itens_varridos >= 1);
+}
+
+#[test]
+fn debuggable_fora_de_debug_e_critico_e_em_debug_nao() {
+    let app = format!("{APP_LIMPO} android:debuggable=\"true\"");
+    let m = manifesto("", &app, "");
+    let g = gradle("34");
+    let s = rodar(&[(MAIN, &m), (GRADLE, &g), (NSC, NSC_LIMPO)]);
+    let d = regras(&s, "android-manifest.debuggable");
+    assert_eq!(d.len(), 1, "{:?}", s.criticas);
+    assert_eq!(d[0].local.arquivo.as_deref(), Some(MAIN));
+    assert_eq!(d[0].local.linha, Some(4));
+    assert_eq!(evid(d[0]), "android:debuggable=\"true\"");
+
+    // Overlay de release: crítico também.
+    let rel = "app/src/release/AndroidManifest.xml";
+    let o = manifesto("", "android:debuggable=\"true\"", "");
+    let lim = manifesto("", APP_LIMPO, "");
+    let s = rodar(&[(MAIN, &lim), (rel, &o), (GRADLE, &g), (NSC, NSC_LIMPO)]);
+    assert_eq!(regras(&s, "android-manifest.debuggable").len(), 1);
+
+    // Conjuntos de debug: não é crítica (`debug`, `freeDebug`).
+    for dbg in [
+        "app/src/debug/AndroidManifest.xml",
+        "app/src/freeDebug/AndroidManifest.xml",
+    ] {
+        let s = rodar(&[(MAIN, &lim), (dbg, &o), (GRADLE, &g), (NSC, NSC_LIMPO)]);
+        assert!(s.criticas.is_empty(), "{dbg}: {:?}", s.criticas);
+    }
+    // `false` não acusa.
+    let app = format!("{APP_LIMPO} android:debuggable=\"false\"");
+    let m = manifesto("", &app, "");
+    let s = rodar(&[(MAIN, &m), (GRADLE, &g), (NSC, NSC_LIMPO)]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+}
+
+#[test]
+fn allow_backup_explicito_ausente_e_target() {
+    let nsc = "android:networkSecurityConfig=\"@xml/nsc\"";
+    // Explícito true: acusa com qualquer target.
+    let m = manifesto("", &format!("{nsc} android:allowBackup=\"true\""), "");
+    let s = rodar(&[(MAIN, &m), (GRADLE, &gradle("34")), (NSC, NSC_LIMPO)]);
+    let a = regras(&s, "android-manifest.allow-backup");
+    assert_eq!(a.len(), 1);
+    assert_eq!(evid(a[0]), "android:allowBackup=\"true\"");
+
+    // Ausente com target 30: acusa.
+    let m = manifesto("", nsc, "");
+    let s = rodar(&[(MAIN, &m), (GRADLE, &gradle("30")), (NSC, NSC_LIMPO)]);
+    let a = regras(&s, "android-manifest.allow-backup");
+    assert_eq!(a.len(), 1, "{:?}", s.criticas);
+    assert_eq!(
+        a[0].evidencia.codigo(),
+        Some("android-manifest.allow_backup_default")
+    );
+
+    // Ausente com target 31+: não acusa.
+    let s = rodar(&[(MAIN, &m), (GRADLE, &gradle("34")), (NSC, NSC_LIMPO)]);
+    assert!(regras(&s, "android-manifest.allow-backup").is_empty());
+    assert!(s.nao_verificados.is_empty());
+
+    // Ausente com target não resolvido: `not_verified` parcial, nunca ok calado.
+    let s = rodar(&[
+        (MAIN, &m),
+        (GRADLE, &gradle("libs.versions.target.get().toInt()")),
+        (NSC, NSC_LIMPO),
+    ]);
+    assert!(regras(&s, "android-manifest.allow-backup").is_empty());
+    assert!(
+        s.nao_verificados
+            .iter()
+            .any(|n| n.motivo.chave() == "android-manifest.target_sdk_unresolved"),
+        "{:?}",
+        s.nao_verificados
+    );
+
+    // Sem Gradle, vale o `<uses-sdk>` do manifesto.
+    let m = manifesto(
+        "<uses-sdk android:minSdkVersion=\"21\" android:targetSdkVersion=\"28\"/>",
+        nsc,
+        "",
+    );
+    let s = rodar(&[(MAIN, &m), (NSC, NSC_LIMPO)]);
+    assert_eq!(regras(&s, "android-manifest.allow-backup").len(), 1);
+
+    // Placeholder: `not_verified`.
+    let m = manifesto(
+        "",
+        &format!("{nsc} android:allowBackup=\"${{backup}}\""),
+        "",
+    );
+    let s = rodar(&[(MAIN, &m), (GRADLE, &gradle("34")), (NSC, NSC_LIMPO)]);
+    assert!(regras(&s, "android-manifest.allow-backup").is_empty());
+    assert!(
+        s.nao_verificados
+            .iter()
+            .any(|n| n.motivo.chave() == "android-manifest.value_not_literal")
+    );
+}
+
+#[test]
+fn cleartext_por_atributo_e_por_base_config() {
+    let g = gradle("34");
+    let app = format!("{APP_LIMPO} android:usesCleartextTraffic=\"true\"");
+    let m = manifesto("", &app, "");
+    let s = rodar(&[(MAIN, &m), (GRADLE, &g), (NSC, NSC_LIMPO)]);
+    let c = regras(&s, "android-manifest.cleartext");
+    assert_eq!(c.len(), 1);
+    assert_eq!(evid(c[0]), "android:usesCleartextTraffic=\"true\"");
+
+    // `base-config` com texto claro, num conjunto de fontes diferente do manifesto.
+    let m = manifesto("", APP_LIMPO, "");
+    let nsc = "<?xml version=\"1.0\"?>\n<network-security-config>\n  \
+               <base-config cleartextTrafficPermitted=\"true\">\n  </base-config>\n\
+               </network-security-config>\n";
+    let caminho = "app/src/prod/res/xml/nsc.xml";
+    let s = rodar(&[(MAIN, &m), (GRADLE, &g), (caminho, nsc)]);
+    let c = regras(&s, "android-manifest.cleartext");
+    assert_eq!(c.len(), 1, "{:?}", s.criticas);
+    assert_eq!(c[0].local.arquivo.as_deref(), Some(caminho));
+    assert_eq!(c[0].local.linha, Some(3));
+
+    // `domain-config` é exceção legítima.
+    let nsc = "<network-security-config><base-config cleartextTrafficPermitted=\"false\"/>\
+               <domain-config cleartextTrafficPermitted=\"true\"><domain>10.0.2.2</domain>\
+               </domain-config></network-security-config>";
+    let s = rodar(&[(MAIN, &m), (GRADLE, &g), (NSC, nsc)]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+}
+
+#[test]
+fn network_security_config_ausente_e_nao_achado() {
+    let g = gradle("34");
+    let m = manifesto("", "android:allowBackup=\"false\"", "");
+    let s = rodar(&[(MAIN, &m), (GRADLE, &g)]);
+    assert_eq!(
+        regras(&s, "android-manifest.missing-network-security-config").len(),
+        1
+    );
+    // Só no manifesto `main`: o overlay de release sem o atributo não acusa.
+    let lim = manifesto("", APP_LIMPO, "");
+    let o = manifesto("", "", "");
+    let s = rodar(&[
+        (MAIN, &lim),
+        ("app/src/release/AndroidManifest.xml", &o),
+        (GRADLE, &g),
+        (NSC, NSC_LIMPO),
+    ]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    // Referência sem arquivo: `not_verified` parcial.
+    let s = rodar(&[(MAIN, &lim), (GRADLE, &g)]);
+    assert!(s.criticas.is_empty());
+    assert!(
+        s.nao_verificados
+            .iter()
+            .any(|n| n.motivo.chave() == "android-manifest.network_config_not_found")
+    );
+}
+
+#[test]
+fn exportado_sem_permissao() {
+    let corpo = "\
+<activity android:name=\".Main\" android:exported=\"true\">\n\
+  <intent-filter>\n\
+    <action android:name=\"android.intent.action.MAIN\"/>\n\
+    <category android:name=\"android.intent.category.LAUNCHER\"/>\n\
+  </intent-filter>\n\
+</activity>\n\
+<activity android:name=\".Aberta\" android:exported=\"true\"/>\n\
+<activity android:name=\".Protegida\" android:exported=\"true\" android:permission=\"x.P\"/>\n\
+<service android:name=\".Fechado\" android:exported=\"false\"/>\n\
+<receiver android:name=\".Implicito\">\n\
+  <intent-filter><action android:name=\"x.y.Z\"/></intent-filter>\n\
+</receiver>\n\
+<provider android:name=\".Prov\" android:authorities=\"x\"/>\n\
+<activity android:name=\".Removida\" android:exported=\"true\" tools:node=\"remove\"/>\n";
+    let m = manifesto("", APP_LIMPO, corpo);
+
+    // target 30: a explícita e o receptor implícito.
+    let s = rodar(&[(MAIN, &m), (GRADLE, &gradle("30")), (NSC, NSC_LIMPO)]);
+    let e = regras(&s, "android-manifest.exported-without-permission");
+    let textos: Vec<String> = e.iter().map(|c| evid(c)).collect();
+    assert_eq!(e.len(), 2, "{textos:?}");
+    assert!(textos.iter().any(|t| t.contains("`.Aberta`")), "{textos:?}");
+    assert!(
+        textos.iter().any(|t| t.contains("`.Implicito`")),
+        "{textos:?}"
+    );
+    assert!(!textos.iter().any(|t| t.contains(".Main")));
+    // A linha é a do componente.
+    assert!(e.iter().any(|c| c.local.linha == Some(11)), "{e:?}");
+
+    // target 34: só a explícita.
+    let s = rodar(&[(MAIN, &m), (GRADLE, &gradle("34")), (NSC, NSC_LIMPO)]);
+    assert_eq!(
+        regras(&s, "android-manifest.exported-without-permission").len(),
+        1
+    );
+
+    // target 16: o provider sem `exported` também.
+    let s = rodar(&[(MAIN, &m), (GRADLE, &gradle("16")), (NSC, NSC_LIMPO)]);
+    let e = regras(&s, "android-manifest.exported-without-permission");
+    assert!(e.iter().any(|c| evid(c).contains("`.Prov`")), "{e:?}");
+
+    // target desconhecido: os implícitos viram `not_verified`, a explícita continua crítica.
+    let s = rodar(&[(MAIN, &m), (GRADLE, &gradle("alvo")), (NSC, NSC_LIMPO)]);
+    assert_eq!(
+        regras(&s, "android-manifest.exported-without-permission").len(),
+        1
+    );
+    assert!(!s.nao_verificados.is_empty());
+}
+
+#[test]
+fn permissoes_perigosas_info() {
+    let antes = "\
+<uses-permission android:name=\"android.permission.INTERNET\"/>\n\
+<uses-permission android:name=\"android.permission.RECEIVE_SMS\"/>\n\
+<uses-permission android:name=\"android.permission.ACCESS_FINE_LOCATION\"/>\n\
+<uses-permission android:name=\"android.permission.CAMERA\"/>\n\
+<uses-permission android:name=\"android.permission.READ_CONTACTS\"/>\n\
+<uses-permission android:name=\"android.permission.RECORD_AUDIO\"/>\n\
+<uses-permission android:name=\"android.permission.READ_CALL_LOG\"/>\n\
+<uses-permission android:name=\"android.permission.READ_EXTERNAL_STORAGE\"/>\n\
+<uses-permission android:name=\"android.permission.SEND_SMS\" tools:node=\"remove\"/>\n";
+    let m = manifesto(antes, APP_LIMPO, "");
+    let s = rodar(&[(MAIN, &m), (GRADLE, &gradle("34")), (NSC, NSC_LIMPO)]);
+    let p: Vec<String> = regras(&s, "android-manifest.dangerous-permission")
+        .iter()
+        .map(|c| evid(c))
+        .collect();
+    assert_eq!(p.len(), 7, "{p:?}");
+    assert!(p.contains(&"android.permission.RECEIVE_SMS".to_string()));
+    assert!(
+        !p.iter()
+            .any(|x| x.contains("INTERNET") || x.contains("SEND_SMS"))
+    );
+}
+
+#[test]
+fn comentario_nao_conta() {
+    let m = manifesto(
+        "",
+        APP_LIMPO,
+        "<!-- <activity android:name=\".X\" android:exported=\"true\"/> -->",
+    );
+    let s = rodar(&[(MAIN, &m), (GRADLE, &gradle("34")), (NSC, NSC_LIMPO)]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+}
+
+#[test]
+fn xml_ilegivel_e_nao_verificado_parcial() {
+    let s = rodar(&[(MAIN, "<manifest><application android:x=\"1\"</manifest>")]);
+    assert!(s.criticas.is_empty());
+    assert!(
+        s.nao_verificados
+            .iter()
+            .any(|n| n.motivo.chave() == "android-manifest.invalid_xml"),
+        "{:?}",
+        s.nao_verificados
+    );
+}
+
+#[test]
+fn pastas_geradas_ficam_fora() {
+    let m = manifesto("", "android:debuggable=\"true\"", "");
+    let lim = manifesto("", APP_LIMPO, "");
+    let s = rodar(&[
+        (MAIN, &lim),
+        ("app/build/intermediates/AndroidManifest.xml", &m),
+        (GRADLE, &gradle("34")),
+        (NSC, NSC_LIMPO),
+    ]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+}
+
+#[test]
+fn mensagens_nos_cinco_idiomas() {
+    let m = manifesto(
+        "",
+        "android:networkSecurityConfig=\"@xml/nsc\"",
+        "<activity android:name=\".A\" android:exported=\"true\"/>",
+    );
+    let s = rodar(&[(MAIN, &m), (GRADLE, &gradle("30")), (NSC, NSC_LIMPO)]);
+    assert!(!s.criticas.is_empty());
+    for c in &s.criticas {
+        for i in [
+            Idioma::En,
+            Idioma::PtBr,
+            Idioma::Es,
+            Idioma::Fr,
+            Idioma::ZhCn,
+        ] {
+            let texto = c.evidencia.em(i);
+            assert!(
+                !texto.is_empty() && !texto.contains("android-manifest."),
+                "{texto}"
+            );
+        }
+    }
+    let _ = t;
+}

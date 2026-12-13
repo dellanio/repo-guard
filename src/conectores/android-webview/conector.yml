@@ -14,7 +14,9 @@ rules:
     why: "Local file access through the WebView can expose the app's data to malicious content."
     how_to_fix: "Set `setAllowFileAccess(false)` and serve local content with `WebViewAssetLoader`."
     how_to_verify: "repoguard scan --format json (filter rule `android-webview.allow-file-access`)"
-    sources: []
+    sources:
+      - "https://developer.android.com/privacy-and-security/risks/webview-unsafe-file-inclusion"
+      - "https://developer.android.com/reference/android/webkit/WebSettings#setAllowFileAccess(boolean)"
   - id: android-webview.debugging-outside-debug
     level: high
     public_only: false
@@ -22,7 +24,9 @@ rules:
     why: "`setWebContentsDebuggingEnabled(true)` in a release lets anyone inspect the WebView content."
     how_to_fix: "Turn debugging on only in debug builds, guarded by `BuildConfig.DEBUG`."
     how_to_verify: "repoguard scan --format json (filter rule `android-webview.debugging-outside-debug`)"
-    sources: []
+    sources:
+      - "https://developer.android.com/reference/android/webkit/WebView#setWebContentsDebuggingEnabled(boolean)"
+      - "https://developer.chrome.com/docs/devtools/remote-debugging/webviews"
   - id: android-webview.javascript-bridge
     level: medium
     public_only: false
@@ -30,7 +34,8 @@ rules:
     why: "Methods with `@JavascriptInterface` are reachable from the JavaScript of the loaded page."
     how_to_fix: "Expose the minimum, validate the inputs and load only trusted content."
     how_to_verify: "repoguard scan --format json (filter rule `android-webview.javascript-bridge`)"
-    sources: []
+    sources:
+      - "https://developer.android.com/privacy-and-security/risks/insecure-webview-native-bridges"
   - id: android-webview.file-scheme
     level: medium
     public_only: false
@@ -38,7 +43,9 @@ rules:
     why: "The `file://` scheme gives the page access to the app's file system."
     how_to_fix: "Switch to `WebViewAssetLoader` with the origin `https://appassets.androidplatform.net`."
     how_to_verify: "repoguard scan --format json (filter rule `android-webview.file-scheme`)"
-    sources: []
+    sources:
+      - "https://developer.android.com/develop/ui/views/layout/webapps/load-local-content"
+      - "https://developer.android.com/privacy-and-security/risks/webview-unsafe-file-inclusion"
   - id: android-webview.weak-csp
     level: medium
     public_only: false
@@ -46,4 +53,5 @@ rules:
     why: "Without a restrictive Content-Security-Policy, injected scripts run freely."
     how_to_fix: "Add a restrictive CSP to the embedded HTML, without `unsafe-inline` or `unsafe-eval`."
     how_to_verify: "repoguard scan --format json (filter rule `android-webview.weak-csp`)"
-    sources: []
+    sources:
+      - "https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html"
