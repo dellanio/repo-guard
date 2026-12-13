@@ -168,3 +168,4 @@ messages:
   github.protection_after_publish: "après la publication, protégez {branch} (protection de branche ou ruleset) et relancez `repoguard github check` : l'offre ne l'applique pas tant que le dépôt est privé"
   github.area_count: "décompte de {endpoint}"
   github.ev_plan_unknown: "dépôt privé : GitHub indique que son offre n'applique ni protection ni rulesets"
+  github.fix_after_publish: "relancez `repoguard github check --public` juste après que le dépôt devient public"

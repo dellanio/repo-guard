@@ -243,3 +243,4 @@ messages:
   github.protection_after_publish: "after publishing, protect {branch} (branch protection or a ruleset) and run `repoguard github check` again: the plan does not enforce it while the repository is private"
   github.area_count: "count of {endpoint}"
   github.ev_plan_unknown: "private repository: GitHub says its plan does not enforce protection or rulesets"
+  github.fix_after_publish: "run `repoguard github check --public` again right after the repository becomes public"

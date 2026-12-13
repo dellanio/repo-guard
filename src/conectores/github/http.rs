@@ -115,6 +115,8 @@ pub struct Resposta {
     pub link: Option<String>,
     /// `x-ratelimit-remaining: 0`.
     pub limite_esgotado: bool,
+    /// O cabeçalho `X-OAuth-Scopes` (só token clássico/OAuth o manda; o fine-grained, não).
+    pub escopos: Option<String>,
 }
 
 /// Falha de transporte, sem texto: o texto do `ureq` pode carregar a URL e nada mais útil ao relatório.
@@ -174,6 +176,7 @@ impl ClienteHttp for ClienteUreq {
         };
         let link = cabecalho("link");
         let limite_esgotado = cabecalho("x-ratelimit-remaining").as_deref() == Some("0");
+        let escopos = cabecalho("x-oauth-scopes");
         let status = r.status().as_u16();
         let corpo = r
             .body_mut()
@@ -189,6 +192,7 @@ impl ClienteHttp for ClienteUreq {
             corpo,
             link,
             limite_esgotado,
+            escopos,
         })
     }
 }

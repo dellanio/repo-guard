@@ -791,7 +791,7 @@ fn sem_token_nao_chama_o_que_exige_autenticacao() {
 #[test]
 fn repositorio_inexistente_com_token_so_deixa_a_nota() {
     // Só o próprio dono (login do token) prova que o repositório não existe.
-    let c = ClienteFalso::default().com("/user", 200, json!({"login": "dono", "type": "User"}));
+    let c = ClienteFalso::default().com_resposta("/user", user_do_dono(Some("repo")));
     let r = rodar(c, Some(Visibilidade::Publica), Perfil::Producao);
     assert_eq!(
         r.preparado_nota,
@@ -1196,7 +1196,7 @@ fn github_check_404_fecha_com_a_nota_de_inexistente() {
     let d = tempfile::tempdir().unwrap();
     let (_, r) = check(
         &opcoes(d.path(), Some("dono/repo")),
-        ClienteFalso::default().com("/user", 200, json!({"login": "dono", "type": "User"})),
+        ClienteFalso::default().com_resposta("/user", user_do_dono(Some("repo"))),
         true,
     );
     let v: Value = serde_json::from_str(&renderizar(&r, Formato::Json)).unwrap();
@@ -1418,13 +1418,20 @@ fn respostas_reais_do_privado_gratuito_nao_viram_falta_de_permissao() {
             "{esperada}: {regras:?}"
         );
     }
-    // Limites de plano e de visibilidade não são permissão que falta.
-    assert!(
-        r.avaliacao.nao_verificados.is_empty(),
-        "{:?}",
-        r.nv_motivos()
-    );
-    let conferir = textos_de_conferir(&r);
+    // Limites de plano e de visibilidade não são permissão que falta; em público, são `not_verified`.
+    let conferir: Vec<String> = r
+        .avaliacao
+        .nao_verificados
+        .iter()
+        .map(|n| {
+            format!(
+                "{} :: {} :: {}",
+                n.o_que.em(repoguard::i18n::Idioma::En),
+                repoguard::i18n::t(repoguard::i18n::Idioma::En, &n.motivo),
+                repoguard::i18n::t(repoguard::i18n::Idioma::En, &n.como_resolver)
+            )
+        })
+        .collect();
     for parte in [
         "Private Vulnerability Reporting",
         "fork pull requests",
@@ -1597,10 +1604,10 @@ fn comentarios_somam_issues_revisoes_e_commits() {
 #[test]
 fn publicar_um_privado_gratuito_pede_a_protecao_depois() {
     let r = rodar(cliente_real(), Some(Visibilidade::Publica), Perfil::Padrao);
-    let conferir = textos_de_conferir(&r);
+    let motivos = r.nv_motivos();
     assert!(
-        conferir.iter().any(|c| c.contains("after publishing")),
-        "{conferir:?}"
+        motivos.iter().any(|c| c.contains("after publishing")),
+        "{motivos:?}"
     );
     // Sem `--public`, só a crítica do plano.
     let r = rodar(cliente_real(), Some(Visibilidade::Privada), Perfil::Padrao);
@@ -1608,5 +1615,115 @@ fn publicar_um_privado_gratuito_pede_a_protecao_depois() {
         !textos_de_conferir(&r)
             .iter()
             .any(|c| c.contains("after publishing"))
+    );
+}
+
+/// O repositório privado gratuito novo (nada fora do Git), como a API real respondeu.
+fn cliente_real_vazio() -> ClienteFalso {
+    let mut c = cliente_real();
+    for p in [
+        "/issues?state=all&per_page=1",
+        "/pulls?state=all&per_page=1",
+        "/pulls?state=closed&per_page=1",
+    ] {
+        let caminho = format!("{R}{p}");
+        c = c.com_resposta(&caminho, contagem(&caminho, 0));
+    }
+    c.com(
+        &format!("{R}/actions/runs?per_page=1"),
+        200,
+        json!({"total_count": 0, "workflow_runs": []}),
+    )
+}
+
+#[test]
+fn em_publico_limite_que_impede_criterio_publico_nunca_deixa_publicar() {
+    for perfil in [Perfil::Padrao, Perfil::Producao] {
+        let r = rodar(cliente_real_vazio(), Some(Visibilidade::Publica), perfil);
+        assert_eq!(
+            r.avaliacao.pode_publicar,
+            Some(PodePublicar::NaoVerificado),
+            "{perfil:?}: {:?}",
+            r.nv_motivos()
+        );
+        let motivos = r.nv_motivos();
+        for parte in ["Upgrade to GitHub Pro", "Not Found", "Fork PR approval"] {
+            assert!(
+                motivos.iter().any(|m| m.contains(parte)),
+                "{parte}: {motivos:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn em_privado_os_limites_ficam_em_conferir_a_mao() {
+    let r = rodar(
+        cliente_real_vazio(),
+        Some(Visibilidade::Privada),
+        Perfil::Padrao,
+    );
+    assert!(
+        r.avaliacao.nao_verificados.is_empty(),
+        "{:?}",
+        r.nv_motivos()
+    );
+    assert!(
+        textos_de_conferir(&r)
+            .iter()
+            .any(|c| c.contains("security_and_analysis")),
+        "{:?}",
+        textos_de_conferir(&r)
+    );
+}
+
+#[test]
+fn subcampo_ausente_de_security_and_analysis_continua_nao_verificado() {
+    let mut repo = repo_json("private", true);
+    repo["security_and_analysis"]
+        .as_object_mut()
+        .unwrap()
+        .remove("secret_scanning");
+    let c = tudo_certo("private").com(R, 200, repo);
+    let r = rodar(c, Some(Visibilidade::Privada), Perfil::Padrao);
+    assert!(
+        r.nv_motivos().iter().any(|m| m.contains("secret_scanning")),
+        "{:?}",
+        r.nv_motivos()
+    );
+    assert!(
+        textos_de_conferir(&r).is_empty(),
+        "{:?}",
+        textos_de_conferir(&r)
+    );
+}
+
+fn user_do_dono(escopos: Option<&str>) -> Result<Resposta, ErroHttp> {
+    Ok(Resposta {
+        status: 200,
+        corpo: json!({"login": "dono", "type": "User"}).to_string(),
+        escopos: escopos.map(str::to_string),
+        ..Default::default()
+    })
+}
+
+#[test]
+fn inexistente_so_com_token_classico_do_dono_com_escopo_repo() {
+    for escopos in [None, Some("public_repo, read:org"), Some("")] {
+        let c = ClienteFalso::default().com_resposta("/user", user_do_dono(escopos));
+        let r = rodar(c, Some(Visibilidade::Publica), Perfil::Padrao);
+        assert_eq!(
+            r.preparado_nota,
+            "GitHub not validated: repository does not exist or the token cannot see it",
+            "{escopos:?}"
+        );
+        assert_eq!(r.avaliacao.veredito, Veredito::NaoVerificado);
+    }
+    let c = ClienteFalso::default()
+        .com_resposta("/user", user_do_dono(Some("read:org, repo, workflow")));
+    let r = rodar(c, Some(Visibilidade::Publica), Perfil::Padrao);
+    assert_eq!(
+        r.preparado_nota,
+        "GitHub not validated: repository does not exist"
     );
 }

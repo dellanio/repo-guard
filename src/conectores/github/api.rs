@@ -25,6 +25,8 @@ pub struct Lido {
     /// caracteres: o que o GitHub disse, para o motivo de um `not_verified`.
     pub detalhe: String,
     pub link: Option<String>,
+    /// `X-OAuth-Scopes`, quando veio (token clássico ou OAuth).
+    pub escopos: Option<String>,
 }
 
 impl Lido {
@@ -131,6 +133,7 @@ impl<'a> Api<'a> {
             mensagem,
             detalhe,
             link: r.link,
+            escopos: r.escopos,
         })
     }
 

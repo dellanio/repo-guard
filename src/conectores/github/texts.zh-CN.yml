@@ -167,3 +167,4 @@ messages:
   github.protection_after_publish: "发布后，请保护 {branch}（分支保护或 ruleset），然后再次运行 `repoguard github check`：仓库为私有时套餐不会强制执行保护"
   github.area_count: "{endpoint} 的计数"
   github.ev_plan_unknown: "私有仓库：GitHub 表示其套餐不强制执行保护或 rulesets"
+  github.fix_after_publish: "仓库公开后立即再次运行 `repoguard github check --public`"

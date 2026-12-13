@@ -168,3 +168,4 @@ messages:
   github.protection_after_publish: "después de publicar, proteja {branch} (protección de rama o un ruleset) y ejecute `repoguard github check` de nuevo: el plan no la aplica mientras el repositorio es privado"
   github.area_count: "recuento de {endpoint}"
   github.ev_plan_unknown: "repositorio privado: GitHub indica que su plan no aplica protección ni rulesets"
+  github.fix_after_publish: "ejecute `repoguard github check --public` de nuevo justo después de que el repositorio sea público"

@@ -210,8 +210,10 @@ pub fn preparar(alvo: &Alvo, cliente: Arc<dyn ClienteHttp>, token: Option<Token>
     }
 }
 
-/// Há token e o login dele (`GET /user`) é o dono do alvo. Só então um 404 prova que o repositório
-/// não existe.
+/// Há token, o login dele (`GET /user`) é o dono do alvo e o `X-OAuth-Scopes` traz `repo` (token
+/// clássico que enxerga todos os privados do dono). Só então um 404 prova que o repositório não existe:
+/// um fine-grained (sem o cabeçalho) pode estar restrito a outros repositórios, e `public_repo` não
+/// enxerga privados.
 fn token_e_do_dono(api: &Api, alvo: &Alvo) -> bool {
     api.tem_token()
         && api.get("/user").ok().is_some_and(|l| {
@@ -220,6 +222,9 @@ fn token_e_do_dono(api: &Api, alvo: &Alvo) -> bool {
                 && l.json["login"]
                     .as_str()
                     .is_some_and(|login| login.eq_ignore_ascii_case(alvo.dono()))
+                && l.escopos
+                    .as_deref()
+                    .is_some_and(|e| e.split(',').any(|x| x.trim() == "repo"))
         })
 }
 
@@ -399,6 +404,8 @@ fn codificar(s: &str) -> String {
 struct Verificacao<'a> {
     api: &'a Api<'a>,
     repo: &'a Repositorio,
+    /// Relatório público: um limite que impede um critério público é `not_verified`.
+    publico: bool,
     saida: SaidaValidador,
 }
 
@@ -407,6 +414,7 @@ pub fn verificar(api: &Api, repo: &Repositorio, publico: bool) -> SaidaValidador
     let mut v = Verificacao {
         api,
         repo,
+        publico,
         saida: SaidaValidador::default(),
     };
     // A consulta inicial do repositório conta como item lido.
@@ -483,9 +491,14 @@ impl Verificacao<'_> {
         }
     }
 
-    /// Um recurso que o plano ou a visibilidade não oferecem: item de `conferir_a_mao` com o recurso e o
-    /// limite, nunca "falta permissão".
+    /// Um recurso que o plano ou a visibilidade não oferecem, com o recurso e o limite, nunca "falta
+    /// permissão". Em público é `not_verified` parcial (o critério público não foi conferido, e
+    /// `pode_publicar` nunca sai `yes` sem ele); em privado, item de `conferir_a_mao`.
     fn limite(&mut self, o_que: &Msg, motivo: Msg) {
+        if self.publico {
+            self.nao_verificado(nv(o_que.clone(), (motivo, msg::github_fix_after_publish())));
+            return;
+        }
         self.saida.conferir_a_mao.push(ConferirAMao {
             validador: ID.to_string(),
             o_que: Texto::Msg(o_que.clone()),
@@ -709,9 +722,6 @@ impl Verificacao<'_> {
                     area,
                     Evidencia::msg(msg::github_ev_setting(campo, s)),
                 ),
-                None if self.admin_de_privado() => {
-                    self.limite(&o_que, msg::github_limit_plan_field(campo));
-                }
                 None => self.nao_verificado(nv(
                     o_que.clone(),
                     (
@@ -730,10 +740,6 @@ impl Verificacao<'_> {
                 match status(campo) {
                     Some(s) if s == "enabled" => {}
                     Some(s) => faltam.push(format!("{campo}: {s}")),
-                    None if self.admin_de_privado() => {
-                        let o = msg::github_area_secret_scanning_extras(campo);
-                        self.limite(&o, msg::github_limit_plan_field(campo));
-                    }
                     None => self.nao_verificado(nv(
                         msg::github_area_secret_scanning_extras(campo),
                         (
