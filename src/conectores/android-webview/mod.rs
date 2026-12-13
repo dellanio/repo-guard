@@ -9,10 +9,13 @@
 //!   propriedade Kotlin).
 //! - `debugging-outside-debug`: depuração da WebView ligada com `true` sem guarda: nenhum bloco que a
 //!   envolve (nem a própria linha, nem a linha anterior de um `if` sem chaves) testa `BuildConfig.DEBUG` sem
-//!   negação ou `FLAG_DEBUGGABLE`.
+//!   negação ou `FLAG_DEBUGGABLE` sem `== 0`.
 //! - `file-scheme`: `loadUrl`/`loadDataWithBaseURL` com uma cadeia que começa pelo esquema `file:`.
-//! - `weak-csp`: `<meta http-equiv="Content-Security-Policy">` com `'unsafe-inline'`, `'unsafe-eval'` ou a
-//!   fonte `*`.
+//! - `weak-csp`: `<meta http-equiv="Content-Security-Policy">` fora de comentário HTML, com `'unsafe-inline'`,
+//!   `'unsafe-eval'` ou a fonte `*` em `default-src`, `script-src`, `connect-src` ou `frame-src`.
+//!
+//! Linear no tamanho do arquivo: linhas e blocos vêm do índice do `gradle::Arquivo`, os argumentos de uma
+//! chamada são lidos até um teto e a classe de cada objeto da ponte é resolvida uma vez por arquivo.
 //!
 //! Conjuntos de debug e de teste são lidos e contados, sem crítica. Limites (documentados no README):
 //! guarda por retorno antecipado não é vista; a classe da ponte só é achada no mesmo arquivo ou pacote; HTML
@@ -25,7 +28,7 @@ use crate::modelo::{Cobertura, ConferirAMao, Critica, Evidencia, Grupo, ItemFora
 use crate::stack::Stack;
 use crate::validador::{Contexto, SaidaValidador, Validador};
 use regex::Regex;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::LazyLock;
 
 const ID: &str = "android-webview";
@@ -61,13 +64,17 @@ static CARREGA_FILE: LazyLock<Regex> =
     LazyLock::new(|| rx(r#"\b(loadUrl|loadDataWithBaseURL)\s*\(\s*"file:"#));
 static NEGADO: LazyLock<Regex> =
     LazyLock::new(|| rx(r"!\s*BuildConfig\.DEBUG\b|BuildConfig\.DEBUG\s*==\s*false"));
+static DEBUG: LazyLock<Regex> = LazyLock::new(|| rx(r"\bBuildConfig\.DEBUG\b"));
+static FLAG_NEGADA: LazyLock<Regex> =
+    LazyLock::new(|| rx(r"FLAG_DEBUGGABLE\s*\)*\s*==\s*0\b|\b0\s*==\s*\(?[^)=]*FLAG_DEBUGGABLE"));
+static COMENTARIO_HTML: LazyLock<Regex> = LazyLock::new(|| rx(r"(?s)<!--.*?-->"));
 static CLASSE_CONSTRUIDA: LazyLock<Regex> =
     LazyLock::new(|| rx(r"^(?:new\s+)?([A-Z][A-Za-z0-9_]*)\s*(?:<[^>]*>)?\s*\("));
 static IDENTIFICADOR: LazyLock<Regex> =
     LazyLock::new(|| rx(r"^(?:this\.)?([A-Za-z_][A-Za-z0-9_]*)$"));
 static METODO_PONTE: LazyLock<Regex> = LazyLock::new(|| {
     rx(
-        r"@(?:android\.webkit\.)?JavascriptInterface\b[\s\S]*?(?:\bfun\s+([A-Za-z_][A-Za-z0-9_]*)|\b([A-Za-z_][A-Za-z0-9_]*)\s*\()",
+        r"@(?:android\.webkit\.)?JavascriptInterface\b\s*(?:@[A-Za-z_][A-Za-z0-9_.]*\s*(?:\([^)]*\))?\s*)*(?:[^(@]*?\bfun\s+([A-Za-z_][A-Za-z0-9_]*)|[^(@]*?\b([A-Za-z_][A-Za-z0-9_]*)\s*\()",
     )
 });
 static META: LazyLock<Regex> = LazyLock::new(|| rx(r"(?is)<meta\b[^>]*>"));
@@ -102,6 +109,9 @@ struct Fonte {
     arquivo: Arquivo,
 }
 
+/// Até onde os argumentos de uma chamada são lidos.
+const MAX_ARGUMENTOS: usize = 4096;
+
 /// Os argumentos de primeiro nível da chamada cujo `(` está em `abre`.
 fn argumentos(a: &Arquivo, abre: usize) -> Vec<String> {
     let t = a.limpo();
@@ -109,7 +119,7 @@ fn argumentos(a: &Arquivo, abre: usize) -> Vec<String> {
     let mut prof = 0i32;
     let mut ini = abre + 1;
     let mut v = Vec::new();
-    for i in abre..b.len() {
+    for i in abre..b.len().min(abre + MAX_ARGUMENTOS) {
         if !a.em_codigo(i) {
             continue;
         }
@@ -134,7 +144,8 @@ fn argumentos(a: &Arquivo, abre: usize) -> Vec<String> {
 
 /// `true` se o texto testa a compilação de debug sem negação.
 fn guarda(t: &str) -> bool {
-    (t.contains("BuildConfig.DEBUG") && !NEGADO.is_match(t)) || t.contains("FLAG_DEBUGGABLE")
+    (DEBUG.is_match(t) && !NEGADO.is_match(t))
+        || (t.contains("FLAG_DEBUGGABLE") && !FLAG_NEGADA.is_match(t))
 }
 
 /// `true` se a chamada em `pos` está protegida por um teste de debug.
@@ -148,13 +159,13 @@ fn protegido(a: &Arquivo, pos: usize) -> bool {
         }
     }
     // `if (...) chamada` na mesma linha, ou `if (...)` sozinho na linha anterior.
-    let ini_linha = t[..pos].rfind('\n').map_or(0, |i| i + 1);
+    let ini_linha = a.inicio_da_linha(pos);
     // Sem o receptor (`WebView.`, `android.webkit.WebView.`) antes da chamada.
     let antes = t[ini_linha..pos]
         .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '?'));
     if antes.trim().is_empty() {
         if ini_linha > 0 {
-            let ini_ant = t[..ini_linha - 1].rfind('\n').map_or(0, |i| i + 1);
+            let ini_ant = a.inicio_da_linha(ini_linha - 1);
             let anterior = t[ini_ant..ini_linha - 1].trim();
             return anterior.starts_with("if") && anterior.ends_with(')') && guarda(anterior);
         }
@@ -264,6 +275,9 @@ impl Execucao<'_> {
         let t = a.limpo();
         let c = f.caminho.as_str();
 
+        // A classe de cada argumento e os métodos de cada classe são resolvidos uma vez por arquivo.
+        let mut classes: HashMap<String, Option<String>> = HashMap::new();
+        let mut metodos_de: HashMap<String, Option<BTreeSet<String>>> = HashMap::new();
         for m in CHAMADA_PONTE
             .find_iter(t)
             .filter(|m| a.em_codigo(m.start()))
@@ -271,13 +285,26 @@ impl Execucao<'_> {
             let args = argumentos(a, m.end() - 1);
             let nome = args.get(1).map_or_else(|| "?".to_string(), |x| cadeia(x));
             let linha = a.linha(m.start());
-            let classe = args.first().and_then(|x| classe_do_objeto(a, m.start(), x));
+            let classe = args.first().and_then(|x| {
+                if x == "this" {
+                    return classe_do_objeto(a, m.start(), x);
+                }
+                classes
+                    .entry(x.clone())
+                    .or_insert_with(|| classe_do_objeto(a, m.start(), x))
+                    .clone()
+            });
             let metodos = classe.as_ref().and_then(|k| {
-                metodos_da_classe(a, k).or_else(|| {
-                    mesma_pasta
-                        .iter()
-                        .find_map(|o| metodos_da_classe(&o.arquivo, k))
-                })
+                metodos_de
+                    .entry(k.clone())
+                    .or_insert_with(|| {
+                        metodos_da_classe(a, k).or_else(|| {
+                            mesma_pasta
+                                .iter()
+                                .find_map(|o| metodos_da_classe(&o.arquivo, k))
+                        })
+                    })
+                    .clone()
             });
             let evidencia = match (classe, metodos) {
                 (Some(k), Some(ms)) if !ms.is_empty() => {
@@ -348,6 +375,13 @@ impl Execucao<'_> {
     }
 
     fn html(&mut self, caminho: &str, texto: &str) {
+        // Comentários HTML viram espaços, mantendo as quebras de linha (e as linhas dos achados).
+        let sem_comentario = COMENTARIO_HTML.replace_all(texto, |c: &regex::Captures| {
+            c[0].chars()
+                .map(|x| if x == '\n' { '\n' } else { ' ' })
+                .collect::<String>()
+        });
+        let texto: &str = &sem_comentario;
         for m in META.find_iter(texto) {
             let tag = m.as_str();
             if !EQUIV_CSP.is_match(tag) {
@@ -358,18 +392,27 @@ impl Execucao<'_> {
             };
             let politica = c.get(1).or_else(|| c.get(2)).map_or("", |g| g.as_str());
             let mut fracos: Vec<&str> = Vec::new();
-            for tok in politica.split([' ', '\t', '\n', '\r', ';']) {
-                let l = tok.to_ascii_lowercase();
-                let fraco = match l.as_str() {
-                    "'unsafe-inline'" => Some("'unsafe-inline'"),
-                    "'unsafe-eval'" => Some("'unsafe-eval'"),
-                    "*" => Some("*"),
-                    _ => None,
-                };
-                if let Some(f) = fraco
-                    && !fracos.contains(&f)
-                {
-                    fracos.push(f);
+            for diretiva in politica.split(';') {
+                let mut toks = diretiva.split_ascii_whitespace();
+                let nome = toks.next().unwrap_or("").to_ascii_lowercase();
+                // `*` só pesa onde decide o código e a rede; em `img-src` ou `style-src` é comum e menor.
+                let estrela_pesa = matches!(
+                    nome.as_str(),
+                    "default-src" | "script-src" | "connect-src" | "frame-src"
+                );
+                for tok in toks {
+                    let l = tok.to_ascii_lowercase();
+                    let fraco = match l.as_str() {
+                        "'unsafe-inline'" => Some("'unsafe-inline'"),
+                        "'unsafe-eval'" => Some("'unsafe-eval'"),
+                        "*" if estrela_pesa => Some("*"),
+                        _ => None,
+                    };
+                    if let Some(f) = fraco
+                        && !fracos.contains(&f)
+                    {
+                        fracos.push(f);
+                    }
                 }
             }
             if !fracos.is_empty() {

@@ -35,6 +35,19 @@ fn k(s: &str) -> String {
 }
 
 fn rodar(arquivos: &[(&str, &str)]) -> SaidaValidador {
+    let (_d, ctx) = contexto(arquivos);
+    AndroidWebview.executar(&ctx).unwrap()
+}
+
+/// Roda o validador e mede só a varredura (sem escrever os arquivos nem detectar a stack).
+fn rodar_medindo(arquivos: &[(&str, &str)]) -> (SaidaValidador, std::time::Duration) {
+    let (_d, ctx) = contexto(arquivos);
+    let inicio = std::time::Instant::now();
+    let s = AndroidWebview.executar(&ctx).unwrap();
+    (s, inicio.elapsed())
+}
+
+fn contexto(arquivos: &[(&str, &str)]) -> (TempDir, Contexto) {
     let d = TempDir::new().unwrap();
     let mut caminhos = vec![MANIFESTO.to_string()];
     fs::create_dir_all(d.path().join("app/src/main")).unwrap();
@@ -55,7 +68,7 @@ fn rodar(arquivos: &[(&str, &str)]) -> SaidaValidador {
         config: ConfigProjeto::default(),
         denylist: None,
     };
-    AndroidWebview.executar(&ctx).unwrap()
+    (d, ctx)
 }
 
 fn regras<'a>(s: &'a SaidaValidador, regra: &str) -> Vec<&'a Critica> {
@@ -282,4 +295,81 @@ fn nao_aplica_sem_stack_android() {
         denylist: None,
     };
     assert!(!AndroidWebview.aplica(&ctx));
+}
+
+/// M-4: anotações depois do `@JavascriptInterface` não tomam o lugar do nome do método.
+#[test]
+fn ponte_java_pula_anotacoes() {
+    let s = rodar(&[(
+        "app/src/main/java/x/Main.java",
+        "package x;\nclass JsApi {\n  @JavascriptInterface\n  @SuppressWarnings(\"unused\")\n  public String segredo() { return \"\"; }\n}\n\
+         class Main {\n  void f(WebView w) {\n    w.§AJI(new JsApi(), \"Api\");\n  }\n}\n",
+    )]);
+    let p = regras(&s, PONTE);
+    assert_eq!(p.len(), 1, "{:?}", s.criticas);
+    let e = en(p[0]);
+    assert!(
+        e.contains("segredo") && !e.contains("SuppressWarnings"),
+        "{e}"
+    );
+}
+
+/// M-5: a CSP comentada não conta, e `*` só pesa em `default-src`, `script-src`, `connect-src` e
+/// `frame-src`.
+#[test]
+fn csp_comentada_e_estrela_fora_das_diretivas_de_codigo() {
+    let comentada = "<html><head>\n<!-- <meta http-equiv=\"Content-Security-Policy\" content=\"default-src *\"> -->\n\
+                     <meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; img-src * data:\">\n</head></html>\n";
+    let s = rodar(&[("app/src/main/assets/a.html", comentada)]);
+    assert!(regras(&s, CSP).is_empty(), "{:?}", s.criticas);
+    let script = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; script-src *\">";
+    let s = rodar(&[("app/src/main/assets/b.html", script)]);
+    assert_eq!(regras(&s, CSP).len(), 1, "{:?}", s.criticas);
+}
+
+/// M-6: `BuildConfig.DEBUG_MENU` não é a guarda, e `== 0` com `FLAG_DEBUGGABLE` é negação.
+#[test]
+fn guarda_de_depuracao_exata() {
+    for cond in [
+        "BuildConfig.DEBUG_MENU_ENABLED",
+        "0 == (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE)",
+        "(applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) == 0",
+    ] {
+        let src = format!(
+            "class T {{\n  fun f() {{\n    if ({cond}) {{\n      WebView.§WCD(true)\n    }}\n  }}\n}}\n"
+        );
+        let s = rodar(&[(KT, &src)]);
+        assert_eq!(regras(&s, DEPURACAO).len(), 1, "{cond}: {:?}", s.criticas);
+    }
+    let src = "class T {\n  fun f() {\n    if (0 != (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE)) {\n      \
+               WebView.§WCD(true)\n    }\n  }\n}\n";
+    assert!(regras(&rodar(&[(KT, src)]), DEPURACAO).is_empty());
+}
+
+/// M-1: Kotlin de 4 MB é varrido em tempo linear.
+#[test]
+fn kotlin_grande_e_linear() {
+    let mut a = String::from("class T {\n fun f(s: WebSettings) {\n");
+    let mut n = 0;
+    // Já com os nomes reais: o arquivo final tem 4 MB (o teto de leitura do escopo é 5 MB).
+    let linha_a = k("  s.§SAFA(true)\n");
+    while a.len() < 4_000_000 {
+        a.push_str(&linha_a);
+        n += 1;
+    }
+    a.push_str(" }\n}\n");
+    let (s, tempo) = rodar_medindo(&[(KT, &a)]);
+    assert!(tempo.as_secs_f64() < 2.0, "{tempo:?}");
+    assert_eq!(regras(&s, ARQUIVO).len(), n);
+    let mut b = String::from("class U {\n fun g() {\n");
+    let mut m = 0;
+    let linha_b = k("  if (x) { WebView.§WCD(true) }\n");
+    while b.len() < 4_000_000 {
+        b.push_str(&linha_b);
+        m += 1;
+    }
+    b.push_str(" }\n}\n");
+    let (s, tempo) = rodar_medindo(&[("app/src/main/java/x/U.kt", &b)]);
+    assert_eq!(regras(&s, DEPURACAO).len(), m);
+    assert!(tempo.as_secs_f64() < 2.0, "{tempo:?}");
 }
