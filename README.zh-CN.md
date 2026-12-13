@@ -229,6 +229,39 @@ allowed_git_emails:
   - "*@users.noreply.github.com"
 ```
 
+#### `ai-traces`：AI 对话与智能体会话痕迹（无需外部工具）
+
+用 Rust 读取工作树（已跟踪和未跟踪的文件）、历史、提交和标签信息以及 Git Notes，不使用外部工具，也不联网。证据只有标记本身，可变部分会被遮盖（例如 `claude.ai/share/[REDACTED]`）：对话内容绝不会进入报告。像文档那样放在反引号或引号中引用的提示标签、聊天用语或对话备注不算痕迹；带 ID 的对话链接即使被引用也会报告，因为链接仍然可以打开。Git Note 中的痕迹记为 `ai-traces.git-notes`，提交或标签信息中的痕迹记为 `ai-traces.commit-message`。
+
+| 规则 | 严重级别 | 目标 |
+|---|:---:|---|
+| `ai-traces.transcript` | 🟠 | AI 会话的对话记录和转储。 |
+| `ai-traces.prompt-envelope` | 🟠 | 粘贴进文件的提示词或系统封装（例如 `<system-reminder>`）。 |
+| `ai-traces.dialogue` | 🟠 | 粘贴进仓库的 `User:` / `Assistant:` 对话。 |
+| `ai-traces.conversation-link` | 🟠 | AI 对话的公开分享链接。 |
+| `ai-traces.git-notes` | 🟠 | 存放在 `refs/notes/*` 中的对话。 |
+| `ai-traces.chat-phrase` | 🟡 | 典型的聊天回答用语（置信度较低）。 |
+| `ai-traces.commit-message` | 🟡 | 带有对话摘录的提交信息。 |
+| `ai-traces.agent-trailer` | 🟡 🌐 | 公开提交中的 AI `Co-Authored-By` 和 `Generated with ...` 尾注。 |
+| `ai-traces.conversation-note` | 🟡 🌐 | 诸如“在对话中决定”之类的内部备注。 |
+
+#### `metadata`：图片和 PDF 中的隐藏元数据（无需外部工具）
+
+只读取工作树和历史中 `.png`、`.jpg`、`.jpeg`、`.webp` 和 `.pdf` 文件的元数据（EXIF、XMP、PNG 文本块和 PDF 的 Info 字典），从不读取像素。数值从不输出：证据是遮盖后的类型，例如 `[REDACTED:gps]`。不符合格式的文件、加密的 PDF 或未知的压缩方式会列入覆盖范围，并使该连接器部分为 `not_verified`。在公开扫描中，`docs/` 下或 README 链接的图片会进入 `manual_review`，提醒你亲自查看截图。
+
+| 规则 | 严重级别 | 目标 |
+|---|:---:|---|
+| `metadata.gps` | 🟠 | 照片和文件元数据中的 GPS 坐标。 |
+| `metadata.author-serial-or-path` | 🟡 | 文件元数据中的作者姓名、序列号或本地路径。 |
+
+#### `privacy`：隐私政策（无需外部工具）
+
+无论可见性如何，带有敏感权限（短信、通知、位置）的 Android 应用或使用 Firebase 的项目都需要 `PRIVACY.md`、README 中的隐私章节或指向隐私政策的链接。在公开扫描中，每个项目都需要其中之一。README 章节通过标题识别：标题中含有 README 五种语言之一的“隐私”一词，且其后有正文；代码块中的标题不算。链接只在两种情况下算数：指向仓库中的隐私文件，或链接文字恰好是“隐私政策”（或 README 其他语言中的同义词），且上下文没有表明该政策属于他人。
+
+| 规则 | 严重级别 | 目标 |
+|---|:---:|---|
+| `privacy.missing-policy` | 🟡 | 需要隐私政策的地方没有隐私政策。 |
+
 #### `github`：GitHub 仓库设置（GitHub REST API）
 
 只有在你指定仓库时才运行：`repoguard github check OWNER/REPO` 或 `repoguard scan --github OWNER/REPO`（`.repoguard.yml` 中的 `github.repo` 只是 `github check` 的默认目标）。它读取默认分支的经典保护及其生效的 rulesets、`security_and_analysis`（包括非提供商模式和有效性检查）、Dependabot 警报、Actions 令牌的默认权限、fork pull request 的审批策略、self-hosted runner、`v*` 发布标签的 rulesets 以及 Immutable Releases。使用 `--public` 时，它还会列出发布前清单；当 GitHub 仍显示仓库为私有时，会查找会随仓库一同公开的 issue、已关闭的 pull request、评论和旧的 Actions 运行记录。
@@ -295,33 +328,6 @@ allowed_git_emails:
 | `android-artifact.insecure-old-release` | 🟠 🌐 | 仍不安全且仍可下载的旧公开 release。 |
 | `android-artifact.allow-backup` | 🟡 | 已发布的 APK 或 AAB 启用了 `allowBackup`。 |
 | `android-artifact.outdated` | 🔵 | 已发布的产物与当前代码不一致。 |
-
-</details>
-
-<details>
-<summary><b>元数据与隐私</b>（<code>metadata</code>、<code>privacy</code>，3 条规则）</summary>
-
-| 规则 | 严重级别 | 目标 |
-|---|:---:|---|
-| `metadata.gps` | 🟠 | 照片和文件元数据中的 GPS 坐标。 |
-| `metadata.author-serial-or-path` | 🟡 | 文件元数据中的作者姓名、序列号或本地路径。 |
-| `privacy.missing-policy` | 🟡 | 需要隐私政策的地方没有隐私政策。 |
-</details>
-
-<details>
-<summary><b>AI 痕迹</b>（<code>ai-traces</code>，9 条规则）</summary>
-
-| 规则 | 严重级别 | 目标 |
-|---|:---:|---|
-| `ai-traces.transcript` | 🟠 | AI 会话的对话记录和转储。 |
-| `ai-traces.prompt-envelope` | 🟠 | 粘贴进文件的提示词或系统封装（例如 `<system-reminder>`）。 |
-| `ai-traces.dialogue` | 🟠 | 粘贴进仓库的 `User:` / `Assistant:` 对话。 |
-| `ai-traces.conversation-link` | 🟠 | AI 对话的公开分享链接。 |
-| `ai-traces.git-notes` | 🟠 | 存放在 `refs/notes/*` 中的对话。 |
-| `ai-traces.chat-phrase` | 🟡 | 典型的聊天回答用语（置信度较低）。 |
-| `ai-traces.commit-message` | 🟡 | 带有对话摘录的提交信息。 |
-| `ai-traces.agent-trailer` | 🟡 🌐 | 公开提交中的 AI `Co-Authored-By` 和 `Generated with ...` 尾注。 |
-| `ai-traces.conversation-note` | 🟡 🌐 | 诸如“在对话中决定”之类的内部备注。 |
 
 </details>
 
@@ -573,14 +579,16 @@ cargo test --locked
 
 ## ⚠️ 限制
 
-- 目前只有 `secrets`、`forbidden-files`、`secure-defaults`、`hygiene`、`loose-suppressions`、`waivers`、`sast`、`patterns`、`actions`、`dependencies`、`licenses`、`personal-data`、`authors` 和 `github`（通过 `github check` 或 `scan --github`） 会运行。其他连接器（见路线图）显示为 `not_verified`（“尚不可用”）。
+- 目前只有 `secrets`、`forbidden-files`、`secure-defaults`、`hygiene`、`loose-suppressions`、`waivers`、`sast`、`patterns`、`actions`、`dependencies`、`licenses`、`personal-data`、`authors`、`metadata`、`privacy`、`ai-traces` 和 `github`（通过 `github check` 或 `scan --github`） 会运行。其他连接器（见路线图）显示为 `not_verified`（“尚不可用”）。
 - 在应用代码中，`secure-defaults` 只能看到写在代码里的 TLS 设置。程序运行时才读取的值（环境变量、配置文件）不会被检查。这包括从环境变量读取的密钥交换组列表。
 - `secure-defaults` 不会跟随对本身不是候选文件的相对 `include`（例如 nginx 中的 `include snippets/tls.inc;`）。对仓库之外文件的 `include` 同样不会被跟随：它会列在 `coverage.excluded`（覆盖范围之外）下，不影响结论。
 - `secrets` 扫描的是范围的扁平化临时副本，因此 Gitleaks 默认的文件夹排除规则（如 `node_modules/` 和 `vendor/`）不会生效。这可能增加发现，但绝不会隐藏发现。超过 5,000,000 字节的文件会被跳过，并连同原因列在覆盖范围中。
 - 检测到但没有专属连接器的技术栈，评估结果为部分评估。
 - `github` 只与 `api.github.com` 通信（不支持 GitHub Enterprise Server），并且不跟随重定向，因此重命名的仓库需要使用新名称。Dependabot 警报和 Immutable Releases 端点返回的 404 只有在令牌拥有仓库管理员权限时才算“已关闭”；否则记为 `not_verified` 或 `manual_review` 项。组织共享的 runner 不会出现在仓库端点中，会归入 `manual_review`。列表最多读取 10 页和 20 个标签 ruleset。不扫描 issue、评论和 Actions 日志的内容。
 - 仅存在于历史中的内容（大型二进制文件、云客户端配置）暂不评估，会显示在 `manual_review` 中。
-- `sast`、`patterns`、`actions` 以及 `secure-defaults` 的代码部分只查看工作树（已跟踪的文件，以及 Git 没有忽略的未跟踪文件），不查看历史。`secrets`、`forbidden-files`、`personal-data` 和 `authors` 会查看历史。
+- `sast`、`patterns`、`actions` 以及 `secure-defaults` 的代码部分只查看工作树（已跟踪的文件，以及 Git 没有忽略的未跟踪文件），不查看历史。`secrets`、`forbidden-files`、`personal-data`、`authors`、`ai-traces` 和 `metadata` 会查看历史。
+- `metadata` 只读取 PNG、JPEG、WebP 和 PDF。在 PDF 中，它读取 Info 字典、未压缩的 XMP 以及用 Flate 压缩的元数据流和对象流；以独立对象存放的 `/Author` 和其他图片格式（HEIC、TIFF、GIF）不会被读取。
+- `ai-traces` 只在同时包含对话双方的数据文件（`.json`、`.jsonl`、`.log`、`.txt`、`.md` 以及无扩展名的文件）中报告 JSON 对话记录，因此调用 AI API 的代码不会被标记。`privacy` 只根据标题识别 README 章节，不看其内容。
 - 用于配置工具的文件不会交给这些工具：`.gitignore`、`.semgrepignore`、`.safe-anything-ignore`、`osv-scanner.toml`、`zizmor.yml`/`zizmor.yaml` 和 `actionlint.yml`/`actionlint.yaml`，任何文件夹中的都一样。`.github/workflows/` 下的工作流是例外：即使名为 `zizmor.yml` 或 `actionlint.yml` 也从不扣留，因为 zizmor 和 actionlint 运行时已关闭自身配置，仍会审计这个文件。每个被扣留的文件都会列在覆盖范围中（`coverage.tool_config_withheld`），因此仓库无法靠附带其中之一来隐藏发现。
 - Opengrep 运行时关闭了默认的忽略列表，因此 `tests/`、`vendor/` 等文件夹也会被扫描。Opengrep 始终跳过 `*.min.js` 文件，它们会列在覆盖范围中（`coverage.tool_skipped`）。
 - Safe Anything 没有关闭行内抑制注释的选项，因此以这种方式被静默的发现不会被报告。`loose-suppressions` 会指出这些注释。

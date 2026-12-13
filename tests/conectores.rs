@@ -5,6 +5,7 @@ use repoguard::conectores::{self, esquema};
 use repoguard::config::ConfigProjeto;
 use repoguard::escopo::Escopo;
 use repoguard::modelo::{Perfil, Visibilidade};
+use repoguard::stack::Stack;
 use repoguard::validador::{
     Contexto, Estado, EstadoValidador, VALIDADORES_ESPERADOS, esperado, executar_todos,
 };
@@ -101,12 +102,19 @@ fn planejado_aparece_como_nao_verificado_ainda_nao_disponivel() {
     assert_eq!(esperado("patterns").unwrap().estado, Estado::Ativo);
     assert_eq!(esperado("secrets").unwrap().estado, Estado::Ativo);
     assert_eq!(esperado("forbidden-files").unwrap().estado, Estado::Ativo);
-    let r = executar_todos(conectores::todos(), ctx_publico(), Duration::from_secs(60));
-    let planejados_universais = VALIDADORES_ESPERADOS
+    assert_eq!(esperado("ai-traces").unwrap().estado, Estado::Ativo);
+    assert_eq!(esperado("metadata").unwrap().estado, Estado::Ativo);
+    assert_eq!(esperado("privacy").unwrap().estado, Estado::Ativo);
+    // Desde o Plano 2c-2 não sobra conector universal planejado: o caso é provado com os de Android,
+    // num contexto em que a stack Android foi detectada.
+    let mut ctx = Arc::try_unwrap(ctx_publico()).ok().unwrap();
+    ctx.stacks = vec![Stack::Android];
+    let r = executar_todos(conectores::todos(), Arc::new(ctx), Duration::from_secs(60));
+    let planejados = VALIDADORES_ESPERADOS
         .iter()
-        .filter(|e| e.estado == Estado::Planejado && e.stack.is_none());
+        .filter(|e| e.estado == Estado::Planejado && e.stack.is_none_or(|s| s == Stack::Android));
     let mut n = 0;
-    for e in planejados_universais {
+    for e in planejados {
         n += 1;
         let res = r
             .iter()
@@ -119,7 +127,8 @@ fn planejado_aparece_como_nao_verificado_ainda_nao_disponivel() {
             outro => panic!("{}: {outro:?}", e.id),
         }
     }
-    // O loop não pode ser vazio; o número cai a cada conector ativado (secrets saiu no Plano 2a).
+    // O loop não pode ser vazio; o número cai a cada conector ativado (secrets saiu no Plano 2a e os
+    // últimos universais no Plano 2c-2).
     assert!(n >= 1, "{n}");
 }
 

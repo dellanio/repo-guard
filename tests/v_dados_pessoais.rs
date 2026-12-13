@@ -410,3 +410,54 @@ fn email_so_em_lockfile_no_historico_nao_acusa() {
     let s = rodar(&r);
     assert!(da_regra(&s, "personal-data.email").is_empty());
 }
+
+#[test]
+fn caminho_em_imagem_e_do_metadata_mas_em_pdf_e_do_personal_data() {
+    let r = base();
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\0".to_vec();
+    png.extend(caminho_win("fulano").bytes());
+    r.escrever("docs/print.png", &png);
+    r.escrever(
+        "manual.PDF",
+        format!("%PDF-1.4\n/Title ({})\n", caminho_win("beltrano")),
+    );
+    r.escrever("notas.txt", caminho_win("sicrano"));
+    r.commit("arquivos");
+    let s = rodar(&r);
+    let mut achados: Vec<_> = da_regra(&s, "personal-data.user-path")
+        .iter()
+        .filter_map(|c| c.local.arquivo.clone())
+        .collect();
+    achados.sort();
+    achados.dedup();
+    assert_eq!(
+        achados,
+        vec!["manual.PDF".to_string(), "notas.txt".to_string()],
+        "{:?}",
+        s.criticas
+    );
+}
+
+#[test]
+fn pdf_com_caminho_fora_do_info_e_acusado() {
+    let r = base();
+    let figura = ["C:/Us", "ers/joana/figs/plot.pdf"].concat();
+    let link = ["file:///C:/Us", "ers/joana/docs/rascunho.docx"].concat();
+    r.escrever(
+        "artigo.pdf",
+        format!(
+            "%PDF-1.5\n5 0 obj\n<< /PTEX.FileName ({figura}) >>\nendobj\n\
+             6 0 obj\n<< /S /URI /URI ({link}) >>\nendobj\n%%EOF\n"
+        ),
+    );
+    r.commit("artigo");
+    let s = rodar(&r);
+    let achados = da_regra(&s, "personal-data.user-path");
+    assert!(
+        achados
+            .iter()
+            .any(|c| c.local.arquivo.as_deref() == Some("artigo.pdf")),
+        "{:?}",
+        s.criticas
+    );
+}

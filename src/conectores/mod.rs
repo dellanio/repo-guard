@@ -31,11 +31,19 @@ pub mod github;
 mod higiene;
 #[path = "loose-suppressions/mod.rs"]
 mod ignores_soltos;
+/// Público para os testes dos leitores de metadados.
+#[path = "metadata/mod.rs"]
+pub mod metadados;
 #[path = "secure-defaults/mod.rs"]
 mod padrao_seguro;
 /// Público para os testes do parser, do mapeamento e do ambiente do Safe Anything.
 #[path = "patterns/mod.rs"]
 pub mod padroes;
+#[path = "privacy/mod.rs"]
+mod privacidade;
+/// Público para os testes dos detectores puros de rastro de IA.
+#[path = "ai-traces/mod.rs"]
+pub mod rastro_ia;
 /// Público para os testes do parser e do mapeamento do relatório do Gitleaks.
 #[path = "secrets/mod.rs"]
 pub mod segredos;
@@ -53,8 +61,11 @@ pub use dependencies::Dependencias;
 pub use higiene::Higiene;
 pub use ignores_soltos::IgnoresSoltos;
 pub use licenses::Licenses;
+pub use metadados::Metadados;
 pub use padrao_seguro::PadraoSeguro;
 pub use padroes::Padroes;
+pub use privacidade::Privacidade;
+pub use rastro_ia::RastroIa;
 pub use segredos::Segredos;
 
 use crate::validador::Validador;
@@ -77,8 +88,11 @@ pub fn todos() -> Vec<Box<dyn Validador>> {
         Box::new(Higiene),
         Box::new(IgnoresSoltos),
         Box::new(Licenses),
+        Box::new(Metadados),
         Box::new(PadraoSeguro),
         Box::new(Padroes),
+        Box::new(Privacidade),
+        Box::new(RastroIa),
         Box::new(Segredos),
     ];
     for d in declarativo::DECLARATIVOS {

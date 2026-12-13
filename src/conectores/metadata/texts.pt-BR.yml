@@ -10,3 +10,18 @@ metadata.author-serial-or-path:
   title: "Metadados com autor, serial ou caminho"
   why: "Documentos e imagens podem carregar nome do autor, número de série ou caminhos locais."
   how_to_fix: "Limpe os metadados antes de versionar o arquivo."
+
+messages:
+  metadata.too_many_findings:
+    one: "{count} ocorrência a mais desta regra não foi listada"
+    other: "{count} ocorrências a mais desta regra não foram listadas"
+  metadata.unread_items:
+    one: "{count} imagem ou PDF cujos metadados não puderam ser lidos"
+    other: "{count} imagens ou PDFs cujos metadados não puderam ser lidos"
+  metadata.fix_unread_items: "confira os arquivos listados como fora da varredura e olhe os metadados à mão (por exemplo com `exiftool`)"
+  metadata.malformed: "o arquivo não segue o formato, então os metadados não puderam ser lidos"
+  metadata.unsupported: "PDF cifrado, compressão desconhecida ou arquivo grande demais para descompactar"
+  metadata.review_screenshot: "imagem mostrada no README ou em docs/: olhe se aparece dado pessoal na tela"
+  metadata.too_many_screenshots:
+    one: "mais {count} imagem no README ou em docs/ para olhar"
+    other: "mais {count} imagens no README ou em docs/ para olhar"

@@ -45,3 +45,12 @@ ai-traces.conversation-note:
   title: "Nota interna de conversa"
   why: "Frases como \"decidiu na conversa\" ou \"colado na sessão\" vazam o processo de trabalho."
   how_to_fix: "Reescreva o texto sem a referência à conversa."
+
+messages:
+  ai-traces.too_many_findings:
+    one: "{count} ocorrência a mais desta regra não foi listada"
+    other: "{count} ocorrências a mais desta regra não foram listadas"
+  ai-traces.unread_items:
+    one: "{count} arquivo ou blob que não pôde ser lido"
+    other: "{count} arquivos ou blobs que não puderam ser lidos"
+  ai-traces.fix_unread_items: "confira os arquivos listados como fora da varredura e leia-os à mão"

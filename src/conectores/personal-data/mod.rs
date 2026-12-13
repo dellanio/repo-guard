@@ -6,6 +6,7 @@
 
 pub mod detectores;
 
+use crate::conectores::metadados::formatos::caminhos_sao_do_metadata;
 use crate::denylist::{DenylistCompilada, compilar};
 use crate::escopo::{Escopo, EstadoHistorico};
 use crate::i18n::{Msg, msg};
@@ -24,6 +25,7 @@ use std::ops::ControlFlow;
 const ID: &str = "personal-data";
 const LIMITE_POR_REGRA: usize = 200;
 const REGRA_FIXTURE: &str = "personal-data.real-data-in-fixture";
+const REGRA_CAMINHO: &str = "personal-data.user-path";
 const ARQUIVO_DENYLIST: &str = "owner-denylist.yml";
 
 pub struct DadosPessoais;
@@ -38,6 +40,8 @@ struct Origem {
     fixture: bool,
     /// Lockfile: o e-mail não é detectado.
     lockfile: bool,
+    /// PNG, JPEG ou WebP lido pelo `metadata`: o caminho de usuário ali é dele, não deste validador.
+    metadados: bool,
 }
 
 #[derive(Default)]
@@ -114,6 +118,9 @@ impl Acumulador {
         origem: &Origem,
         na_arvore: bool,
     ) {
+        if origem.metadados && a.regra == REGRA_CAMINHO {
+            return;
+        }
         let regra = regra_final(a, origem.fixture);
         if na_arvore {
             let chave = (
@@ -191,6 +198,7 @@ fn varrer_arvore(escopo: &Escopo, denylist: Option<&DenylistCompilada>, acc: &mu
                 commit: None,
                 fixture: eh_fixture(caminho),
                 lockfile: eh_lockfile(caminho),
+                metadados: caminhos_sao_do_metadata(caminho),
             };
             acc.varrer_conteudo(&bytes, &origem, denylist, true);
         }
@@ -229,6 +237,7 @@ fn varrer_historico(
             grupo: Grupo::Historico,
             fixture: eh_fixture(&b.caminho),
             lockfile: eh_lockfile(&b.caminho),
+            metadados: caminhos_sao_do_metadata(&b.caminho),
             arquivo: Some(b.caminho),
             commit: Some(b.commit),
         };
@@ -253,6 +262,7 @@ fn varrer_historico(
                     commit: Some(c.id),
                     fixture: false,
                     lockfile: false,
+                    metadados: false,
                 };
                 acc.varrer_texto(c.mensagem.as_bytes(), &origem, denylist, false);
             }
@@ -272,6 +282,7 @@ fn varrer_historico(
                     commit: Some(t.nome),
                     fixture: false,
                     lockfile: false,
+                    metadados: false,
                 };
                 acc.varrer_texto(t.mensagem.as_bytes(), &origem, denylist, false);
             }
@@ -291,6 +302,7 @@ fn varrer_historico(
                     commit: Some(n.alvo),
                     fixture: false,
                     lockfile: false,
+                    metadados: false,
                 };
                 acc.varrer_texto(n.texto.as_bytes(), &origem, denylist, false);
             }
