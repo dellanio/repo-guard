@@ -1001,9 +1001,9 @@ fn redirecionamento_so_para_hosts_de_download_do_github() {
     assert!(!destino_permitido(
         "https://objects.githubusercontent.com.evil.example/a"
     ));
-    assert!(!destino_permitido(
-        "https://user@objects.githubusercontent.com/a"
-    ));
+    // Credencial embutida na URL (`usuario` + `@` + host) nunca passa.
+    let com_usuario = format!("https://usuario{}objects.githubusercontent.com/a", '@');
+    assert!(!destino_permitido(&com_usuario));
     assert!(!destino_permitido(
         "https://objects.githubusercontent.com:8443/a"
     ));
