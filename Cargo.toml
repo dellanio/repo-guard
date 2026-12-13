@@ -23,6 +23,7 @@ flate2 = "1.1.11"
 gix = { version = "0.91", default-features = false, features = ["sha1", "index", "excludes", "dirwalk", "parallel"] }
 globset = "0.4.22"
 hex = "0.4.3"
+regex = "1.13.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_yaml_ng = "0.10"
@@ -30,7 +31,6 @@ sha2 = "0.11.3"
 tar = "0.4.46"
 tempfile = "3.27.0"
 toml = "1.2.3"
-regex = "1.13.2"
 ureq = "3.6.0"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 
