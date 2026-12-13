@@ -262,6 +262,37 @@ Quelle que soit la visibilité, une app Android avec une permission sensible (SM
 |---|:---:|---|
 | `privacy.missing-policy` | 🟡 | Pas de politique de confidentialité là où il en faut une. |
 
+#### `android-manifest`, `android-build`, `android-webview` et `android-pipeline` : code source Android (sans outil externe)
+
+Ils ne s'exécutent que lorsque la stack Android est détectée (un `AndroidManifest.xml`, ou un `build.gradle(.kts)` qui applique `com.android.application`). Ils lisent uniquement des fichiers source : Gradle n'est jamais lancé et rien du dépôt n'est exécuté. Les ensembles de sources de debug et de test (`src/debug/`, `src/<saveur>Debug/`, `src/test*/`, `src/androidTest*/`) sont lus mais ne produisent jamais de constat, car ils ne partent pas dans la release. Les dossiers de sortie générée (`build/`, `.gradle/`) sont exclus. Une valeur que seul le build résout (variable, entrée du catalogue de versions, placeholder du manifeste, ressource `@bool/`) donne un `not_verified` partiel avec le motif, jamais `ok` ni une supposition.
+
+- **`android-manifest`** lit chaque `AndroidManifest.xml` avec un petit lecteur XML intégré. Un `allowBackup` non défini compte comme activé seulement si `targetSdk` est inférieur à 31 : depuis Android 12, `adb backup` ne copie plus les données de l'application, même si la sauvegarde dans le cloud et le transfert entre appareils restent activés par défaut. `targetSdk` vient du `build.gradle(.kts)` du module (la plus petite valeur littérale, pour compter les saveurs), ou de `<uses-sdk>` quand Gradle ne le déclare pas. Les vérifications d'attribut absent (`allowBackup`, `networkSecurityConfig`) ne portent que sur le manifeste `main`, car les autres sont fusionnés par-dessus. Le texte clair compte avec `usesCleartextTraffic="true"` ou avec `cleartextTrafficPermitted="true"` dans le `<base-config>` de la configuration de sécurité réseau référencée ; une exception `<domain-config>` n'est pas un constat. Un composant est exporté quand il le dit, quand il a un `<intent-filter>` avec `targetSdk` inférieur à 31, ou quand c'est un `<provider>` sans `android:exported` avec `targetSdk` inférieur à 17 ; l'activité de lancement et les composants avec `android:permission` (ou avec `readPermission` et `writePermission`) sont exclus. La preuve est l'attribut ou le nom du composant, jamais le contenu du fichier.
+- **`android-build`** lit `build.gradle` et `build.gradle.kts` par leurs blocs `{}`, après retrait des commentaires. La minification et `targetSdk` ne sont jugés que dans les modules d'application ; un module d'application sans bloc `release` ou sans `targetSdk` dans ce fichier donne un `not_verified` partiel (il peut venir d'un convention plugin). Un bloc `release` sans `isMinifyEnabled` est un constat, car la valeur par défaut de l'Android Gradle Plugin est désactivée. Un mot de passe de signature n'est signalé que s'il est un littéral entre guillemets sans `$` ; la preuve est masquée (`[REDACTED:storePassword]`). Le plancher de `targetSdk` est 35, l'exigence actuelle de Google Play.
+- **`android-webview`** lit Kotlin et Java avec des motifs simples, hors commentaires et chaînes. Pour chaque pont JavaScript, il liste les méthodes `@JavascriptInterface` de la classe passée, quand elle se trouve dans le même fichier ou dans un fichier du même dossier ; sinon le constat indique que la classe n'a pas été résolue et un élément part dans `manual_review`. Le débogage compte comme protégé quand un bloc englobant, la même ligne ou un `if` sur la ligne précédente teste `BuildConfig.DEBUG` (sans `!`) ou `FLAG_DEBUGGABLE`. La vérification CSP lit le HTML de `src/<ensemble>/assets/` et de `res/raw/` et signale un meta Content-Security-Policy avec `'unsafe-inline'`, `'unsafe-eval'` ou la source `*`.
+- **`android-pipeline`** lit les workflows GitHub Actions. Un job qui publie une Release (`gh release create|upload`, `softprops/action-gh-release`, `actions/create-release`, `actions/upload-release-asset`, `ncipollo/release-action`, `r0adkll/upload-google-play`) et construit ou envoie une variante debug (`assemble*Debug`, `bundle*Debug`, `*-debug.apk`) est `release-with-debug` ; de même pour un job qui publie en téléchargeant l'artefact d'un job dont il dépend, qui a construit et envoyé une variante debug. Dans un workflow qui publie, une tâche debug lancée quand un secret est vide (`if: secrets.X == ''`, `!secrets.X`), après `||`, ou dans un `if [ -z … ]` du shell qui choisit entre debug et release est `debug-fallback`. Sans aucun workflow, le connecteur est ignoré.
+
+| Règle | Gravité | Objectif |
+|---|:---:|---|
+| `android-manifest.debuggable` | 🔴 | `android:debuggable="true"` hors d'un ensemble de debug. |
+| `android-manifest.cleartext` | 🟠 | HTTP en clair autorisé par le manifeste ou par la configuration réseau de base. |
+| `android-manifest.exported-without-permission` | 🟠 | Composants exportés que n'importe quelle application installée peut déclencher. |
+| `android-manifest.allow-backup` | 🟡 | `allowBackup` activé, explicitement ou par défaut avec `targetSdk` inférieur à 31. |
+| `android-manifest.missing-network-security-config` | 🔵 | Pas de `networkSecurityConfig` explicite. |
+| `android-manifest.dangerous-permission` | ⚪ | Permissions dangereuses (SMS, localisation, contacts, caméra, micro, journal d'appels, stockage, notifications). |
+| `android-build.signing-password-in-git` | 🔴 | Mot de passe de signature écrit en littéral dans `build.gradle(.kts)`. |
+| `android-build.no-minify` | 🟡 | Build type release sans minification. |
+| `android-build.old-target-sdk` | 🟡 | `targetSdk` sous le plancher de Google Play (35). |
+| `android-build.lint-abort-disabled` | 🔵 | `abortOnError` ou `checkReleaseBuilds` désactivé. |
+| `android-webview.allow-file-access` | 🟠 | Accès aux fichiers de la WebView activé (trois variantes). |
+| `android-webview.debugging-outside-debug` | 🟠 | Débogage de la WebView activé sans garde de debug. |
+| `android-webview.javascript-bridge` | 🟡 | Pont JavaScript, avec les méthodes `@JavascriptInterface` qu'il expose. |
+| `android-webview.file-scheme` | 🟡 | WebView chargeant des URL `file://`. |
+| `android-webview.weak-csp` | 🟡 | HTML embarqué avec une Content-Security-Policy faible. |
+| `android-pipeline.release-with-debug` | 🔴 | Workflow qui publie une Release construite avec une tâche debug. |
+| `android-pipeline.debug-fallback` | 🔴 | Workflow qui construit en debug quand le secret de signature manque, au lieu d'échouer. |
+
+Ces connecteurs possèdent les constats Android de Safe Anything (`mobile.android-debuggable`, `-allow-backup`, `-cleartext`, `-exported-provider`, `mobile.webview-js-bridge` et `-file-access`) : `patterns` les écarte dans les fichiers que ces connecteurs lisent, pour qu'un problème ne sorte qu'une fois.
+
 #### `github` : paramètres du dépôt GitHub (API REST de GitHub)
 
 Ne s'exécute que lorsque vous nommez le dépôt : `repoguard github check PROPRIÉTAIRE/DÉPÔT` ou `repoguard scan --github PROPRIÉTAIRE/DÉPÔT` (`github.repo` dans `.repoguard.yml` n'est la cible par défaut que de `github check`). Il lit la protection classique de la branche par défaut avec ses rulesets effectifs, `security_and_analysis` (y compris les motifs hors fournisseurs et la vérification de validité), les alertes Dependabot, la permission par défaut du jeton des Actions, la politique d'approbation des pull requests de fork, les runners self-hosted, les rulesets des tags de release `v*` et Immutable Releases. Avec `--public`, il dresse aussi un inventaire avant publication et, quand GitHub indique encore que le dépôt est privé, cherche les issues, pull requests fermées, commentaires et anciennes exécutions d'Actions qui deviendraient publics avec lui.
@@ -301,27 +332,10 @@ Ne s'exécute que lorsque vous nommez le dépôt : `repoguard github check PROPR
 Ces connecteurs sont déjà dans le catalogue (donc `repoguard explain` connaît leurs règles) mais ne s'exécutent pas encore. D'ici là, ils apparaissent dans le rapport comme `not_verified` (« pas encore disponible »), jamais comme `ok`.
 
 <details>
-<summary><b>Android</b> (<code>android-manifest</code>, <code>android-build</code>, <code>android-webview</code>, <code>android-pipeline</code>, <code>android-artifact</code>, 22 règles)</summary>
+<summary><b>Android</b> (<code>android-artifact</code>, 6 règles)</summary>
 
 | Règle | Gravité | Objectif |
 |---|:---:|---|
-| `android-manifest.debuggable` | 🔴 | Une application débogable en production, ouverte aux débogueurs et à l'extraction de données. |
-| `android-manifest.cleartext` | 🟠 | `usesCleartextTraffic` qui autorise le HTTP non chiffré. |
-| `android-manifest.exported-without-permission` | 🟠 | Composants exportés que n'importe quelle application installée peut déclencher. |
-| `android-manifest.allow-backup` | 🟡 | `allowBackup` qui copie les données de l'application hors de l'appareil. |
-| `android-manifest.missing-network-security-config` | 🔵 | Pas de `networkSecurityConfig` explicite. |
-| `android-manifest.dangerous-permission` | ⚪ | Permissions dangereuses (SMS, notifications, localisation) qui exigent une justification et une politique de confidentialité. |
-| `android-build.signing-password-in-git` | 🔴 | Mot de passe et chemin du keystore dans `build.gradle`. |
-| `android-build.no-minify` | 🟡 | Builds de release sans `isMinifyEnabled`. |
-| `android-build.old-target-sdk` | 🟡 | Un `targetSdk` ancien qui perd des protections de la plateforme. |
-| `android-build.lint-abort-disabled` | 🔵 | Lint configuré pour ne pas arrêter le build en cas de problèmes graves. |
-| `android-webview.allow-file-access` | 🟠 | WebView avec `allowFileAccess`. |
-| `android-webview.debugging-outside-debug` | 🟠 | `setWebContentsDebuggingEnabled(true)` dans les builds de release. |
-| `android-webview.javascript-bridge` | 🟡 | Méthodes `@JavascriptInterface` exposées au JavaScript de la page. |
-| `android-webview.file-scheme` | 🟡 | WebView qui charge des URL `file://`. |
-| `android-webview.weak-csp` | 🟡 | HTML embarqué sans Content-Security-Policy restrictive. |
-| `android-pipeline.release-with-debug` | 🔴 | Une release construite avec une tâche `assemble*Debug`. |
-| `android-pipeline.debug-fallback` | 🔴 | Un pipeline qui publie un build de débogage quand le secret de signature est absent. |
 | `android-artifact.debug-certificate` | 🔴 | Un artefact publié signé avec le certificat de débogage. |
 | `android-artifact.debuggable` | 🔴 | Un artefact publié qui est débogable. |
 | `android-artifact.missing-v2-v3-signature` | 🟠 | Un APK signé uniquement avec le schéma v1. |
@@ -579,7 +593,8 @@ Les tests qui exécutent les vrais outils (Gitleaks, Opengrep, Safe Anything, zi
 
 ## ⚠️ Limitations
 
-- Seuls `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions`, `waivers`, `sast`, `patterns`, `actions`, `dependencies`, `licenses`, `personal-data`, `authors`, `metadata`, `privacy`, `ai-traces` et `github` (avec `github check` ou `scan --github`) s'exécutent aujourd'hui. Les autres connecteurs (voir la feuille de route) apparaissent comme `not_verified` (« pas encore disponible »).
+- Seuls `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions`, `waivers`, `sast`, `patterns`, `actions`, `dependencies`, `licenses`, `personal-data`, `authors`, `metadata`, `privacy`, `ai-traces`, `android-manifest`, `android-build`, `android-webview`, `android-pipeline` et `github` (avec `github check` ou `scan --github`) s'exécutent aujourd'hui. Les autres connecteurs (voir la feuille de route) apparaissent comme `not_verified` (« pas encore disponible »).
+- Les connecteurs de code source Android sont heuristiques. `android-webview` ne voit pas une garde écrite comme retour anticipé (`if (!BuildConfig.DEBUG) return`) ou comme le `else` d'un test nié, et les signale donc comme non protégés ; il ne trouve la classe du pont que dans le même fichier ou dossier ; un HTML sans aucune CSP n'est pas un constat. `android-build` ne suit pas les valeurs à travers des variables, des blocs `ext` ou des convention plugins (elles sortent en `not_verified`) et ne voit pas un réglage sur une ligne comme `android.buildTypes.release.minifyEnabled = false`. `android-manifest` lit les manifestes source, pas le manifeste fusionné : les manifestes de bibliothèques fusionnés au build ne sont pas vus. `android-pipeline` ne lit que GitHub Actions.
 - Dans le code de l'application, `secure-defaults` ne voit que la configuration TLS écrite dans le code lui-même. Une valeur lue à l'exécution du programme (une variable d'environnement, un fichier de configuration) n'est pas vérifiée. Cela inclut une liste de groupes d'échange de clés lue depuis une variable d'environnement.
 - `secure-defaults` ne suit pas un `include` relatif vers un fichier qui n'est pas lui-même un candidat (par exemple `include snippets/tls.inc;` dans nginx). Un `include` vers un fichier situé hors du dépôt n'est pas suivi non plus : il est listé sous `coverage.excluded` (hors couverture) et ne change pas le verdict.
 - `secrets` analyse une copie temporaire aplatie du périmètre, donc les exclusions de dossiers par défaut de Gitleaks (comme `node_modules/` et `vendor/`) ne s'appliquent pas. Cela peut ajouter des constats, jamais en masquer. Les fichiers de plus de 5 000 000 d'octets sont ignorés et listés dans la couverture avec le motif.
