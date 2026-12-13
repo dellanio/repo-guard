@@ -217,54 +217,90 @@ static TIPO_FERRAMENTA: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
-static AGENTE: LazyLock<Regex> = LazyLock::new(|| {
+/// Nomes de exibição de agente: o nome inteiro do coautor precisa ser um deles. Um sobrenome ou um
+/// prenome igual ao de um produto ("Claude Dupont", "Mark Cursor") não conta.
+static NOME_AGENTE: LazyLock<Regex> = LazyLock::new(|| {
     rx(&format!(
-        r"(?i)(?:^|[^A-Za-z0-9])({})(?:$|[^A-Za-z0-9])",
-        [
-            j("cla", "ude"),
-            j("anthro", "pic"),
-            j("open", "ai"),
-            j("chat", "gpt"),
-            j("gpt-?", r"\d"),
-            j("copi", "lot"),
-            j("co", "dex"),
-            j("gem", "ini"),
-            j("cur", "sor"),
-            j("ai", "der"),
-            j("devin-", "ai"),
-            j("wind", "surf"),
-            j("code", "ium"),
-            j("anti", "gravity"),
-            j("google-labs-", "jules"),
-            j("code", "whisperer"),
-            j("tab", "nine"),
-            j("son", "net"),
-            j("op", "us"),
-            j("hai", "ku"),
-            j("lla", "ma"),
-            j("mis", "tral"),
-            j("deep", "seek"),
-            j("qw", "en"),
-            j("gr", "ok"),
-        ]
-        .join("|")
+        r"(?i)^(?:{}|{}(?:[ \t]+code)?|{}[ \t]+(?:opus|sonnet|haiku|fable)[ \t]+v?[0-9][0-9.]*|(?:github[ \t]+)?{}|{}|{}(?:[ \t]+code[ \t]+assist)?|{}[ \t]+agent|{}|{}|amazon[ \t]+q|{})$",
+        j("cla", "ude[ \t]+code"),
+        j("cla", "ude"),
+        j("cla", "ude"),
+        j("copi", "lot"),
+        j("co", "dex"),
+        j("gem", "ini"),
+        j("cur", "sor"),
+        j("dev", "in"),
+        j("ai", "der"),
+        j("ju", "les"),
     ))
 });
+
+/// Endereços de agente: o noreply da Anthropic, os bots de agente no GitHub e os noreply do Copilot e
+/// do Cursor. Um funcionário com e-mail do domínio da empresa não conta.
+static EMAIL_AGENTE: LazyLock<Regex> = LazyLock::new(|| {
+    rx(&format!(
+        r"(?i)^(?:{}|(?:[0-9]+\+)?(?:{})\[bot\]@{}|(?:[0-9]+\+)?{}@{}|{})$",
+        j(r"noreply@anthro", r"pic\.com"),
+        [
+            j("devin-ai-", "integration"),
+            j("copi", "lot-swe-agent"),
+            j("copi", "lot"),
+            j("google-labs-", "jules"),
+            j("cur", "sor"),
+            j("cur", "soragent"),
+            j("cla", "ude"),
+            j("chatgpt-", "codex-connector"),
+            j("gemini-code-", "assist"),
+            j("amazon-q-", "developer"),
+        ]
+        .join("|"),
+        j(r"users\.nore", r"ply\.github\.com"),
+        j("Copi", "lot"),
+        j(r"users\.nore", r"ply\.github\.com"),
+        j(r"cursoragent@cur", r"sor\.com"),
+    ))
+});
+
 static COAUTOR: LazyLock<Regex> = LazyLock::new(|| {
     rx(&format!(
-        r"(?i)^[ \t]*{}[ \t]*:(.*)$",
+        r"(?i)^[ \t]*{}[ \t]*:[ \t]*([^<]*?)[ \t]*(?:<([^>]*)>)?[ \t]*$",
         j("co-authored", "-by")
     ))
 });
+
+/// "Generated with/by <ferramenta>" no início da linha (depois de emoji ou pontuação), com o nome de uma
+/// ferramenta de agente logo em seguida e nada que pareça continuar um nome de pessoa.
 static GERADO: LazyLock<Regex> = LazyLock::new(|| {
     rx(&format!(
-        r"(?i)\b(?:{}|{}|{}|{})\b",
-        j("generated ", r"(?:with|by)"),
-        j("gerado ", "(?:com|por)"),
-        j("generado ", "(?:con|por)"),
-        j("généré ", "(?:avec|par)")
+        r"(?i)^[^A-Za-z0-9]*(?:{}|{}|{}|{})[ \t]*:?[ \t]*\[?((?:{})|(?:{})|(?:github[ \t]+)?{}|{}|{}(?:[ \t]+code[ \t]+assist)?|{}(?:[ \t]+agent)?|{}|{}|amazon[ \t]+q|{}|{})(?:\]|[ \t]*(?:$|\(|[.,;:!]|v?[0-9]))",
+        j("generated", r"[ \t\-]+(?:with|by)"),
+        j("gerado", r"[ \t\-]+(?:com|por)"),
+        j("generado", r"[ \t\-]+(?:con|por)"),
+        j("généré", r"[ \t\-]+(?:avec|par)"),
+        j("cla", "ude[ \t]+code"),
+        j("cla", "ude"),
+        j("copi", "lot"),
+        j("co", "dex"),
+        j("gem", "ini"),
+        j("cur", "sor"),
+        j("dev", "in"),
+        j("ai", "der"),
+        j("ju", "les"),
+        j("chat", "gpt"),
     ))
 });
+
+/// Rótulo do agente de um coautor (o nome dele, que é um da lista, ou um texto fixo quando só o
+/// endereço é de agente), ou `None` para pessoa.
+fn agente_coautor(nome: &[u8], email: Option<&[u8]>) -> Option<String> {
+    if NOME_AGENTE.is_match(nome) {
+        return Some(String::from_utf8_lossy(nome).to_lowercase());
+    }
+    if email.is_some_and(|e| EMAIL_AGENTE.is_match(e)) {
+        return Some("agent address".to_owned());
+    }
+    None
+}
 
 // ---- linhas --------------------------------------------------------------------------------------
 
@@ -577,14 +613,6 @@ pub fn detectar_conteudo(caminho: Option<&str>, texto: &[u8]) -> Vec<Achado> {
     v
 }
 
-/// Nome do agente ou modelo citado em `trecho`, em minúsculas (da lista deste módulo).
-fn agente(trecho: &[u8]) -> Option<String> {
-    AGENTE
-        .captures(trecho)
-        .and_then(|c| c.get(1))
-        .map(|g| String::from_utf8_lossy(g.as_bytes()).to_lowercase())
-}
-
 /// Rastros de uma mensagem de commit ou de tag: trailers de agente e, nas demais linhas, os rastros de
 /// conteúdo. As linhas de trailer não passam pelos detectores de conteúdo.
 pub fn detectar_mensagem(mensagem: &[u8]) -> Vec<Achado> {
@@ -593,12 +621,17 @@ pub fn detectar_mensagem(mensagem: &[u8]) -> Vec<Achado> {
     for (i, linha) in mensagem.split(|&b| b == b'\n').enumerate() {
         let linha = linha.strip_suffix(b"\r").unwrap_or(linha);
         let n = u32::try_from(i + 1).unwrap_or(u32::MAX);
-        let coautor = COAUTOR
-            .captures(linha)
-            .and_then(|c| c.get(1))
-            .and_then(|g| agente(g.as_bytes()));
-        let gerado = if coautor.is_none() && GERADO.is_match(linha) {
-            agente(linha)
+        let coautor = COAUTOR.captures(linha).and_then(|c| {
+            agente_coautor(
+                c.get(1).map_or(&b""[..], |g| g.as_bytes()),
+                c.get(2).map(|g| g.as_bytes()),
+            )
+        });
+        let gerado = if coautor.is_none() {
+            GERADO
+                .captures(linha)
+                .and_then(|c| c.get(1))
+                .map(|g| String::from_utf8_lossy(g.as_bytes()).to_lowercase())
         } else {
             None
         };
