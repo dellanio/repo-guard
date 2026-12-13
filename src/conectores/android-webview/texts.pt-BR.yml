@@ -25,3 +25,10 @@ android-webview.weak-csp:
   title: "CSP fraca no HTML embarcado"
   why: "Sem uma Content-Security-Policy restritiva, scripts injetados rodam com liberdade."
   how_to_fix: "Adicione uma CSP restritiva ao HTML embarcado, sem `unsafe-inline` nem `unsafe-eval`."
+
+messages:
+  android-webview.bridge_methods: "a interface `{name}` expõe `{class}` ao JavaScript da página: {methods}"
+  android-webview.bridge_no_methods: "a interface `{name}` expõe `{class}`, sem nenhum método `@JavascriptInterface` encontrado"
+  android-webview.bridge_unresolved: "a interface `{name}` expõe um objeto cuja classe não foi encontrada no mesmo arquivo ou pacote"
+  android-webview.check_bridge: "liste à mão os métodos `@JavascriptInterface` do objeto passado à ponte"
+  android-webview.weak_csp: "meta Content-Security-Policy com {tokens}"

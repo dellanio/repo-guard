@@ -3,16 +3,13 @@
 use repoguard::catalogo;
 use repoguard::conectores::{self, esquema};
 use repoguard::config::ConfigProjeto;
-use repoguard::escopo::Escopo;
-use repoguard::modelo::{Perfil, Visibilidade};
-use repoguard::stack::Stack;
+use repoguard::modelo::Categoria;
+use repoguard::modelo::Visibilidade;
 use repoguard::validador::{
-    Contexto, Estado, EstadoValidador, VALIDADORES_ESPERADOS, esperado, executar_todos,
+    Aplicabilidade, Esperado, Estado, VALIDADORES_ESPERADOS, aplicabilidade, esperado,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
 
 fn pasta_conectores() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src/conectores")
@@ -82,54 +79,38 @@ fn declaracoes_do_repositorio_formam_um_conjunto_valido() {
     }
 }
 
-fn ctx_publico() -> Arc<Contexto> {
-    let d = tempfile::tempdir().unwrap();
-    Arc::new(Contexto {
-        escopo: Escopo::para_teste(d.path().to_path_buf(), vec![], vec![]),
-        stacks: vec![],
-        perfil: Perfil::Padrao,
-        visibilidade: Visibilidade::Publica,
-        config: ConfigProjeto::default(),
-        denylist: None,
-    })
-}
-
 #[test]
 fn planejado_aparece_como_nao_verificado_ainda_nao_disponivel() {
-    assert_eq!(esperado("authors").unwrap().estado, Estado::Ativo);
-    assert_eq!(esperado("licenses").unwrap().estado, Estado::Ativo);
-    assert_eq!(esperado("dependencies").unwrap().estado, Estado::Ativo);
-    assert_eq!(esperado("patterns").unwrap().estado, Estado::Ativo);
-    assert_eq!(esperado("secrets").unwrap().estado, Estado::Ativo);
-    assert_eq!(esperado("forbidden-files").unwrap().estado, Estado::Ativo);
-    assert_eq!(esperado("ai-traces").unwrap().estado, Estado::Ativo);
-    assert_eq!(esperado("metadata").unwrap().estado, Estado::Ativo);
-    assert_eq!(esperado("privacy").unwrap().estado, Estado::Ativo);
-    // Desde o Plano 2c-2 não sobra conector universal planejado: o caso é provado com os de Android,
-    // num contexto em que a stack Android foi detectada.
-    let mut ctx = Arc::try_unwrap(ctx_publico()).ok().unwrap();
-    ctx.stacks = vec![Stack::Android];
-    let r = executar_todos(conectores::todos(), Arc::new(ctx), Duration::from_secs(60));
-    let planejados = VALIDADORES_ESPERADOS
+    // Desde o Plano 2e todo conector do catálogo está ativo: nenhum sobra `planned`.
+    let planejados: Vec<&str> = VALIDADORES_ESPERADOS
         .iter()
-        .filter(|e| e.estado == Estado::Planejado && e.stack.is_none_or(|s| s == Stack::Android));
-    let mut n = 0;
-    for e in planejados {
-        n += 1;
-        let res = r
-            .iter()
-            .find(|x| x.id == e.id)
-            .unwrap_or_else(|| panic!("{} ausente", e.id));
-        match &res.estado {
-            EstadoValidador::NaoVerificado(nv) => {
-                assert_eq!(nv.motivo.chave(), "validator.not_available")
-            }
-            outro => panic!("{}: {outro:?}", e.id),
-        }
-    }
-    // O loop não pode ser vazio; o número cai a cada conector ativado (secrets saiu no Plano 2a e os
-    // últimos universais no Plano 2c-2).
-    assert!(n >= 1, "{n}");
+        .filter(|e| e.estado == Estado::Planejado)
+        .map(|e| e.id)
+        .collect();
+    assert!(planejados.is_empty(), "{planejados:?}");
+    // O caminho continua valendo para um conector futuro: `planned` aplicável vira "não implementado",
+    // que o núcleo relata como `not_verified` ("ainda não disponível").
+    let futuro = Esperado {
+        id: "futuro",
+        stack: None,
+        so_publico: false,
+        categoria: Categoria::Seguranca,
+        estado: Estado::Planejado,
+        ferramentas: &[],
+    };
+    let cfg = ConfigProjeto::default();
+    assert_eq!(
+        aplicabilidade(&futuro, &[], Visibilidade::Publica, &cfg, true),
+        Aplicabilidade::NaoImplementado
+    );
+    let ativo = Esperado {
+        estado: Estado::Ativo,
+        ..futuro
+    };
+    assert_eq!(
+        aplicabilidade(&ativo, &[], Visibilidade::Publica, &cfg, true),
+        Aplicabilidade::Roda
+    );
 }
 
 const VALIDO: &str = r#"id: example

@@ -2,7 +2,7 @@ id: android-artifact
 category: security
 stacks: [android]
 public_only: false
-status: planned
+status: active
 flavor: rust
 tools: []
 order: 190
@@ -13,40 +13,49 @@ rules:
     title: "Artifact signed with a debug certificate"
     why: "Anyone can build an APK with the same debug key and impersonate the app."
     how_to_fix: "Sign the release with the production key and republish the artifact."
-    how_to_verify: "repoguard scan --format json (filter rule `android-artifact.debug-certificate`)"
-    sources: []
+    how_to_verify: "repoguard artifact check FILE --format json (filter rule `android-artifact.debug-certificate`)"
+    sources:
+      - "https://developer.android.com/studio/publish/app-signing"
+      - "https://source.android.com/docs/security/features/apksigning"
   - id: android-artifact.debuggable
     level: critical
     public_only: false
     title: "`debuggable` artifact"
     why: "The published artifact allows debugging and data extraction on users' devices."
     how_to_fix: "Build the release without `debuggable` and replace the published artifact."
-    how_to_verify: "repoguard scan --format json (filter rule `android-artifact.debuggable`)"
-    sources: []
+    how_to_verify: "repoguard artifact check FILE --format json (filter rule `android-artifact.debuggable`)"
+    sources:
+      - "https://developer.android.com/privacy-and-security/risks/android-debuggable"
+      - "https://developer.android.com/guide/topics/manifest/application-element#debug"
   - id: android-artifact.missing-v2-v3-signature
     level: high
     public_only: false
     title: "APK without a v2 or v3 signature"
     why: "A v1-only signature is fragile and points to an old or debug APK."
     how_to_fix: "Sign the APK with the v2 or v3 scheme (`apksigner` or a recent Gradle)."
-    how_to_verify: "repoguard scan --format json (filter rule `android-artifact.missing-v2-v3-signature`)"
-    sources: []
+    how_to_verify: "repoguard artifact check FILE --format json (filter rule `android-artifact.missing-v2-v3-signature`)"
+    sources:
+      - "https://source.android.com/docs/security/features/apksigning/v2"
+      - "https://source.android.com/docs/security/features/apksigning/v3"
   - id: android-artifact.allow-backup
     level: medium
     public_only: false
     title: "Artifact with `allowBackup`"
     why: "The published APK or AAB allows backup of the app's data."
-    how_to_fix: "Turn off `allowBackup` in the manifest and build the artifact again."
-    how_to_verify: "repoguard scan --format json (filter rule `android-artifact.allow-backup`)"
-    sources: []
+    how_to_fix: "Turn off `allowBackup` in the manifest, or keep it on with `dataExtractionRules` (Android 12+) and `fullBackupContent` rules that exclude sensitive data; then build the artifact again."
+    how_to_verify: "repoguard artifact check FILE --format json (filter rule `android-artifact.allow-backup`)"
+    sources:
+      - "https://developer.android.com/guide/topics/manifest/application-element#allowbackup"
+      - "https://developer.android.com/privacy-and-security/risks/backup-best-practices"
   - id: android-artifact.outdated
     level: low
     public_only: false
     title: "Artifact out of date with the code"
     why: "The Release differs from the current code, so users install something nobody reviewed."
     how_to_fix: "Build and publish a new Release from HEAD."
-    how_to_verify: "repoguard scan --format json (filter rule `android-artifact.outdated`)"
-    sources: []
+    how_to_verify: "repoguard artifact check FILE --format json (filter rule `android-artifact.outdated`)"
+    sources:
+      - "https://developer.android.com/studio/publish/versioning"
   - id: android-artifact.insecure-old-release
     level: high
     category: publication
@@ -54,5 +63,48 @@ rules:
     title: "Old insecure release still published"
     why: "Old public Releases with debug or weak signing are still available for install."
     how_to_fix: "Delete or republish the listed Releases with fixed artifacts."
-    how_to_verify: "repoguard scan --format json (filter rule `android-artifact.insecure-old-release`)"
-    sources: []
+    how_to_verify: "repoguard artifact check --github OWNER/REPO --public --format json (filter rule `android-artifact.insecure-old-release`)"
+    sources:
+      - "https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository"
+messages:
+  android-artifact.not_android: "not an Android project"
+  android-artifact.no_artifact: "no artifact evaluated: run `repoguard artifact check FILE` or `repoguard scan --github OWNER/REPO`"
+  android-artifact.no_release: "no artifact evaluated: {target} has no published Release"
+  android-artifact.no_asset: "no artifact evaluated: the latest Release ({tag}) has no APK or AAB"
+  android-artifact.releases_unreadable: "the Releases of {target} could not be read ({detail})"
+  android-artifact.fix_releases: "Check the token (Contents: read for a private repository) and the network, then run again."
+  android-artifact.old_releases: "public Releases older than the latest one"
+  android-artifact.download_failed: "could not be downloaded ({detail})"
+  android-artifact.too_large: "larger than the {limit} MiB download limit"
+  android-artifact.total_limit: "skipped: the {limit} MiB download budget of this run was used up"
+  android-artifact.fix_download: "Download the file by hand and run `repoguard artifact check FILE`."
+  android-artifact.unreadable: "the artifact could not be read ({part}: {detail})"
+  android-artifact.fix_unreadable: "Check that the file is an APK or AAB built by the Android tools, and inspect it by hand."
+  android-artifact.unresolved: "`{attribute}` points to a resource ({reference}) that is not resolved here"
+  android-artifact.fix_unresolved: "Check the value of the resource in the built artifact by hand (for example with `aapt2 dump xmltree`)."
+  android-artifact.signature_not_verified: "certificate read, signature not cryptographically verified"
+  android-artifact.no_certificate: "no signing certificate could be read"
+  android-artifact.fix_apksigner: "Install the Android SDK build-tools so that `apksigner` is found (PATH or ANDROID_HOME), or run `apksigner verify` by hand."
+  android-artifact.fix_aab_signature: "repoguard does not verify AAB signatures: run `jarsigner -verify` on the file by hand."
+  android-artifact.apksigner_rejected: "apksigner did not verify the signature (exit code {code})"
+  android-artifact.apksigner_failed: "apksigner could not run ({error})"
+  android-artifact.fix_apksigner_rejected: "Run `apksigner verify --verbose` on the file and fix the signature."
+  android-artifact.evidence_debug_certificate: "certificate subject {subject}, in the {schemes} signature"
+  android-artifact.evidence_debuggable: "`android:debuggable=true` in the manifest"
+  android-artifact.evidence_allow_backup: "`android:allowBackup=true` in the manifest"
+  android-artifact.evidence_allow_backup_default: "`android:allowBackup` absent from the manifest (the platform default is true)"
+  android-artifact.evidence_v1_only: "only the v1 (JAR) signature, no APK Signing Block"
+  android-artifact.evidence_unsigned: "no v1, v2 or v3 signature"
+  android-artifact.evidence_outdated: "artifact {artifact}, code {code} ({file})"
+  android-artifact.evidence_outdated_dates: "artifact {artifact}, code {code} ({file}); Release of {release}, HEAD of {head}"
+  android-artifact.evidence_old_release: "Release {tag}: {problems} in {assets}"
+  android-artifact.staleness: "staleness of {artifact}"
+  android-artifact.code_version_unknown: "the app module's versionCode and versionName could not be read as literals from build.gradle (defaultConfig)"
+  android-artifact.artifact_version_unknown: "the artifact and the code have no comparable versionCode or versionName"
+  android-artifact.cli_no_input: "give at least one .apk or .aab file, or --github OWNER/REPO"
+  android-artifact.cli_bad_extension: "{file}: only .apk and .aab files are accepted"
+  android-artifact.cli_missing_file: "{file}: file not found"
+  android-artifact.doctor_apksigner_found: "apksigner (optional, android-artifact): {path}"
+  android-artifact.doctor_apksigner_missing: "apksigner (optional, android-artifact): not found; APK signatures are reported as not cryptographically verified"
+  android-artifact.history_not_scanned: "local repository not scanned: `artifact check` reads only the artifacts"
+  android-artifact.temp_folder_left: "the temporary download folder {folder} could not be deleted because a process still holds a file in it; delete it by hand"

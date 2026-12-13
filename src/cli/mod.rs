@@ -1,5 +1,6 @@
 //! Subcomandos da linha de comando. Cada módulo traz os argumentos `clap` e a execução do seu comando.
 
+pub mod artifact;
 pub mod detect;
 pub mod doctor;
 pub mod explain;

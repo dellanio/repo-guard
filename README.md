@@ -262,6 +262,37 @@ In any visibility, an Android app with a sensitive permission (SMS, notification
 |---|:---:|---|
 | `privacy.missing-policy` | 🟡 | No privacy policy where one is needed. |
 
+#### `android-manifest`, `android-build`, `android-webview` and `android-pipeline`: Android source (no external tool)
+
+They run only when the Android stack is detected (an `AndroidManifest.xml`, or a `build.gradle(.kts)` that applies `com.android.application`). They read source files only: Gradle is never run and nothing from the repository is executed. Debug and test source sets (`src/debug/`, `src/<flavor>Debug/`, `src/test*/`, `src/androidTest*/`) are read but never produce findings, because they do not ship in a release. Folders of generated output (`build/`, `.gradle/`) are left out. A value that only the build can resolve (a variable, a version catalog entry, a manifest placeholder, an `@bool/` resource) is a partial `not_verified` with the reason, never `ok` and never a guess.
+
+- **`android-manifest`** reads every `AndroidManifest.xml` with a small built-in XML reader. A module is an app module when its `build.gradle(.kts)` applies the Android application plugin (see `android-build`), or, with no build file or an undetermined type, when its manifest has the launcher activity. The checks for a missing attribute (`allowBackup`, `networkSecurityConfig`) run only on the `main` manifest of an app module: other source sets are merged on top of it, and a library manifest is merged into the app's. `allowBackup` that is not set counts as on only when `targetSdk` is below 31: from Android 12 on, `adb backup` no longer copies the app's data, although cloud backup and device-to-device transfer stay on by default. `targetSdk` comes from the module's `build.gradle(.kts)` (the lowest literal value, so flavors count; `lint {}` and `testOptions {}` do not), or from `<uses-sdk>` when Gradle does not declare it; when neither resolves it in an app module, the `not_verified` says whether it is missing or not a literal. Cleartext counts on `usesCleartextTraffic="true"` or on `cleartextTrafficPermitted="true"` in the `<base-config>` of the referenced network security config; a `<domain-config>` exception is not a finding. A component is exported when it says so, when it has an `<intent-filter>` with `targetSdk` below 31, or when it is a `<provider>` without `android:exported` and `targetSdk` below 17. Components that must be exported are left out: the launcher activity, activities whose intent filters are all launcher or real deep-link filters (`VIEW` + `BROWSABLE` + a `<data>` with a scheme), and receivers whose filters hold only broadcasts that only the system sends (`BOOT_COMPLETED`, `LOCKED_BOOT_COMPLETED`, `MY_PACKAGE_REPLACED`, `PACKAGE_REPLACED`, `TIMEZONE_CHANGED`, `TIME_SET`, `LOCALE_CHANGED`, `USER_PRESENT`); so are components with `android:permission` (or both `readPermission` and `writePermission`). Such a receiver still accepts explicit intents from any app, so its `onReceive` must check the action. The evidence is the attribute or the component name, never the file content.
+- **`android-build`** reads `build.gradle` and `build.gradle.kts` by their `{}` blocks, after removing comments, in time linear in the file size. A module is an app module when it applies `com.android.application`, or a plugin alias or id whose name contains `application` (`libs.plugins.android.application`, `androidApplication`, a convention plugin such as `nowinandroid.android.application`); a declaration with `apply false` (the root build) does not count. Minification and `targetSdk` are judged only in app modules; an app module with no `release` block or no `targetSdk` in that file is a partial `not_verified` (it may come from a convention plugin). A module with an `android {` block, or with a `main` manifest that has `<application>`, whose app or library type cannot be determined is a partial `not_verified` that names the module, never a silent `ok`. A `release` block without `isMinifyEnabled` is a finding, because the Android Gradle Plugin default is off. A signing password is reported when a quoted literal with no `$` is its value, alone, as a fallback (`?: "…"`, `|| "…"`, `.orElse("…")`, `getOrElse { "…" }`, `getProperty(key, "…")`), in a branch of `if/else`, `when` or the ternary, or concatenated (`+`); an empty string alone is not; the evidence is masked (`[REDACTED:storePassword]`). The `targetSdk` floor is 35, the current Google Play requirement. The same `not_verified` (file and setting) is reported once.
+- **`android-webview`** reads Kotlin and Java with simple patterns, outside comments and strings, in time linear in the file size. For each JavaScript bridge it lists the `@JavascriptInterface` methods of the class passed in, when that class is in the same file or in a file of the same folder; otherwise the finding says the class was not resolved and an item goes to `manual_review`. Debugging counts as guarded when an enclosing block, the same line, or an `if` on the line before tests `BuildConfig.DEBUG` (without `!`) or `FLAG_DEBUGGABLE` (not compared `== 0`). The CSP check reads the HTML under `src/<set>/assets/` and `res/raw/`, outside HTML comments, and flags a meta Content-Security-Policy with `'unsafe-inline'`, `'unsafe-eval'`, or the `*` source in `default-src`, `script-src`, `connect-src` or `frame-src`.
+- **`android-pipeline`** reads the GitHub Actions workflows. A job publishes when it uses `softprops/action-gh-release`, `actions/create-release`, `actions/upload-release-asset`, `ncipollo/release-action`, `r0adkll/upload-google-play`, `svenstaro/upload-release-action`, `marvinpinto/action-automatic-releases` or `wzieba/Firebase-Distribution-Github-Action`, or runs `gh release create|upload` or `firebase appdistribution:distribute`. A publishing job that builds or uploads a debug variant (`assemble*Debug`, `bundle*Debug`, `*-debug.apk`) is `release-with-debug`; so is a publishing job that downloads the artifact of a job it needs that built a debug variant and uploaded it. When the job builds debug but every publishing step names literal files that are not debug ones, the case goes to `manual_review` instead. A debug task that runs when a signing secret or variable (a name with `KEYSTORE`, `SIGN`, `STORE_PASS`, `KEY_PASS` or `KEY_ALIAS`) is empty or absent (`if: secrets.X == ''`, `!env.X`, or a shell `-z`/`-n` test), in the publishing job or in a job it needs, is `debug-fallback`; conditions such as `!env.ACT` do not count. In the same jobs, a shell line `<release build or signing command> || <Gradle *Debug task>` (`assemble*Release`, `bundle*Release`, `apksigner`, `jarsigner`) is also `debug-fallback`, with no secret condition. In a workflow that publishes, a job that calls a reusable workflow, or runs a Gradle task whose name comes from a workflow expression (`assemble${{ matrix.variant }}`), is a partial `not_verified` that names the job. Without any workflow the connector is skipped.
+
+| Rule | Severity | Objective |
+|---|:---:|---|
+| `android-manifest.debuggable` | 🔴 | `android:debuggable="true"` outside a debug source set. |
+| `android-manifest.cleartext` | 🟠 | Cleartext HTTP allowed by the manifest or by the base network security config. |
+| `android-manifest.exported-without-permission` | 🟠 | Exported components that any installed app can trigger. |
+| `android-manifest.allow-backup` | 🟡 | `allowBackup` on, explicitly or by default with `targetSdk` below 31. |
+| `android-manifest.missing-network-security-config` | 🔵 | No explicit `networkSecurityConfig`. |
+| `android-manifest.dangerous-permission` | ⚪ | Dangerous permissions (SMS, location, contacts, camera, microphone, call log, storage, notifications). |
+| `android-build.signing-password-in-git` | 🔴 | A signing password written as a literal in `build.gradle(.kts)`. |
+| `android-build.no-minify` | 🟡 | A release build type without minification. |
+| `android-build.old-target-sdk` | 🟡 | A `targetSdk` below the Google Play floor (35). |
+| `android-build.lint-abort-disabled` | 🔵 | `abortOnError` or `checkReleaseBuilds` turned off. |
+| `android-webview.allow-file-access` | 🟠 | WebView file access turned on (three variants). |
+| `android-webview.debugging-outside-debug` | 🟠 | WebView debugging turned on without a debug guard. |
+| `android-webview.javascript-bridge` | 🟡 | A JavaScript bridge, with the `@JavascriptInterface` methods it exposes. |
+| `android-webview.file-scheme` | 🟡 | WebView loading `file://` URLs. |
+| `android-webview.weak-csp` | 🟡 | Embedded HTML with a weak Content-Security-Policy. |
+| `android-pipeline.release-with-debug` | 🔴 | A workflow that publishes a Release built with a debug task. |
+| `android-pipeline.debug-fallback` | 🔴 | A workflow that builds debug when the signing secret is missing, instead of failing. |
+
+These connectors own the Android findings of Safe Anything (`mobile.android-debuggable`, `-allow-backup`, `-cleartext`, `-exported-provider`, `mobile.webview-js-bridge` and `-file-access`): `patterns` drops them in the files these connectors read, so one problem is reported once.
+
 #### `github`: GitHub repository settings (GitHub REST API)
 
 Runs only when you name the repository: `repoguard github check OWNER/REPO` or `repoguard scan --github OWNER/REPO` (`github.repo` in `.repoguard.yml` is the default target of `github check` only). It reads the default branch's classic protection together with its effective rulesets, `security_and_analysis` (including non-provider patterns and validity checks), Dependabot alerts, the default permission of the Actions token, the fork pull request approval policy, self-hosted runners, the rulesets of the `v*` release tags and Immutable Releases. With `--public` it also lists a pre-publication inventory and, when GitHub still says the repository is private, looks for issues, closed pull requests, comments and old Actions runs that would become public with it.
@@ -296,40 +327,23 @@ Runs only when you name the repository: `repoguard github check OWNER/REPO` or `
 | `github.human-review` | ⚪ | Human review not required before merging. |
 | `github.inventory.*` | ⚪ 🌐 | Pre-publication inventory: `actions-runs`, `issues`, `pull-requests`, `comments`, `wiki` and `pages` (only what exists). |
 
-### On the roadmap
+#### `android-artifact`: published APK and AAB (no external tool; `apksigner` optional)
 
-These connectors are already in the catalog (so `repoguard explain` knows their rules) but do not run yet. Until they do, they appear in the report as `not_verified` ("not available yet"), never as `ok`.
+Reads what users actually install, not the source: the APK or AAB that was published. It runs with `repoguard artifact check FILE.apk|FILE.aab` (several files at once) and with `scan --github OWNER/REPO` or `artifact check --github OWNER/REPO` on an Android project, where it reads the APK and AAB assets of the latest GitHub Release. A plain offline `scan` never looks for artifacts, and never in `build/`: there it is `skipped` (`poc`, `standard`) or `not_verified` (`production`) with "no artifact evaluated".
 
-<details>
-<summary><b>Android</b> (<code>android-manifest</code>, <code>android-build</code>, <code>android-webview</code>, <code>android-pipeline</code>, <code>android-artifact</code>, 22 rules)</summary>
+- **What it reads:** the binary manifest (APK) or the protobuf manifest (AAB), the APK Signing Block (v2 and v3 schemes) and the v1 signature files under `META-INF/`, and the signing certificate. All parsing is done inside repo-guard, with caps on size, entries, depth and compression ratio; an artifact that cannot be read is a partial `not_verified`, never `ok`.
+- **Signature:** the certificate is read and compared with the Android debug certificate (`CN=Android Debug`). The signature itself is verified with `apksigner verify` when the Android SDK build-tools are installed (`PATH`, `ANDROID_HOME` or `ANDROID_SDK_ROOT`; on Windows it runs `java -jar lib/apksigner.jar`, so it also needs Java). Without it, and always for an AAB, the report says "certificate read, signature not cryptographically verified" as a partial `not_verified`. `doctor` shows whether `apksigner` was found; repo-guard never downloads it.
+- **GitHub Releases:** assets are downloaded to a temporary folder that is deleted at the end, up to 300 MiB per asset and 1 GiB per run, with the token sent only to `api.github.com` (the download redirect goes only to GitHub's own download hosts, without the token). In public scans it also reads the most recent Releases (`public_releases` in `.repoguard.yml`, default 20, at most 100) for `insecure-old-release`.
+- **Staleness:** `outdated` compares the artifact's `versionCode` and `versionName` with the literals in the app module's `defaultConfig`. When either side is unknown it says so in the coverage instead of guessing.
 
 | Rule | Severity | Objective |
 |---|:---:|---|
-| `android-manifest.debuggable` | 🔴 | A debuggable app in production, open to debuggers and data extraction. |
-| `android-manifest.cleartext` | 🟠 | `usesCleartextTraffic` allowing unencrypted HTTP. |
-| `android-manifest.exported-without-permission` | 🟠 | Exported components that any installed app can trigger. |
-| `android-manifest.allow-backup` | 🟡 | `allowBackup` copying app data off the device. |
-| `android-manifest.missing-network-security-config` | 🔵 | No explicit `networkSecurityConfig`. |
-| `android-manifest.dangerous-permission` | ⚪ | Dangerous permissions (SMS, notifications, location) that need a justification and a privacy policy. |
-| `android-build.signing-password-in-git` | 🔴 | Keystore password and path in `build.gradle`. |
-| `android-build.no-minify` | 🟡 | Release builds without `isMinifyEnabled`. |
-| `android-build.old-target-sdk` | 🟡 | An old `targetSdk` that loses platform protections. |
-| `android-build.lint-abort-disabled` | 🔵 | Lint configured not to stop the build on serious problems. |
-| `android-webview.allow-file-access` | 🟠 | WebView with `allowFileAccess`. |
-| `android-webview.debugging-outside-debug` | 🟠 | `setWebContentsDebuggingEnabled(true)` in release builds. |
-| `android-webview.javascript-bridge` | 🟡 | `@JavascriptInterface` methods exposed to page JavaScript. |
-| `android-webview.file-scheme` | 🟡 | WebView loading `file://` URLs. |
-| `android-webview.weak-csp` | 🟡 | Embedded HTML without a restrictive Content-Security-Policy. |
-| `android-pipeline.release-with-debug` | 🔴 | A release built with an `assemble*Debug` task. |
-| `android-pipeline.debug-fallback` | 🔴 | A pipeline that publishes a debug build when the signing secret is missing. |
 | `android-artifact.debug-certificate` | 🔴 | A published artifact signed with the debug certificate. |
 | `android-artifact.debuggable` | 🔴 | A published artifact that is debuggable. |
 | `android-artifact.missing-v2-v3-signature` | 🟠 | An APK signed with scheme v1 only. |
 | `android-artifact.insecure-old-release` | 🟠 🌐 | Old public releases that are still insecure and still downloadable. |
 | `android-artifact.allow-backup` | 🟡 | A published APK or AAB with `allowBackup`. |
 | `android-artifact.outdated` | 🔵 | A published artifact that differs from the current code. |
-
-</details>
 
 ---
 
@@ -458,6 +472,10 @@ repoguard github check OWNER/REPO --public
 # Scan and validate GitHub in the same report (the only way scan goes online)
 repoguard scan --public --github OWNER/REPO
 
+# Check published Android artifacts, local or from the latest GitHub Release
+repoguard artifact check app-release.apk app-release.aab
+repoguard artifact check --github OWNER/REPO --public
+
 # Create a .repoguard.yml with the profile, visibility and GitHub repository
 repoguard init --profile standard --private
 
@@ -487,6 +505,10 @@ repoguard doctor --update-db
 ### `github check` options
 
 `repoguard github check [OWNER/REPO]` takes `--path <folder>` (where `.repoguard.yml` is read from, default `.`), `--public` · `--private`, `--profile`, `--format`, `--out` and `--fail-on`, as `scan` does. Its report has the same format, with the local coverage empty (`"history": "not_scanned"`).
+
+### `artifact check` options
+
+`repoguard artifact check [FILE...]` takes APK and AAB files and `--github <OWNER/REPO>` (at least one of the two), plus `--path <folder>` (where `.repoguard.yml` and the code used for `outdated` are read from, default `.`), `--public` · `--private`, `--profile`, `--format`, `--out` and `--fail-on`, as `scan` does. Its report has the same format, with only `android-artifact` and the local coverage empty (`"history": "artifact_only"`). When an artifact could not be read or was only partly verified (for example, without `apksigner`), the security summary is `not_verified`, never `safe`, and the exit code is at least `2` (`0` with `--fail-on never`).
 
 ### Profiles
 
@@ -579,12 +601,14 @@ The tests that run the real tools (Gitleaks, Opengrep, Safe Anything, zizmor, ac
 
 ## ⚠️ Limitations
 
-- Only `secrets`, `forbidden-files`, `secure-defaults`, `hygiene`, `loose-suppressions`, `waivers`, `sast`, `patterns`, `actions`, `dependencies`, `licenses`, `personal-data`, `authors`, `metadata`, `privacy`, `ai-traces` and `github` (with `github check` or `scan --github`) run today. The other connectors (see the roadmap) appear as `not_verified` ("not available yet").
+- Every connector runs today. `github` runs only with `github check` or `scan --github`, and `android-artifact` only with `artifact check` or `scan --github`.
+- The Android source connectors are heuristic. `android-webview` does not see a guard written as an early return (`if (!BuildConfig.DEBUG) return`) or as the `else` of a negated test, so it reports those as unguarded; it finds the bridge class only in the same file or folder; HTML with no CSP at all is not a finding. `android-build` does not follow values through variables, `ext` blocks or convention plugins (they come out as `not_verified`), does not see a one-line setting such as `android.buildTypes.release.minifyEnabled = false`, and does not read `gradle.properties`. `android-manifest` reads the source manifests, not the merged one: manifests merged in from libraries are not seen, and a `release` manifest that overrides an attribute of `main` with `tools:replace` does not clear the finding on `main`. A receiver exempted because it listens only to system broadcasts still receives explicit intents from other apps, so its `onReceive` must check the action; the connector does not read the code to confirm that. `android-pipeline` reads GitHub Actions only, and does not follow reusable workflows or scripts.
 - In application code, `secure-defaults` only sees TLS settings written in the code itself. A value read when the program runs (an environment variable, a configuration file) is not checked. This includes a key-exchange group list read from an environment variable.
 - `secure-defaults` does not follow a relative `include` of a file that is not itself a candidate (for example `include snippets/tls.inc;` in nginx). An `include` of a file outside the repository is not followed either: it is listed under `coverage.excluded` (out of coverage) and does not change the verdict.
 - `secrets` scans a flattened temporary copy of the scope, so Gitleaks' default folder exclusions (such as `node_modules/` and `vendor/`) do not apply. This can add findings, never hide them. Files over 5,000,000 bytes are skipped and listed in the coverage with the reason.
 - Detected stacks without their own connector come out as a partial evaluation.
 - `github` talks only to `api.github.com` (GitHub Enterprise Server is not supported) and does not follow redirects, so a renamed repository needs its new name. A 404 from the Dependabot alerts and Immutable Releases endpoints counts as "off" only when the token has admin rights on the repository; otherwise it is `not_verified` or a `manual_review` item. Runners shared by an organization are not listed by the repository endpoint and go to `manual_review`. Lists are read up to 10 pages and 20 tag rulesets. The content of issues, comments and Actions logs is not scanned.
+- `android-artifact` reads `.apk` and `.aab` only (not `.apks`, `.xapk` or the v4 signature file), does not run MobSF, and has no rule for exported components yet. An AAB's signature is never verified cryptographically. When the manifest gives `debuggable` or `allowBackup` as a resource reference, the value is not resolved and the item is a partial `not_verified`; an absent `allowBackup` counts as on, as the platform does.
 - Content that exists only in history (large binaries, cloud client config) is not evaluated yet and shows up in `manual_review`.
 - `sast`, `patterns`, `actions` and the code part of `secure-defaults` look only at the working tree (tracked files, and untracked files that Git does not ignore), not at history. `secrets`, `forbidden-files`, `personal-data`, `authors`, `ai-traces` and `metadata` do look at history.
 - `metadata` reads PNG, JPEG, WebP and PDF only. In a PDF it reads the Info dictionary, uncompressed XMP and Flate-compressed metadata and object streams; an `/Author` stored as a separate object and other image formats (HEIC, TIFF, GIF) are not read.

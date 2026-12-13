@@ -8,6 +8,7 @@ use crate::ferramentas::executar::rodar_em;
 use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// O único host que o conector chama.
@@ -126,9 +127,60 @@ pub enum ErroHttp {
     Conexao,
 }
 
+/// Falha de um download de asset, sem texto do `ureq`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErroDownload {
+    Rede(ErroHttp),
+    /// Status que não é 200 nem redirecionamento.
+    Status(u16),
+    /// Redirecionamento para fora dos hosts de download do GitHub, ou sem `Location`.
+    Redirecionamento,
+    /// O corpo passou do limite pedido.
+    AcimaDoLimite,
+    /// Não foi possível gravar o arquivo de destino.
+    Gravacao,
+    /// O orquestrador pediu a parada (tempo-limite do validador).
+    Cancelado,
+}
+
+/// Hosts para onde o download de asset pode ser redirecionado (sempre em HTTPS e sem o token).
+pub const HOSTS_DE_DOWNLOAD: &[&str] = &[
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "github-releases.githubusercontent.com",
+];
+
+/// Tempo máximo de um download de asset.
+pub const TIMEOUT_DOWNLOAD: Duration = Duration::from_secs(300);
+
+/// `true` para `https://<host de HOSTS_DE_DOWNLOAD>/...`, sem usuário, senha nem porta.
+pub fn destino_permitido(url: &str) -> bool {
+    let Some(resto) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let host = resto.split(['/', '?', '#']).next().unwrap_or("");
+    HOSTS_DE_DOWNLOAD.contains(&host)
+}
+
 /// Um GET na API do GitHub. `caminho` começa com `/` e é relativo a `BASE_API`.
 pub trait ClienteHttp: Send + Sync {
     fn get(&self, caminho: &str, token: Option<&Token>) -> Result<Resposta, ErroHttp>;
+
+    /// Baixa o corpo binário de `caminho` (um asset: `/repos/{o}/{r}/releases/assets/{id}`) para
+    /// `destino`, com no máximo `limite` bytes. `cancelar` é conferido entre os pedaços do corpo: ligado,
+    /// o arquivo parcial é apagado e o download volta com [`ErroDownload::Cancelado`]. O padrão falha:
+    /// só o cliente real e os falsos dos testes que o implementam baixam algo.
+    fn baixar(
+        &self,
+        caminho: &str,
+        token: Option<&Token>,
+        destino: &Path,
+        limite: u64,
+        cancelar: &AtomicBool,
+    ) -> Result<u64, ErroDownload> {
+        let _ = (caminho, token, destino, limite, cancelar);
+        Err(ErroDownload::Rede(ErroHttp::Conexao))
+    }
 }
 
 /// O cliente real: só HTTPS, sem seguir redirecionamento (o 3xx volta como resposta), timeout por
@@ -194,5 +246,88 @@ impl ClienteHttp for ClienteUreq {
             limite_esgotado,
             escopos,
         })
+    }
+
+    /// O asset pela API (`Accept: application/octet-stream`, com o token) e, no máximo, um
+    /// redirecionamento para um host de [`HOSTS_DE_DOWNLOAD`], sem o token.
+    fn baixar(
+        &self,
+        caminho: &str,
+        token: Option<&Token>,
+        destino: &Path,
+        limite: u64,
+        cancelar: &AtomicBool,
+    ) -> Result<u64, ErroDownload> {
+        if !caminho.starts_with('/') {
+            return Err(ErroDownload::Rede(ErroHttp::Conexao));
+        }
+        let agente: ureq::Agent = ureq::Agent::config_builder()
+            .https_only(true)
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .timeout_global(Some(TIMEOUT_DOWNLOAD))
+            .user_agent(concat!("repoguard/", env!("CARGO_PKG_VERSION")))
+            .build()
+            .into();
+        let rede = |e: ureq::Error| {
+            ErroDownload::Rede(match e {
+                ureq::Error::Timeout(_) => ErroHttp::TempoEsgotado,
+                _ => ErroHttp::Conexao,
+            })
+        };
+        let mut req = agente
+            .get(format!("{BASE_API}{caminho}"))
+            .header("Accept", "application/octet-stream")
+            .header("X-GitHub-Api-Version", VERSAO_API);
+        if let Some(t) = token {
+            req = req.header("Authorization", format!("Bearer {}", t.valor()));
+        }
+        let mut r = req.call().map_err(rede)?;
+        if matches!(r.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            let local = r
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_string)
+                .ok_or(ErroDownload::Redirecionamento)?;
+            if !destino_permitido(&local) {
+                return Err(ErroDownload::Redirecionamento);
+            }
+            r = agente
+                .get(&local)
+                .header("Accept", "application/octet-stream")
+                .call()
+                .map_err(rede)?;
+        }
+        if r.status().as_u16() != 200 {
+            return Err(ErroDownload::Status(r.status().as_u16()));
+        }
+        let mut arquivo = std::fs::File::create(destino).map_err(|_| ErroDownload::Gravacao)?;
+        let mut leitor = r.body_mut().as_reader();
+        let mut pedaco = vec![0u8; 64 << 10];
+        let mut n: u64 = 0;
+        let resultado = loop {
+            if cancelar.load(Ordering::Relaxed) {
+                break Err(ErroDownload::Cancelado);
+            }
+            let lidos = match std::io::Read::read(&mut leitor, &mut pedaco) {
+                Ok(0) => break Ok(n),
+                Ok(k) => k,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break Err(ErroDownload::Rede(ErroHttp::Conexao)),
+            };
+            n += lidos as u64;
+            if n > limite {
+                break Err(ErroDownload::AcimaDoLimite);
+            }
+            if std::io::Write::write_all(&mut arquivo, &pedaco[..lidos]).is_err() {
+                break Err(ErroDownload::Gravacao);
+            }
+        };
+        if resultado.is_err() {
+            drop(arquivo);
+            let _ = std::fs::remove_file(destino);
+        }
+        resultado
     }
 }
