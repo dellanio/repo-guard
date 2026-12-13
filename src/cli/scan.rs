@@ -4,7 +4,7 @@ use repoguard::ferramentas::checagem::aviso;
 use repoguard::i18n::{Idioma, msg, t};
 use repoguard::modelo::Nivel;
 use repoguard::politica::LimiteFalha;
-use repoguard::relatorio::{Formato, renderizar, resumo};
+use repoguard::relatorio::{Formato, Relatorio, renderizar, resumo};
 use repoguard::scan::{OpcoesScan, executar_scan_com_aviso, hoje_utc};
 use std::io::Write;
 use std::path::PathBuf;
@@ -66,6 +66,9 @@ pub struct ArgsScan {
     /// Lowest severity that makes the scan fail; `never` always exits 0.
     #[arg(long = "fail-on", value_name = "LEVEL", value_enum)]
     pub fail_on: Option<FailOnArg>,
+    /// Also validate this GitHub repository's settings (the only way `scan` goes online).
+    #[arg(long = "github", value_name = "OWNER/REPO")]
+    pub github: Option<String>,
 }
 
 pub fn cmd_scan(a: ArgsScan, idioma: Idioma) -> ExitCode {
@@ -75,6 +78,7 @@ pub fn cmd_scan(a: ArgsScan, idioma: Idioma) -> ExitCode {
         visibilidade: visibilidade_da_flag(a.publico, a.privado),
         fail_on: a.fail_on.map(Into::into),
         idioma,
+        github: a.github,
     };
     let relatorio = match executar_scan_com_aviso(&opcoes, hoje_utc(), &|ausentes| {
         // No stderr, em qualquer formato: o stdout fica só com o relatório.
@@ -85,25 +89,36 @@ pub fn cmd_scan(a: ArgsScan, idioma: Idioma) -> ExitCode {
         Ok(r) => r,
         Err(e) => return erro_texto(idioma, &e.texto(idioma)),
     };
-    let formato = match a.format {
+    imprimir(&relatorio, a.format, a.out, idioma)
+}
+
+/// Imprime o relatório no formato pedido (ou grava em `out` e imprime só o resumo) e devolve o código
+/// de saída. O `github check` usa o mesmo caminho.
+pub fn imprimir(
+    relatorio: &Relatorio,
+    formato: FormatoArg,
+    out: Option<PathBuf>,
+    idioma: Idioma,
+) -> ExitCode {
+    let formato = match formato {
         FormatoArg::Text => Formato::Texto,
         FormatoArg::Json => Formato::Json,
         FormatoArg::Markdown => Formato::Markdown,
     };
-    match a.out {
+    match out {
         Some(arquivo) => {
-            let completo = renderizar(&relatorio, formato);
+            let completo = renderizar(relatorio, formato);
             if let Err(e) = std::fs::write(&arquivo, completo) {
                 return erro(idioma, &msg::scan_write_failed(e, arquivo.display()));
             }
-            print!("{}", resumo(&relatorio));
+            print!("{}", resumo(relatorio));
             println!(
                 "{}",
                 t(idioma, &msg::scan_report_written(arquivo.display()))
             );
         }
         None => {
-            print!("{}", renderizar(&relatorio, formato));
+            print!("{}", renderizar(relatorio, formato));
         }
     }
     let _ = std::io::stdout().flush();

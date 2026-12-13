@@ -1,6 +1,7 @@
 //! Orquestração do `scan`: junta configuração, escopo, stacks, validadores e política num relatório.
 
 use crate::conectores;
+use crate::conectores::github::{self, Acesso, Preparado};
 use crate::config::{ErroConfig, carregar_config, carregar_denylist};
 use crate::escopo::{Escopo, EstadoHistorico, descobrir_raiz, montar_escopo};
 use crate::ferramentas::checagem::{FerramentaAusente, checar};
@@ -10,7 +11,7 @@ use crate::politica::{LimiteFalha, avaliar};
 use crate::relatorio::{CoberturaEscopo, Relatorio};
 use crate::stack::{self, Stack};
 use crate::validador::{
-    Aplicabilidade, Contexto, VALIDADORES_ESPERADOS, aplicabilidade, executar_todos,
+    Aplicabilidade, Contexto, VALIDADORES_ESPERADOS, Validador, aplicabilidade, executar_todos,
 };
 use chrono::NaiveDate;
 use std::collections::HashSet;
@@ -29,12 +30,30 @@ pub struct OpcoesScan {
     pub fail_on: Option<LimiteFalha>,
     /// Idioma dos textos para pessoas do relatório (já escolhido por quem chama).
     pub idioma: Idioma,
+    /// `--github OWNER/REPO`: só com ele o `scan` fala com a API do GitHub (`github.repo` do
+    /// `.repoguard.yml` nunca deixa o `scan` online).
+    pub github: Option<String>,
+}
+
+/// Opções do `repoguard github check`.
+#[derive(Clone, Debug)]
+pub struct OpcoesGithub {
+    /// Pasta de onde vem o `.repoguard.yml` (alvo padrão, perfil, visibilidade e waivers).
+    pub pasta: PathBuf,
+    /// `OWNER/REPO` da linha de comando; sem ele vale `github.repo`.
+    pub alvo: Option<String>,
+    pub perfil: Option<Perfil>,
+    pub visibilidade: Option<Visibilidade>,
+    pub fail_on: Option<LimiteFalha>,
+    pub idioma: Idioma,
 }
 
 #[derive(Debug)]
 pub enum ErroScan {
     Config(ErroConfig),
     Escopo(Msg),
+    /// Alvo do GitHub inválido.
+    Github(Msg),
 }
 
 impl ErroScan {
@@ -42,7 +61,7 @@ impl ErroScan {
     pub fn texto(&self, idioma: Idioma) -> String {
         match self {
             ErroScan::Config(e) => e.texto(idioma),
-            ErroScan::Escopo(m) => t(idioma, m),
+            ErroScan::Escopo(m) | ErroScan::Github(m) => t(idioma, m),
         }
     }
 }
@@ -171,6 +190,101 @@ pub fn executar_scan(o: &OpcoesScan, hoje: NaiveDate) -> Result<Relatorio, ErroS
     executar_scan_com_aviso(o, hoje, &|_| {})
 }
 
+/// Visibilidade efetiva (§4.8): flag, `.repoguard.yml`, a API do GitHub, e por fim privada. Devolve
+/// também se foi informada e a observação de quando veio da API.
+fn visibilidade_efetiva(
+    flag: Option<Visibilidade>,
+    cfg: Option<Visibilidade>,
+    api: Option<Visibilidade>,
+) -> (Visibilidade, bool, Option<Msg>) {
+    match flag.or(cfg) {
+        Some(v) => (v, true, None),
+        None => match api {
+            Some(v) => (
+                v,
+                true,
+                Some(msg::github_visibility_from_api(nome_visibilidade(v))),
+            ),
+            None => (Visibilidade::Privada, false, None),
+        },
+    }
+}
+
+/// O `github check`: só a etapa GitHub, com o mesmo relatório do `scan` (cobertura local vazia,
+/// `history = not_scanned`). Sem nada validado (sem alvo ou 404), o código de saída é ao menos 2.
+pub fn executar_github_check(
+    o: &OpcoesGithub,
+    hoje: NaiveDate,
+    acesso: &dyn Fn() -> Acesso,
+) -> Result<Relatorio, ErroScan> {
+    let raiz = descobrir_raiz(&o.pasta).map_err(ErroScan::Escopo)?;
+    let cfg = carregar_config(&raiz)?;
+    let alvo = o.alvo.clone().or_else(|| cfg.github_repo.clone());
+    let Preparado {
+        validador,
+        nota,
+        visibilidade: vis_api,
+    } = github::etapa(alvo.as_deref(), acesso).map_err(ErroScan::Github)?;
+    let (visibilidade, visibilidade_informada, obs) =
+        visibilidade_efetiva(o.visibilidade, cfg.visibilidade, vis_api);
+    let perfil = o.perfil.or(cfg.perfil).unwrap_or(Perfil::Padrao);
+    let mut observacoes: Vec<Msg> = obs.into_iter().collect();
+    if let (Some(flag), Some(configurado)) = (o.perfil, cfg.perfil)
+        && posto(flag) < posto(configurado)
+    {
+        observacoes.push(msg::scan_profile_downgraded(
+            nome_perfil(configurado),
+            nome_perfil(flag),
+        ));
+    }
+    let escopo = Escopo::vazio(raiz);
+    let mut cobertura = CoberturaEscopo::de(&escopo);
+    cobertura.historico = "not_scanned";
+    let validado = validador.is_some();
+    let ctx = Arc::new(Contexto {
+        escopo,
+        stacks: vec![],
+        perfil,
+        visibilidade,
+        config: cfg.clone(),
+        denylist: None,
+    });
+    let lista: Vec<Box<dyn Validador>> = validador
+        .map(|g| vec![Box::new(g) as Box<dyn Validador>])
+        .unwrap_or_default();
+    // O executor acrescenta os validadores esperados que não rodaram; aqui só o GitHub conta.
+    let resultados: Vec<_> = executar_todos(lista, ctx, TEMPO_LIMITE)
+        .into_iter()
+        .filter(|r| r.id == github::ID)
+        .collect();
+    let mut avaliacao = avaliar(&resultados, perfil, visibilidade, &cfg, o.fail_on, hoje);
+    if !validado && o.fail_on != Some(LimiteFalha::Nunca) {
+        avaliacao.codigo_saida = avaliacao.codigo_saida.max(2);
+    }
+    let conferir_a_mao = resultados
+        .iter()
+        .flat_map(|r| r.conferir_a_mao.iter().cloned())
+        .collect();
+    Ok(Relatorio {
+        versao_repoguard: env!("CARGO_PKG_VERSION").to_string(),
+        perfil,
+        visibilidade,
+        visibilidade_informada,
+        avaliacao_parcial: vec![],
+        stacks: vec![],
+        cobertura,
+        ignorados: vec![],
+        resultados,
+        avaliacao,
+        nota_github: nota,
+        conferir_a_mao,
+        observacoes,
+        ferramentas_ausentes: vec![],
+        config: cfg,
+        idioma: o.idioma,
+    })
+}
+
 /// Como `executar_scan`, chamando `ao_faltar` com as ferramentas ausentes (lista não vazia) depois de
 /// montar o escopo e detectar as stacks, e antes de rodar os conectores.
 pub fn executar_scan_com_aviso(
@@ -178,17 +292,31 @@ pub fn executar_scan_com_aviso(
     hoje: NaiveDate,
     ao_faltar: &dyn Fn(&[FerramentaAusente]),
 ) -> Result<Relatorio, ErroScan> {
+    executar_scan_completo(o, hoje, ao_faltar, &Acesso::real)
+}
+
+/// Como `executar_scan_com_aviso`, com o acesso ao GitHub injetado (`acesso` só é chamado com
+/// `--github`).
+pub fn executar_scan_completo(
+    o: &OpcoesScan,
+    hoje: NaiveDate,
+    ao_faltar: &dyn Fn(&[FerramentaAusente]),
+    acesso: &dyn Fn() -> Acesso,
+) -> Result<Relatorio, ErroScan> {
     let raiz = descobrir_raiz(&o.caminho).map_err(ErroScan::Escopo)?;
     let cfg = carregar_config(&raiz)?;
+    // Só a flag: `github.repo` sozinho nunca deixa o `scan` online.
+    let Preparado {
+        validador: github,
+        nota: nota_github,
+        visibilidade: vis_api,
+    } = github::etapa(o.github.as_deref(), acesso).map_err(ErroScan::Github)?;
     let denylist = carregar_denylist()?;
     let escopo = montar_escopo(&o.caminho, &cfg.ignorados).map_err(ErroScan::Escopo)?;
     let stacks = stack::detectar(&escopo);
 
-    let visibilidade_informada = o.visibilidade.is_some() || cfg.visibilidade.is_some();
-    let visibilidade = o
-        .visibilidade
-        .or(cfg.visibilidade)
-        .unwrap_or(Visibilidade::Privada);
+    let (visibilidade, visibilidade_informada, obs_visibilidade) =
+        visibilidade_efetiva(o.visibilidade, cfg.visibilidade, vis_api);
     let perfil = o.perfil.or(cfg.perfil).unwrap_or(Perfil::Padrao);
 
     let implementados: Vec<&str> = conectores::todos().iter().map(|v| v.id()).collect();
@@ -205,7 +333,7 @@ pub fn executar_scan_com_aviso(
         ao_faltar(&ferramentas_ausentes);
     }
 
-    let mut observacoes = Vec::new();
+    let mut observacoes: Vec<Msg> = obs_visibilidade.into_iter().collect();
     if let (Some(flag), Some(configurado)) = (o.perfil, cfg.perfil)
         && posto(flag) < posto(configurado)
     {
@@ -233,7 +361,11 @@ pub fn executar_scan_com_aviso(
         &mut conferir_a_mao,
         &mut observacoes,
     );
-    let resultados = executar_todos(conectores::todos(), ctx, TEMPO_LIMITE);
+    let mut validadores = conectores::todos();
+    if let Some(g) = github {
+        validadores.push(Box::new(g));
+    }
+    let resultados = executar_todos(validadores, ctx, TEMPO_LIMITE);
     let avaliacao = avaliar(&resultados, perfil, visibilidade, &cfg, o.fail_on, hoje);
     conferir_a_mao.extend(
         resultados
@@ -252,7 +384,7 @@ pub fn executar_scan_com_aviso(
         ignorados,
         resultados,
         avaliacao,
-        nota_github: msg::report_github_not_validated(),
+        nota_github,
         conferir_a_mao,
         observacoes,
         ferramentas_ausentes,

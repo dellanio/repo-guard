@@ -1098,3 +1098,173 @@ fn waiver_alvo_github_cobre_critica_e_nao_verificado() {
     assert_eq!(r.avaliacao.nao_verificados_aceitos.len(), 1);
     assert_eq!(r.avaliacao.veredito, Veredito::ComRessalvas);
 }
+
+// ---- `github check` de ponta a ponta (biblioteca) e vazamento do token ----
+
+use repoguard::conectores::github::Acesso;
+use repoguard::relatorio::{Formato, Relatorio, renderizar};
+use repoguard::scan::{OpcoesGithub, executar_github_check};
+
+fn opcoes(pasta: &std::path::Path, alvo: Option<&str>) -> OpcoesGithub {
+    OpcoesGithub {
+        pasta: pasta.to_path_buf(),
+        alvo: alvo.map(str::to_string),
+        perfil: None,
+        visibilidade: None,
+        fail_on: None,
+        idioma: repoguard::i18n::Idioma::En,
+    }
+}
+
+fn check(o: &OpcoesGithub, c: ClienteFalso, com_token: bool) -> (Arc<ClienteFalso>, Relatorio) {
+    let cliente = Arc::new(c);
+    let dyn_cliente: Arc<dyn ClienteHttp> = cliente.clone();
+    let acesso = move || Acesso {
+        cliente: Arc::clone(&dyn_cliente),
+        token: com_token.then(token),
+    };
+    let r = executar_github_check(o, hoje(), &acesso).unwrap();
+    (cliente, r)
+}
+
+fn todas_as_saidas(r: &Relatorio) -> Vec<String> {
+    [Formato::Texto, Formato::Json, Formato::Markdown]
+        .into_iter()
+        .map(|f| renderizar(r, f))
+        .collect()
+}
+
+#[test]
+fn github_check_sem_alvo_fecha_com_a_nota_e_codigo_2() {
+    let d = tempfile::tempdir().unwrap();
+    let (c, r) = check(&opcoes(d.path(), None), ClienteFalso::default(), true);
+    assert!(c.pedidos().is_empty(), "sem alvo, nenhuma requisição");
+    let json = renderizar(&r, Formato::Json);
+    let v: Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(v["github"]["validated"], false);
+    assert_eq!(v["github"]["note"], "GitHub not validated: not provided");
+    assert_eq!(v["coverage"]["history"], "not_scanned");
+    assert_eq!(r.avaliacao.codigo_saida, 2);
+    assert!(
+        renderizar(&r, Formato::Texto)
+            .trim_end()
+            .ends_with("GitHub not validated: not provided")
+    );
+}
+
+#[test]
+fn github_check_usa_github_repo_do_yml_e_le_a_visibilidade_da_api() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(
+        d.path().join(".repoguard.yml"),
+        "github:\n  repo: dono/repo\n",
+    )
+    .unwrap();
+    let (c, r) = check(&opcoes(d.path(), None), tudo_certo("public"), true);
+    assert!(c.pediu(R));
+    assert_eq!(r.visibilidade, Visibilidade::Publica);
+    assert!(r.visibilidade_informada);
+    assert_eq!(
+        r.avaliacao.codigo_saida,
+        0,
+        "{}",
+        renderizar(&r, Formato::Texto)
+    );
+    let v: Value = serde_json::from_str(&renderizar(&r, Formato::Json)).unwrap();
+    assert_eq!(v["github"]["validated"], true);
+    assert_eq!(v["visibility"], "public");
+    let validadores = v["validators"].as_array().unwrap();
+    assert_eq!(validadores.len(), 1);
+    assert_eq!(validadores[0]["id"], "github");
+    let texto = renderizar(&r, Formato::Texto);
+    assert!(
+        texto.contains("visibility read from GitHub: public"),
+        "{texto}"
+    );
+    // A flag vence a API.
+    let mut o = opcoes(d.path(), None);
+    o.visibilidade = Some(Visibilidade::Privada);
+    let (_, r) = check(&o, tudo_certo("public"), true);
+    assert_eq!(r.visibilidade, Visibilidade::Privada);
+}
+
+#[test]
+fn github_check_404_fecha_com_a_nota_de_inexistente() {
+    let d = tempfile::tempdir().unwrap();
+    let (_, r) = check(
+        &opcoes(d.path(), Some("dono/repo")),
+        ClienteFalso::default(),
+        true,
+    );
+    let v: Value = serde_json::from_str(&renderizar(&r, Formato::Json)).unwrap();
+    assert_eq!(
+        v["github"]["note"],
+        "GitHub not validated: repository does not exist"
+    );
+    assert_eq!(v["github"]["validated"], false);
+    assert_eq!(r.avaliacao.codigo_saida, 2);
+}
+
+#[test]
+fn github_check_recusa_alvo_invalido() {
+    let d = tempfile::tempdir().unwrap();
+    let acesso = || Acesso {
+        cliente: Arc::new(ClienteFalso::default()),
+        token: None,
+    };
+    let e = executar_github_check(&opcoes(d.path(), Some("nao-e-alvo")), hoje(), &acesso)
+        .err()
+        .expect("alvo inválido é erro");
+    assert!(e.texto(repoguard::i18n::Idioma::En).contains("OWNER/REPO"));
+}
+
+/// Servidor que devolve o token em toda mensagem de erro: nada disso pode chegar às saídas.
+fn cliente_que_ecoa_o_token() -> ClienteFalso {
+    let eco = json!({"message": format!("Bad thing for {TOKEN_FALSO}"), "token": TOKEN_FALSO});
+    let mut c = tudo_certo("private");
+    for p in [
+        "/branches/main/protection",
+        "/vulnerability-alerts",
+        "/actions/permissions/workflow",
+        "/actions/permissions/fork-pr-contributor-approval",
+        "/actions/runners?per_page=100",
+        "/private-vulnerability-reporting",
+        "/immutable-releases",
+        "/issues?state=all&per_page=1",
+        "/rules/branches/main?per_page=100",
+    ] {
+        c = c.com(&format!("{R}{p}"), 403, eco.clone());
+    }
+    c.com(&format!("{R}/actions/runs?per_page=1"), 502, eco)
+}
+
+#[test]
+fn token_nunca_aparece_em_nenhuma_saida() {
+    let d = tempfile::tempdir().unwrap();
+    for (vis, perfil) in [
+        (Some(Visibilidade::Publica), Some(Perfil::Producao)),
+        (None, None),
+    ] {
+        let mut o = opcoes(d.path(), Some("dono/repo"));
+        o.visibilidade = vis;
+        o.perfil = perfil;
+        let (c, r) = check(&o, cliente_que_ecoa_o_token(), true);
+        assert!(
+            c.pedidos()
+                .iter()
+                .all(|(_, t)| t.as_deref() == Some(TOKEN_FALSO)),
+            "o token foi usado"
+        );
+        assert!(!r.avaliacao.nao_verificados.is_empty());
+        for s in todas_as_saidas(&r) {
+            assert!(!s.contains(TOKEN_FALSO), "token vazou:\n{s}");
+        }
+        assert!(!format!("{:?}", r.resultados).contains(TOKEN_FALSO));
+    }
+    // A consulta inicial falhando (401 com eco) também não vaza.
+    let c = ClienteFalso::default().com(R, 401, json!({"message": TOKEN_FALSO}));
+    let (_, r) = check(&opcoes(d.path(), Some("dono/repo")), c, true);
+    for s in todas_as_saidas(&r) {
+        assert!(!s.contains(TOKEN_FALSO), "token vazou:\n{s}");
+    }
+}

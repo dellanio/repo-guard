@@ -99,6 +99,38 @@ pub struct Preparado {
     pub visibilidade: Option<Visibilidade>,
 }
 
+/// Cliente HTTP e token de uma execução. O `scan` e o `github check` pedem um só quando há alvo, para que
+/// sem alvo nem o `gh` rode.
+pub struct Acesso {
+    pub cliente: Arc<dyn ClienteHttp>,
+    pub token: Option<Token>,
+}
+
+impl Acesso {
+    /// O acesso de verdade: `ureq` e o token do ambiente (variáveis ou `gh auth token`).
+    pub fn real() -> Acesso {
+        Acesso {
+            cliente: Arc::new(http::ClienteUreq::default()),
+            token: http::token_do_ambiente(),
+        }
+    }
+}
+
+/// A etapa GitHub de um relatório: sem alvo, só a nota; com alvo, confere `OWNER/REPO` (erro para a
+/// pessoa se inválido) e faz a consulta inicial.
+pub fn etapa(alvo: Option<&str>, acesso: &dyn Fn() -> Acesso) -> Result<Preparado, Msg> {
+    let Some(s) = alvo else {
+        return Ok(Preparado {
+            validador: None,
+            nota: nota_sem_alvo(),
+            visibilidade: None,
+        });
+    };
+    let alvo = Alvo::ler(s)?;
+    let Acesso { cliente, token } = acesso();
+    Ok(preparar(&alvo, cliente, token))
+}
+
 /// A nota quando não há alvo.
 pub fn nota_sem_alvo() -> Msg {
     msg::report_github_not_validated()
@@ -888,24 +920,24 @@ impl Verificacao<'_> {
         resto: &str,
         o_que: &Msg,
         permissao: &str,
-    ) -> Result<u64, NaoVerificado> {
+    ) -> Result<u64, Box<NaoVerificado>> {
         match self.api.contar(&self.caminho(resto)) {
             Ok(Contagem::Total(n)) => {
                 self.saida.cobertura.itens_varridos += 1;
                 Ok(n)
             }
-            Ok(Contagem::Recusada(l)) => Err(self.recusa(o_que, &l, permissao)),
-            Err(f) => Err(nv(o_que.clone(), motivo_da_falha(&f))),
+            Ok(Contagem::Recusada(l)) => Err(Box::new(self.recusa(o_que, &l, permissao))),
+            Err(f) => Err(Box::new(nv(o_que.clone(), motivo_da_falha(&f)))),
         }
     }
 
     fn inventario_e_armadilha(&mut self) {
         let o_hist = msg::github_area_history();
         let mut falhas: Vec<NaoVerificado> = Vec::new();
-        let mut anota = |r: Result<u64, NaoVerificado>| match r {
+        let mut anota = |r: Result<u64, Box<NaoVerificado>>| match r {
             Ok(n) => Some(n),
             Err(n) => {
-                falhas.push(n);
+                falhas.push(*n);
                 None
             }
         };
@@ -914,8 +946,8 @@ impl Verificacao<'_> {
                 self.saida.cobertura.itens_varridos += 1;
                 l.json["total_count"].as_u64()
             }
-            Ok(l) => anota(Err(self.recusa(&o_hist, &l, ACTIONS))),
-            Err(f) => anota(Err(nv(o_hist.clone(), motivo_da_falha(&f)))),
+            Ok(l) => anota(Err(Box::new(self.recusa(&o_hist, &l, ACTIONS)))),
+            Err(f) => anota(Err(Box::new(nv(o_hist.clone(), motivo_da_falha(&f))))),
         };
         let issues = anota(self.contagem("/issues?state=all&per_page=1", &o_hist, ISSUES));
         let prs = anota(self.contagem("/pulls?state=all&per_page=1", &o_hist, PULLS));

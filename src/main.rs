@@ -3,6 +3,7 @@ mod cli;
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 use cli::SAIDA_ERRO;
+use cli::github::AcaoGithub;
 use cli::idioma::{de_flag_ou_variavel, resolver_ou_sair};
 use cli::init::ArgsInit;
 use cli::scan::ArgsScan;
@@ -43,6 +44,11 @@ enum Comando {
         /// Rule id.
         #[arg(value_name = "RULE")]
         regra: String,
+    },
+    /// Check a repository's settings on GitHub (the only command that talks to api.github.com).
+    Github {
+        #[command(subcommand)]
+        acao: AcaoGithub,
     },
     /// Manage waivers (exceptions with an expiry date).
     Waiver {
@@ -118,6 +124,9 @@ fn executar() -> ExitCode {
         Comando::Waiver {
             acao: AcaoWaiver::List { caminho },
         } => caminho.clone(),
+        Comando::Github {
+            acao: AcaoGithub::Check(a),
+        } => a.caminho.clone(),
         Comando::Explain { .. } | Comando::Doctor { .. } => PathBuf::from("."),
     };
     let idioma = match resolver_ou_sair(cli.lang.as_deref(), &pasta) {
@@ -129,6 +138,9 @@ fn executar() -> ExitCode {
         Comando::Init(a) => cli::init::cmd_init(a, idioma),
         Comando::Detect { caminho } => cli::detect::cmd_detect(&caminho, idioma),
         Comando::Explain { regra } => cli::explain::cmd_explain(&regra, idioma),
+        Comando::Github {
+            acao: AcaoGithub::Check(a),
+        } => cli::github::cmd_github_check(a, idioma),
         Comando::Waiver { acao } => match acao {
             AcaoWaiver::Add(a) => cmd_waiver_add(a, idioma),
             AcaoWaiver::List { caminho } => cmd_waiver_list(&caminho, idioma),

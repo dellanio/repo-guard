@@ -50,6 +50,7 @@ pub(super) fn descricao_historico(r: &Relatorio) -> String {
     let m = match c.historico {
         "complete" => msg::report_history_complete(c.commits, c.notas, c.refs),
         "shallow" => msg::report_history_shallow(),
+        "not_scanned" => msg::github_history_not_scanned(),
         _ => msg::report_history_no_git(),
     };
     t(r.idioma, &m)
