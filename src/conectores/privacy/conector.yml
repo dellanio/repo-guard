@@ -2,7 +2,7 @@ id: privacy
 category: publication
 stacks: [universal]
 public_only: false
-status: planned
+status: active
 flavor: rust
 tools: []
 order: 100
@@ -15,3 +15,12 @@ rules:
     how_to_fix: "Create `PRIVACY.md` or an explicit README section about stored data and external connections."
     how_to_verify: "repoguard scan --format json (filter rule `privacy.missing-policy`)"
     sources: []
+
+messages:
+  privacy.sensitive_permission: "Android permission `{permission}` with no privacy policy"
+  privacy.firebase: "project uses Firebase with no privacy policy"
+  privacy.public_project: "public project with no `PRIVACY.md` and no privacy section or link in the README"
+  privacy.unread_files:
+    one: "{count} file needed for this check could not be read"
+    other: "{count} files needed for this check could not be read"
+  privacy.fix_unread_files: "check the files listed as outside the scan by hand"

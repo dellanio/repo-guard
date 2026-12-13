@@ -36,6 +36,8 @@ mod padrao_seguro;
 /// Público para os testes do parser, do mapeamento e do ambiente do Safe Anything.
 #[path = "patterns/mod.rs"]
 pub mod padroes;
+#[path = "privacy/mod.rs"]
+mod privacidade;
 /// Público para os testes dos detectores puros de rastro de IA.
 #[path = "ai-traces/mod.rs"]
 pub mod rastro_ia;
@@ -59,6 +61,7 @@ pub use licenses::Licenses;
 pub use metadados::Metadados;
 pub use padrao_seguro::PadraoSeguro;
 pub use padroes::Padroes;
+pub use privacidade::Privacidade;
 pub use rastro_ia::RastroIa;
 pub use segredos::Segredos;
 
@@ -85,6 +88,7 @@ pub fn todos() -> Vec<Box<dyn Validador>> {
         Box::new(Metadados),
         Box::new(PadraoSeguro),
         Box::new(Padroes),
+        Box::new(Privacidade),
         Box::new(RastroIa),
         Box::new(Segredos),
     ];

@@ -564,7 +564,11 @@ fn detect_lista_stacks_e_validadores() {
     rg(r.caminho()).arg("detect").assert().code(0).stdout(
         predicate::str::contains("github_actions")
             .and(predicate::str::contains("hygiene"))
-            .and(predicate::str::contains("not available yet")),
+            .and(predicate::str::contains("ai-traces: would run"))
+            .and(predicate::str::contains("metadata: would run"))
+            .and(predicate::str::contains("privacy: would run"))
+            // Sem Android, nenhum conector universal falta mais (o último saiu no Plano 2c-2).
+            .and(predicate::str::contains("not available yet").not()),
     );
 }
 

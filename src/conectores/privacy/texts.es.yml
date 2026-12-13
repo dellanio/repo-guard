@@ -5,3 +5,12 @@ privacy.missing-policy:
   title: "Sin política de privacidad"
   why: "Las apps sensibles, las apps con Firebase o cualquier proyecto público deben decir qué almacenan y a qué se conectan."
   how_to_fix: "Cree `PRIVACY.md` o una sección explícita del README sobre los datos almacenados y las conexiones externas."
+
+messages:
+  privacy.sensitive_permission: "permiso de Android `{permission}` sin política de privacidad"
+  privacy.firebase: "el proyecto usa Firebase sin política de privacidad"
+  privacy.public_project: "proyecto público sin `PRIVACY.md` y sin sección ni enlace de privacidad en el README"
+  privacy.unread_files:
+    one: "{count} archivo necesario para esta verificación no se pudo leer"
+    other: "{count} archivos necesarios para esta verificación no se pudieron leer"
+  privacy.fix_unread_files: "revise a mano los archivos listados como fuera del análisis"
