@@ -877,6 +877,7 @@ fn ferramenta_ausente_e_nao_verificado_com_a_correcao() {
         None,
         Instant::now() + Duration::from_secs(60),
         &[],
+        &[],
     )
     .unwrap_err();
     assert_eq!(e.chave(), "validator.tool_missing");
@@ -1154,4 +1155,31 @@ fn fora_da_cobertura_do_dono_com_a_ferramenta() {
         !saem.iter().any(|(_, a)| *a == "py/hash.py"),
         "o hash fraco em .py é do sast: {saem:?}"
     );
+}
+
+/// Dono desligado na configuração (`disabled`) não roda: o achado continua saindo como `patterns.*`.
+#[test]
+fn descarta_so_com_o_dono_ligado() {
+    use repoguard::conectores::padroes::descartada_no_contexto;
+    use repoguard::stack::Stack;
+    let m = "app/src/main/AndroidManifest.xml";
+    let st = [Stack::Android];
+    assert!(descartada_no_contexto(
+        "mobile.android-debuggable",
+        m,
+        &st,
+        &[]
+    ));
+    assert!(!descartada_no_contexto(
+        "mobile.android-debuggable",
+        m,
+        &st,
+        &["android-manifest".to_string()]
+    ));
+    assert!(descartada_no_contexto(
+        "mobile.android-debuggable",
+        m,
+        &st,
+        &["android-build".to_string()]
+    ));
 }

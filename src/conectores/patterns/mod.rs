@@ -125,6 +125,7 @@ impl Validador for Padroes {
             bin.as_deref(),
             Instant::now() + ORCAMENTO,
             &ctx.stacks,
+            &ctx.config.desligados,
         )
     }
 }
@@ -188,7 +189,19 @@ pub fn descartada(regra_sa: &str, caminho: &str) -> bool {
 /// Como `descartada`, e também exige que a stack do dono (se ele tiver uma) esteja em `stacks`: sem a
 /// stack o dono não roda, e o achado descartado sumiria calado.
 pub fn descartada_com_stacks(regra_sa: &str, caminho: &str, stacks: &[Stack]) -> bool {
+    descartada_no_contexto(regra_sa, caminho, stacks, &[])
+}
+
+/// Como `descartada_com_stacks`, e também exige que o dono não esteja desligado na configuração
+/// (`disabled`): desligado, ele não roda, e o achado descartado sumiria calado.
+pub fn descartada_no_contexto(
+    regra_sa: &str,
+    caminho: &str,
+    stacks: &[Stack],
+    desligados: &[String],
+) -> bool {
     descartada(regra_sa, caminho)
+        && dono_externo(regra_sa).is_some_and(|d| !desligados.iter().any(|x| x == d))
         && dono_externo(regra_sa)
             .and_then(esperado)
             .is_some_and(|e| e.stack.is_none_or(|s| stacks.contains(&s)))
@@ -476,6 +489,7 @@ pub fn varrer_ate(
     bin: Option<&Path>,
     prazo: Instant,
     stacks: &[Stack],
+    desligados: &[String],
 ) -> Result<SaidaValidador, Msg> {
     let bin = bin.ok_or_else(|| {
         msg::validator_tool_missing(FERRAMENTA, safe_anything().map_or("", |f| f.versao))
@@ -511,7 +525,13 @@ pub fn varrer_ate(
         aux.path(),
         resta.min(TIMEOUT_FERRAMENTA),
     )?;
-    montar_com_stacks(rel, &m.origens, m.pasta.path(), base, Some(stacks))
+    montar_com_stacks(
+        rel,
+        &m.origens,
+        m.pasta.path(),
+        base,
+        Some((stacks, desligados)),
+    )
 }
 
 /// Junta o relatório da ferramenta à cobertura de `base` (a da materialização):
@@ -532,14 +552,15 @@ pub fn montar(
     montar_com_stacks(rel, origens, pasta, base, None)
 }
 
-/// `montar` com as stacks detectadas: com `Some`, o descarte também exige a stack do dono
-/// (`descartada_com_stacks`); com `None`, só o caminho decide (`descartada`).
+/// `montar` com as stacks detectadas e os conectores desligados: com `Some`, o descarte também exige a
+/// stack do dono e o dono ligado (`descartada_no_contexto`); com `None`, só o caminho decide
+/// (`descartada`).
 pub fn montar_com_stacks(
     rel: RelatorioSA,
     origens: &[Origem],
     pasta: &Path,
     base: SaidaValidador,
-    stacks: Option<&[Stack]>,
+    contexto: Option<(&[Stack], &[String])>,
 ) -> Result<SaidaValidador, Msg> {
     let mut saida = base;
     let tabela: HashMap<&str, &Origem> = origens
@@ -561,8 +582,8 @@ pub fn montar_com_stacks(
         let Some(o) = achar(&a.caminho) else {
             continue;
         };
-        let descarta = match stacks {
-            Some(st) => descartada_com_stacks(&a.regra, &o.relativo_na_pasta, st),
+        let descarta = match contexto {
+            Some((st, des)) => descartada_no_contexto(&a.regra, &o.relativo_na_pasta, st, des),
             None => descartada(&a.regra, &o.relativo_na_pasta),
         };
         if descarta {
