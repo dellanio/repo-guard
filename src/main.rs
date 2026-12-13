@@ -3,6 +3,7 @@ mod cli;
 use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 use cli::SAIDA_ERRO;
+use cli::artifact::AcaoArtifact;
 use cli::github::AcaoGithub;
 use cli::idioma::{de_flag_ou_variavel, resolver_ou_sair};
 use cli::init::ArgsInit;
@@ -49,6 +50,11 @@ enum Comando {
     Github {
         #[command(subcommand)]
         acao: AcaoGithub,
+    },
+    /// Check published Android artifacts (APK and AAB), local or from GitHub Releases.
+    Artifact {
+        #[command(subcommand)]
+        acao: AcaoArtifact,
     },
     /// Manage waivers (exceptions with an expiry date).
     Waiver {
@@ -127,6 +133,9 @@ fn executar() -> ExitCode {
         Comando::Github {
             acao: AcaoGithub::Check(a),
         } => a.caminho.clone(),
+        Comando::Artifact {
+            acao: AcaoArtifact::Check(a),
+        } => a.caminho.clone(),
         Comando::Explain { .. } | Comando::Doctor { .. } => PathBuf::from("."),
     };
     let idioma = match resolver_ou_sair(cli.lang.as_deref(), &pasta) {
@@ -141,6 +150,9 @@ fn executar() -> ExitCode {
         Comando::Github {
             acao: AcaoGithub::Check(a),
         } => cli::github::cmd_github_check(a, idioma),
+        Comando::Artifact {
+            acao: AcaoArtifact::Check(a),
+        } => cli::artifact::cmd_artifact_check(a, idioma),
         Comando::Waiver { acao } => match acao {
             AcaoWaiver::Add(a) => cmd_waiver_add(a, idioma),
             AcaoWaiver::List { caminho } => cmd_waiver_list(&caminho, idioma),

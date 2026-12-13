@@ -12,6 +12,7 @@ pub mod apksigner;
 pub mod artefato;
 pub mod assinatura;
 pub mod axml;
+pub mod comando;
 pub mod der;
 pub mod manifesto;
 pub mod proto;

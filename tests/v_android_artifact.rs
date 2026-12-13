@@ -1011,3 +1011,69 @@ fn redirecionamento_so_para_hosts_de_download_do_github() {
         "https://example.com/objects.githubusercontent.com"
     ));
 }
+
+// ---- apksigner ----
+
+use repoguard::conectores::android_artifact::apksigner::{Comando, procurar};
+use std::ffi::OsString;
+
+fn vars(pares: Vec<(&'static str, OsString)>) -> impl Fn(&str) -> Option<OsString> {
+    move |n: &str| pares.iter().find(|(k, _)| *k == n).map(|(_, v)| v.clone())
+}
+
+#[test]
+fn apksigner_no_path_absoluto_e_no_build_tools_mais_novo() {
+    let d = tempfile::tempdir().unwrap();
+    let bin = d.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("apksigner"), b"#!/bin/sh\n").unwrap();
+    let path = std::env::join_paths([&bin]).unwrap();
+    assert_eq!(
+        procurar(&vars(vec![("PATH", path)]), false),
+        Some(Comando::Direto(bin.join("apksigner")))
+    );
+    // Entrada relativa do PATH nunca conta.
+    let rel = std::env::join_paths([Path::new("bin")]).unwrap();
+    assert_eq!(procurar(&vars(vec![("PATH", rel)]), false), None);
+    // build-tools: a maior versão vence.
+    let sdk = d.path().join("sdk");
+    for v in ["30.0.3", "34.0.0", "9.0.0"] {
+        let p = sdk.join("build-tools").join(v);
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(p.join("apksigner"), b"").unwrap();
+    }
+    assert_eq!(
+        procurar(&vars(vec![("ANDROID_HOME", sdk.clone().into())]), false),
+        Some(Comando::Direto(sdk.join("build-tools/34.0.0/apksigner")))
+    );
+}
+
+#[test]
+fn no_windows_o_bat_vira_java_jar_e_sem_java_fica_ausente() {
+    let d = tempfile::tempdir().unwrap();
+    let bt = d.path().join("sdk/build-tools/35.0.0");
+    std::fs::create_dir_all(bt.join("lib")).unwrap();
+    std::fs::write(bt.join("apksigner.bat"), b"@echo off\n").unwrap();
+    std::fs::write(bt.join("lib/apksigner.jar"), b"PK").unwrap();
+    let sdk: OsString = d.path().join("sdk").into();
+    assert_eq!(
+        procurar(&vars(vec![("ANDROID_HOME", sdk.clone())]), true),
+        None
+    );
+    let java = d.path().join("jdk");
+    std::fs::create_dir_all(java.join("bin")).unwrap();
+    std::fs::write(java.join("bin/java.exe"), b"").unwrap();
+    assert_eq!(
+        procurar(
+            &vars(vec![
+                ("ANDROID_HOME", sdk),
+                ("JAVA_HOME", java.clone().into())
+            ]),
+            true
+        ),
+        Some(Comando::Jar {
+            java: java.join("bin").join("java.exe"),
+            jar: bt.join("lib").join("apksigner.jar"),
+        })
+    );
+}
