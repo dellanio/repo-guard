@@ -17,6 +17,9 @@ pub mod licenses;
 /// Público para os testes das regras próprias e da leitura do zizmor e do actionlint.
 #[path = "actions/mod.rs"]
 pub mod actions;
+/// Público para os testes dos leitores de APK e AAB.
+#[path = "android-artifact/mod.rs"]
+pub mod android_artifact;
 #[path = "forbidden-files/mod.rs"]
 mod arquivos_proibidos;
 #[path = "authors/mod.rs"]
