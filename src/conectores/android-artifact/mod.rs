@@ -1,13 +1,44 @@
 //! Conector `android-artifact` (§4.4 do desenho): lê o APK ou AAB publicado, em Rust e sem Java, e
 //! aponta certificado de debug, `debuggable`, `allowBackup`, APK sem assinatura v2/v3, artefato
 //! defasado e, em público, Releases antigos inseguros.
+//!
+//! Fontes: arquivos (`repoguard artifact check`), o último Release do GitHub (`scan --github` numa
+//! stack Android e `artifact check --github`) ou nenhuma (o `scan` offline). A coleta (listar, baixar,
+//! ler e verificar) acontece uma vez, no `aplica`, para que "nenhum artefato" possa sair como `pulado`
+//! em `poc`/`standard` e como `not_verified` em `production`. Os downloads vão para uma pasta temporária
+//! apagada ao fim da coleta.
 
+pub mod apksigner;
 pub mod artefato;
 pub mod assinatura;
 pub mod axml;
 pub mod der;
 pub mod manifesto;
 pub mod proto;
+pub mod releases;
+pub mod versao;
+
+pub use apksigner::ResultadoApksigner;
+use artefato::{Leitura, MAX_ARQUIVO, Parte, Tipo, ler_arquivo};
+use manifesto::Campo;
+use releases::{FonteGithub, Release};
+use versao::{Defasagem, VersaoCodigo, comparar, versao_do_codigo};
+
+use crate::conectores::github::api::Api;
+use crate::escopo::Escopo;
+use crate::i18n::{Msg, msg};
+use crate::modelo::{
+    Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Perfil, Texto, Visibilidade,
+};
+use crate::stack::Stack;
+use crate::validador::{Contexto, SaidaValidador, Validador};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+
+pub const ID: &str = "android-artifact";
+
+/// Teto de bytes baixados numa execução.
+pub const MAX_DOWNLOAD_TOTAL: u64 = 1 << 30;
 
 /// Por que uma leitura parou. O texto é um código técnico em inglês (`"der: length past end"`), que
 /// entra como argumento da mensagem do relatório.
@@ -19,4 +50,606 @@ pub enum Falha {
     Limite(&'static str),
     /// Forma válida que este leitor não trata (ZIP64, por exemplo).
     NaoSuportado(&'static str),
+}
+
+impl Falha {
+    fn detalhe(self) -> &'static str {
+        match self {
+            Falha::Malformado(d) | Falha::Limite(d) | Falha::NaoSuportado(d) => d,
+        }
+    }
+}
+
+/// Um artefato local pedido no `artifact check`.
+#[derive(Clone, Debug)]
+pub struct Entrada {
+    /// Caminho absoluto.
+    pub caminho: PathBuf,
+    /// Como aparece no relatório: só o nome do arquivo (o caminho pode ter o nome da pessoa).
+    pub nome: String,
+    pub tipo: Tipo,
+}
+
+impl Entrada {
+    /// Confere a extensão (`.apk` ou `.aab`) e que o arquivo existe.
+    pub fn do_caminho(caminho: &Path) -> Result<Entrada, Msg> {
+        let nome = caminho
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let tipo = Tipo::do_nome(&nome)
+            .ok_or_else(|| msg::android_artifact_cli_bad_extension(caminho.display()))?;
+        if !caminho.is_file() {
+            return Err(msg::android_artifact_cli_missing_file(caminho.display()));
+        }
+        let caminho = std::path::absolute(caminho)
+            .map_err(|_| msg::android_artifact_cli_missing_file(caminho.display()))?;
+        Ok(Entrada {
+            caminho,
+            nome,
+            tipo,
+        })
+    }
+}
+
+/// Quem verifica a assinatura de um `.apk` (o `apksigner`, ou um falso nos testes).
+pub type Verificador = Arc<dyn Fn(&Path) -> ResultadoApksigner + Send + Sync>;
+
+fn verificador_real() -> Verificador {
+    Arc::new(|apk: &Path| match apksigner::localizar() {
+        Some(c) => apksigner::verificar(&c, apk),
+        None => ResultadoApksigner::Ausente,
+    })
+}
+
+/// Um artefato lido, com a origem.
+struct Avaliado {
+    /// Nome no relatório: o arquivo, ou `<tag>/<asset>`.
+    nome: String,
+    leitura: Leitura,
+    verificacao: ResultadoApksigner,
+    release: Option<Release>,
+}
+
+/// O que a coleta juntou.
+#[derive(Default)]
+struct Coleta {
+    /// `aplica` devolve `false` com este motivo.
+    pulado: Option<Msg>,
+    /// Falha que impede o validador inteiro.
+    erro: Option<Msg>,
+    /// Sem artefato para avaliar: o motivo (vira `not_verified` em `production`).
+    sem_artefato: Option<Msg>,
+    atuais: Vec<Avaliado>,
+    /// Releases antigos (só em público), cada um com os artefatos lidos.
+    antigos: Vec<(Release, Vec<Avaliado>)>,
+    nao_verificados: Vec<NaoVerificado>,
+}
+
+/// O validador `android-artifact`.
+pub struct AndroidArtifact {
+    arquivos: Vec<Entrada>,
+    github: Option<FonteGithub>,
+    /// No `scan`, só roda com a stack Android; no `artifact check`, sempre.
+    exige_stack: bool,
+    verificador: Verificador,
+    coleta: OnceLock<Coleta>,
+}
+
+impl AndroidArtifact {
+    /// A instância do `scan` offline: sem fonte, só numa stack Android.
+    pub fn padrao() -> Self {
+        Self {
+            arquivos: vec![],
+            github: None,
+            exige_stack: true,
+            verificador: verificador_real(),
+            coleta: OnceLock::new(),
+        }
+    }
+
+    /// A instância do `artifact check`: estes arquivos, em qualquer pasta.
+    pub fn de_arquivos(arquivos: Vec<Entrada>) -> Self {
+        Self {
+            arquivos,
+            exige_stack: false,
+            ..Self::padrao()
+        }
+    }
+
+    /// Acrescenta o último Release (e, em público, os N mais recentes) do GitHub.
+    pub fn com_github(mut self, fonte: FonteGithub) -> Self {
+        self.github = Some(fonte);
+        self
+    }
+
+    pub fn com_verificador(mut self, v: Verificador) -> Self {
+        self.verificador = v;
+        self
+    }
+
+    fn coletar(&self, ctx: &Contexto) -> &Coleta {
+        self.coleta.get_or_init(|| {
+            let mut c = Coleta::default();
+            if self.exige_stack && !ctx.stacks.contains(&Stack::Android) {
+                c.pulado = Some(msg::android_artifact_not_android());
+                return c;
+            }
+            for e in &self.arquivos {
+                let leitura = ler_arquivo(&e.caminho, e.tipo);
+                let verificacao = self.verificar(e.tipo, &e.caminho, &leitura);
+                c.atuais.push(Avaliado {
+                    nome: e.nome.clone(),
+                    leitura,
+                    verificacao,
+                    release: None,
+                });
+            }
+            if let Some(g) = &self.github {
+                self.coletar_github(g, ctx, &mut c);
+            }
+            if c.erro.is_none() && c.atuais.is_empty() {
+                let motivo = c
+                    .sem_artefato
+                    .clone()
+                    .unwrap_or_else(msg::android_artifact_no_artifact);
+                if ctx.perfil == Perfil::Producao {
+                    c.sem_artefato = Some(motivo);
+                } else {
+                    c.pulado = Some(motivo);
+                }
+            }
+            c
+        })
+    }
+
+    fn verificar(&self, tipo: Tipo, caminho: &Path, l: &Leitura) -> ResultadoApksigner {
+        if tipo != Tipo::Apk || l.certificados.is_empty() {
+            return ResultadoApksigner::Ausente;
+        }
+        (self.verificador)(caminho)
+    }
+
+    fn coletar_github(&self, g: &FonteGithub, ctx: &Contexto, c: &mut Coleta) {
+        let api = Api::new(g.cliente.as_ref(), g.token.as_ref());
+        if let Err(m) = releases::conferir_repositorio(&api, &g.alvo) {
+            c.erro = Some(m);
+            return;
+        }
+        let ultimo = match releases::ler_ultimo(&api, &g.alvo) {
+            Ok(Some(r)) => r,
+            Ok(None) => {
+                c.sem_artefato = Some(msg::android_artifact_no_release(&g.alvo));
+                return;
+            }
+            Err(m) => {
+                c.erro = Some(m);
+                return;
+            }
+        };
+        if ultimo.assets.is_empty() {
+            c.sem_artefato = Some(msg::android_artifact_no_asset(&ultimo.tag));
+        }
+        let Ok(pasta) = tempfile::Builder::new()
+            .prefix("repoguard-artefato")
+            .tempdir()
+        else {
+            c.erro = Some(msg::android_artifact_download_failed(
+                "cannot create a temporary folder",
+            ));
+            return;
+        };
+        let mut baixa = Baixa {
+            fonte: g,
+            pasta: pasta.path(),
+            n: 0,
+            orcamento: MAX_DOWNLOAD_TOTAL,
+        };
+        let atuais = self.baixar_release(&mut baixa, &ultimo, c, true);
+        c.atuais.extend(atuais);
+        if ctx.visibilidade == Visibilidade::Publica {
+            match releases::ler_recentes(&api, &g.alvo, ctx.config.releases_publicos) {
+                Ok(lista) => {
+                    for r in lista.into_iter().filter(|r| r.id != ultimo.id) {
+                        let lidos = self.baixar_release(&mut baixa, &r, c, false);
+                        c.antigos.push((r, lidos));
+                    }
+                }
+                Err(m) => c.nao_verificados.push(nv(
+                    Texto::Msg(msg::android_artifact_old_releases()),
+                    m,
+                    msg::android_artifact_fix_releases(),
+                )),
+            }
+        }
+        // `pasta` sai de escopo aqui: os downloads somem antes do relatório.
+    }
+
+    /// Baixa e lê os assets de um Release. Só os do último passam pelo `apksigner`.
+    fn baixar_release(
+        &self,
+        b: &mut Baixa<'_>,
+        r: &Release,
+        c: &mut Coleta,
+        verificar: bool,
+    ) -> Vec<Avaliado> {
+        let mut lidos = Vec::new();
+        for a in &r.assets {
+            let nome = format!("{}/{}", r.tag, a.nome);
+            let pular = |c: &mut Coleta, m: Msg| {
+                c.nao_verificados.push(nv(
+                    Texto::literal(&nome),
+                    m,
+                    msg::android_artifact_fix_download(),
+                ))
+            };
+            if a.tamanho > MAX_ARQUIVO {
+                pular(c, msg::android_artifact_too_large(MAX_ARQUIVO >> 20));
+                continue;
+            }
+            if a.tamanho > b.orcamento {
+                pular(
+                    c,
+                    msg::android_artifact_total_limit(MAX_DOWNLOAD_TOTAL >> 20),
+                );
+                continue;
+            }
+            b.n += 1;
+            let ext = match a.tipo {
+                Tipo::Apk => "apk",
+                Tipo::Aab => "aab",
+            };
+            let destino = b.pasta.join(format!("{}.{ext}", b.n));
+            let caminho = format!("/repos/{}/releases/assets/{}", b.fonte.alvo, a.id);
+            let limite = MAX_ARQUIVO.min(b.orcamento);
+            match b
+                .fonte
+                .cliente
+                .baixar(&caminho, b.fonte.token.as_ref(), &destino, limite)
+            {
+                Ok(bytes) => {
+                    b.orcamento = b.orcamento.saturating_sub(bytes);
+                    let leitura = ler_arquivo(&destino, a.tipo);
+                    let verificacao = if verificar {
+                        self.verificar(a.tipo, &destino, &leitura)
+                    } else {
+                        ResultadoApksigner::Ausente
+                    };
+                    let _ = std::fs::remove_file(&destino);
+                    lidos.push(Avaliado {
+                        nome,
+                        leitura,
+                        verificacao,
+                        release: Some(r.clone()),
+                    });
+                }
+                Err(e) => {
+                    let _ = std::fs::remove_file(&destino);
+                    pular(c, releases::motivo_do_download(e, limite >> 20));
+                }
+            }
+        }
+        lidos
+    }
+}
+
+/// Estado dos downloads de uma coleta.
+struct Baixa<'a> {
+    fonte: &'a FonteGithub,
+    pasta: &'a Path,
+    /// Contador para o nome do arquivo temporário (nunca o nome do asset).
+    n: usize,
+    /// Bytes que ainda podem ser baixados.
+    orcamento: u64,
+}
+
+fn nv(o_que: Texto, motivo: Msg, como_resolver: Msg) -> NaoVerificado {
+    NaoVerificado {
+        validador: ID.to_string(),
+        o_que,
+        motivo,
+        como_resolver,
+    }
+}
+
+fn nome_da_parte(p: Parte) -> &'static str {
+    match p {
+        Parte::Arquivo => "file",
+        Parte::Manifesto => "manifest",
+        Parte::Assinatura => "signing block",
+        Parte::Certificado => "certificate",
+    }
+}
+
+fn critica(regra: &str, arquivo: &str, evidencia: Msg) -> Critica {
+    Critica {
+        regra: regra.to_string(),
+        nivel_origem: None,
+        local: Local {
+            grupo: Grupo::Artefato,
+            arquivo: Some(arquivo.to_string()),
+            linha: None,
+            commit: None,
+        },
+        evidencia: Evidencia::msg(evidencia),
+        ferramenta: "repo-guard".to_string(),
+    }
+}
+
+/// Data `AAAA-MM-DD` de um `published_at` RFC 3339.
+fn data_do_release(r: &Release) -> Option<String> {
+    let p = r.publicado_em.as_deref()?;
+    chrono::DateTime::parse_from_rfc3339(p)
+        .ok()
+        .map(|d| d.naive_utc().date().to_string())
+}
+
+/// Problemas que tornam um Release antigo inseguro: `debuggable` e certificado de debug.
+fn problemas_antigos(l: &Leitura) -> Vec<&'static str> {
+    let mut v = Vec::new();
+    if l.manifesto
+        .as_ref()
+        .is_some_and(|m| m.debuggable == Campo::Valor(true))
+    {
+        v.push("debuggable");
+    }
+    if l.certificados.iter().any(|c| c.e_debug()) {
+        v.push("CN=Android Debug");
+    }
+    v
+}
+
+impl Validador for AndroidArtifact {
+    fn id(&self) -> &'static str {
+        ID
+    }
+
+    fn aplica(&self, ctx: &Contexto) -> bool {
+        self.coletar(ctx).pulado.is_none()
+    }
+
+    fn motivo_nao_aplica(&self) -> Msg {
+        self.coleta
+            .get()
+            .and_then(|c| c.pulado.clone())
+            .unwrap_or_else(msg::validator_not_applicable)
+    }
+
+    fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
+        let c = self.coletar(ctx);
+        if let Some(e) = &c.erro {
+            return Err(e.clone());
+        }
+        if let Some(m) = &c.sem_artefato
+            && c.atuais.is_empty()
+        {
+            return Err(m.clone());
+        }
+        let mut s = SaidaValidador {
+            nao_verificados: c.nao_verificados.clone(),
+            ..Default::default()
+        };
+        let codigo = versao_do_codigo(&ctx.escopo);
+        let head = crate::escopo::data_do_head(&ctx.escopo.raiz);
+        for a in &c.atuais {
+            avaliar(a, codigo.as_ref(), head.as_deref(), &mut s);
+        }
+        for (r, lidos) in &c.antigos {
+            let mut problemas: Vec<&str> = Vec::new();
+            let mut assets: Vec<&str> = Vec::new();
+            for a in lidos {
+                registrar_falhas(a, &mut s);
+                if a.leitura.leu_algo() {
+                    s.cobertura.itens_varridos += 1;
+                }
+                let p = problemas_antigos(&a.leitura);
+                if !p.is_empty() {
+                    assets.push(a.nome.rsplit('/').next().unwrap_or(&a.nome));
+                    for x in p {
+                        if !problemas.contains(&x) {
+                            problemas.push(x);
+                        }
+                    }
+                }
+            }
+            if !problemas.is_empty() {
+                s.criticas.push(critica(
+                    "android-artifact.insecure-old-release",
+                    &r.tag,
+                    msg::android_artifact_evidence_old_release(
+                        &r.tag,
+                        problemas.join(", "),
+                        assets.join(", "),
+                    ),
+                ));
+            }
+        }
+        Ok(s)
+    }
+}
+
+fn registrar_falhas(a: &Avaliado, s: &mut SaidaValidador) {
+    for (parte, f) in &a.leitura.falhas {
+        s.nao_verificados.push(nv(
+            Texto::literal(&a.nome),
+            msg::android_artifact_unreadable(nome_da_parte(*parte), f.detalhe()),
+            msg::android_artifact_fix_unreadable(),
+        ));
+    }
+}
+
+/// As regras de um artefato atual (local ou do último Release).
+fn avaliar(
+    a: &Avaliado,
+    codigo: Option<&VersaoCodigo>,
+    head: Option<&str>,
+    s: &mut SaidaValidador,
+) {
+    let l = &a.leitura;
+    registrar_falhas(a, s);
+    if !l.leu_algo() {
+        return;
+    }
+    s.cobertura.itens_varridos += 1;
+    let nome = a.nome.as_str();
+    let falhou = |p: Parte| l.falhas.iter().any(|(x, _)| *x == p);
+
+    if let Some(c) = l.certificados.iter().find(|c| c.e_debug()) {
+        s.criticas.push(critica(
+            "android-artifact.debug-certificate",
+            nome,
+            msg::android_artifact_evidence_debug_certificate(c.subject_texto()),
+        ));
+    }
+    if let Some(m) = &l.manifesto {
+        match m.debuggable {
+            Campo::Valor(true) => s.criticas.push(critica(
+                "android-artifact.debuggable",
+                nome,
+                msg::android_artifact_evidence_debuggable(),
+            )),
+            Campo::Referencia(r) => s.nao_verificados.push(nv(
+                Texto::literal(nome),
+                msg::android_artifact_unresolved("debuggable", format!("{r:#010x}")),
+                msg::android_artifact_fix_unresolved(),
+            )),
+            _ => {}
+        }
+        match m.allow_backup {
+            Campo::Valor(true) => s.criticas.push(critica(
+                "android-artifact.allow-backup",
+                nome,
+                msg::android_artifact_evidence_allow_backup(),
+            )),
+            Campo::Ausente => s.criticas.push(critica(
+                "android-artifact.allow-backup",
+                nome,
+                msg::android_artifact_evidence_allow_backup_default(),
+            )),
+            Campo::Referencia(r) => s.nao_verificados.push(nv(
+                Texto::literal(nome),
+                msg::android_artifact_unresolved("allowBackup", format!("{r:#010x}")),
+                msg::android_artifact_fix_unresolved(),
+            )),
+            Campo::Valor(false) => {}
+        }
+    }
+    if l.tipo == Tipo::Apk
+        && !l.v2
+        && !l.v3
+        && !falhou(Parte::Assinatura)
+        && !falhou(Parte::Arquivo)
+    {
+        let ev = if l.v1 {
+            msg::android_artifact_evidence_v1_only()
+        } else {
+            msg::android_artifact_evidence_unsigned()
+        };
+        s.criticas.push(critica(
+            "android-artifact.missing-v2-v3-signature",
+            nome,
+            ev,
+        ));
+    }
+    verificacao_criptografica(a, s);
+    defasagem(a, codigo, head, s);
+}
+
+/// Sem `apksigner` (e sempre no `.aab`), o certificado foi lido mas a assinatura não foi conferida.
+fn verificacao_criptografica(a: &Avaliado, s: &mut SaidaValidador) {
+    let l = &a.leitura;
+    let nome = a.nome.as_str();
+    let item = |motivo: Msg, como: Msg| nv(Texto::literal(nome), motivo, como);
+    if l.certificados.is_empty() {
+        let falhou_cert = l.falhas.iter().any(|(p, _)| *p == Parte::Certificado);
+        if l.tipo == Tipo::Aab && !falhou_cert {
+            s.nao_verificados.push(item(
+                msg::android_artifact_no_certificate(),
+                msg::android_artifact_fix_aab_signature(),
+            ));
+        }
+        return;
+    }
+    if l.tipo == Tipo::Aab {
+        s.nao_verificados.push(item(
+            msg::android_artifact_signature_not_verified(),
+            msg::android_artifact_fix_aab_signature(),
+        ));
+        return;
+    }
+    match &a.verificacao {
+        ResultadoApksigner::Verificado => {}
+        ResultadoApksigner::Ausente => s.nao_verificados.push(item(
+            msg::android_artifact_signature_not_verified(),
+            msg::android_artifact_fix_apksigner(),
+        )),
+        ResultadoApksigner::Recusado(codigo) => s.nao_verificados.push(item(
+            msg::android_artifact_apksigner_rejected(
+                codigo.map_or_else(|| "-".to_string(), |c| c.to_string()),
+            ),
+            msg::android_artifact_fix_apksigner_rejected(),
+        )),
+        ResultadoApksigner::Falhou(e) => s.nao_verificados.push(item(
+            msg::android_artifact_apksigner_failed(e),
+            msg::android_artifact_fix_apksigner(),
+        )),
+    }
+}
+
+/// `outdated` só quando os dois lados têm versão; senão, uma nota em "fora da varredura".
+fn defasagem(
+    a: &Avaliado,
+    codigo: Option<&VersaoCodigo>,
+    head: Option<&str>,
+    s: &mut SaidaValidador,
+) {
+    let Some(m) = &a.leitura.manifesto else {
+        return;
+    };
+    let fora = |motivo: Msg| ItemFora {
+        o_que: Texto::Msg(msg::android_artifact_staleness(&a.nome)),
+        motivo,
+    };
+    let Some(cod) = codigo else {
+        s.cobertura
+            .fora
+            .push(fora(msg::android_artifact_code_version_unknown()));
+        return;
+    };
+    let art_codigo = m.version_code.valor().copied();
+    let art_nome = m.version_name.valor().map(String::as_str);
+    match comparar(art_codigo, art_nome, cod) {
+        Defasagem::EmDia => {}
+        Defasagem::Desconhecida => s
+            .cobertura
+            .fora
+            .push(fora(msg::android_artifact_artifact_version_unknown())),
+        Defasagem::Defasado { artefato, codigo } => {
+            let release = a.release.as_ref().and_then(data_do_release);
+            let ev = match (release, head) {
+                (Some(r), Some(h)) => msg::android_artifact_evidence_outdated_dates(
+                    artefato,
+                    codigo,
+                    &cod.arquivo,
+                    r,
+                    h,
+                ),
+                _ => msg::android_artifact_evidence_outdated(artefato, codigo, &cod.arquivo),
+            };
+            s.criticas
+                .push(critica("android-artifact.outdated", &a.nome, ev));
+        }
+    }
+}
+
+/// O escopo para a defasagem no `artifact check`: o da pasta pedida, só se ela estiver num repositório
+/// Git (sem Git, varrer a pasta inteira poderia ser a pasta pessoal).
+pub fn escopo_do_codigo(pasta: &Path) -> Escopo {
+    match crate::escopo::descobrir_raiz(pasta) {
+        Ok(raiz) if raiz.join(".git").exists() => {
+            crate::escopo::montar_escopo(pasta, &[]).unwrap_or_else(|_| Escopo::vazio(raiz))
+        }
+        Ok(raiz) => Escopo::vazio(raiz),
+        Err(_) => Escopo::vazio(pasta.to_path_buf()),
+    }
 }

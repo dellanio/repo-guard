@@ -790,3 +790,12 @@ mod testes {
         assert!(o.permissions.config.git);
     }
 }
+
+/// Data (`AAAA-MM-DD`, UTC) do commit do HEAD do repositório em `raiz`, aberto com as mesmas opções do
+/// escopo (nada executado). `None` sem Git, sem HEAD ou em erro. Usada pela defasagem do
+/// `android-artifact`.
+pub fn data_do_head(raiz: &Path) -> Option<String> {
+    let repo = abrir_repositorio(raiz).ok()?.to_thread_local();
+    let segundos = repo.head_commit().ok()?.time().ok()?.seconds;
+    chrono::DateTime::from_timestamp(segundos, 0).map(|d| d.naive_utc().date().to_string())
+}

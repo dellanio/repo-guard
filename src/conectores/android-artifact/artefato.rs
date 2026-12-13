@@ -135,19 +135,6 @@ pub fn ler<R: Read + Seek>(mut r: R, tamanho: u64, tipo: Tipo) -> Leitura {
             .push((Parte::Arquivo, Falha::Limite("file: larger than the limit")));
         return l;
     }
-    if tipo == Tipo::Apk {
-        match ler_bloco(&mut r, tamanho) {
-            Ok(Some(b)) => {
-                l.v2 = b.v2;
-                l.v3 = b.v3;
-                for c in &b.certificados {
-                    l.acrescentar_certificado(c);
-                }
-            }
-            Ok(None) => {}
-            Err(f) => l.falhas.push((Parte::Assinatura, f)),
-        }
-    }
     // O diretório central lido à parte: conta as entradas e acha nome repetido, que o crate `zip`
     // esconde (duas cópias do manifesto são um truque conhecido contra verificadores).
     let alvo = tipo.caminho_do_manifesto();
@@ -162,6 +149,19 @@ pub fn ler<R: Read + Seek>(mut r: R, tamanho: u64, tipo: Tipo) -> Leitura {
         Err(f) => {
             l.falhas.push((Parte::Arquivo, f));
             return l;
+        }
+    }
+    if tipo == Tipo::Apk {
+        match ler_bloco(&mut r, tamanho) {
+            Ok(Some(b)) => {
+                l.v2 = b.v2;
+                l.v3 = b.v3;
+                for c in &b.certificados {
+                    l.acrescentar_certificado(c);
+                }
+            }
+            Ok(None) => {}
+            Err(f) => l.falhas.push((Parte::Assinatura, f)),
         }
     }
     if r.seek(SeekFrom::Start(0)).is_err() {

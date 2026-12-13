@@ -380,3 +380,315 @@ fn artefato_cortado_ou_alterado_nao_entra_em_panico() {
         let _ = ler_bytes(&m, Tipo::Apk);
     }
 }
+
+// ---- O validador ----
+
+use repoguard::conectores::android_artifact::{
+    AndroidArtifact, Entrada, ID, ResultadoApksigner, Verificador,
+};
+use repoguard::config::ConfigProjeto;
+use repoguard::escopo::Escopo;
+use repoguard::modelo::{Perfil, Visibilidade};
+use repoguard::stack::Stack;
+use repoguard::validador::{
+    Contexto, EstadoValidador, ResultadoValidador, Validador, executar_todos,
+};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+fn ctx_em(
+    raiz: &Path,
+    arquivos: Vec<String>,
+    perfil: Perfil,
+    vis: Visibilidade,
+    stacks: Vec<Stack>,
+) -> Arc<Contexto> {
+    Arc::new(Contexto {
+        escopo: Escopo::para_teste(raiz.to_path_buf(), arquivos, vec![]),
+        stacks,
+        perfil,
+        visibilidade: vis,
+        config: ConfigProjeto::default(),
+        denylist: None,
+    })
+}
+
+fn ctx(perfil: Perfil) -> (tempfile::TempDir, Arc<Contexto>) {
+    let d = tempfile::tempdir().unwrap();
+    let c = ctx_em(
+        d.path(),
+        vec![],
+        perfil,
+        Visibilidade::Privada,
+        vec![Stack::Android],
+    );
+    (d, c)
+}
+
+fn rodar(v: AndroidArtifact, ctx: Arc<Contexto>) -> ResultadoValidador {
+    executar_todos(
+        vec![Box::new(v) as Box<dyn Validador>],
+        ctx,
+        Duration::from_secs(60),
+    )
+    .into_iter()
+    .find(|r| r.id == ID)
+    .unwrap()
+}
+
+fn gravar(dir: &Path, nome: &str, bytes: &[u8]) -> Entrada {
+    let p = dir.join(nome);
+    std::fs::write(&p, bytes).unwrap();
+    Entrada::do_caminho(&p).unwrap()
+}
+
+fn verificador(r: ResultadoApksigner) -> (Verificador, Arc<AtomicUsize>) {
+    let n = Arc::new(AtomicUsize::new(0));
+    let n2 = Arc::clone(&n);
+    let v: Verificador = Arc::new(move |_: &Path| {
+        n2.fetch_add(1, Ordering::SeqCst);
+        r.clone()
+    });
+    (v, n)
+}
+
+fn regras(r: &ResultadoValidador) -> Vec<String> {
+    let mut v: Vec<String> = r.criticas.iter().map(|c| c.regra.clone()).collect();
+    v.sort();
+    v
+}
+
+fn codigos_nv(r: &ResultadoValidador) -> Vec<&'static str> {
+    r.nao_verificados.iter().map(|n| n.motivo.chave()).collect()
+}
+
+#[test]
+fn apk_de_debug_gera_as_quatro_criticas_e_o_nao_verificado_da_assinatura() {
+    let (d, c) = ctx(Perfil::Padrao);
+    let e = gravar(
+        d.path(),
+        "app.apk",
+        &apk(&manifesto(Some(true), None), "Android Debug", true, false),
+    );
+    let (v, n) = verificador(ResultadoApksigner::Ausente);
+    let r = rodar(AndroidArtifact::de_arquivos(vec![e]).com_verificador(v), c);
+    assert_eq!(
+        regras(&r),
+        [
+            "android-artifact.allow-backup",
+            "android-artifact.debug-certificate",
+            "android-artifact.debuggable",
+            "android-artifact.missing-v2-v3-signature",
+        ]
+    );
+    assert_eq!(r.estado, EstadoValidador::ComCriticas);
+    assert!(
+        r.criticas
+            .iter()
+            .all(|c| c.local.arquivo.as_deref() == Some("app.apk"))
+    );
+    assert_eq!(codigos_nv(&r), ["android-artifact.signature_not_verified"]);
+    assert_eq!(n.load(Ordering::SeqCst), 1);
+    assert_eq!(r.cobertura.itens_varridos, 1);
+}
+
+#[test]
+fn apk_limpo_e_verificado_fica_ok() {
+    let (d, c) = ctx(Perfil::Producao);
+    let e = gravar(
+        d.path(),
+        "app.apk",
+        &apk(&manifesto(None, Some(false)), "Loja", true, true),
+    );
+    let (v, _) = verificador(ResultadoApksigner::Verificado);
+    let r = rodar(AndroidArtifact::de_arquivos(vec![e]).com_verificador(v), c);
+    assert_eq!(r.estado, EstadoValidador::Ok, "{:?}", r);
+    assert!(r.nao_verificados.is_empty(), "{:?}", r.nao_verificados);
+}
+
+#[test]
+fn apksigner_que_recusa_vira_nao_verificado_parcial() {
+    let (d, c) = ctx(Perfil::Padrao);
+    let e = gravar(
+        d.path(),
+        "app.apk",
+        &apk(&manifesto(None, Some(false)), "Loja", false, true),
+    );
+    let (v, _) = verificador(ResultadoApksigner::Recusado(Some(1)));
+    let r = rodar(AndroidArtifact::de_arquivos(vec![e]).com_verificador(v), c);
+    assert_eq!(codigos_nv(&r), ["android-artifact.apksigner_rejected"]);
+}
+
+#[test]
+fn aab_de_debug_nunca_chama_o_apksigner() {
+    let (d, c) = ctx(Perfil::Padrao);
+    let e = gravar(
+        d.path(),
+        "app.aab",
+        &aab(&manifesto(Some(false), Some(false)), "Android Debug"),
+    );
+    let (v, n) = verificador(ResultadoApksigner::Verificado);
+    let r = rodar(AndroidArtifact::de_arquivos(vec![e]).com_verificador(v), c);
+    assert_eq!(regras(&r), ["android-artifact.debug-certificate"]);
+    assert_eq!(codigos_nv(&r), ["android-artifact.signature_not_verified"]);
+    assert_eq!(
+        r.nao_verificados[0].como_resolver.chave(),
+        "android-artifact.fix_aab_signature"
+    );
+    assert_eq!(n.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn artefato_ilegivel_nunca_fica_ok() {
+    let (d, c) = ctx(Perfil::Padrao);
+    let e = gravar(d.path(), "ruim.apk", b"nao e zip");
+    let (v, _) = verificador(ResultadoApksigner::Verificado);
+    let r = rodar(AndroidArtifact::de_arquivos(vec![e]).com_verificador(v), c);
+    assert!(
+        matches!(r.estado, EstadoValidador::NaoVerificado(_)),
+        "{:?}",
+        r.estado
+    );
+    assert_eq!(codigos_nv(&r), ["android-artifact.unreadable"]);
+}
+
+#[test]
+fn debuggable_por_referencia_fica_nao_verificado() {
+    let (d, c) = ctx(Perfil::Padrao);
+    let raiz = el(
+        "manifest",
+        vec![],
+        vec![el(
+            "application",
+            vec![
+                ("debuggable", V::Ref(0x7f05_0001)),
+                ("allowBackup", V::B(false)),
+            ],
+            vec![],
+        )],
+    );
+    let e = gravar(d.path(), "app.apk", &apk(&raiz, "Loja", false, true));
+    let (v, _) = verificador(ResultadoApksigner::Verificado);
+    let r = rodar(AndroidArtifact::de_arquivos(vec![e]).com_verificador(v), c);
+    assert!(r.criticas.is_empty(), "{:?}", r.criticas);
+    assert_eq!(codigos_nv(&r), ["android-artifact.unresolved"]);
+}
+
+#[test]
+fn sem_artefato_pula_em_standard_e_poc_e_nao_verifica_em_production() {
+    for (perfil, pula) in [
+        (Perfil::Poc, true),
+        (Perfil::Padrao, true),
+        (Perfil::Producao, false),
+    ] {
+        let (_d, c) = ctx(perfil);
+        let r = rodar(AndroidArtifact::padrao(), c);
+        match (&r.estado, pula) {
+            (EstadoValidador::Pulado(m), true) => {
+                assert_eq!(m.chave(), "android-artifact.no_artifact")
+            }
+            (EstadoValidador::NaoVerificado(nv), false) => {
+                assert_eq!(nv.motivo.chave(), "android-artifact.no_artifact")
+            }
+            outro => panic!("{perfil:?}: {outro:?}"),
+        }
+    }
+}
+
+#[test]
+fn fora_de_android_o_scan_pula() {
+    let d = tempfile::tempdir().unwrap();
+    let c = ctx_em(
+        d.path(),
+        vec![],
+        Perfil::Producao,
+        Visibilidade::Privada,
+        vec![],
+    );
+    match rodar(AndroidArtifact::padrao(), c).estado {
+        EstadoValidador::Pulado(m) => assert_eq!(m.chave(), "android-artifact.not_android"),
+        outro => panic!("{outro:?}"),
+    }
+}
+
+#[test]
+fn registrado_em_todos_e_ativo() {
+    use repoguard::validador::{Estado, esperado};
+    assert_eq!(esperado(ID).unwrap().estado, Estado::Ativo);
+    assert!(repoguard::conectores::todos().iter().any(|v| v.id() == ID));
+}
+
+// ---- Defasagem ----
+
+use repoguard::conectores::android_artifact::versao::ler_default_config;
+
+#[test]
+fn default_config_le_literais_e_recusa_variavel() {
+    let groovy = "android {\n  defaultConfig {\n    applicationId \"x\"\n    versionCode 8\n    versionName \"1.0.8\"\n  }\n  buildTypes { release { versionNameSuffix \"-r\" } }\n}\n";
+    assert_eq!(
+        ler_default_config(groovy),
+        (Some(8), Some("1.0.8".to_string()))
+    );
+    let kts = "android {\n    defaultConfig {\n        versionCode = 12\n        versionName = \"2.1\"\n    }\n}\n";
+    assert_eq!(ler_default_config(kts), (Some(12), Some("2.1".to_string())));
+    let var = "android { defaultConfig { versionCode = libs.versions.code.get().toInt()\n versionName = \"$nome\" } }";
+    assert_eq!(ler_default_config(var), (None, None));
+    assert_eq!(ler_default_config("sem bloco"), (None, None));
+    // Fora do defaultConfig não conta.
+    assert_eq!(
+        ler_default_config("versionCode 3\nandroid { defaultConfig { } }"),
+        (None, None)
+    );
+}
+
+fn projeto(versao_codigo: &str) -> (tempfile::TempDir, Vec<String>) {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(d.path().join("app")).unwrap();
+    std::fs::write(
+        d.path().join("app/build.gradle"),
+        format!("plugins {{ id 'com.android.application' }}\nandroid {{\n  defaultConfig {{\n    {versao_codigo}\n  }}\n}}\n"),
+    )
+    .unwrap();
+    (d, vec!["app/build.gradle".to_string()])
+}
+
+fn rodar_com_codigo(versao_codigo: &str) -> ResultadoValidador {
+    let (d, arquivos) = projeto(versao_codigo);
+    let c = ctx_em(
+        d.path(),
+        arquivos,
+        Perfil::Padrao,
+        Visibilidade::Privada,
+        vec![Stack::Android],
+    );
+    let e = gravar(
+        d.path(),
+        "app.apk",
+        &apk(&manifesto(None, Some(false)), "Loja", false, true),
+    );
+    let (v, _) = verificador(ResultadoApksigner::Verificado);
+    rodar(AndroidArtifact::de_arquivos(vec![e]).com_verificador(v), c)
+}
+
+#[test]
+fn artefato_com_versao_menor_que_a_do_codigo_esta_defasado() {
+    let r = rodar_com_codigo("versionCode 8\n    versionName \"1.0.8\"");
+    assert_eq!(regras(&r), ["android-artifact.outdated"]);
+    let r = rodar_com_codigo("versionCode 7\n    versionName \"1.0.7\"");
+    assert!(r.criticas.is_empty(), "{:?}", r.criticas);
+    assert!(r.cobertura.fora.is_empty(), "{:?}", r.cobertura.fora);
+}
+
+#[test]
+fn versao_desconhecida_no_codigo_vira_nota_e_nao_critica() {
+    let r = rodar_com_codigo("versionCode = rootProject.ext.codigo");
+    assert!(r.criticas.is_empty(), "{:?}", r.criticas);
+    assert!(r.nao_verificados.is_empty(), "{:?}", r.nao_verificados);
+    assert_eq!(r.cobertura.fora.len(), 1);
+    assert_eq!(
+        r.cobertura.fora[0].motivo.chave(),
+        "android-artifact.code_version_unknown"
+    );
+}

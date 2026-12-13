@@ -930,9 +930,13 @@ fn detect_e_scan_concordam_na_aplicabilidade() {
             let motivo = val["reason_code"].as_str().unwrap_or("");
             // Pulado por `aplica` (sem candidatos): o `detect` só olha stack e configuração e
             // diz "would run"; o validador decide ao ver os arquivos.
-            let sem_candidatos = id == "secure-defaults"
+            let sem_candidatos = (id == "secure-defaults"
                 && sit == "would run"
-                && motivo == "secure-defaults.not_applicable";
+                && motivo == "secure-defaults.not_applicable")
+                // Sem `--github` não há artefato para ler: o conector se pula em `standard`.
+                || (id == "android-artifact"
+                    && sit == "would run"
+                    && motivo == "android-artifact.no_artifact");
             assert!(
                 sem_candidatos || (sit.starts_with("turned off") && motivo == "validator.disabled"),
                 "{id}: detect '{sit}' x scan '{motivo}'"

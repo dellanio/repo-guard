@@ -57,6 +57,7 @@ pub mod segredos;
 mod modelo;
 
 pub use actions::Actions;
+pub use android_artifact::AndroidArtifact;
 pub use arquivos_proibidos::ArquivosProibidos;
 pub use autores::Autores;
 pub use dados_pessoais::DadosPessoais;
@@ -84,6 +85,7 @@ pub(crate) mod gerado {
 pub fn todos() -> Vec<Box<dyn Validador>> {
     let mut v: Vec<Box<dyn Validador>> = vec![
         Box::new(Actions),
+        Box::new(AndroidArtifact::padrao()),
         Box::new(ArquivosProibidos),
         Box::new(Autores),
         Box::new(DadosPessoais),
