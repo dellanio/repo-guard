@@ -435,3 +435,16 @@ fn dominio_test_com_e_ignorado() {
     assert!(dominio_ignorado("example.com"));
     assert!(!dominio_ignorado("empresa.com"));
 }
+
+#[test]
+fn enderecos_de_servico_do_github_nao_acusam() {
+    let suporte = format!("{}@{}", "support", "github.com");
+    let acao = format!("{}@{}", "action", "github.com");
+    let pessoa = format!("{}@{}", "someone", "github.com");
+    ignora(&format!("Signed-off-by: dependabot[bot] <{suporte}>"));
+    ignora(&format!("Co-authored-by: github-actions <{acao}>"));
+    assert!(email_de_servico(&suporte));
+    assert!(email_de_servico(&acao));
+    acusa(&format!("contato {pessoa}"), EMAIL);
+    assert!(!email_de_servico(&pessoa));
+}
