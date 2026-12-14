@@ -405,6 +405,28 @@ O binário é `target/release/repoguard` (`repoguard.exe` no Windows). Coloque-o
 repoguard --version
 ```
 
+### Instalar a partir do Release
+
+Cada [Release do GitHub](https://github.com/dellanio/repo-guard/releases) traz um binário pronto para Windows x64 (`.zip`), Linux x64 e Linux ARM64 (`.tar.gz`), além do `SHA256SUMS` e de um SBOM CycloneDX (`.cdx.json`). Baixe o arquivo da sua plataforma, confira e coloque o `repoguard` no seu `PATH`.
+
+Confira o SHA-256 com o `SHA256SUMS` (Linux):
+
+```bash
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
+No Windows (PowerShell), compare o hash com a linha correspondente do `SHA256SUMS`:
+
+```powershell
+Get-FileHash .\repoguard-X.Y.Z-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+```
+
+Confira onde e como o arquivo foi construído (precisa do [GitHub CLI](https://cli.github.com/)):
+
+```bash
+gh attestation verify <file> --repo dellanio/repo-guard
+```
+
 ### Ferramentas externas
 
 Alguns conectores precisam de ferramentas externas. Hoje são o Gitleaks (`secrets`), o Opengrep (`sast` e a parte de código do `secure-defaults`), o Safe Anything (`patterns`), o zizmor e o actionlint (`actions`) e o OSV-Scanner (`dependencies`, um binário único de cerca de 59 MB). Instale o que faltar para a sua plataforma (o `doctor --install` baixa as seis):

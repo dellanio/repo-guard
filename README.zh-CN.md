@@ -405,6 +405,28 @@ cargo build --release
 repoguard --version
 ```
 
+### 从 Release 安装
+
+每个 [GitHub Release](https://github.com/dellanio/repo-guard/releases) 都附带适用于 Windows x64（`.zip`）、Linux x64 和 Linux ARM64（`.tar.gz`）的预编译二进制文件，以及 `SHA256SUMS` 和 CycloneDX SBOM（`.cdx.json`）。下载适合你平台的压缩包，完成校验，然后把 `repoguard` 放进 `PATH`。
+
+用 `SHA256SUMS` 校验 SHA-256（Linux）：
+
+```bash
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
+在 Windows（PowerShell）上，把哈希与 `SHA256SUMS` 中对应的行比较：
+
+```powershell
+Get-FileHash .\repoguard-X.Y.Z-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+```
+
+确认文件的构建位置和方式（需要 [GitHub CLI](https://cli.github.com/)）：
+
+```bash
+gh attestation verify <file> --repo dellanio/repo-guard
+```
+
 ### 外部工具
 
 部分连接器需要外部工具。目前有 Gitleaks（`secrets`）、Opengrep（`sast`，以及 `secure-defaults` 的代码部分）、Safe Anything（`patterns`）、zizmor 和 actionlint（`actions`），以及 OSV-Scanner（`dependencies`，单个约 59 MB 的二进制文件）。为你的平台安装缺失的工具（`doctor --install` 会下载这六个）：
