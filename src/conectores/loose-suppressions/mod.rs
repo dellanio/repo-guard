@@ -1,8 +1,8 @@
-//! Validador `loose-suppressions` (§4.4): comentários que silenciam scanners (`nosemgrep`, `nosec`,
-//! `gitleaks:allow`, `safe-anything:ignore`, `@SuppressLint` de segurança).
+//! Validador `loose-suppressions` (§4.4): comentários que silenciam scanners (o de ignorar do Semgrep e
+//! do Opengrep, o do Bandit, o do Gitleaks, o do Safe Anything e o `@SuppressLint` de segurança do Android).
 //!
 //! Também o comentário de ignorar do zizmor (com a lista de regras entre colchetes) e a forma curta do
-//! marcador do Opengrep, como palavra inteira. Os dois marcadores novos ficam montados por `concat!`, para o
+//! marcador do Opengrep, como palavra inteira. Todos os marcadores ficam montados por `concat!`, para o
 //! próprio código-fonte não ter o marcador literal.
 //!
 //! Lê arquivos de texto rastreados e não rastreados (não ignorados), até `LIMITE_BLOB_BYTES`. Uma
@@ -20,11 +20,18 @@ const ZIZMOR: &str = concat!("zizmor", ": ignore[");
 /// A forma curta do marcador do Opengrep, como palavra inteira (uma palavra que só começa com ele não conta).
 const OPENGREP_CURTO: &str = concat!("no", "sem");
 
+const SAFE_ANYTHING: &str = concat!("safe-anything", ":ignore");
+const SEMGREP: &str = concat!("no", "semgrep");
+const GITLEAKS: &str = concat!("gitleaks", ":allow");
+const BANDIT: &str = concat!("no", "sec");
+/// O início do `@SuppressLint(` de segurança do Android.
+const SUPPRESS_LINT: &str = concat!("@Suppress", "Lint(");
+
 const MARCADORES: &[&str] = &[
-    "safe-anything:ignore",
-    "nosemgrep",
-    "gitleaks:allow",
-    "nosec",
+    SAFE_ANYTHING,
+    SEMGREP,
+    GITLEAKS,
+    BANDIT,
     ZIZMOR,
     OPENGREP_CURTO,
 ];
@@ -58,10 +65,10 @@ fn acha(linha: &str, marcador: &str) -> bool {
 }
 
 fn marcador_da_linha(linha: &str) -> Option<String> {
-    if let Some(i) = linha.find("@SuppressLint(") {
+    if let Some(i) = linha.find(SUPPRESS_LINT) {
         let resto = &linha[i..];
         if let Some(id) = IDS_SUPPRESS_LINT.iter().find(|id| resto.contains(**id)) {
-            return Some(format!("@SuppressLint({id})"));
+            return Some(format!("{SUPPRESS_LINT}{id})"));
         }
     }
     MARCADORES

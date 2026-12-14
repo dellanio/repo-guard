@@ -44,7 +44,7 @@ pelo projeto.
 - Checksums: não há arquivo de somas na release; apenas o digest SHA-256 exibido pelo GitHub por asset.
 - Saída JSON: sim, `--format=json` (alias de `json-v1`). Também SARIF.
 - Modo offline: sim, `--offline` (ou `ZIZMOR_OFFLINE`). Auditorias que dependem da API do GitHub ficam de fora.
-- Desligar a supressão inline: sim, `--no-ignores` (desde a v1.25.0; desliga os comentários de ignorar do zizmor, `zizmor: ignore` com a lista de regras entre colchetes, e
+- Desligar a supressão inline: sim, `--no-ignores` (desde a v1.25.0; desliga os comentários de ignorar do zizmor, com a lista de regras entre colchetes, e
   regras de ignorar do `zizmor.yml`).
 - Códigos de saída: 0 sem achados; 11 a 14 com achados (por severidade máxima); 1 erro; 3 sem entradas.
 
@@ -113,7 +113,7 @@ pelo projeto.
 - Saída JSON: sim, `--json`; também `--sarif` e `--sarif-file`.
 - Modo offline: sim, `--offline` (pula apenas a checagem de dependências contra o OSV.dev; as regras de código rodam).
 - Desligar a supressão inline: não há flag (a ajuda de `--help` não traz nenhuma). Os mecanismos são o comentário
-  `safe-anything:ignore` (com ou sem ids de regra), o arquivo `.safe-anything-ignore` e `--baseline`.
+  o comentário de ignorar do Safe Anything (com ou sem ids de regra), o arquivo `.safe-anything-ignore` e `--baseline`.
   Classificação: sem opção para desligar.
 - Outros: `--fail-on` (códigos de saída 0, 1 e 2; 2 = varredura incompleta), `--severity`, `--include-tests`,
   e respeita `.gitignore` dentro da pasta varrida.
@@ -153,7 +153,7 @@ A lacuna "Trivy sem opção confirmada para desligar `trivy:ignore`" deixou de e
 | Lacuna | Substituta ou limitação documentada |
 | --- | --- |
 | Opengrep e zizmor sem arquivo de checksums | Opengrep: verificar a assinatura Cosign (`.sig` e `.cert`) do asset. zizmor: fixar no manifesto de scanners o SHA-256 conferido manualmente na adoção da versão (o digest exibido pelo GitHub serve de conferência cruzada). Limitação: a verificação depende de o manifesto do repo-guard guardar a soma. |
-| Safe Anything sem opção para desligar `safe-anything:ignore` | Limitação documentada: o relatório pode omitir achados suprimidos por comentário. Mitigação: sem a opção, o repo-guard não pode afirmar "cobertura sem supressões" para essa ferramenta; os achados dela devem ser marcados como "sujeitos a supressão inline". Também não há equivalente a `--no-ignores`. |
+| Safe Anything sem opção para desligar o comentário de ignorar | Limitação documentada: o relatório pode omitir achados suprimidos por comentário. Mitigação: sem a opção, o repo-guard não pode afirmar "cobertura sem supressões" para essa ferramenta; os achados dela devem ser marcados como "sujeitos a supressão inline". Também não há equivalente a `--no-ignores`. |
 | actionlint e OSV-Scanner sem supressão inline | Sem lacuna: não existe mecanismo inline. Para OSV-Scanner, controlar o arquivo de configuração (`--config`); para actionlint, não herdar `-ignore` nem configuração do repositório auditado. |
 | Modo offline de actionlint e Gitleaks não documentado | Sem rede por desenho; confirmar com teste em ambiente sem rede na etapa de instalação dos scanners (critério de aceite do manifesto). |
 | Arquitetura do asset Windows do Opengrep (`windows_x86`) | Tratado como x86-64 pelo nome e pelo workflow; confirmar com `--version` e `file`/`dumpbin` na adoção. |

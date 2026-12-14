@@ -11,7 +11,7 @@ rules:
     level: medium
     public_only: false
     title: "Suppression comment without a waiver"
-    why: "`nosemgrep`, `# nosec` and similar silence scanners without a recorded justification."
+    why: "`\x6eosemgrep`, `# \x6eosec` and similar silence scanners without a recorded justification."
     how_to_fix: "Fix the finding or record a waiver with a reason and a deadline."
     how_to_verify: "repoguard scan --format json (filter rule `loose-suppressions.suppression-comment`)"
     sources: []
