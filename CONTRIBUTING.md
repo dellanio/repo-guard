@@ -32,6 +32,17 @@ what is still missing in each language and translate it:
 cargo test --locked -- --ignored translations_complete
 ```
 
+## Cutting a release
+
+1. Bump `version` in `Cargo.toml` and `Cargo.lock` in a PR, and merge it.
+2. On `main`, tag the merge commit `vX.Y.Z` (the tag must match `Cargo.toml`) and push the tag.
+3. The `Release` workflow builds Windows x64, Linux x64 and Linux ARM64, then creates a **draft** Release with
+   the archives, `SHA256SUMS`, the SBOM and the provenance attestation.
+4. Review the draft (notes, files, checksums) and publish it by hand.
+
+To rehearse without a tag, run Actions → Release → Run workflow. It builds and packages everything and keeps
+the files as workflow artifacts, but creates no Release and no attestation.
+
 ## Translations
 
 - A PR that adds or changes a check only needs the English texts. A missing translation is not a reason to

@@ -1,0 +1,241 @@
+name: Release
+
+# Tag v* publica um Release em rascunho. workflow_dispatch é só ensaio: compila, empacota,
+# gera checksums e SBOM e sobe tudo como artefato do workflow, sem Release nem atestação.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  # .cargo/config.toml pode apontar o target-dir para outro disco; aqui o binário fica em ./target.
+  CARGO_TARGET_DIR: target
+
+jobs:
+  preparar:
+    name: preparar
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    outputs:
+      versao: ${{ steps.versao.outputs.versao }}
+      release: ${{ steps.versao.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Conferir versão, tag e branch
+        id: versao
+        shell: bash
+        env:
+          EVENTO: ${{ github.event_name }}
+          REF_TIPO: ${{ github.ref_type }}
+          REF_NOME: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          cargo_versao="$(cargo metadata --locked --no-deps --format-version 1 \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')"
+          if [ "$EVENTO" = "push" ] && [ "$REF_TIPO" = "tag" ]; then
+            if [ "${REF_NOME#v}" != "$cargo_versao" ]; then
+              echo "A tag '$REF_NOME' não bate com a versão do Cargo.toml ($cargo_versao)." >&2
+              exit 1
+            fi
+            # fetch-depth: 0 já trouxe origin/main; o checkout não guarda credencial para novo fetch.
+            if ! git merge-base --is-ancestor "$COMMIT" origin/main; then
+              echo "O commit da tag não está na main." >&2
+              exit 1
+            fi
+            versao="$cargo_versao"
+            release=true
+          else
+            versao="${cargo_versao}-ensaio-${COMMIT:0:7}"
+            release=false
+          fi
+          {
+            echo "versao=$versao"
+            echo "release=$release"
+          } >> "$GITHUB_OUTPUT"
+
+  construir:
+    name: construir (${{ matrix.alvo }})
+    needs: preparar
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - alvo: x86_64-pc-windows-msvc
+            runner: windows-latest
+            formato: zip
+          - alvo: x86_64-unknown-linux-gnu
+            runner: ubuntu-22.04
+            formato: tar.gz
+          - alvo: aarch64-unknown-linux-gnu
+            runner: ubuntu-22.04
+            formato: tar.gz
+    env:
+      VERSAO: ${{ needs.preparar.outputs.versao }}
+      ALVO: ${{ matrix.alvo }}
+      FORMATO: ${{ matrix.formato }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Adicionar o alvo do Rust
+        shell: bash
+        run: rustup target add "$ALVO"
+      - name: Instalar o compilador cruzado e o qemu
+        if: ${{ matrix.alvo == 'aarch64-unknown-linux-gnu' }}
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu qemu-user
+      - name: Compilar
+        shell: bash
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
+          AR_aarch64_unknown_linux_gnu: aarch64-linux-gnu-ar
+          # CRT estático só no Windows: o binário não exige o VC++ runtime instalado.
+          RUSTFLAGS: ${{ matrix.alvo == 'x86_64-pc-windows-msvc' && '-C target-feature=+crt-static' || '' }}
+        run: cargo build --release --locked --target "$ALVO"
+      - name: Teste de fumaça
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            binario="target/$ALVO/release/repoguard.exe"
+          else
+            binario="target/$ALVO/release/repoguard"
+          fi
+          if [ "$ALVO" = "aarch64-unknown-linux-gnu" ]; then
+            saida="$(qemu-aarch64 -L /usr/aarch64-linux-gnu "$binario" --version)"
+          else
+            saida="$("$binario" --version)"
+          fi
+          echo "$saida"
+          case "$saida" in
+            *"${VERSAO%%-ensaio*}"*) ;;
+            *) echo "A saída de --version não contém a versão ${VERSAO%%-ensaio*}." >&2; exit 1 ;;
+          esac
+      - name: Empacotar
+        shell: bash
+        run: |
+          set -euo pipefail
+          nome="repoguard-${VERSAO}-${ALVO}"
+          mkdir -p "dist/$nome"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp "target/$ALVO/release/repoguard.exe" "dist/$nome/"
+          else
+            cp "target/$ALVO/release/repoguard" "dist/$nome/"
+          fi
+          cp LICENSE NOTICE README.md "dist/$nome/"
+          cd dist
+          if [ "$FORMATO" = "zip" ]; then
+            7z a -tzip "$nome.zip" "$nome" > /dev/null
+          else
+            tar -czf "$nome.tar.gz" "$nome"
+          fi
+          rm -rf "$nome"
+          ls -l
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pacote-${{ matrix.alvo }}
+          path: dist/*
+          if-no-files-found: error
+
+  sbom:
+    name: sbom
+    needs: preparar
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+    env:
+      VERSAO: ${{ needs.preparar.outputs.versao }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Instalar o cargo-cyclonedx
+        shell: bash
+        run: cargo install --locked --version 0.5.10 cargo-cyclonedx
+      - name: Gerar o SBOM CycloneDX
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo cyclonedx --format json --override-filename "repoguard-${VERSAO}.cdx"
+          mkdir -p dist
+          mv "repoguard-${VERSAO}.cdx.json" dist/
+          ls -l dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: dist/*
+          if-no-files-found: error
+
+  checksums:
+    name: checksums
+    needs: [preparar, construir, sbom]
+    runs-on: ubuntu-22.04
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Gerar o SHA256SUMS
+        shell: bash
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-completo
+          path: dist/*
+          if-no-files-found: error
+
+  publicar:
+    name: publicar rascunho
+    if: ${{ needs.preparar.outputs.release == 'true' }}
+    needs: [preparar, checksums]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write # cria o Release em rascunho
+      id-token: write # a atestação assina com o token OIDC do job
+      attestations: write # grava a atestação de proveniência
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-completo
+          path: dist
+      - name: Atestar a proveniência
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/repoguard-*.zip
+            dist/repoguard-*.tar.gz
+            dist/repoguard-*.cdx.json
+      - name: Criar o Release em rascunho
+        shell: bash
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" --draft --verify-tag --generate-notes --title "$TAG" \
+            repoguard-*.zip repoguard-*.tar.gz repoguard-*.cdx.json SHA256SUMS

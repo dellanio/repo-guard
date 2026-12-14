@@ -391,7 +391,7 @@ flowchart TD
 
 ## 📦 Instalación
 
-Por ahora, repo-guard se compila desde el código fuente. Necesitas Rust estable 1.95 o posterior.
+Descarga un binario listo de un Release (consulta [Instalar desde un Release](#instalar-desde-un-release) más abajo) o compila desde el código fuente. Para compilar necesitas Rust estable 1.95 o posterior.
 
 ```powershell
 git clone https://github.com/dellanio/repo-guard.git
@@ -403,6 +403,28 @@ El binario es `target/release/repoguard` (`repoguard.exe` en Windows). Ponlo en 
 
 ```powershell
 repoguard --version
+```
+
+### Instalar desde un Release
+
+Cada [Release de GitHub](https://github.com/dellanio/repo-guard/releases) incluye un binario ya compilado para Windows x64 (`.zip`), Linux x64 y Linux ARM64 (`.tar.gz`), además de `SHA256SUMS` y un SBOM CycloneDX (`.cdx.json`). Descarga el archivo de tu plataforma, compruébalo y pon `repoguard` en tu `PATH`.
+
+Comprueba el SHA-256 con `SHA256SUMS` (Linux):
+
+```bash
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
+En Windows (PowerShell), compara el hash con la línea correspondiente de `SHA256SUMS`:
+
+```powershell
+Get-FileHash .\repoguard-X.Y.Z-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+```
+
+Comprueba dónde y cómo se compiló el archivo (requiere el [GitHub CLI](https://cli.github.com/)):
+
+```bash
+gh attestation verify <file> --repo dellanio/repo-guard
 ```
 
 ### Herramientas externas

@@ -391,7 +391,7 @@ flowchart TD
 
 ## 📦 安装
 
-repo-guard 目前需要从源码构建。你需要稳定版 Rust 1.95 或更高版本。
+可以从 Release 下载现成的二进制文件（见下文[从 Release 安装](#从-release-安装)），也可以从源码构建。从源码构建需要稳定版 Rust 1.95 或更高版本。
 
 ```powershell
 git clone https://github.com/dellanio/repo-guard.git
@@ -403,6 +403,28 @@ cargo build --release
 
 ```powershell
 repoguard --version
+```
+
+### 从 Release 安装
+
+每个 [GitHub Release](https://github.com/dellanio/repo-guard/releases) 都附带适用于 Windows x64（`.zip`）、Linux x64 和 Linux ARM64（`.tar.gz`）的预编译二进制文件，以及 `SHA256SUMS` 和 CycloneDX SBOM（`.cdx.json`）。下载适合你平台的压缩包，完成校验，然后把 `repoguard` 放进 `PATH`。
+
+用 `SHA256SUMS` 校验 SHA-256（Linux）：
+
+```bash
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
+在 Windows（PowerShell）上，把哈希与 `SHA256SUMS` 中对应的行比较：
+
+```powershell
+Get-FileHash .\repoguard-X.Y.Z-x86_64-pc-windows-msvc.zip -Algorithm SHA256
+```
+
+确认文件的构建位置和方式（需要 [GitHub CLI](https://cli.github.com/)）：
+
+```bash
+gh attestation verify <file> --repo dellanio/repo-guard
 ```
 
 ### 外部工具
