@@ -49,6 +49,8 @@ prompt*.txt
 *.jks
 *.p12
 owner-denylist.yml
+*.log
+.cache/
 
 # IDE e sistema
 .idea/
