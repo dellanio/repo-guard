@@ -112,7 +112,7 @@ pelo projeto.
 - Checksums: sim, `SHA256SUMS` na release.
 - Saída JSON: sim, `--json`; também `--sarif` e `--sarif-file`.
 - Modo offline: sim, `--offline` (pula apenas a checagem de dependências contra o OSV.dev; as regras de código rodam).
-- Desligar a supressão inline: não há flag (a ajuda de `--help` não traz nenhuma). Os mecanismos são o comentário
+- Desligar a supressão inline: não há flag (a ajuda de `--help` não traz nenhuma). Os mecanismos são
   o comentário de ignorar do Safe Anything (com ou sem ids de regra), o arquivo `.safe-anything-ignore` e `--baseline`.
   Classificação: sem opção para desligar.
 - Outros: `--fail-on` (códigos de saída 0, 1 e 2; 2 = varredura incompleta), `--severity`, `--include-tests`,
