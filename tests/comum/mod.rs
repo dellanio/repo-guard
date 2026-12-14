@@ -131,7 +131,9 @@ impl Isolamento {
         let hooks = dir.path().join("hooks-vazio");
         fs::create_dir_all(&hooks).unwrap();
         let global = dir.path().join("gitconfig-global-vazio");
-        fs::write(&global, "").unwrap();
+        // Sem manutenção automática: um `git gc --auto` ou `git maintenance run --auto` em segundo plano,
+        // disparado por um commit, apaga arquivos do `.git` enquanto um teste o copia ou o lê.
+        fs::write(&global, "[gc]\n\tauto = 0\n[maintenance]\n\tauto = false\n").unwrap();
         Self {
             _dir: dir,
             hooks,
