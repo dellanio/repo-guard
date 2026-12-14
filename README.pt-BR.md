@@ -386,6 +386,7 @@ flowchart TD
 - **Acesso ao Git:** [gix](https://github.com/GitoxideLabs/gitoxide); o binário `git` nunca é chamado
 - **Catálogo de regras:** um `conector.yml` por conector, compilado dentro do binário pelo `build.rs`
 - **Ferramentas externas:** cada uma roda com ambiente limpo, limite de tempo e saída limitada, a partir de uma pasta de trabalho vazia fora do repositório analisado
+- **Desenho:** a justificativa, os princípios e as escolhas estão em [docs/design.md](docs/design.md) (em inglês)
 
 ---
 

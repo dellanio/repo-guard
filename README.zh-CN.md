@@ -386,6 +386,7 @@ flowchart TD
 - **Git 访问：** [gix](https://github.com/GitoxideLabs/gitoxide)；从不调用 `git` 二进制文件
 - **规则目录：** 每个连接器一个 `conector.yml`，由 `build.rs` 编译进二进制文件
 - **外部工具：** 每个工具都在干净的环境中运行，有时间限制和输出上限，工作目录为被扫描仓库之外的空文件夹
+- **设计文档：** 设计理由、原则与取舍见 [docs/design.md](docs/design.md)（英文）
 
 ---
 
