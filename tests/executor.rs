@@ -40,6 +40,7 @@ enum Comportamento {
     Panico,
     Dorme(u64),
     Achados,
+    ParcialSemVarrer,
     NaoAplica,
     PanicoNaVersao,
     PanicoNoId,
@@ -110,6 +111,17 @@ impl Validador for Falso {
                 nao_verificados: vec![],
                 conferir_a_mao: vec![],
             }),
+            Comportamento::ParcialSemVarrer => Ok(SaidaValidador {
+                criticas: vec![],
+                cobertura: Cobertura::default(),
+                nao_verificados: vec![NaoVerificado {
+                    validador: self.id.into(),
+                    o_que: Texto::literal("build.gradle.kts"),
+                    motivo: msg::dependencies_lockfile_missing(),
+                    como_resolver: msg::dependencies_fix_lockfile_gradle(),
+                }],
+                conferir_a_mao: vec![],
+            }),
             Comportamento::Erro(m) => Err(msg::history_err_read_commit(m)),
             Comportamento::Panico => panic!("explodiu"),
             Comportamento::Dorme(ms) => {
@@ -152,6 +164,30 @@ fn validador_vazio_vira_nao_verificado() {
         }
         e => panic!("esperava NaoVerificado, veio {e:?}"),
     }
+}
+
+#[test]
+fn nada_varrido_com_parcial_traz_o_motivo_do_proprio_validador() {
+    let r = executar_todos(
+        vec![f("zeta", Comportamento::ParcialSemVarrer)],
+        ctx_simples(),
+        T,
+    );
+    let v = achar(&r, "zeta");
+    match &v.estado {
+        EstadoValidador::NaoVerificado(n) => {
+            assert_eq!(n.motivo.chave(), "dependencies.lockfile_missing");
+            assert_eq!(n.como_resolver.chave(), "dependencies.fix_lockfile_gradle");
+            assert_eq!(n.o_que, Texto::Msg(msg::validator_whole()));
+        }
+        e => panic!("esperava NaoVerificado, veio {e:?}"),
+    }
+    // A lista parcial continua como está.
+    assert_eq!(v.nao_verificados.len(), 1);
+    assert_eq!(
+        v.nao_verificados[0].motivo.chave(),
+        "dependencies.lockfile_missing"
+    );
 }
 
 #[test]

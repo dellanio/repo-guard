@@ -1819,4 +1819,65 @@ mod osv {
         );
         assert_eq!(s.cobertura.itens_varridos, 1);
     }
+
+    /// Projeto Android: `build.gradle.kts` sem `gradle.lockfile`. Nada vai ao OSV-Scanner (a ferramenta
+    /// nem roda) e o título do validador inteiro traz o motivo do próprio conector, não o genérico.
+    #[test]
+    fn gradle_sem_lockfile_traz_o_motivo_no_titulo_do_validador() {
+        use repoguard::config::ConfigProjeto;
+        use repoguard::modelo::Visibilidade;
+        use repoguard::validador::{Contexto, EstadoValidador, Validador, executar_todos};
+        use std::sync::Arc;
+
+        struct Dependencias(PathBuf);
+        impl Validador for Dependencias {
+            fn id(&self) -> &'static str {
+                "dependencies"
+            }
+            fn aplica(&self, _: &Contexto) -> bool {
+                true
+            }
+            fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, repoguard::i18n::Msg> {
+                let bin = self.0.join("osv-scanner-que-nao-existe");
+                let b = base_de_teste(agora(), &[("Maven", 1)], &[]);
+                varrer_ate(
+                    &ctx.escopo,
+                    Some(&bin),
+                    b.path(),
+                    Perfil::Padrao,
+                    agora(),
+                    Instant::now() + Duration::from_secs(60),
+                )
+            }
+        }
+
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("build.gradle.kts"), "plugins {}\n").unwrap();
+        let ctx = Arc::new(Contexto {
+            escopo: Escopo::para_teste(
+                d.path().to_path_buf(),
+                vec!["build.gradle.kts".into()],
+                vec![],
+            ),
+            stacks: vec![],
+            perfil: Perfil::Padrao,
+            visibilidade: Visibilidade::Publica,
+            config: ConfigProjeto::default(),
+            denylist: None,
+        });
+        let r = executar_todos(
+            vec![Box::new(Dependencias(d.path().to_path_buf()))],
+            ctx,
+            Duration::from_secs(30),
+        );
+        let v = r.iter().find(|x| x.id == "dependencies").unwrap();
+        match &v.estado {
+            EstadoValidador::NaoVerificado(n) => {
+                assert_eq!(n.motivo.chave(), "dependencies.lockfile_missing");
+                assert_eq!(n.como_resolver.chave(), "dependencies.fix_lockfile_gradle");
+            }
+            e => panic!("esperava NaoVerificado, veio {e:?}"),
+        }
+        assert_eq!(v.nao_verificados.len(), 1);
+    }
 }

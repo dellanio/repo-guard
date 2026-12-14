@@ -312,11 +312,17 @@ fn aplicar_mensagem(ident: Ident, msg: Mensagem, ini: Instant) -> ResultadoValid
             let estado = if !s.criticas.is_empty() {
                 EstadoValidador::ComCriticas
             } else if s.cobertura.itens_varridos == 0 {
-                EstadoValidador::NaoVerificado(nao_verificado_inteiro(
-                    id,
-                    msg::validator_nothing_scanned(),
-                    msg::validator_check_covered_files(),
-                ))
+                // Nada varrido e o próprio validador já disse por quê (itens parciais, antes de somar os
+                // `fora_do_dono`): o título do validador inteiro herda o motivo e a instrução do primeiro
+                // item, em vez do genérico "nada foi varrido". A lista parcial segue intacta.
+                let (motivo, como_resolver) = match s.nao_verificados.first() {
+                    Some(primeiro) => (primeiro.motivo.clone(), primeiro.como_resolver.clone()),
+                    None => (
+                        msg::validator_nothing_scanned(),
+                        msg::validator_check_covered_files(),
+                    ),
+                };
+                EstadoValidador::NaoVerificado(nao_verificado_inteiro(id, motivo, como_resolver))
             } else {
                 EstadoValidador::Ok
             };
