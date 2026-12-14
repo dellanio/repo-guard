@@ -467,6 +467,42 @@ fn env_example_coerente_sem_critica() {
     assert!(!tem(&rodar(&r), "hygiene.env-example-mismatch"));
 }
 
+#[test]
+fn env_example_ignora_leituras_em_arquivos_de_teste() {
+    let r = base();
+    r.escrever(
+        "src/main.rs",
+        "fn main(){ let _ = std::env::var(\"A\"); }\n",
+    );
+    r.escrever(".env.example", "A=\n");
+    r.escrever(
+        "tests/x.rs",
+        "fn t(){ let _ = std::env::var(\"SO_DE_TESTE\"); }\n",
+    );
+    r.escrever("web/app.test.js", "const a = process.env.JS_TESTE;\n");
+    r.escrever("py/test_algo.py", "import os\nos.getenv(\"PY_TESTE\")\n");
+    r.commit("c");
+    let s = rodar(&r);
+    assert!(!tem(&s, "hygiene.env-example-mismatch"), "{:?}", s.criticas);
+}
+
+#[test]
+fn env_example_leitura_fora_de_pasta_de_teste_gera_critica() {
+    let r = base();
+    r.escrever(
+        "src/main.rs",
+        "fn main(){ let _ = std::env::var(\"A\"); }\n",
+    );
+    r.escrever(".env.example", "A=\n");
+    r.escrever(
+        "src/outro.rs",
+        "fn t(){ let _ = std::env::var(\"SO_DE_TESTE\"); }\n",
+    );
+    r.commit("c");
+    let s = rodar(&r);
+    assert!(tem(&s, "hygiene.env-example-mismatch"), "{:?}", s.criticas);
+}
+
 fn nao_lido(s: &SaidaValidador, arq: &str) -> bool {
     s.nao_verificados
         .iter()

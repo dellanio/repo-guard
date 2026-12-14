@@ -332,6 +332,22 @@ fn nome_valido(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// Arquivo de teste ou de fixture: as leituras de variável de ambiente dele não são do produto.
+fn e_arquivo_de_teste(caminho: &str) -> bool {
+    let minusculo = caminho.to_lowercase();
+    let segmentos: Vec<&str> = minusculo.split(['/', '\\']).collect();
+    let (arquivo, pastas) = segmentos.split_last().unwrap_or((&"", &[]));
+    pastas.iter().any(|s| {
+        matches!(
+            *s,
+            "tests" | "test" | "__tests__" | "spec" | "testdata" | "fixtures"
+        )
+    }) || arquivo.contains("_test.")
+        || arquivo.contains(".test.")
+        || arquivo.contains(".spec.")
+        || (arquivo.starts_with("test_") && arquivo.ends_with(".py"))
+}
+
 fn variaveis_lidas(texto: &str, acc: &mut BTreeSet<String>) {
     const COM_ASPAS: &[&str] = &[
         "env::var(",
@@ -687,7 +703,7 @@ impl Validador for Higiene {
                     }
                 }
             }
-            if fonte {
+            if fonte && !e_arquivo_de_teste(c) {
                 variaveis_lidas(&t, &mut vars);
             }
         }
