@@ -391,7 +391,7 @@ flowchart TD
 
 ## 📦 安装
 
-repo-guard 目前需要从源码构建。你需要稳定版 Rust 1.95 或更高版本。
+可以从 Release 下载现成的二进制文件（见下文[从 Release 安装](#从-release-安装)），也可以从源码构建。从源码构建需要稳定版 Rust 1.95 或更高版本。
 
 ```powershell
 git clone https://github.com/dellanio/repo-guard.git

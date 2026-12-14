@@ -391,7 +391,7 @@ flowchart TD
 
 ## 📦 Instalación
 
-Por ahora, repo-guard se compila desde el código fuente. Necesitas Rust estable 1.95 o posterior.
+Descarga un binario listo de un Release (consulta [Instalar desde un Release](#instalar-desde-un-release) más abajo) o compila desde el código fuente. Para compilar necesitas Rust estable 1.95 o posterior.
 
 ```powershell
 git clone https://github.com/dellanio/repo-guard.git

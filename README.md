@@ -391,7 +391,7 @@ flowchart TD
 
 ## 📦 Installation
 
-repo-guard is built from source for now. You need stable Rust 1.95 or later.
+Download a ready binary from a Release (see [Install from a Release](#install-from-a-release) below) or build from source. Building needs stable Rust 1.95 or later.
 
 ```powershell
 git clone https://github.com/dellanio/repo-guard.git
