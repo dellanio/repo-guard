@@ -1,6 +1,7 @@
 # How to contribute
 
-Thank you for wanting to help. This file is short on purpose.
+Thank you for wanting to help. This file is short on purpose. By taking part, you agree to follow the
+[Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Before opening a PR
 

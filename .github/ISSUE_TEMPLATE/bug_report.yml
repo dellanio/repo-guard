@@ -1,0 +1,50 @@
+name: Bug report
+description: Something in repo-guard does not work as expected.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. For a security problem, do not use this form: use the private report link on the issue chooser page.
+  - type: input
+    id: version
+    attributes:
+      label: repoguard version
+      description: Output of `repoguard --version`.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: For example Windows 11, Ubuntu 24.04, macOS.
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command you ran
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Report excerpt
+      description: |
+        Paste only the relevant part of the report. Do NOT paste secrets, tokens, passwords or personal data. Remove or mask them first.
+      render: text
+    validations:
+      required: false
