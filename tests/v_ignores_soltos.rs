@@ -66,10 +66,7 @@ fn nosemgrep_e_gitleaks_allow_com_linha() {
         .iter()
         .map(|c| c.evidencia.em(Idioma::En))
         .collect();
-    assert!(
-        evs.iter().any(|e| *e == sg) && evs.iter().any(|e| *e == gl),
-        "{evs:?}"
-    );
+    assert!(evs.contains(&sg) && evs.contains(&gl), "{evs:?}");
     assert_eq!(s.cobertura.itens_varridos, 1);
 }
 
