@@ -544,7 +544,7 @@ impl Arquivo {
     /// `true` se o lado direito da atribuição tem uma cadeia literal não vazia, sem interpolação, usada como
     /// valor: sozinha, como reserva (`?:`, `||`, `.orElse(...)`, `getOrElse { ... }`), concatenada (`+`), num
     /// ramo de `if/else`, `when` ou ternário, ou como padrão de `getProperty(chave, "lit")`. Cadeia que é a
-    /// chave de uma leitura (`System.getenv("X")`, `props["x"]`) ou parte da condição não conta.
+    /// chave de uma leitura (a leitura de uma variável de ambiente, `props["x"]`) ou parte da condição não conta.
     pub fn tem_literal_no_valor(&self, at: &Atribuicao) -> bool {
         let b = self.limpo.as_bytes();
         let ini = at.inicio_valor;
