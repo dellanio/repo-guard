@@ -3,7 +3,7 @@
 //! Roda só em repositório público (`public_only` no `conector.yml`). Nenhum e-mail sai daqui: a
 //! evidência é sempre mascarada.
 
-use crate::conectores::dados_pessoais::detectores::dominio_ignorado;
+use crate::conectores::dados_pessoais::detectores::{dominio_ignorado, email_de_servico};
 use crate::denylist::compilar;
 use crate::escopo::EstadoHistorico;
 use crate::i18n::{Msg, msg};
@@ -22,7 +22,10 @@ fn eh_noreply(email_minusculo: &str) -> bool {
     let (local, dominio) = email_minusculo
         .rsplit_once('@')
         .unwrap_or((email_minusculo, ""));
-    local == "noreply" || local == "no-reply" || dominio_ignorado(dominio)
+    local == "noreply"
+        || local == "no-reply"
+        || dominio_ignorado(dominio)
+        || email_de_servico(email_minusculo)
 }
 
 impl Validador for Autores {

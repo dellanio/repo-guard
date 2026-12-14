@@ -149,6 +149,15 @@ pub fn dominio_ignorado(dominio: &str) -> bool {
     )
 }
 
+/// Endereços de serviço de plataformas, nunca de uma pessoa: `support@github.com` assina todo commit
+/// do Dependabot (`Signed-off-by: dependabot[bot] <...>`, que chega à main por squash merge) e
+/// `action@github.com` é o committer legado do github-actions. Lista exata, sem liberar o domínio
+/// inteiro: outros endereços `@github.com` continuam valendo. Também vale para o validador `authors`.
+/// `email_minusculo` já vem em minúsculas.
+pub fn email_de_servico(email_minusculo: &str) -> bool {
+    matches!(email_minusculo, "support@github.com" | "action@github.com")
+}
+
 /// "pix" como palavra: não seguida de letra minúscula (`pixKey` vale, `pixels` não) nem de "el" em
 /// qualquer caixa (`PIXEL`).
 fn tem_palavra_pix(l: &[u8]) -> bool {
@@ -181,6 +190,7 @@ fn emails(l: &[u8], denylist: Option<&DenylistCompilada>, saida: &mut Vec<Achado
         let ignorar = so_versao
             || matches!(local, "noreply" | "no-reply" | "donotreply" | "git")
             || dominio_ignorado(dominio)
+            || email_de_servico(&minusculo)
             || matches!(tld, "png" | "jpg" | "jpeg" | "gif" | "svg" | "webp")
             || texto.contains("${")
             || texto.contains("{{")
