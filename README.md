@@ -386,6 +386,7 @@ flowchart TD
 - **Git access:** [gix](https://github.com/GitoxideLabs/gitoxide); the `git` binary is never called
 - **Rule catalog:** one `conector.yml` per connector, compiled into the binary by `build.rs`
 - **External tools:** each runs with a clean environment, a time limit and capped output, from an empty working folder outside the scanned repository
+- **Design:** the rationale, principles and trade-offs are in [docs/design.md](docs/design.md) (in English)
 
 ---
 
