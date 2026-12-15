@@ -123,6 +123,29 @@ repoguard 1.0.0 — 档位 standard，可见性：私有
 
 ---
 
+## 🧰 repo-guard 安装并运行的工具
+
+除了用 Rust 写在二进制里的自有检查之外，repo-guard 还会安装并运行下列第三方程序。这是完整清单：不会下载或运行其他任何东西，从不调用 `git` 可执行文件，也从不运行被扫描仓库中的代码。
+
+| 工具 | 版本 | 使用者 | 在其中的作用 | 安装后大小（Windows x64） | 许可证 | 安装方式 |
+|---|:---:|---|---|---|---|---|
+| [Gitleaks](https://github.com/gitleaks/gitleaks) | 8.30.1 | `secrets` | 工作树、完整历史和 Git Notes 中的密钥 | 22 MB | MIT | `doctor --install` |
+| [Opengrep](https://github.com/opengrep/opengrep) | 2.1.0 | `sast`、`secure-defaults`（应用代码） | Go、Python、JS/TS、Java/Kotlin 和 C# 中的弱加密与 TLS 退化，使用为 repo-guard 编写的规则 | 200 MB | LGPL-2.1 | `doctor --install` |
+| [Safe Anything](https://github.com/erkamyaman/safe-anything) | 1.2.1 | `patterns` | 代码和配置中的风险模式 | 5 MB | MIT | `doctor --install` |
+| [zizmor](https://github.com/zizmorcore/zizmor) | 1.33.1 | `actions` | GitHub Actions 工作流和 Dependabot 配置的安全审计 | 36 MB | MIT | `doctor --install` |
+| [actionlint](https://github.com/rhysd/actionlint) | 1.7.12 | `actions` | 工作流中的语法和类型错误 | 6 MB | MIT | `doctor --install` |
+| [OSV-Scanner](https://github.com/google/osv-scanner) | 2.7.1 | `dependencies` | 基于本地 OSV 数据库检查锁文件中的已知漏洞和恶意包 | 57 MB | Apache-2.0 | `doctor --install` |
+| apksigner | 来自你的 Android SDK | `android-artifact` | 已发布 `.apk` 的签名方案和证书 | — | Apache-2.0 | **不会安装**：仅当它在 `PATH` 或 SDK 的 `build-tools`（`ANDROID_HOME`、`ANDROID_SDK_ROOT`）中时使用；没有它，这部分为 `not_verified` |
+| OSV 数据库（数据，不是程序） | 由你更新 | `dependencies` | 每个生态一个 zip（npm、PyPI、Go、Packagist、Maven、RubyGems、crates.io、NuGet） | 约 312 MB | 取决于数据来源（[osv.dev](https://osv.dev)） | `doctor --install`、`doctor --update-db` |
+
+**如何安装：** `repoguard doctor --install` 只下载缺失的部分，通过 HTTPS 从各项目自己的 GitHub Release 获取。编译进二进制的清单为每个平台的每个包固定版本、URL 和 SHA-256；打开压缩包之前先校验哈希，不匹配则什么都不安装。不需要管理员权限。`PATH` 中同名工具的副本会被忽略。
+
+**如何运行：** 每个工具都在独立进程中运行，使用干净的环境、时间限制和输出上限，结束时终止其整个子进程树；工作目录是被扫描仓库之外的一个空临时文件夹，处理的是扫描范围内文件的副本。被扫描仓库自己的工具配置（`.gitleaks.toml`、`.gitleaksignore`、Semgrep/Opengrep 规则等）从不交给这些工具，每个工具在有离线模式时都以离线模式运行（zizmor、OSV-Scanner、Safe Anything），并且只使用本地规则（Opengrep、Gitleaks）。
+
+**缺少工具时：** 依赖它的连接器结果为 `not_verified`，绝不是 `ok`，裁决中也会说明。文件夹、大小和环境变量见[外部工具](#外部工具)和[漏洞数据库](#漏洞数据库)。
+
+---
+
 ## 🔍 repo-guard 检查什么
 
 每条发现都包含规则 id、严重级别、说明（`why`）、修复方法（`how_to_fix`）、确认方法（`how_to_verify`）以及主要来源。`repoguard explain <rule>` 会将这些全部打印出来。

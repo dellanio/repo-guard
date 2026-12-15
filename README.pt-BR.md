@@ -123,6 +123,29 @@ Use `--lang pt-BR|es|fr|zh-CN` para outro idioma, e `--format json` ou `--format
 
 ---
 
+## 🧰 Ferramentas que o repo-guard instala e executa
+
+Além das verificações próprias, escritas em Rust dentro do binário, o repo-guard instala e executa os programas de terceiros abaixo. A lista é completa: nada mais é baixado ou executado, o binário `git` nunca é chamado e nenhum código do repositório varrido é executado.
+
+| Ferramenta | Versão | Usada por | O que faz ali | Tamanho instalado (Windows x64) | Licença | Instalada por |
+|---|:---:|---|---|---|---|---|
+| [Gitleaks](https://github.com/gitleaks/gitleaks) | 8.30.1 | `secrets` | Segredos na árvore, em todo o histórico e nas Git Notes | 22 MB | MIT | `doctor --install` |
+| [Opengrep](https://github.com/opengrep/opengrep) | 2.1.0 | `sast`, `secure-defaults` (código da aplicação) | Criptografia fraca e retrocessos de TLS em Go, Python, JS/TS, Java/Kotlin e C#, com regras escritas para o repo-guard | 200 MB | LGPL-2.1 | `doctor --install` |
+| [Safe Anything](https://github.com/erkamyaman/safe-anything) | 1.2.1 | `patterns` | Padrões de risco em código e configuração | 5 MB | MIT | `doctor --install` |
+| [zizmor](https://github.com/zizmorcore/zizmor) | 1.33.1 | `actions` | Auditorias de segurança dos workflows do GitHub Actions e da configuração do Dependabot | 36 MB | MIT | `doctor --install` |
+| [actionlint](https://github.com/rhysd/actionlint) | 1.7.12 | `actions` | Erros de sintaxe e de tipo nos workflows | 6 MB | MIT | `doctor --install` |
+| [OSV-Scanner](https://github.com/google/osv-scanner) | 2.7.1 | `dependencies` | Vulnerabilidades conhecidas e pacotes maliciosos nos lockfiles, contra a base OSV local | 57 MB | Apache-2.0 | `doctor --install` |
+| apksigner | do seu Android SDK | `android-artifact` | Esquemas de assinatura e certificado dos `.apk` publicados | — | Apache-2.0 | **não é instalado**: usado só se estiver no `PATH` ou no `build-tools` do SDK (`ANDROID_HOME`, `ANDROID_SDK_ROOT`); sem ele, essa parte fica `not_verified` |
+| Base OSV (dados, não é programa) | atualizada por você | `dependencies` | Um zip por ecossistema (npm, PyPI, Go, Packagist, Maven, RubyGems, crates.io, NuGet) | ~312 MB | por fonte dos dados ([osv.dev](https://osv.dev)) | `doctor --install`, `doctor --update-db` |
+
+**Como são instaladas:** `repoguard doctor --install` baixa só o que falta, por HTTPS, do Release no GitHub de cada projeto. Um manifesto compilado no binário fixa a versão, a URL e o SHA-256 de cada pacote por plataforma; o hash é conferido antes de abrir o arquivo, e se não bater nada é instalado. Não precisa de administrador. Uma cópia da mesma ferramenta no `PATH` é ignorada.
+
+**Como são executadas:** cada ferramenta roda como processo separado, com ambiente limpo, limite de tempo, saída limitada e a árvore de processos filhos encerrada no fim, a partir de uma pasta temporária vazia fora do repositório varrido, sobre uma cópia dos arquivos do escopo. A configuração de ferramentas do próprio repositório varrido (`.gitleaks.toml`, `.gitleaksignore`, regras de Semgrep/Opengrep e afins) nunca é passada às ferramentas, e cada ferramenta roda no modo offline quando tem um (zizmor, OSV-Scanner, Safe Anything) e só com regras locais (Opengrep, Gitleaks).
+
+**Quando falta uma ferramenta:** os conectores que dependem dela saem como `not_verified`, nunca `ok`, e o veredito diz isso. Pastas, tamanhos e variáveis de ambiente estão em [Ferramentas externas](#ferramentas-externas) e [Base de vulnerabilidades](#base-de-vulnerabilidades).
+
+---
+
 ## 🔍 O que o repo-guard verifica
 
 Cada achado tem um id de regra, uma gravidade, uma explicação (`why`), uma correção (`how_to_fix`), um jeito de confirmar (`how_to_verify`) e fontes primárias. O comando `repoguard explain <regra>` mostra tudo isso.
