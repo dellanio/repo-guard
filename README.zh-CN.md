@@ -494,7 +494,7 @@ Windows x64（PowerShell）：下载，用 `SHA256SUMS` 校验 SHA-256，然后�
 # 按你的平台调整版本和目标。
 $v = "1.0.0"
 $t = "x86_64-pc-windows-msvc"
-$base = "https://github.com/dellanio/repo-guard/releases/latest/download"
+$base = "https://github.com/dellanio/repo-guard/releases/download/v$v"
 Invoke-WebRequest "$base/repoguard-$v-$t.zip" -OutFile "repoguard-$v-$t.zip"
 Invoke-WebRequest "$base/SHA256SUMS" -OutFile SHA256SUMS
 # 与 SHA256SUMS 中对应的行比较
@@ -511,16 +511,17 @@ Linux x64 或 ARM64（bash）：下载、校验并安装。
 # 按你的平台调整版本和目标。
 v=1.0.0
 t=x86_64-unknown-linux-gnu   # aarch64-unknown-linux-gnu
-base=https://github.com/dellanio/repo-guard/releases/latest/download
+base="https://github.com/dellanio/repo-guard/releases/download/v$v"
 curl -fsSLO "$base/repoguard-$v-$t.tar.gz"
 curl -fsSLO "$base/SHA256SUMS"
 sha256sum -c SHA256SUMS --ignore-missing
 tar -xzf "repoguard-$v-$t.tar.gz"
+mkdir -p ~/.local/bin
 install -m 755 "repoguard-$v-$t/repoguard" ~/.local/bin/repoguard
 repoguard --version
 ```
 
-`latest/download` 的 URL 需要完整的文件名，而文件名里带有版本号。下面的命令使用第一个版本 `1.0.0`：请把 `$v` / `v` 改成你想要的版本（见 [Releases 页面](https://github.com/dellanio/repo-guard/releases)）。
+这些 URL 指向 `$v` / `v` 所指版本的 Release，文件名里也带有该版本号。下面的命令使用 `1.0.0`：请把 `$v` / `v` 改成你想要的版本（见 [Releases 页面](https://github.com/dellanio/repo-guard/releases)）。
 
 用 [GitHub CLI](https://cli.github.com/) 确认文件的构建位置和方式（文件名要与你下载的一致）：
 

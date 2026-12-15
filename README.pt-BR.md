@@ -494,7 +494,7 @@ Windows x64 (PowerShell): baixe, confira o SHA-256 com o `SHA256SUMS` e descompa
 # Ajuste a versão e o alvo para a sua plataforma.
 $v = "1.0.0"
 $t = "x86_64-pc-windows-msvc"
-$base = "https://github.com/dellanio/repo-guard/releases/latest/download"
+$base = "https://github.com/dellanio/repo-guard/releases/download/v$v"
 Invoke-WebRequest "$base/repoguard-$v-$t.zip" -OutFile "repoguard-$v-$t.zip"
 Invoke-WebRequest "$base/SHA256SUMS" -OutFile SHA256SUMS
 # Compara com a linha correspondente do SHA256SUMS
@@ -511,16 +511,17 @@ Linux x64 ou ARM64 (bash): baixe, confira e instale.
 # Ajuste a versão e o alvo para a sua plataforma.
 v=1.0.0
 t=x86_64-unknown-linux-gnu   # aarch64-unknown-linux-gnu
-base=https://github.com/dellanio/repo-guard/releases/latest/download
+base="https://github.com/dellanio/repo-guard/releases/download/v$v"
 curl -fsSLO "$base/repoguard-$v-$t.tar.gz"
 curl -fsSLO "$base/SHA256SUMS"
 sha256sum -c SHA256SUMS --ignore-missing
 tar -xzf "repoguard-$v-$t.tar.gz"
+mkdir -p ~/.local/bin
 install -m 755 "repoguard-$v-$t/repoguard" ~/.local/bin/repoguard
 repoguard --version
 ```
 
-As URLs `latest/download` exigem o nome exato do arquivo, e o nome carrega a versão. Os comandos usam `1.0.0`, a primeira versão: troque `$v` / `v` pela versão que você quer (veja a [página de Releases](https://github.com/dellanio/repo-guard/releases)).
+As URLs apontam para o Release da versão em `$v` / `v`, e o nome dos arquivos carrega essa versão. Os comandos usam `1.0.0`: troque `$v` / `v` pela versão que você quer (veja a [página de Releases](https://github.com/dellanio/repo-guard/releases)).
 
 Confira onde e como o arquivo foi construído, com o [GitHub CLI](https://cli.github.com/) (o nome do arquivo deve ser o do que você baixou):
 
