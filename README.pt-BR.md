@@ -4,14 +4,17 @@
 
 # repo-guard (repoguard)
 
-**Uma verificação de segurança local, antes de publicar, para repositórios Git: segredos vazados, arquivos proibidos, padrões inseguros de TLS e higiene do repositório, em um só veredito**
+**Um portão local de segurança e privacidade antes de publicar repositórios Git: segredos e histórico, arquivos proibidos, padrões seguros, padrões de código de risco, GitHub Actions, dependências e licenças, dados pessoais, autores e rastros de IA, metadados ocultos, política de privacidade, código Android e APK/AAB publicados, e configurações do repositório no GitHub, em um só veredito**
 
-[![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Linux%20x64%20%7C%20Linux%20ARM64-0078D6.svg?style=flat)](#-instalação)
+[![Release](https://img.shields.io/github/v/release/dellanio/repo-guard?style=flat)](https://github.com/dellanio/repo-guard/releases)
+[![CI](https://github.com/dellanio/repo-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/dellanio/repo-guard/actions/workflows/ci.yml)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Linux%20x64%20%7C%20Linux%20ARM64-0078D6.svg?style=flat)](#-download-e-primeiros-passos)
 [![Language](https://img.shields.io/badge/Language-Rust%202024-B7410E.svg?style=flat&logo=rust)](https://www.rust-lang.org)
 [![MSRV](https://img.shields.io/badge/MSRV-1.95-orange.svg?style=flat)](Cargo.toml)
-[![Binary](https://img.shields.io/badge/Binary-Single%20executable-success.svg?style=flat)](#-instalação)
+[![Binary](https://img.shields.io/badge/Binary-Single%20executable-success.svg?style=flat)](#-download-e-primeiros-passos)
 [![Scan](https://img.shields.io/badge/Scan-100%25%20offline-blue.svg?style=flat)](#-modelo-de-segurança-e-privacidade)
 [![License](https://img.shields.io/badge/License-Apache--2.0-green.svg?style=flat)](LICENSE)
+[![Checks](https://img.shields.io/badge/Checks-115%20rules%20%C2%B7%2022%20connectors-6f42c1.svg?style=flat)](#visão-geral)
 
 *Rode antes de dar push, antes de abrir o repositório ao público ou no CI. O repo-guard lê o repositório, nunca executa nada que venha dele e diz se é seguro publicar.*
 
@@ -27,11 +30,14 @@ Um repositório vaza de formas que uma olhada rápida no último commit não mos
 
 - Um token apagado no último commit **continua no histórico** e nas Git Notes, e qualquer pessoa que clonar o repositório consegue lê-lo;
 - Arquivos `.env`, chaves de assinatura, `local.properties` e artefatos de build vão parar no commit por causa de um `git add .` descuidado;
+- Um APK assinado com a chave de debug acaba anexado a um Release público porque um workflow, em silêncio, volta para o build debug quando falta o segredo de assinatura;
 - Um arquivo de configuração desliga em silêncio a verificação do certificado TLS, reativa o TLS 1.0 ou fixa uma lista de troca de chaves que elimina a proteção pós-quântica;
-- Comentários de supressão do Semgrep, do Bandit e de outros scanners silenciam achados sem registro de quem decidiu isso, nem por quê;
-- Pastas e transcrições de agentes de IA, `README`/`SECURITY.md` ausentes e um `.gitignore` sem bloco de segredos acabam públicos junto com o código.
+- Um projeto Gradle ou npm sem lockfile é analisado como "limpo" por uma ferramenta que nunca leu as suas dependências;
+- E-mails pessoais, caminhos de usuário e CPFs ficam no histórico, coordenadas de GPS se escondem em capturas de tela, e pastas e transcrições de agentes de IA vão no commit junto com o código;
+- GitHub Actions fixadas por tag ou abertas a injeção de script, branch principal sem proteção e secret scanning desligado;
+- Comentários de supressão do Semgrep, do Bandit e de outros scanners silenciam achados sem registro de quem decidiu isso, nem por quê.
 
-Cada um desses casos pede uma ferramenta diferente, uma configuração diferente e um jeito diferente de ler o resultado.
+Cada um desses casos pede uma ferramenta diferente, uma configuração diferente e um jeito diferente de ler o resultado. E uma ferramenta que não consegue verificar algo costuma não dizer nada.
 
 ---
 
@@ -39,12 +45,63 @@ Cada um desses casos pede uma ferramenta diferente, uma configuração diferente
 
 O **repo-guard** (`repoguard`) é um único binário de linha de comando que roda um conjunto de verificações em um repositório e responde a uma pergunta: **isto pode ser publicado?**
 
+O repo-guard traz **22 conectores e 115 regras** em três comandos: `repoguard scan` (o repositório, offline), `repoguard github check` (as configurações do repositório no GitHub) e `repoguard artifact check` (arquivos APK e AAB publicados).
+
 1. **Ele inspeciona tudo o que o Git guarda:** a árvore atual, todos os commits do histórico e as Git Notes.
 2. **Ele roda verificações nativas e scanners externos com versão fixa** (Gitleaks, Opengrep, Safe Anything, zizmor, actionlint e OSV-Scanner), cada um isolado, offline e com limite de tempo.
 3. **Ele aplica uma política:** um perfil (`poc`, `standard`, `production`), a visibilidade do repositório (público ou privado) e exceções com prazo (waivers).
 4. **Ele entrega um veredito e um código de saída** que o CI pode usar, além de um relatório em texto, JSON ou Markdown.
 
 > **Falha fechada:** uma verificação que não conseguiu rodar nunca aparece como `ok`. Uma ferramenta ausente, uma queda ou um estouro de tempo viram `not_verified` (não verificado), e o veredito diz isso.
+
+---
+
+## 📸 Exemplo de relatório
+
+Um trecho real de `repoguard scan --format text`, executado em um pequeno repositório de demonstração com um `.env` commitado (valor inventado), um arquivo nginx que habilita TLS 1.0, um workflow com uma action sem hash fixo e sem `SECURITY.md` nem licença. O trecho foi reduzido para leitura (`[...]` marca linhas omitidas). As ferramentas externas não estavam instaladas nessa execução, então o relatório também mostra a falha fechada: `secrets` fica `not_verified`, nunca `ok`. O veredito é `unsafe` (código de saída `1`).
+
+```text
+repoguard 1.0.0 — perfil standard, visibilidade: privada
+Stacks: github_actions
+
+Segurança: inseguro
+Publicação: não se aplica (repositório privado)
+Administrativo: ok
+
+== Críticas — Segurança (5) ==
+[high] error — forbidden-files.committed-env — .env
+    Arquivo `.env` versionado
+    evidência: .env
+    como corrigir: Remova o arquivo do Git, ponha `.env` no `.gitignore` e mantenha só um `.env.example` com placeholders.
+[medium] warning — actions.unpinned-action — .github/workflows/ci.yml:7
+    Action não fixada por hash
+    evidência: actions/checkout@v4
+    como corrigir: Fixe cada action pelo hash SHA de 40 caracteres do commit, deixando a versão em comentário.
+[medium] warning — secure-defaults.legacy-tls-protocol — deploy/nginx.conf:3
+    Protocolo TLS antigo habilitado ou TLS 1.3 excluído
+    evidência: ssl_protocols TLSv1
+    como corrigir: Remova a configuração explícita e use o padrão do servidor, ou liste só `TLSv1.2` e `TLSv1.3` (mínimo TLS 1.2, com TLS 1.3 permitido).
+[...]
+
+== Críticas — Publicação (1) ==
+[high] warning — licenses.missing-license — tracked
+    Repositório sem licença
+    evidência: nenhum arquivo de licença (LICENSE, LICENCE, COPYING ou UNLICENSE) na raiz do repositório
+    como corrigir: Adicione um arquivo `LICENSE` com uma licença SPDX escolhida por você.
+
+== Críticas — Administrativa (5) ==
+[low] warning — hygiene.missing-security-md — tracked
+    Sem `SECURITY.md`
+    evidência: nenhum SECURITY.md na raiz ou em .github/
+    como corrigir: Crie o `SECURITY.md` com o canal de reporte e o que esperar.
+[...]
+
+== Não verificado ==
+- [secrets] validador inteiro: gitleaks 8.30.1 não está instalado na pasta de ferramentas do repo-guard; rode `repoguard doctor --install`
+[...]
+```
+
+Use `--lang pt-BR|es|fr|zh-CN` para outro idioma, e `--format json` ou `--format markdown` para ferramentas e resumos de CI (veja [Formatos de relatório](#formatos-de-relatório)).
 
 ---
 
@@ -59,6 +116,33 @@ O **repo-guard** (`repoguard`) é um único binário de linha de comando que rod
 - 🧭 **Sabe se o repositório é público ou privado:** algumas verificações só importam quando o repositório é, ou está para ficar, público.
 - 🧩 **Uma pasta por verificação:** cada conector fica em `src/conectores/<id>/` com suas regras em YAML; o catálogo é gerado na compilação. Veja o [guia de conectores](docs/connectors.md).
 - 🧾 **Saída legível por máquina:** JSON com `schema_version`, ids de regra estáveis e códigos de saída feitos para o CI.
+- 🏷️ **Releases verificáveis:** cada [Release](https://github.com/dellanio/repo-guard/releases) traz `SHA256SUMS`, um SBOM CycloneDX e uma atestação de proveniência do build, que você confere com `gh attestation verify`.
+- 🐙 **`github check`:** lê as configurações do repositório pela REST API do GitHub: proteção de branch e rulesets, secret scanning e push protection, Dependabot, token do Actions, runners, tags de release.
+- 📱 **`artifact check`:** inspeciona o APK e o AAB que de fato foram publicados (certificado de debug, flag debuggable, esquemas de assinatura), e não só o código-fonte.
+- 🌍 **Relatórios em 5 idiomas:** English, Português (pt-BR), Español, Français e 简体中文, com `--lang`.
+
+---
+
+## 🧰 Ferramentas que o repo-guard instala e executa
+
+Além das verificações próprias, escritas em Rust dentro do binário, o repo-guard instala e executa os programas de terceiros abaixo. A lista é completa: nada mais é baixado ou executado, o binário `git` nunca é chamado e nenhum código do repositório varrido é executado.
+
+| Ferramenta | Versão | Usada por | O que faz ali | Tamanho instalado (Windows x64) | Licença | Instalada por |
+|---|:---:|---|---|---|---|---|
+| [Gitleaks](https://github.com/gitleaks/gitleaks) | 8.30.1 | `secrets` | Segredos na árvore, em todo o histórico e nas Git Notes | 22 MB | MIT | `doctor --install` |
+| [Opengrep](https://github.com/opengrep/opengrep) | 2.1.0 | `sast`, `secure-defaults` (código da aplicação) | Criptografia fraca e retrocessos de TLS em Go, Python, JS/TS, Java/Kotlin e C#, com regras escritas para o repo-guard | 200 MB | LGPL-2.1 | `doctor --install` |
+| [Safe Anything](https://github.com/erkamyaman/safe-anything) | 1.2.1 | `patterns` | Padrões de risco em código e configuração | 5 MB | MIT | `doctor --install` |
+| [zizmor](https://github.com/zizmorcore/zizmor) | 1.33.1 | `actions` | Auditorias de segurança dos workflows do GitHub Actions e da configuração do Dependabot | 36 MB | MIT | `doctor --install` |
+| [actionlint](https://github.com/rhysd/actionlint) | 1.7.12 | `actions` | Erros de sintaxe e de tipo nos workflows | 6 MB | MIT | `doctor --install` |
+| [OSV-Scanner](https://github.com/google/osv-scanner) | 2.7.1 | `dependencies` | Vulnerabilidades conhecidas e pacotes maliciosos nos lockfiles, contra a base OSV local | 57 MB | Apache-2.0 | `doctor --install` |
+| apksigner | do seu Android SDK | `android-artifact` | Esquemas de assinatura e certificado dos `.apk` publicados | — | Apache-2.0 | **não é instalado**: usado só se estiver no `PATH` ou no `build-tools` do SDK (`ANDROID_HOME`, `ANDROID_SDK_ROOT`); sem ele, essa parte fica `not_verified` |
+| Base OSV (dados, não é programa) | atualizada por você | `dependencies` | Um zip por ecossistema (npm, PyPI, Go, Packagist, Maven, RubyGems, crates.io, NuGet) | ~312 MB | por fonte dos dados ([osv.dev](https://osv.dev)) | `doctor --install`, `doctor --update-db` |
+
+**Como são instaladas:** `repoguard doctor --install` baixa só o que falta, por HTTPS, do Release no GitHub de cada projeto. Um manifesto compilado no binário fixa a versão, a URL e o SHA-256 de cada pacote por plataforma; o hash é conferido antes de abrir o arquivo, e se não bater nada é instalado. Não precisa de administrador. Uma cópia da mesma ferramenta no `PATH` é ignorada.
+
+**Como são executadas:** cada ferramenta roda como processo separado, com ambiente limpo, limite de tempo, saída limitada e a árvore de processos filhos encerrada no fim, a partir de uma pasta temporária vazia fora do repositório varrido, sobre uma cópia dos arquivos do escopo. A configuração de ferramentas do próprio repositório varrido (`.gitleaks.toml`, `.gitleaksignore`, regras de Semgrep/Opengrep e afins) nunca é passada às ferramentas, e cada ferramenta roda no modo offline quando tem um (zizmor, OSV-Scanner, Safe Anything) e só com regras locais (Opengrep, Gitleaks).
+
+**Quando falta uma ferramenta:** os conectores que dependem dela saem como `not_verified`, nunca `ok`, e o veredito diz isso. Pastas, tamanhos e variáveis de ambiente estão em [Ferramentas externas](#ferramentas-externas) e [Base de vulnerabilidades](#base-de-vulnerabilidades).
 
 ---
 
@@ -67,6 +151,37 @@ O **repo-guard** (`repoguard`) é um único binário de linha de comando que rod
 Cada achado tem um id de regra, uma gravidade, uma explicação (`why`), uma correção (`how_to_fix`), um jeito de confirmar (`how_to_verify`) e fontes primárias. O comando `repoguard explain <regra>` mostra tudo isso.
 
 **Gravidade:** 🔴 Crítica · 🟠 Alta · 🟡 Média · 🔵 Baixa · ⚪ Info · 🌐 = avaliada só para repositórios públicos (`--public`).
+
+### Visão geral
+
+| Conector | O que cobre | Motor | Quando roda | Regras |
+|---|---|---|---|:---:|
+| [`secrets`](#secrets-segredos-gitleaks-8301) | Credenciais no código atual, no histórico e nas Git Notes | Gitleaks 8.30.1 | sempre | 2 |
+| [`forbidden-files`](#forbidden-files-arquivos-que-não-devem-ser-versionados) | Chaves, `.env`, artefatos de build, pastas de agentes e outros arquivos que não devem ser versionados | nativo | sempre | 9 |
+| [`secure-defaults`](#secure-defaults-retrocessos-em-relação-aos-padrões-seguros) | Verificação TLS desligada, TLS antigo, listas fixas de troca de chaves, padrões enfraquecidos | nativo + Opengrep 2.1.0 | sempre | 5 |
+| [`hygiene`](#hygiene-higiene-do-repositório) | README, `SECURITY.md`, `.gitignore`, Dependabot, CI em pull requests e outras bases do repositório | nativo | sempre | 13 |
+| [`loose-suppressions`](#loose-suppressions-e-waivers-exceções-sob-controle) | Comentários que silenciam scanners sem registro do motivo | nativo | sempre | 1 |
+| [`waivers`](#loose-suppressions-e-waivers-exceções-sob-controle) | Exceções com prazo vencidas ou inválidas | nativo | sempre | 2 |
+| [`sast`](#sast-criptografia-fraca-opengrep-210) | Hashes e cifras fracos, modo ECB (regras escritas para o repo-guard) | Opengrep 2.1.0 | sempre | 3 |
+| [`patterns`](#patterns-padrões-de-risco-safe-anything-121) | Padrões de risco em código e configuração | Safe Anything 1.2.1 | sempre | 1 |
+| [`actions`](#actions-workflows-do-github-actions-zizmor-1331-e-actionlint-1712) | Actions sem hash fixo, injeção de script, gatilhos de risco, permissões amplas | nativo + zizmor 1.33.1, actionlint 1.7.12 | workflows do GitHub Actions detectados | 9 |
+| [`dependencies`](#dependencies-vulnerabilidades-conhecidas-osv-scanner-271) | Vulnerabilidades conhecidas e pacotes maliciosos nos lockfiles (base OSV offline) | OSV-Scanner 2.7.1 | sempre | 2 |
+| [`licenses`](#licenses-licenças-sem-ferramenta-externa) | Licença do projeto ausente, licenças de dependências incompatíveis, assets sem aviso | nativo | sempre | 6 |
+| [`personal-data`](#personal-data-dados-pessoais-e-pegada-de-infraestrutura-sem-ferramenta-externa) | CPF/CNPJ, e-mails, telefones, IPs privados, caminhos de usuário e termos da denylist privada | nativo | sempre | 8 |
+| [`authors`](#authors-autores-dos-commits-sem-ferramenta-externa) | E-mails pessoais de autores, committers e taggers dos commits | nativo | só repositórios públicos (`--public`) | 1 |
+| [`ai-traces`](#ai-traces-conversas-com-ia-e-rastros-de-sessão-de-agente-sem-ferramenta-externa) | Transcrições de IA, envelopes de prompt, links de conversa, trailers de agente | nativo | sempre | 9 |
+| [`metadata`](#metadata-metadados-ocultos-em-imagens-e-pdfs-sem-ferramenta-externa) | GPS, nomes de autor e caminhos locais escondidos em imagens e PDFs | nativo | sempre | 2 |
+| [`privacy`](#privacy-política-de-privacidade-sem-ferramenta-externa) | Política de privacidade ausente | nativo | sempre | 1 |
+| [`android-manifest`](#android-manifest-android-build-android-webview-e-android-pipeline-código-fonte-android-sem-ferramenta-externa) | `debuggable`, tráfego em texto claro, componentes exportados, backup, permissões perigosas | nativo | stack Android detectada | 6 |
+| [`android-build`](#android-manifest-android-build-android-webview-e-android-pipeline-código-fonte-android-sem-ferramenta-externa) | Senhas de assinatura no Gradle, sem minificação, `targetSdk` antigo | nativo | stack Android detectada | 4 |
+| [`android-webview`](#android-manifest-android-build-android-webview-e-android-pipeline-código-fonte-android-sem-ferramenta-externa) | Acesso a arquivos, pontes JavaScript, depuração, CSP fraca | nativo | stack Android detectada | 5 |
+| [`android-pipeline`](#android-manifest-android-build-android-webview-e-android-pipeline-código-fonte-android-sem-ferramenta-externa) | Releases construídos com tarefas debug ou com fallback para debug | nativo | stack Android detectada | 2 |
+| [`github`](#github-configurações-do-repositório-no-github-rest-api-do-github) | Proteção de branch, secret scanning, Dependabot, token do Actions, rulesets, inventário | nativo (REST API do GitHub) | `github check`, `scan --github` | 18 |
+| [`android-artifact`](#android-artifact-apk-e-aab-publicados-sem-ferramenta-externa-apksigner-opcional) | Certificado de debug, flag debuggable e assinatura fraca em APK e AAB publicados | nativo (`apksigner` opcional) | `artifact check`, `scan --github` | 6 |
+
+**Total: 22 conectores, 115 regras.**
+
+`actions.zizmor.*`, `patterns.*` e `dependencies.cve` são famílias: os ids concretos das regras vêm da ferramenta externa (zizmor, Safe Anything, OSV-Scanner), então a contagem acima lista cada família uma vez. `github.inventory.*` também é uma família.
 
 ### Disponíveis agora
 
@@ -390,9 +505,58 @@ flowchart TD
 
 ---
 
-## 📦 Instalação
+## 📦 Download e primeiros passos
 
-Baixe um binário pronto de um Release (veja [Instalar a partir do Release](#instalar-a-partir-do-release) abaixo) ou compile a partir do código-fonte. Para compilar, você precisa do Rust estável 1.95 ou mais novo.
+### Instalar a partir do Release
+
+Cada [Release do GitHub](https://github.com/dellanio/repo-guard/releases) traz um binário pronto para Windows x64 (`.zip`), Linux x64 e Linux ARM64 (`.tar.gz`), além do `SHA256SUMS`, de um SBOM CycloneDX (`.cdx.json`) e de uma atestação de proveniência do build. O arquivo contém uma pasta com o binário `repoguard` (`repoguard.exe` no Windows), `LICENSE` e `NOTICE`.
+
+Windows x64 (PowerShell): baixe, confira o SHA-256 com o `SHA256SUMS` e descompacte.
+
+```powershell
+# Ajuste a versão e o alvo para a sua plataforma.
+$v = "1.0.0"
+$t = "x86_64-pc-windows-msvc"
+$base = "https://github.com/dellanio/repo-guard/releases/download/v$v"
+Invoke-WebRequest "$base/repoguard-$v-$t.zip" -OutFile "repoguard-$v-$t.zip"
+Invoke-WebRequest "$base/SHA256SUMS" -OutFile SHA256SUMS
+# Compara com a linha correspondente do SHA256SUMS
+$expected = ((Select-String -Path SHA256SUMS -Pattern "repoguard-$v-$t.zip").Line -split "\s+")[0]
+$actual = (Get-FileHash "repoguard-$v-$t.zip" -Algorithm SHA256).Hash
+if ($expected -ne $actual) { throw "o SHA-256 não confere" }
+Expand-Archive "repoguard-$v-$t.zip" -DestinationPath .
+.\repoguard-$v-$t\repoguard.exe --version
+```
+
+Linux x64 ou ARM64 (bash): baixe, confira e instale.
+
+```bash
+# Ajuste a versão e o alvo para a sua plataforma.
+v=1.0.0
+t=x86_64-unknown-linux-gnu   # aarch64-unknown-linux-gnu
+base="https://github.com/dellanio/repo-guard/releases/download/v$v"
+curl -fsSLO "$base/repoguard-$v-$t.tar.gz"
+curl -fsSLO "$base/SHA256SUMS"
+sha256sum -c SHA256SUMS --ignore-missing
+tar -xzf "repoguard-$v-$t.tar.gz"
+mkdir -p ~/.local/bin
+install -m 755 "repoguard-$v-$t/repoguard" ~/.local/bin/repoguard
+repoguard --version
+```
+
+As URLs apontam para o Release da versão em `$v` / `v`, e o nome dos arquivos carrega essa versão. Os comandos usam `1.0.0`: troque `$v` / `v` pela versão que você quer (veja a [página de Releases](https://github.com/dellanio/repo-guard/releases)).
+
+Confira onde e como o arquivo foi construído, com o [GitHub CLI](https://cli.github.com/) (o nome do arquivo deve ser o do que você baixou):
+
+```bash
+gh attestation verify "repoguard-$v-$t.tar.gz" --repo dellanio/repo-guard
+```
+
+Depois coloque o binário `repoguard` no seu `PATH` e rode `repoguard --version`.
+
+### Compilar a partir do código-fonte
+
+Para compilar, você precisa do Rust estável 1.95 ou mais novo.
 
 ```powershell
 git clone https://github.com/dellanio/repo-guard.git
@@ -404,28 +568,6 @@ O binário é `target/release/repoguard` (`repoguard.exe` no Windows). Coloque-o
 
 ```powershell
 repoguard --version
-```
-
-### Instalar a partir do Release
-
-Cada [Release do GitHub](https://github.com/dellanio/repo-guard/releases) traz um binário pronto para Windows x64 (`.zip`), Linux x64 e Linux ARM64 (`.tar.gz`), além do `SHA256SUMS` e de um SBOM CycloneDX (`.cdx.json`). Baixe o arquivo da sua plataforma, confira e coloque o `repoguard` no seu `PATH`.
-
-Confira o SHA-256 com o `SHA256SUMS` (Linux):
-
-```bash
-sha256sum -c SHA256SUMS --ignore-missing
-```
-
-No Windows (PowerShell), compare o hash com a linha correspondente do `SHA256SUMS`:
-
-```powershell
-Get-FileHash .\repoguard-X.Y.Z-x86_64-pc-windows-msvc.zip -Algorithm SHA256
-```
-
-Confira onde e como o arquivo foi construído (precisa do [GitHub CLI](https://cli.github.com/)):
-
-```bash
-gh attestation verify <file> --repo dellanio/repo-guard
 ```
 
 ### Ferramentas externas

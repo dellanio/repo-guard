@@ -4,14 +4,17 @@
 
 # repo-guard (repoguard)
 
-**Une vérification de sécurité locale avant publication pour les dépôts Git : secrets exposés, fichiers interdits, valeurs TLS par défaut peu sûres et hygiène du dépôt, en un seul verdict**
+**Un garde-fou local de sécurité et de confidentialité avant publication pour les dépôts Git : secrets et historique, fichiers interdits, valeurs sûres par défaut, motifs de code à risque, GitHub Actions, dépendances et licences, données personnelles, auteurs et traces d'IA, métadonnées cachées, politique de confidentialité, code Android et APK/AAB publiés, et paramètres du dépôt GitHub, en un seul verdict**
 
-[![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Linux%20x64%20%7C%20Linux%20ARM64-0078D6.svg?style=flat)](#-installation)
+[![Release](https://img.shields.io/github/v/release/dellanio/repo-guard?style=flat)](https://github.com/dellanio/repo-guard/releases)
+[![CI](https://github.com/dellanio/repo-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/dellanio/repo-guard/actions/workflows/ci.yml)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Linux%20x64%20%7C%20Linux%20ARM64-0078D6.svg?style=flat)](#-téléchargement-et-premiers-pas)
 [![Language](https://img.shields.io/badge/Language-Rust%202024-B7410E.svg?style=flat&logo=rust)](https://www.rust-lang.org)
 [![MSRV](https://img.shields.io/badge/MSRV-1.95-orange.svg?style=flat)](Cargo.toml)
-[![Binary](https://img.shields.io/badge/Binary-Single%20executable-success.svg?style=flat)](#-installation)
+[![Binary](https://img.shields.io/badge/Binary-Single%20executable-success.svg?style=flat)](#-téléchargement-et-premiers-pas)
 [![Scan](https://img.shields.io/badge/Scan-100%25%20offline-blue.svg?style=flat)](#-modèle-de-sécurité-et-de-confidentialité)
 [![License](https://img.shields.io/badge/License-Apache--2.0-green.svg?style=flat)](LICENSE)
+[![Checks](https://img.shields.io/badge/Checks-115%20rules%20%C2%B7%2022%20connectors-6f42c1.svg?style=flat)](#vue-densemble)
 
 *Lancez-le avant de pousser, avant d'ouvrir le dépôt au public, ou en CI. repo-guard lit le dépôt, n'exécute jamais rien qui en provienne, et vous dit s'il peut être publié sans danger.*
 
@@ -27,11 +30,14 @@ Un dépôt fuit de manières qu'un simple coup d'œil au dernier commit ne montr
 
 - Un jeton supprimé dans le dernier commit est **toujours dans l'historique** et dans les Git Notes, lisible par toute personne qui clone le dépôt ;
 - Les fichiers `.env`, les clés de signature, `local.properties` et les artefacts de build sont commités par un `git add .` distrait ;
+- Un APK signé avec la clé de debug se retrouve joint à une Release publique parce qu'un workflow revient discrètement au build debug quand le secret de signature manque ;
 - Un fichier de configuration désactive discrètement la vérification des certificats TLS, réactive TLS 1.0, ou fige une liste d'échange de clés qui supprime la protection post-quantique ;
-- Les commentaires de suppression de Semgrep, Bandit et d'autres scanners font taire des constats sans laisser de trace de qui l'a décidé, ni pourquoi ;
-- Des dossiers et des transcriptions d'agents d'IA, l'absence de `README`/`SECURITY.md` et un `.gitignore` sans bloc pour les secrets finissent publics avec le code.
+- Un projet Gradle ou npm sans lockfile est analysé comme « propre » par un outil qui n'a jamais lu ses dépendances ;
+- Des e-mails personnels, des chemins d'utilisateur et des identifiants fiscaux restent dans l'historique, des coordonnées GPS se cachent dans des captures d'écran, et des dossiers et transcriptions d'agents d'IA sont commités avec le code ;
+- Des GitHub Actions figées par étiquette ou ouvertes à l'injection de script, une branche principale sans protection et le secret scanning désactivé ;
+- Les commentaires de suppression de Semgrep, Bandit et d'autres scanners font taire des constats sans laisser de trace de qui l'a décidé, ni pourquoi.
 
-Chacun de ces cas demande un outil différent, une configuration différente et une façon différente de lire le résultat.
+Chacun de ces cas demande un outil différent, une configuration différente et une façon différente de lire le résultat. Et un outil qui ne peut pas vérifier quelque chose ne dit souvent rien du tout.
 
 ---
 
@@ -39,12 +45,63 @@ Chacun de ces cas demande un outil différent, une configuration différente et 
 
 **repo-guard** (`repoguard`) est un binaire unique en ligne de commande qui exécute un ensemble de vérifications sur un dépôt et répond à une seule question : **peut-on le publier ?**
 
+repo-guard fournit **22 connecteurs et 115 règles** derrière trois commandes : `repoguard scan` (le dépôt, hors ligne), `repoguard github check` (les paramètres du dépôt sur GitHub) et `repoguard artifact check` (fichiers APK et AAB publiés).
+
 1. **Il inspecte tout ce que Git conserve :** l'arborescence actuelle, chaque commit de l'historique et les Git Notes.
 2. **Il exécute des vérifications natives et des scanners externes figés** (Gitleaks, Opengrep, Safe Anything, zizmor, actionlint et OSV-Scanner), chacun isolé, hors ligne et avec une limite de temps.
 3. **Il applique une politique :** un profil (`poc`, `standard`, `production`), la visibilité du dépôt (public ou privé) et des exceptions limitées dans le temps (waivers).
 4. **Il rend un verdict et un code de sortie** exploitables par la CI, ainsi qu'un rapport en texte, JSON ou Markdown.
 
 > **Fail closed :** une vérification qui n'a pas pu s'exécuter n'apparaît jamais comme `ok`. Un outil manquant, un plantage ou un dépassement de délai devient `not_verified` (non vérifié), et le verdict le dit.
+
+---
+
+## 📸 Exemple de rapport
+
+Un extrait réel de `repoguard scan --format text`, exécuté sur un petit dépôt de démonstration avec un `.env` commité (valeur inventée), un fichier nginx qui active TLS 1.0, un workflow avec une action non figée par hash, et sans `SECURITY.md` ni licence. L'extrait est abrégé pour la lecture (`[...]` marque les lignes omises). Les outils externes n'étaient pas installés lors de cette exécution, donc le rapport montre aussi le comportement fail closed : `secrets` est `not_verified`, jamais `ok`. Le verdict est `unsafe` (code de sortie `1`).
+
+```text
+repoguard 1.0.0 — profil standard, visibilité : privé
+Stacks : github_actions
+
+Sécurité : non sûr
+Publication : non applicable (dépôt privé)
+Administratif : ok
+
+== Constats — Sécurité (5) ==
+[high] error — forbidden-files.committed-env — .env
+    Fichier `.env` commité
+    preuve : .env
+    comment corriger : Retirez le fichier de Git, ajoutez `.env` à `.gitignore` et ne gardez qu'un `.env.example` avec des valeurs fictives.
+[medium] warning — actions.unpinned-action — .github/workflows/ci.yml:7
+    Action non épinglée par hash
+    preuve : actions/checkout@v4
+    comment corriger : Épinglez chaque action sur le hash SHA de 40 caractères du commit et gardez la version dans un commentaire.
+[medium] warning — secure-defaults.legacy-tls-protocol — deploy/nginx.conf:3
+    Ancien protocole TLS activé ou TLS 1.3 exclu
+    preuve : ssl_protocols TLSv1
+    comment corriger : Retirez la configuration explicite et utilisez la valeur par défaut du serveur, ou ne listez que `TLSv1.2` et `TLSv1.3` (TLS 1.2 minimum, avec TLS 1.3 autorisé).
+[...]
+
+== Constats — Publication (1) ==
+[high] warning — licenses.missing-license — tracked
+    Dépôt sans licence
+    preuve : aucun fichier de licence (LICENSE, LICENCE, COPYING ou UNLICENSE) à la racine du dépôt
+    comment corriger : Ajoutez un fichier `LICENSE` avec une licence SPDX de votre choix.
+
+== Constats — Administratif (5) ==
+[low] warning — hygiene.missing-security-md — tracked
+    Pas de `SECURITY.md`
+    preuve : pas de SECURITY.md à la racine ni dans .github/
+    comment corriger : Créez le `SECURITY.md` avec le canal de signalement et à quoi s'attendre.
+[...]
+
+== Non vérifié ==
+- [secrets] validateur entier: gitleaks 8.30.1 n'est pas installé dans le dossier des outils de repo-guard ; exécutez `repoguard doctor --install`
+[...]
+```
+
+Ajoutez `--lang pt-BR|es|fr|zh-CN` pour une autre langue, et `--format json` ou `--format markdown` pour les outils et les résumés de CI (voir [Formats de rapport](#formats-de-rapport)).
 
 ---
 
@@ -59,6 +116,33 @@ Chacun de ces cas demande un outil différent, une configuration différente et 
 - 🧭 **Sensible à la visibilité publique ou privée :** certaines vérifications n'ont d'intérêt que si le dépôt est, ou va devenir, public.
 - 🧩 **Un dossier par vérification :** chaque connecteur vit dans `src/conectores/<id>/` avec ses règles en YAML ; le catalogue est généré à la compilation. Voir le [guide des connecteurs](docs/connectors.md).
 - 🧾 **Sortie lisible par machine :** JSON avec `schema_version`, identifiants de règles stables et codes de sortie pensés pour la CI.
+- 🏷️ **Releases vérifiables :** chaque [Release](https://github.com/dellanio/repo-guard/releases) fournit `SHA256SUMS`, un SBOM CycloneDX et une attestation de provenance du build, que vous pouvez vérifier avec `gh attestation verify`.
+- 🐙 **`github check` :** lit les paramètres du dépôt via l'API REST de GitHub : protection de branche et rulesets, secret scanning et push protection, Dependabot, le jeton Actions, les runners, les tags de release.
+- 📱 **`artifact check` :** inspecte l'APK et l'AAB réellement publiés (certificat de debug, indicateur debuggable, schémas de signature), pas seulement le code source.
+- 🌍 **Rapports en 5 langues :** English, Português (pt-BR), Español, Français et 简体中文, avec `--lang`.
+
+---
+
+## 🧰 Outils que repo-guard installe et exécute
+
+En plus de ses propres vérifications, écrites en Rust dans le binaire, repo-guard installe et exécute les programmes tiers ci-dessous. La liste est complète : rien d'autre n'est téléchargé ni exécuté, le binaire `git` n'est jamais appelé et aucun code du dépôt analysé n'est exécuté.
+
+| Outil | Version | Utilisé par | Ce qu'il y fait | Taille installée (Windows x64) | Licence | Installé par |
+|---|:---:|---|---|---|---|---|
+| [Gitleaks](https://github.com/gitleaks/gitleaks) | 8.30.1 | `secrets` | Secrets dans l'arborescence, tout l'historique et les Git Notes | 22 Mo | MIT | `doctor --install` |
+| [Opengrep](https://github.com/opengrep/opengrep) | 2.1.0 | `sast`, `secure-defaults` (code de l'application) | Cryptographie faible et régressions TLS en Go, Python, JS/TS, Java/Kotlin et C#, avec des règles écrites pour repo-guard | 200 Mo | LGPL-2.1 | `doctor --install` |
+| [Safe Anything](https://github.com/erkamyaman/safe-anything) | 1.2.1 | `patterns` | Motifs à risque dans le code et la configuration | 5 Mo | MIT | `doctor --install` |
+| [zizmor](https://github.com/zizmorcore/zizmor) | 1.33.1 | `actions` | Audits de sécurité des workflows GitHub Actions et de la configuration Dependabot | 36 Mo | MIT | `doctor --install` |
+| [actionlint](https://github.com/rhysd/actionlint) | 1.7.12 | `actions` | Erreurs de syntaxe et de type dans les workflows | 6 Mo | MIT | `doctor --install` |
+| [OSV-Scanner](https://github.com/google/osv-scanner) | 2.7.1 | `dependencies` | Vulnérabilités connues et paquets malveillants dans les lockfiles, contre la base OSV locale | 57 Mo | Apache-2.0 | `doctor --install` |
+| apksigner | de votre Android SDK | `android-artifact` | Schémas de signature et certificat des `.apk` publiés | — | Apache-2.0 | **non installé** : utilisé seulement s'il est dans le `PATH` ou dans le `build-tools` du SDK (`ANDROID_HOME`, `ANDROID_SDK_ROOT`) ; sans lui, cette partie est `not_verified` |
+| Base OSV (données, pas un programme) | mise à jour par vous | `dependencies` | Un zip par écosystème (npm, PyPI, Go, Packagist, Maven, RubyGems, crates.io, NuGet) | ~312 Mo | selon la source des données ([osv.dev](https://osv.dev)) | `doctor --install`, `doctor --update-db` |
+
+**Comment ils sont installés :** `repoguard doctor --install` télécharge seulement ce qui manque, en HTTPS, depuis la Release GitHub de chaque projet. Un manifeste compilé dans le binaire fixe la version, l'URL et le SHA-256 de chaque paquet par plateforme ; le hash est vérifié avant l'ouverture de l'archive et, s'il ne correspond pas, rien n'est installé. Aucun droit administrateur n'est nécessaire. Une copie du même outil trouvée dans le `PATH` est ignorée.
+
+**Comment ils sont exécutés :** chaque outil tourne dans un processus séparé, avec un environnement propre, une limite de temps, une sortie plafonnée et son arbre de processus enfants arrêté à la fin, depuis un dossier temporaire vide hors du dépôt analysé, sur une copie des fichiers du périmètre. La configuration d'outils du dépôt analysé (`.gitleaks.toml`, `.gitleaksignore`, règles Semgrep/Opengrep, etc.) n'est jamais transmise aux outils, et chaque outil tourne dans son mode hors ligne quand il en a un (zizmor, OSV-Scanner, Safe Anything) et avec des règles locales uniquement (Opengrep, Gitleaks).
+
+**Quand un outil manque :** les connecteurs qui en dépendent sortent en `not_verified`, jamais `ok`, et le verdict le dit. Dossiers, tailles et variables d'environnement sont dans [Outils externes](#outils-externes) et [Base de vulnérabilités](#base-de-vulnérabilités).
 
 ---
 
@@ -67,6 +151,37 @@ Chacun de ces cas demande un outil différent, une configuration différente et 
 Chaque constat a un identifiant de règle, une gravité, une explication (`why`), une correction (`how_to_fix`), un moyen de la confirmer (`how_to_verify`) et des sources primaires. `repoguard explain <rule>` affiche tout cela.
 
 **Gravité :** 🔴 Critique · 🟠 Haute · 🟡 Moyenne · 🔵 Basse · ⚪ Info · 🌐 = évaluée uniquement pour les dépôts publics (`--public`).
+
+### Vue d'ensemble
+
+| Connecteur | Ce qu'il couvre | Moteur | Quand il s'exécute | Règles |
+|---|---|---|---|:---:|
+| [`secrets`](#secrets--secrets-gitleaks-8301) | Identifiants dans le code actuel, dans l'historique et dans les Git Notes | Gitleaks 8.30.1 | toujours | 2 |
+| [`forbidden-files`](#forbidden-files--fichiers-qui-ne-devraient-pas-être-versionnés) | Clés, `.env`, artefacts de build, dossiers d'agents et autres fichiers qui ne devraient pas être versionnés | natif | toujours | 9 |
+| [`secure-defaults`](#secure-defaults--régressions-par-rapport-aux-valeurs-sûres-par-défaut) | Vérification TLS désactivée, TLS ancien, listes figées d'échange de clés, valeurs par défaut affaiblies | natif + Opengrep 2.1.0 | toujours | 5 |
+| [`hygiene`](#hygiene--hygiène-du-dépôt) | README, `SECURITY.md`, `.gitignore`, Dependabot, CI sur les pull requests et autres bases du dépôt | natif | toujours | 13 |
+| [`loose-suppressions`](#loose-suppressions-et-waivers--des-exceptions-sous-contrôle) | Commentaires qui font taire des scanners sans trace du motif | natif | toujours | 1 |
+| [`waivers`](#loose-suppressions-et-waivers--des-exceptions-sous-contrôle) | Exceptions limitées dans le temps, expirées ou invalides | natif | toujours | 2 |
+| [`sast`](#sast--cryptographie-faible-opengrep-210) | Hachages et chiffrements faibles, mode ECB (règles écrites pour repo-guard) | Opengrep 2.1.0 | toujours | 3 |
+| [`patterns`](#patterns--motifs-à-risque-safe-anything-121) | Motifs à risque dans le code et la configuration | Safe Anything 1.2.1 | toujours | 1 |
+| [`actions`](#actions--workflows-github-actions-zizmor-1331-et-actionlint-1712) | Actions non figées par hash, injection de script, déclencheurs à risque, permissions larges | natif + zizmor 1.33.1, actionlint 1.7.12 | workflows GitHub Actions détectés | 9 |
+| [`dependencies`](#dependencies--vulnérabilités-connues-osv-scanner-271) | Vulnérabilités connues et paquets malveillants dans les lockfiles (base OSV hors ligne) | OSV-Scanner 2.7.1 | toujours | 2 |
+| [`licenses`](#licenses--licences-sans-outil-externe) | Licence du projet absente, licences de dépendances incompatibles, ressources sans mention | natif | toujours | 6 |
+| [`personal-data`](#personal-data--données-personnelles-et-empreinte-dinfrastructure-sans-outil-externe) | Identifiants fiscaux, e-mails, téléphones, IP privées, chemins d'utilisateur et termes de la denylist privée | natif | toujours | 8 |
+| [`authors`](#authors--auteurs-des-commits-sans-outil-externe) | E-mails personnels des auteurs, committers et taggers des commits | natif | dépôts publics uniquement (`--public`) | 1 |
+| [`ai-traces`](#ai-traces--conversations-avec-une-ia-et-traces-de-session-dagent-sans-outil-externe) | Transcriptions d'IA, enveloppes de prompt, liens de conversation, trailers d'agent | natif | toujours | 9 |
+| [`metadata`](#metadata--métadonnées-cachées-dans-les-images-et-les-pdf-sans-outil-externe) | GPS, noms d'auteur et chemins locaux cachés dans les images et les PDF | natif | toujours | 2 |
+| [`privacy`](#privacy--politique-de-confidentialité-sans-outil-externe) | Politique de confidentialité absente | natif | toujours | 1 |
+| [`android-manifest`](#android-manifest-android-build-android-webview-et-android-pipeline--code-source-android-sans-outil-externe) | `debuggable`, trafic en clair, composants exportés, sauvegarde, permissions dangereuses | natif | pile Android détectée | 6 |
+| [`android-build`](#android-manifest-android-build-android-webview-et-android-pipeline--code-source-android-sans-outil-externe) | Mots de passe de signature dans Gradle, sans minification, `targetSdk` ancien | natif | pile Android détectée | 4 |
+| [`android-webview`](#android-manifest-android-build-android-webview-et-android-pipeline--code-source-android-sans-outil-externe) | Accès aux fichiers, ponts JavaScript, débogage, CSP faible | natif | pile Android détectée | 5 |
+| [`android-pipeline`](#android-manifest-android-build-android-webview-et-android-pipeline--code-source-android-sans-outil-externe) | Releases construites avec des tâches debug ou avec un repli sur debug | natif | pile Android détectée | 2 |
+| [`github`](#github--paramètres-du-dépôt-github-api-rest-de-github) | Protection de branche, secret scanning, Dependabot, jeton Actions, rulesets, inventaire | natif (API REST de GitHub) | `github check`, `scan --github` | 18 |
+| [`android-artifact`](#android-artifact--apk-et-aab-publiés-sans-outil-externe--apksigner-facultatif) | Certificat de debug, indicateur debuggable et signature faible dans les APK et AAB publiés | natif (`apksigner` facultatif) | `artifact check`, `scan --github` | 6 |
+
+**Total : 22 connecteurs, 115 règles.**
+
+`actions.zizmor.*`, `patterns.*` et `dependencies.cve` sont des familles : les identifiants concrets des règles viennent de l'outil externe (zizmor, Safe Anything, OSV-Scanner), donc le décompte ci-dessus compte chaque famille une fois. `github.inventory.*` est aussi une famille.
 
 ### Disponible maintenant
 
@@ -390,9 +505,58 @@ flowchart TD
 
 ---
 
-## 📦 Installation
+## 📦 Téléchargement et premiers pas
 
-Téléchargez un binaire prêt à l'emploi depuis une Release (voir [Installer depuis une Release](#installer-depuis-une-release) plus bas) ou compilez depuis les sources. Pour compiler, il faut Rust stable 1.95 ou plus récent.
+### Installer depuis une Release
+
+Chaque [Release GitHub](https://github.com/dellanio/repo-guard/releases) fournit un binaire précompilé pour Windows x64 (`.zip`), Linux x64 et Linux ARM64 (`.tar.gz`), ainsi que `SHA256SUMS`, un SBOM CycloneDX (`.cdx.json`) et une attestation de provenance du build. L'archive contient un dossier avec le binaire `repoguard` (`repoguard.exe` sous Windows), `LICENSE` et `NOTICE`.
+
+Windows x64 (PowerShell) : téléchargez, vérifiez le SHA-256 avec `SHA256SUMS` et décompressez.
+
+```powershell
+# Adaptez la version et la cible à votre plateforme.
+$v = "1.0.0"
+$t = "x86_64-pc-windows-msvc"
+$base = "https://github.com/dellanio/repo-guard/releases/download/v$v"
+Invoke-WebRequest "$base/repoguard-$v-$t.zip" -OutFile "repoguard-$v-$t.zip"
+Invoke-WebRequest "$base/SHA256SUMS" -OutFile SHA256SUMS
+# Compare avec la ligne correspondante de SHA256SUMS
+$expected = ((Select-String -Path SHA256SUMS -Pattern "repoguard-$v-$t.zip").Line -split "\s+")[0]
+$actual = (Get-FileHash "repoguard-$v-$t.zip" -Algorithm SHA256).Hash
+if ($expected -ne $actual) { throw "le SHA-256 ne correspond pas" }
+Expand-Archive "repoguard-$v-$t.zip" -DestinationPath .
+.\repoguard-$v-$t\repoguard.exe --version
+```
+
+Linux x64 ou ARM64 (bash) : téléchargez, vérifiez et installez.
+
+```bash
+# Adaptez la version et la cible à votre plateforme.
+v=1.0.0
+t=x86_64-unknown-linux-gnu   # aarch64-unknown-linux-gnu
+base="https://github.com/dellanio/repo-guard/releases/download/v$v"
+curl -fsSLO "$base/repoguard-$v-$t.tar.gz"
+curl -fsSLO "$base/SHA256SUMS"
+sha256sum -c SHA256SUMS --ignore-missing
+tar -xzf "repoguard-$v-$t.tar.gz"
+mkdir -p ~/.local/bin
+install -m 755 "repoguard-$v-$t/repoguard" ~/.local/bin/repoguard
+repoguard --version
+```
+
+Les URL pointent vers la Release de la version indiquée dans `$v` / `v`, et le nom des fichiers contient cette version. Les commandes utilisent `1.0.0` : remplacez `$v` / `v` par la version voulue (voir la [page des Releases](https://github.com/dellanio/repo-guard/releases)).
+
+Vérifiez où et comment le fichier a été construit, avec le [GitHub CLI](https://cli.github.com/) (le nom du fichier doit être celui que vous avez téléchargé) :
+
+```bash
+gh attestation verify "repoguard-$v-$t.tar.gz" --repo dellanio/repo-guard
+```
+
+Placez ensuite le binaire `repoguard` dans votre `PATH` et lancez `repoguard --version`.
+
+### Compiler depuis les sources
+
+Pour compiler, il faut Rust stable 1.95 ou plus récent.
 
 ```powershell
 git clone https://github.com/dellanio/repo-guard.git
@@ -404,28 +568,6 @@ Le binaire est `target/release/repoguard` (`repoguard.exe` sous Windows). Placez
 
 ```powershell
 repoguard --version
-```
-
-### Installer depuis une Release
-
-Chaque [Release GitHub](https://github.com/dellanio/repo-guard/releases) fournit un binaire précompilé pour Windows x64 (`.zip`), Linux x64 et Linux ARM64 (`.tar.gz`), ainsi que `SHA256SUMS` et un SBOM CycloneDX (`.cdx.json`). Téléchargez l'archive de votre plateforme, vérifiez-la et placez `repoguard` dans votre `PATH`.
-
-Vérifiez le SHA-256 avec `SHA256SUMS` (Linux) :
-
-```bash
-sha256sum -c SHA256SUMS --ignore-missing
-```
-
-Sous Windows (PowerShell), comparez le hash avec la ligne correspondante de `SHA256SUMS` :
-
-```powershell
-Get-FileHash .\repoguard-X.Y.Z-x86_64-pc-windows-msvc.zip -Algorithm SHA256
-```
-
-Vérifiez où et comment le fichier a été construit (nécessite le [GitHub CLI](https://cli.github.com/)) :
-
-```bash
-gh attestation verify <file> --repo dellanio/repo-guard
 ```
 
 ### Outils externes
