@@ -4,14 +4,17 @@
 
 # repo-guard (repoguard)
 
-**面向 Git 仓库的本地发布前安全检查：泄露的密钥、禁止提交的文件、不安全的 TLS 默认值和仓库规范，汇总为一个结论**
+**面向 Git 仓库的本地发布前安全与隐私关口：密钥与历史记录、禁止提交的文件、安全默认值、有风险的代码模式、GitHub Actions、依赖与许可证、个人数据、作者与 AI 痕迹、隐藏元数据、隐私政策、Android 源码与已发布的 APK/AAB，以及 GitHub 仓库设置，汇总为一个结论**
 
-[![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Linux%20x64%20%7C%20Linux%20ARM64-0078D6.svg?style=flat)](#-安装)
+[![Release](https://img.shields.io/github/v/release/dellanio/repo-guard?style=flat)](https://github.com/dellanio/repo-guard/releases)
+[![CI](https://github.com/dellanio/repo-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/dellanio/repo-guard/actions/workflows/ci.yml)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Linux%20x64%20%7C%20Linux%20ARM64-0078D6.svg?style=flat)](#-下载与快速开始)
 [![Language](https://img.shields.io/badge/Language-Rust%202024-B7410E.svg?style=flat&logo=rust)](https://www.rust-lang.org)
 [![MSRV](https://img.shields.io/badge/MSRV-1.95-orange.svg?style=flat)](Cargo.toml)
-[![Binary](https://img.shields.io/badge/Binary-Single%20executable-success.svg?style=flat)](#-安装)
+[![Binary](https://img.shields.io/badge/Binary-Single%20executable-success.svg?style=flat)](#-下载与快速开始)
 [![Scan](https://img.shields.io/badge/Scan-100%25%20offline-blue.svg?style=flat)](#-安全与隐私模型)
 [![License](https://img.shields.io/badge/License-Apache--2.0-green.svg?style=flat)](LICENSE)
+[![Checks](https://img.shields.io/badge/Checks-115%20rules%20%C2%B7%2022%20connectors-6f42c1.svg?style=flat)](#概览)
 
 *在推送之前、仓库公开之前或在 CI 中运行它。repo-guard 只读取仓库，从不运行仓库中的任何内容，并告诉你是否可以安全发布。*
 
@@ -27,11 +30,14 @@
 
 - 在最后一次提交中删除的令牌**仍然留在历史记录中**以及 Git Notes 里，任何人克隆仓库后都能读到；
 - 一次不经意的 `git add .` 就会把 `.env` 文件、签名密钥、`local.properties` 和构建产物提交进去；
+- 一个用调试密钥签名的 APK 被附加到公开的 Release 上，因为工作流在缺少签名密钥时悄悄回退到了 debug 构建；
 - 某个配置文件悄悄关闭了 TLS 证书验证，重新启用了 TLS 1.0，或者固定了一份会丢掉后量子保护的密钥交换列表；
-- Semgrep、Bandit 等扫描器的行内抑制注释会让发现静默，却没有记录是谁决定的、为什么这么做；
-- AI 智能体的目录和对话记录、缺失的 `README`/`SECURITY.md`、没有密钥屏蔽块的 `.gitignore`，最终都会和代码一起公开。
+- 没有锁文件的 Gradle 或 npm 项目，被一个从未读取其依赖的工具判定为“干净”；
+- 个人电子邮件、用户路径和税号留在历史记录里，GPS 坐标藏在截图中，AI 智能体的文件夹和对话记录随代码一起被提交；
+- GitHub Actions 按标签引用或存在脚本注入风险，主分支没有保护，密钥扫描处于关闭状态；
+- Semgrep、Bandit 等扫描器的行内抑制注释会让发现静默，却没有记录是谁决定的、为什么这么做。
 
-每一项都需要不同的工具、不同的配置，以及不同的结果解读方式。
+每一项都需要不同的工具、不同的配置，以及不同的结果解读方式。而一个无法检查某项内容的工具，往往什么也不会说。
 
 ---
 
@@ -39,12 +45,63 @@
 
 **repo-guard**（`repoguard`）是一个单文件命令行程序，它对仓库运行一组检查，并回答一个问题：**这个仓库可以发布吗？**
 
+repo-guard 提供 **22 个连接器和 115 条规则**，通过三个命令使用：`repoguard scan`（仓库本身，离线）、`repoguard github check`（GitHub 上的仓库设置）和 `repoguard artifact check`（已发布的 APK 和 AAB 文件）。
+
 1. **检查 Git 保存的一切内容：** 当前工作树、历史中的每一次提交以及 Git Notes。
 2. **运行原生检查和固定版本的外部扫描器**（Gitleaks、Opengrep、Safe Anything、zizmor、actionlint 和 OSV-Scanner），每个都相互隔离、离线运行并有时间限制。
 3. **应用策略：** 配置档（`poc`、`standard`、`production`）、仓库可见性（公开或私有）以及有时限的例外（waiver）。
 4. **给出结论和退出码**，供 CI 使用，并提供文本、JSON 或 Markdown 格式的报告。
 
 > **失败即关闭（fail closed）：** 无法运行的检查绝不会显示为 `ok`。缺少工具、崩溃或超时都会变成 `not_verified`（未验证），结论中会如实说明。
+
+---
+
+## 📸 报告示例
+
+以下是 `repoguard scan --format text` 的真实输出节选，运行于一个小型演示仓库：其中提交了一个 `.env`（虚构的值）、一个启用 TLS 1.0 的 nginx 文件、一个使用未固定 action 的工作流，并且没有 `SECURITY.md` 和许可证。为便于阅读已作精简（`[...]` 表示省略的行）。该次运行未安装外部工具，所以报告也展示了失败即关闭的行为：`secrets` 是 `not_verified`，绝不是 `ok`。结论为 `unsafe`（退出码 `1`）。
+
+```text
+repoguard 1.0.0 — 档位 standard，可见性：私有
+技术栈：github_actions
+
+安全： 不安全
+发布： 不适用（私有仓库）
+管理： 正常
+
+== 发现项 — 安全（5） ==
+[high] error — forbidden-files.committed-env — .env
+    已提交的 `.env` 文件
+    证据： .env
+    修复方法： 将该文件从 Git 中移除，把 `.env` 加入 `.gitignore`，只保留带占位符的 `.env.example`。
+[medium] warning — actions.unpinned-action — .github/workflows/ci.yml:7
+    action 未按哈希固定
+    证据： actions/checkout@v4
+    修复方法： 将每个 action 固定到 40 位字符的提交 SHA 哈希，并在注释中保留版本号。
+[medium] warning — secure-defaults.legacy-tls-protocol — deploy/nginx.conf:3
+    启用了旧版 TLS 协议或排除了 TLS 1.3
+    证据： ssl_protocols TLSv1
+    修复方法： 删除显式配置并使用服务器默认值，或只列出 `TLSv1.2` 和 `TLSv1.3`（最低 TLS 1.2，并允许 TLS 1.3）。
+[...]
+
+== 发现项 — 发布（1） ==
+[high] warning — licenses.missing-license — tracked
+    仓库没有许可证
+    证据： 仓库根目录没有许可证文件（LICENSE、LICENCE、COPYING 或 UNLICENSE）
+    修复方法： 添加 `LICENSE` 文件，选用一种 SPDX 许可证。
+
+== 发现项 — 管理（5） ==
+[low] warning — hygiene.missing-security-md — tracked
+    没有 `SECURITY.md`
+    证据： 根目录或 .github/ 中没有 SECURITY.md
+    修复方法： 创建 `SECURITY.md`，写明报告渠道和后续流程。
+[...]
+
+== 未验证 ==
+- [secrets] 整个校验器: repo-guard 的工具文件夹中没有安装 gitleaks 8.30.1；请运行 `repoguard doctor --install`
+[...]
+```
+
+用 `--lang pt-BR|es|fr|zh-CN` 切换其他语言，用 `--format json` 或 `--format markdown` 生成供工具和 CI 摘要使用的输出（见[报告格式](#报告格式)）。
 
 ---
 
@@ -59,6 +116,10 @@
 - 🧭 **区分公开与私有：** 有些检查只有在仓库已经公开或即将公开时才有意义。
 - 🧩 **每项检查一个文件夹：** 每个连接器位于 `src/conectores/<id>/`，规则用 YAML 编写；目录在构建时生成。参见[连接器指南](docs/connectors.md)。
 - 🧾 **机器可读的输出：** 带有 `schema_version` 的 JSON、稳定的规则 id，以及为 CI 设计的退出码。
+- 🏷️ **可验证的发布：** 每个 [Release](https://github.com/dellanio/repo-guard/releases) 都附带 `SHA256SUMS`、CycloneDX SBOM 和构建来源证明，可用 `gh attestation verify` 校验。
+- 🐙 **`github check`：** 通过 GitHub REST API 读取仓库设置：分支保护与规则集、密钥扫描与推送保护、Dependabot、Actions 令牌、运行器、发布标签。
+- 📱 **`artifact check`：** 检查实际发布的 APK 和 AAB（调试证书、debuggable 标志、签名方案），而不仅仅是源码。
+- 🌍 **5 种语言的报告：** English、Português (pt-BR)、Español、Français 和 简体中文，使用 `--lang`。
 
 ---
 
@@ -67,6 +128,37 @@
 每条发现都包含规则 id、严重级别、说明（`why`）、修复方法（`how_to_fix`）、确认方法（`how_to_verify`）以及主要来源。`repoguard explain <rule>` 会将这些全部打印出来。
 
 **严重级别：** 🔴 严重 · 🟠 高 · 🟡 中 · 🔵 低 · ⚪ 信息 · 🌐 = 仅对公开仓库评估（`--public`）。
+
+### 概览
+
+| 连接器 | 覆盖内容 | 引擎 | 运行时机 | 规则数 |
+|---|---|---|---|:---:|
+| [`secrets`](#secrets密钥gitleaks-8301) | 当前代码、历史记录和 Git Notes 中的凭据 | Gitleaks 8.30.1 | 始终运行 | 2 |
+| [`forbidden-files`](#forbidden-files不应纳入版本控制的文件) | 密钥、`.env`、构建产物、智能体文件夹等不应纳入版本控制的文件 | 原生 | 始终运行 | 9 |
+| [`secure-defaults`](#secure-defaults安全默认值的退化) | TLS 验证被关闭、旧版 TLS、固定的密钥交换列表、被削弱的默认值 | 原生 + Opengrep 2.1.0 | 始终运行 | 5 |
+| [`hygiene`](#hygiene仓库规范) | README、`SECURITY.md`、`.gitignore`、Dependabot、拉取请求上的 CI 等仓库基础项 | 原生 | 始终运行 | 13 |
+| [`loose-suppressions`](#loose-suppressions-和-waivers受控的例外) | 在没有记录原因的情况下让扫描器静默的行内注释 | 原生 | 始终运行 | 1 |
+| [`waivers`](#loose-suppressions-和-waivers受控的例外) | 已过期或无效的限时例外 | 原生 | 始终运行 | 2 |
+| [`sast`](#sast弱加密opengrep-210) | 弱哈希与弱加密、ECB 模式（为 repo-guard 编写的规则） | Opengrep 2.1.0 | 始终运行 | 3 |
+| [`patterns`](#patterns风险模式safe-anything-121) | 代码和配置中的风险模式 | Safe Anything 1.2.1 | 始终运行 | 1 |
+| [`actions`](#actionsgithub-actions-工作流zizmor-1331-和-actionlint-1712) | 未按哈希固定的 action、脚本注入、有风险的触发器、过宽的权限 | 原生 + zizmor 1.33.1, actionlint 1.7.12 | 检测到 GitHub Actions 工作流 | 9 |
+| [`dependencies`](#dependencies已知漏洞osv-scanner-271) | 锁文件中的已知漏洞和恶意软件包（离线 OSV 数据库） | OSV-Scanner 2.7.1 | 始终运行 | 2 |
+| [`licenses`](#licenses许可证无需外部工具) | 缺少项目许可证、不兼容的依赖许可证、没有声明的第三方资源 | 原生 | 始终运行 | 6 |
+| [`personal-data`](#personal-data个人数据与基础设施痕迹无需外部工具) | 税号、电子邮件、电话、私有 IP、用户路径和私有黑名单词条 | 原生 | 始终运行 | 8 |
+| [`authors`](#authors提交作者无需外部工具) | 提交作者、提交者和标签创建者的个人电子邮件 | 原生 | 仅公开仓库（`--public`） | 1 |
+| [`ai-traces`](#ai-tracesai-对话与智能体会话痕迹无需外部工具) | AI 对话记录、提示词封装、对话链接、智能体署名行 | 原生 | 始终运行 | 9 |
+| [`metadata`](#metadata图片和-pdf-中的隐藏元数据无需外部工具) | 隐藏在图片和 PDF 中的 GPS、作者名和本地路径 | 原生 | 始终运行 | 2 |
+| [`privacy`](#privacy隐私政策无需外部工具) | 缺少隐私政策 | 原生 | 始终运行 | 1 |
+| [`android-manifest`](#android-manifestandroid-buildandroid-webview-和-android-pipelineandroid-源码无外部工具) | `debuggable`、明文流量、导出的组件、备份、危险权限 | 原生 | 检测到 Android 技术栈 | 6 |
+| [`android-build`](#android-manifestandroid-buildandroid-webview-和-android-pipelineandroid-源码无外部工具) | Gradle 中的签名密码、未启用代码压缩、过旧的 `targetSdk` | 原生 | 检测到 Android 技术栈 | 4 |
+| [`android-webview`](#android-manifestandroid-buildandroid-webview-和-android-pipelineandroid-源码无外部工具) | 文件访问、JavaScript 桥、调试、薄弱的 CSP | 原生 | 检测到 Android 技术栈 | 5 |
+| [`android-pipeline`](#android-manifestandroid-buildandroid-webview-和-android-pipelineandroid-源码无外部工具) | 用 debug 任务构建或回退到 debug 的发布 | 原生 | 检测到 Android 技术栈 | 2 |
+| [`github`](#githubgithub-仓库设置github-rest-api) | 分支保护、密钥扫描、Dependabot、Actions 令牌、规则集、清单 | 原生（GitHub REST API） | `github check`、`scan --github` | 18 |
+| [`android-artifact`](#android-artifact已发布的-apk-和-aab无外部工具apksigner-可选) | 已发布的 APK 和 AAB 中的调试证书、debuggable 标志和薄弱的签名 | 原生（`apksigner` 可选） | `artifact check`、`scan --github` | 6 |
+
+**合计：22 个连接器，115 条规则。**
+
+`actions.zizmor.*`、`patterns.*` 和 `dependencies.cve` 是规则族：具体的规则 id 来自外部工具（zizmor、Safe Anything、OSV-Scanner），因此上面的数量把每个规则族只算一次。`github.inventory.*` 也是一个规则族。
 
 ### 目前可用
 
@@ -390,9 +482,57 @@ flowchart TD
 
 ---
 
-## 📦 安装
+## 📦 下载与快速开始
 
-可以从 Release 下载现成的二进制文件（见下文[从 Release 安装](#从-release-安装)），也可以从源码构建。从源码构建需要稳定版 Rust 1.95 或更高版本。
+### 从 Release 安装
+
+每个 [GitHub Release](https://github.com/dellanio/repo-guard/releases) 都附带适用于 Windows x64（`.zip`）、Linux x64 和 Linux ARM64（`.tar.gz`）的预编译二进制文件，以及 `SHA256SUMS`、CycloneDX SBOM（`.cdx.json`）和构建来源证明。压缩包内是一个文件夹，包含 `repoguard` 二进制文件（Windows 上为 `repoguard.exe`）、`LICENSE` 和 `NOTICE`。
+
+Windows x64（PowerShell）：下载，用 `SHA256SUMS` 校验 SHA-256，然后解压。
+
+```powershell
+# 按你的平台调整版本和目标。
+$v = "1.0.0"
+$t = "x86_64-pc-windows-msvc"
+$base = "https://github.com/dellanio/repo-guard/releases/latest/download"
+Invoke-WebRequest "$base/repoguard-$v-$t.zip" -OutFile "repoguard-$v-$t.zip"
+Invoke-WebRequest "$base/SHA256SUMS" -OutFile SHA256SUMS
+# 与 SHA256SUMS 中对应的行比较
+$expected = ((Select-String -Path SHA256SUMS -Pattern "repoguard-$v-$t.zip").Line -split "\s+")[0]
+$actual = (Get-FileHash "repoguard-$v-$t.zip" -Algorithm SHA256).Hash
+if ($expected -ne $actual) { throw "SHA-256 不匹配" }
+Expand-Archive "repoguard-$v-$t.zip" -DestinationPath .
+.\repoguard-$v-$t\repoguard.exe --version
+```
+
+Linux x64 或 ARM64（bash）：下载、校验并安装。
+
+```bash
+# 按你的平台调整版本和目标。
+v=1.0.0
+t=x86_64-unknown-linux-gnu   # aarch64-unknown-linux-gnu
+base=https://github.com/dellanio/repo-guard/releases/latest/download
+curl -fsSLO "$base/repoguard-$v-$t.tar.gz"
+curl -fsSLO "$base/SHA256SUMS"
+sha256sum -c SHA256SUMS --ignore-missing
+tar -xzf "repoguard-$v-$t.tar.gz"
+install -m 755 "repoguard-$v-$t/repoguard" ~/.local/bin/repoguard
+repoguard --version
+```
+
+`latest/download` 的 URL 需要完整的文件名，而文件名里带有版本号。下面的命令使用第一个版本 `1.0.0`：请把 `$v` / `v` 改成你想要的版本（见 [Releases 页面](https://github.com/dellanio/repo-guard/releases)）。
+
+用 [GitHub CLI](https://cli.github.com/) 确认文件的构建位置和方式（文件名要与你下载的一致）：
+
+```bash
+gh attestation verify "repoguard-$v-$t.tar.gz" --repo dellanio/repo-guard
+```
+
+然后把 `repoguard` 二进制文件放进 `PATH`，运行 `repoguard --version`。
+
+### 从源码构建
+
+从源码构建需要稳定版 Rust 1.95 或更高版本。
 
 ```powershell
 git clone https://github.com/dellanio/repo-guard.git
@@ -404,28 +544,6 @@ cargo build --release
 
 ```powershell
 repoguard --version
-```
-
-### 从 Release 安装
-
-每个 [GitHub Release](https://github.com/dellanio/repo-guard/releases) 都附带适用于 Windows x64（`.zip`）、Linux x64 和 Linux ARM64（`.tar.gz`）的预编译二进制文件，以及 `SHA256SUMS` 和 CycloneDX SBOM（`.cdx.json`）。下载适合你平台的压缩包，完成校验，然后把 `repoguard` 放进 `PATH`。
-
-用 `SHA256SUMS` 校验 SHA-256（Linux）：
-
-```bash
-sha256sum -c SHA256SUMS --ignore-missing
-```
-
-在 Windows（PowerShell）上，把哈希与 `SHA256SUMS` 中对应的行比较：
-
-```powershell
-Get-FileHash .\repoguard-X.Y.Z-x86_64-pc-windows-msvc.zip -Algorithm SHA256
-```
-
-确认文件的构建位置和方式（需要 [GitHub CLI](https://cli.github.com/)）：
-
-```bash
-gh attestation verify <file> --repo dellanio/repo-guard
 ```
 
 ### 外部工具
