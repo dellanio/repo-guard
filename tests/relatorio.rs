@@ -171,6 +171,8 @@ fn json_tem_chaves_da_especificacao() {
         motivo: Some("fixture".to_string()),
         autor: Some("fulano".to_string()),
         expira_em: Some(NaiveDate::from_ymd_opt(2027, 1, 10).unwrap()),
+        pacote: None,
+        vulnerabilidade: None,
     });
     cfg.agentes_permitidos.push(AgentePermitido {
         caminho: "AGENTS.md".to_string(),
@@ -461,6 +463,8 @@ fn waiver_validador(id: &str) -> Waiver {
         motivo: Some("aceito".to_string()),
         autor: Some("fulano".to_string()),
         expira_em: Some(NaiveDate::from_ymd_opt(2027, 1, 10).unwrap()),
+        pacote: None,
+        vulnerabilidade: None,
     }
 }
 
@@ -767,6 +771,8 @@ fn markdown_escapa_html_fora_de_codigo() {
         motivo: Some("<script>m</script>".to_string()),
         autor: Some("<img src=x>".to_string()),
         expira_em: Some(NaiveDate::from_ymd_opt(2027, 1, 10).unwrap()),
+        pacote: None,
+        vulnerabilidade: None,
     });
     let mut res_nv = res(
         "dependencies",
@@ -1380,6 +1386,8 @@ fn exemplo_completo(idioma: Idioma) -> Relatorio {
         motivo: Some("fixture".to_string()),
         autor: Some("fulano".to_string()),
         expira_em: Some(NaiveDate::from_ymd_opt(2027, 1, 10).unwrap()),
+        pacote: None,
+        vulnerabilidade: None,
     });
     r.config.waivers.push(waiver_validador("secrets"));
     r.config.agentes_permitidos.push(AgentePermitido {
@@ -1464,4 +1472,111 @@ fn plural_de_contagens_no_texto() {
     let s = renderizar(&r, Formato::Texto);
     assert!(s.contains("1 caminho ignorado"), "{s}");
     assert!(!s.contains("1 caminhos"), "{s}");
+}
+
+#[test]
+fn waiver_de_dependencia_mostra_pacote_e_vulnerabilidade_nas_tres_saidas() {
+    let mut cfg = ConfigProjeto::default();
+    cfg.waivers.push(Waiver {
+        id: "dependencies.cve".to_string(),
+        alcance: AlcanceWaiver::Arquivo {
+            arquivo: "package-lock.json".to_string(),
+            linha: None,
+            hash_linha: None,
+        },
+        motivo: Some("sem uso do trecho afetado".to_string()),
+        autor: Some("fulano".to_string()),
+        expira_em: Some(NaiveDate::from_ymd_opt(2027, 1, 10).unwrap()),
+        pacote: Some("lodash".to_string()),
+        vulnerabilidade: Some("CVE-2020-8203".to_string()),
+    });
+    let r = montar(
+        todos_ok(),
+        Perfil::Padrao,
+        Visibilidade::Privada,
+        cfg,
+        vec![],
+    );
+    for f in [Formato::Texto, Formato::Markdown] {
+        let s = renderizar(&r, f);
+        let linha = s
+            .lines()
+            .find(|l| l.contains("dependencies.cve"))
+            .unwrap_or_else(|| panic!("{f:?}: {s}"));
+        assert!(linha.contains("lodash"), "{f:?}: {linha}");
+        assert!(linha.contains("CVE-2020-8203"), "{f:?}: {linha}");
+    }
+    let v = json_de(&r);
+    let w = &v["active_waivers"][0];
+    assert_eq!(w["package"], "lodash");
+    assert_eq!(w["vulnerability"], "CVE-2020-8203");
+}
+
+#[test]
+fn waiver_sem_pacote_traz_package_e_vulnerability_nulos_no_json() {
+    let mut cfg = ConfigProjeto::default();
+    cfg.waivers.push(waiver_validador("dependencies"));
+    let r = montar(
+        todos_ok(),
+        Perfil::Padrao,
+        Visibilidade::Privada,
+        cfg,
+        vec![],
+    );
+    let w = &json_de(&r)["active_waivers"][0];
+    assert!(w.as_object().unwrap().contains_key("package"));
+    assert!(w["package"].is_null());
+    assert!(w["vulnerability"].is_null());
+}
+
+#[test]
+fn pacote_e_vulnerabilidade_do_waiver_passam_pela_neutralizacao() {
+    let mut cfg = ConfigProjeto::default();
+    cfg.waivers.push(Waiver {
+        pacote: Some("lod\u{1b}[31mash\nlinha2".to_string()),
+        vulnerabilidade: Some("CVE-1\r\n`x`".to_string()),
+        ..waiver_validador("dependencies.cve")
+    });
+    let r = montar(
+        todos_ok(),
+        Perfil::Padrao,
+        Visibilidade::Privada,
+        cfg,
+        vec![],
+    );
+    for f in [Formato::Texto, Formato::Markdown] {
+        let s = renderizar(&r, f);
+        assert!(!s.contains('\u{1b}'), "{f:?}: ESC cru: {s:?}");
+        assert!(!s.contains("lod\u{1b}"), "{f:?}");
+    }
+    let md = renderizar(&r, Formato::Markdown);
+    assert!(
+        !md.contains("`x`"),
+        "crase do valor fecharia o trecho: {md}"
+    );
+}
+
+#[test]
+fn nao_verificado_de_arquivos_ignorados_aparece_nas_tres_saidas() {
+    let nv = NaoVerificado {
+        validador: "scope".to_string(),
+        o_que: Texto::Msg(msg::scope_ignored_glob(3, "fixtures/**")),
+        motivo: msg::scope_ignored_hides_files(),
+        como_resolver: msg::scope_fix_ignored(),
+    };
+    let mut r = limpo(Perfil::Padrao);
+    r.avaliacao.nao_verificados.push(nv);
+    for f in [Formato::Texto, Formato::Markdown] {
+        let s = renderizar(&r, f);
+        assert!(s.contains("fixtures/**"), "{f:?}: {s}");
+        assert!(s.contains("hidden"), "{f:?}: {s}");
+    }
+    let v = json_de(&r);
+    let item = v["not_verified"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["validator"] == "scope")
+        .expect("item scope");
+    assert_eq!(item["code"], "scope.ignored_hides_files");
 }

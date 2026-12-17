@@ -208,7 +208,7 @@ fn mapear_textos(r: &Relatorio, l: &dyn Fn(&str) -> String) -> Relatorio {
         .collect();
     n.conferir_a_mao = r.conferir_a_mao.iter().map(|c| conferir(c, &l)).collect();
     n.cobertura.raiz = l(&r.cobertura.raiz);
-    n.cobertura.pedido = r.cobertura.pedido.as_deref().map(&l);
+    n.cobertura.pedido = r.cobertura.pedido.as_deref().map(l);
     n.cobertura.fora = r.cobertura.fora.iter().map(|f| fora(f, l)).collect();
     for i in &mut n.ignorados {
         i.glob = l(&i.glob);
@@ -238,8 +238,8 @@ fn mapear_textos(r: &Relatorio, l: &dyn Fn(&str) -> String) -> Relatorio {
         c.critica.regra = l(&c.critica.regra);
         c.critica.ferramenta = l(&c.critica.ferramenta);
         c.critica.evidencia = c.critica.evidencia.mapear(l);
-        c.critica.local.arquivo = c.critica.local.arquivo.as_deref().map(&l);
-        c.critica.local.commit = c.critica.local.commit.as_deref().map(&l);
+        c.critica.local.arquivo = c.critica.local.arquivo.as_deref().map(l);
+        c.critica.local.commit = c.critica.local.commit.as_deref().map(l);
     }
     n.avaliacao.nao_verificados = r
         .avaliacao
@@ -255,8 +255,10 @@ fn mapear_textos(r: &Relatorio, l: &dyn Fn(&str) -> String) -> Relatorio {
         .collect();
     for w in &mut n.config.waivers {
         w.id = l(&w.id);
-        w.motivo = w.motivo.as_deref().map(&l);
-        w.autor = w.autor.as_deref().map(&l);
+        w.motivo = w.motivo.as_deref().map(l);
+        w.autor = w.autor.as_deref().map(l);
+        w.pacote = w.pacote.as_deref().map(l);
+        w.vulnerabilidade = w.vulnerabilidade.as_deref().map(l);
         w.alcance = match &w.alcance {
             AlcanceWaiver::Arquivo {
                 arquivo,

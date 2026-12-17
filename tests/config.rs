@@ -238,6 +238,8 @@ fn salvar_e_recarregar_preserva_valores() {
                 motivo: Some("m".into()),
                 autor: Some("eu".into()),
                 expira_em: NaiveDate::from_ymd_opt(2027, 5, 1),
+                pacote: None,
+                vulnerabilidade: None,
             },
             Waiver {
                 id: "w2".into(),
@@ -245,6 +247,8 @@ fn salvar_e_recarregar_preserva_valores() {
                 motivo: None,
                 autor: None,
                 expira_em: None,
+                pacote: None,
+                vulnerabilidade: None,
             },
             Waiver {
                 id: "w3".into(),
@@ -252,6 +256,8 @@ fn salvar_e_recarregar_preserva_valores() {
                 motivo: None,
                 autor: None,
                 expira_em: None,
+                pacote: None,
+                vulnerabilidade: None,
             },
             Waiver {
                 id: "w4".into(),
@@ -259,6 +265,8 @@ fn salvar_e_recarregar_preserva_valores() {
                 motivo: None,
                 autor: None,
                 expira_em: None,
+                pacote: None,
+                vulnerabilidade: None,
             },
         ],
     };
@@ -486,4 +494,49 @@ fn denylist_com_glob_de_email_acima_do_limite_e_erro_sem_mostrar_o_valor() {
     assert!(texto.contains("entry 2"), "{texto}");
     assert!(texto.contains("allowed_git_emails"), "{texto}");
     assert!(!texto.contains("zqzq"), "{texto}");
+}
+
+#[test]
+fn waiver_de_dependencia_vai_e_volta_pelo_yaml() {
+    let d = tempdir().unwrap();
+    let cfg = ConfigProjeto {
+        waivers: vec![Waiver {
+            id: "dependencies.cve".into(),
+            alcance: AlcanceWaiver::Arquivo {
+                arquivo: "package-lock.json".into(),
+                linha: None,
+                hash_linha: None,
+            },
+            motivo: Some("sem exploração no nosso uso".into()),
+            autor: Some("eu".into()),
+            expira_em: NaiveDate::from_ymd_opt(2027, 5, 1),
+            pacote: Some("lodash".into()),
+            vulnerabilidade: Some("CVE-2020-8203".into()),
+        }],
+        ..Default::default()
+    };
+    salvar_config(d.path(), &cfg).unwrap();
+    let texto = fs::read_to_string(d.path().join(".repoguard.yml")).unwrap();
+    assert!(texto.contains("package: lodash"), "{texto}");
+    assert!(texto.contains("vulnerability: CVE-2020-8203"), "{texto}");
+    assert_eq!(carregar_config(d.path()).unwrap(), cfg);
+}
+
+#[test]
+fn package_e_vulnerability_do_yaml_chegam_ao_waiver() {
+    let (_d, r) = com_yaml(
+        "waivers:\n  - id: dependencies.cve\n    file: Cargo.lock\n    package: time\n    vulnerability: CVE-2020-26235\n    reason: r\n    author: a\n    expires_on: 2027-01-01\n",
+    );
+    let w = &r.unwrap().waivers[0];
+    assert_eq!(w.pacote.as_deref(), Some("time"));
+    assert_eq!(w.vulnerabilidade.as_deref(), Some("CVE-2020-26235"));
+}
+
+#[test]
+fn desligar_o_scope_e_recusado() {
+    // `scope` vale em waiver (arquivos escondidos por `ignored`), mas não se desliga.
+    let (_d, r) = com_yaml("disabled: [scope]\n");
+    assert!(matches!(r, Err(ErroConfig::Invalida(_))));
+    assert!(id_de_waiver_conhecido("scope"));
+    assert!(!conector_conhecido("scope"));
 }

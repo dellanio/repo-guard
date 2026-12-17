@@ -1,10 +1,9 @@
 use super::{erro, erro_texto};
 use chrono::{Days, NaiveDate};
 use clap::{ArgGroup, Args, Subcommand};
-use repoguard::catalogo;
 use repoguard::config::{
-    AlcanceWaiver, ErroConfig, Waiver, carregar_config, conector_conhecido, ler_arquivo_do_repo,
-    salvar_config,
+    AlcanceWaiver, ErroConfig, Waiver, carregar_config, id_de_waiver_conhecido,
+    ler_arquivo_do_repo, salvar_config,
 };
 use repoguard::escopo::descobrir_raiz;
 use repoguard::i18n::{Idioma, Msg, msg, t};
@@ -49,6 +48,12 @@ pub struct ArgsWaiverAdd {
     /// Scope: the whole repository.
     #[arg(long = "repository-scope")]
     pub escopo_repositorio: bool,
+    /// Package the waiver covers (only for `dependencies.cve`, where it is required).
+    #[arg(long = "package", value_name = "NAME")]
+    pub pacote: Option<String>,
+    /// Vulnerability id or alias the waiver covers (only for `dependencies.cve`, where it is required).
+    #[arg(long = "vulnerability", value_name = "ID")]
+    pub vulnerabilidade: Option<String>,
     /// Why the waiver is acceptable.
     #[arg(long = "reason", value_name = "TEXT")]
     pub motivo: String,
@@ -82,8 +87,20 @@ fn caminho_relativo_seguro(c: &str) -> bool {
 }
 
 pub fn cmd_waiver_add(a: ArgsWaiverAdd, idioma: Idioma) -> ExitCode {
-    if catalogo::buscar(&a.regra).is_none() && !conector_conhecido(&a.regra) {
+    if !id_de_waiver_conhecido(&a.regra) {
         return erro(idioma, &msg::waiver_unknown_rule(&a.regra));
+    }
+    // `package` e `vulnerability` são exigidos em `dependencies.cve` e recusados nas outras regras.
+    let em_branco = |v: &Option<String>| v.as_deref().is_none_or(|s| s.trim().is_empty());
+    if a.regra == "dependencies.cve" {
+        if em_branco(&a.pacote) || em_branco(&a.vulnerabilidade) {
+            return erro(
+                idioma,
+                &msg::waiver_package_and_vulnerability_required(&a.regra),
+            );
+        }
+    } else if a.pacote.is_some() || a.vulnerabilidade.is_some() {
+        return erro(idioma, &msg::waiver_package_and_vulnerability_not_allowed());
     }
     if a.motivo.trim().is_empty() || a.autor.trim().is_empty() {
         return erro(idioma, &msg::waiver_blank_reason_or_author());
@@ -152,6 +169,8 @@ pub fn cmd_waiver_add(a: ArgsWaiverAdd, idioma: Idioma) -> ExitCode {
         motivo: Some(a.motivo),
         autor: Some(a.autor),
         expira_em: Some(a.expira_em),
+        pacote: a.pacote,
+        vulnerabilidade: a.vulnerabilidade,
     });
     if let Err(e) = salvar_config(&raiz, &cfg) {
         return erro(idioma, &msg::waiver_write_failed(e));
@@ -203,7 +222,13 @@ pub fn cmd_waiver_list(caminho: &Path, idioma: Idioma) -> ExitCode {
     }
     // Texto do .repoguard.yml passa pela mesma neutralização do relatório (sem ESC, CR, LF…).
     for w in &cfg.waivers {
-        let escopo = t(idioma, &descricao_alcance(&w.alcance));
+        let mut escopo = t(idioma, &descricao_alcance(&w.alcance));
+        if let (Some(p), Some(v)) = (&w.pacote, &w.vulnerabilidade) {
+            escopo.push_str(&format!(
+                " ({})",
+                t(idioma, &msg::report_waiver_dependency(p, v))
+            ));
+        }
         let status = t(idioma, &status_waiver(w, hoje));
         println!(
             "{}",

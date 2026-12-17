@@ -126,11 +126,14 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         let _ = writeln!(o, "  {}", tr(msg::report_none()));
     }
     for w in ws {
-        let aviso = if matches!(w.alcance, AlcanceWaiver::Repositorio) {
+        let mut aviso = if matches!(w.alcance, AlcanceWaiver::Repositorio) {
             format!(" {}", tr(msg::report_waiver_whole_repo_text()))
         } else {
             String::new()
         };
+        if let (Some(p), Some(v)) = (&w.pacote, &w.vulnerabilidade) {
+            aviso.push_str(&format!(" ({})", tr(msg::report_waiver_dependency(p, v))));
+        }
         let _ = writeln!(
             o,
             "  - {}",

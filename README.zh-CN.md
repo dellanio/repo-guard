@@ -112,7 +112,7 @@ repoguard 1.0.0 — 档位 standard，可见性：私有
 - 🔌 **默认离线扫描：** 除非传入 `--github OWNER/REPO`，`scan` 从不访问网络；仅有 `.repoguard.yml` 中的 `github.repo` 绝不会让它联网。除此之外，只有 `github check`（读取 `api.github.com`）和 `doctor`（`--install` 和 `--update-db`）会使用网络。
 - 🔐 **经过验证的外部工具：** 内置清单为每个平台固定了每个工具的版本、URL 和 SHA-256。在打开安装包之前先校验哈希，不匹配则不安装任何内容。
 - 🙈 **密钥不会离开扫描器：** Gitleaks 以 `--redact` 运行，报告中显示 `[REDACTED:gitleaks:<rule>]` 而不是原始值。
-- 🚫 **被扫描的仓库无法关闭检查：** 其 `.gitleaks.toml`、`.gitleaksignore` 以及行内的 Gitleaks 抑制注释都会被忽略。只有带有作者、原因和到期日期（最长 90 天）的 waiver 才有效。
+- 🚫 **被扫描的仓库无法悄悄关闭检查：** 其 `.gitleaks.toml`、`.gitleaksignore` 以及行内的 Gitleaks 抑制注释都会被忽略。`.repoguard.yml` 中的 `disabled:` 和 `ignored:` 确实存在，但它们从扫描中去掉的内容会显示为 `not_verified`（退出码 `2`），绝不会是 `safe`。要接受它，请使用带有作者、原因和到期日期（最长 90 天）的 waiver。
 - 🧭 **区分公开与私有：** 有些检查只有在仓库已经公开或即将公开时才有意义。
 - 🧩 **每项检查一个文件夹：** 每个连接器位于 `src/conectores/<id>/`，规则用 YAML 编写；目录在构建时生成。参见[连接器指南](docs/connectors.md)。
 - 🧾 **机器可读的输出：** 带有 `schema_version` 的 JSON、稳定的规则 id，以及为 CI 设计的退出码。
@@ -246,6 +246,35 @@ repoguard 1.0.0 — 档位 standard，可见性：私有
 | `waivers.expired` | 🟡 | 已过期的 waiver：例外已经结束，检查重新生效。 |
 | `waivers.invalid` | 🟡 | 不完整或与任何发现都不匹配的 waiver。 |
 
+`.repoguard.yml` 中的 `disabled:` 和 `ignored:` 确实存在，但它们从扫描中去掉的内容在任何配置下都会显示为 `not_verified`（退出码 `2`），绝不会是 `safe`。要接受它，请写一个带有作者、原因和到期日期（最长 90 天）的 waiver：
+
+- **被关闭的检查：** `id: <连接器>` 加 `scope: repository`。
+- **被忽略的文件：** `id: scope` 加 `folder`、`file` 或 `scope: repository`。每个被隐藏的路径都必须被覆盖。
+- **有漏洞的依赖：** `dependencies.cve` 把每个有漏洞的软件包都列为一条发现。waiver 需要 `package` 和 `vulnerability`，且只对它们有效。在命令行中，`waiver add` 使用 `--package` 和 `--vulnerability`。
+
+```yaml
+waivers:
+  - id: secrets              # disabled check
+    scope: repository
+    reason: Another scanner covers this in CI
+    author: your-name
+    expires_on: 2027-03-01
+  - id: scope                # ignored files
+    folder: docs/generated
+    reason: Generated output, reviewed elsewhere
+    author: your-name
+    expires_on: 2027-03-01
+  - id: dependencies.cve     # one package, one vulnerability
+    file: package-lock.json
+    package: example-package
+    vulnerability: GHSA-xxxx-xxxx-xxxx
+    reason: No fixed version yet
+    author: your-name
+    expires_on: 2027-03-01
+```
+
+限制：提出 pull request 的人也可以在其中加入一个 waiver。它会显示在报告顶部，对 `.repoguard.yml` 的改动需要经过审查。在私有仓库中，发布类检查从不改变退出码，因此关闭其中一项也不会改变它。
+
 #### `sast`：弱加密（Opengrep 2.1.0）
 
 用清单中的 Opengrep 扫描工作树的副本，规则是为 repo-guard 编写并内置在二进制文件中的（Python、JavaScript/TypeScript、Java、Kotlin、Go、C#、PHP 和 Ruby）。它没有自己的代码，是一个声明式连接器（见[连接器指南](docs/connectors.md#the-declarative-flavor)，英文）。`tests/` 和 `vendor/` 等文件夹同样会被扫描。发现的证据是规则本身的消息，绝不是那一行代码，因此报告不会带出文件中的值。
@@ -282,7 +311,7 @@ repoguard 1.0.0 — 档位 standard，可见性：私有
 
 #### `dependencies`：已知漏洞（OSV-Scanner 2.7.1）
 
-在只包含锁文件的副本上，以 `--offline` 运行清单中的 OSV-Scanner，对照 OSV 漏洞数据库的本地副本（8 个生态：npm、PyPI、Go、Packagist、Maven、RubyGems、crates.io 和 NuGet，约 312 MB，参见[漏洞数据库](#漏洞数据库)）。扫描期间不会产生任何网络流量。发现的级别取自其漏洞组的 OSV 评分（9.0 及以上为严重，7.0 到 8.9 为高，4.0 到 6.9 为中，低于 4.0 或没有评分为低），恶意软件包（任何 `MAL-*` 通告）一律为严重。有清单但没有锁文件、锁文件无法读取或 OSV-Scanner 没有读取、以及缺少数据库的生态，都会显示为 `not_verified` 并附带修复方法，绝不会是 `ok`。数据库的时效按仓库所用生态中最旧的一个计算：超过 7 天会增加一条低级别发现，使用 `production` 配置时超过 30 天会让该连接器变为 `not_verified`。
+在只包含锁文件的副本上，以 `--offline` 运行清单中的 OSV-Scanner，对照 OSV 漏洞数据库的本地副本（8 个生态：npm、PyPI、Go、Packagist、Maven、RubyGems、crates.io 和 NuGet，约 312 MB，参见[漏洞数据库](#漏洞数据库)）。扫描期间不会产生任何网络流量。发现的级别取自其漏洞组的 OSV 评分（9.0 及以上为严重，7.0 到 8.9 为高，4.0 到 6.9 为中，低于 4.0 或没有评分为低），恶意软件包（任何 `MAL-*` 通告）一律为严重。有清单但没有锁文件、锁文件无法读取或 OSV-Scanner 没有读取、以及缺少数据库的生态，都会显示为 `not_verified` 并附带修复方法，绝不会是 `ok`。数据库的时效按仓库所用生态中最旧的一个计算：超过 7 天会增加一条低级别发现，使用 `production` 配置时超过 30 天会让该连接器变为 `not_verified`。每个有漏洞的软件包都是一条独立的发现，对应的 waiver 需要 `package` 和 `vulnerability`。
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
@@ -647,6 +676,9 @@ repoguard init --profile standard --private
 # 记录一个有时限的例外（最长 90 天）
 repoguard waiver add --rule hygiene.missing-security-md --repository-scope --reason "Internal tool" --author "your-name" --expires-on 2027-03-01
 
+# 针对某个有漏洞依赖的例外（必须提供 package 和 vulnerability）
+repoguard waiver add --rule dependencies.cve --file package-lock.json --package example-package --vulnerability GHSA-xxxx-xxxx-xxxx --reason "No fixed version yet" --author "your-name" --expires-on 2027-03-01
+
 # 显示已安装和缺失的工具、黑名单，以及生效的配置档和可见性
 repoguard doctor
 
@@ -692,7 +724,7 @@ repoguard doctor --update-db
 | `2` | `not_verified`（未验证），且没有触发 `1` 的原因 |
 | `3` | 用法错误或 repo-guard 内部错误 |
 
-`1` 的优先级高于 `2`。
+`1` 的优先级高于 `2`。用 `disabled:` 关闭检查或用 `ignored:` 隐藏文件，同样得到 `2`，除非有 waiver 覆盖。
 
 ### 报告格式
 

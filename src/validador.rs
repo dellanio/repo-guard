@@ -141,6 +141,17 @@ pub fn esperado(id: &str) -> Option<&'static Esperado> {
     VALIDADORES_ESPERADOS.iter().find(|x| x.id == id)
 }
 
+/// O validador desligado que se aplicaria: não roda e não vira `ok` nem `pulado`. Sair da configuração
+/// não é prova de que a checagem foi feita (um pull request pode trazer o `disabled:`).
+fn desligado_nao_verificado(id: &str) -> ResultadoValidador {
+    let nv = nao_verificado_inteiro(id, msg::validator_disabled(), msg::validator_fix_disabled());
+    resultado_base(
+        (id.to_string(), "repo-guard".to_string(), None),
+        EstadoValidador::NaoVerificado(nv),
+        Instant::now(),
+    )
+}
+
 fn nao_verificado_inteiro(id: &str, motivo: Msg, como_resolver: Msg) -> NaoVerificado {
     NaoVerificado {
         validador: id.to_string(),
@@ -172,16 +183,33 @@ fn separar_criticas_alheias(id: &str, criticas: &mut Vec<Critica>) -> Vec<NaoVer
         .collect()
 }
 
-/// Críticas iguais em `(regra, grupo, arquivo, linha, commit)` viram uma só; fica a primeira.
+/// Críticas iguais em `(regra, grupo, arquivo, linha, commit)` viram uma só; fica a primeira. Sem linha,
+/// a evidência (e, numa dependência, o pacote e os ids) também entra na chave: sem ela, duas
+/// vulnerabilidades diferentes no mesmo lockfile (ou dois achados diferentes no mesmo arquivo) virariam
+/// uma só e o resto sumiria do relatório.
 fn deduplicar(criticas: &mut Vec<Critica>) {
+    type Dependencia = (String, Vec<String>);
     let mut vistas = HashSet::new();
     criticas.retain(|c| {
+        let (evidencia, dependencia): (Option<String>, Option<Dependencia>) =
+            if c.local.linha.is_none() {
+                (
+                    Some(c.evidencia.para_id()),
+                    c.evidencia
+                        .da_dependencia()
+                        .map(|(pacote, ids)| (pacote.to_string(), ids.to_vec())),
+                )
+            } else {
+                (None, None)
+            };
         vistas.insert((
             c.regra.clone(),
             c.local.grupo,
             c.local.arquivo.clone(),
             c.local.linha,
             c.local.commit.clone(),
+            evidencia,
+            dependencia,
         ))
     });
 }
@@ -355,16 +383,21 @@ pub fn executar_todos(
             .unwrap_or_else(|_| format!("desconhecido#{indice}"));
         let id = id.as_str();
         implementados.push(id.to_string());
-        // Implementado: só "só público" e "desligado" decidem aqui; a stack fica a cargo do `aplica`.
-        let so_publico = esperado(id).is_some_and(|x| {
-            aplicabilidade(x, &ctx.stacks, ctx.visibilidade, &ctx.config, true)
-                == Aplicabilidade::SoPublico
-        });
-        if so_publico {
+        // Implementado: "só público", stack ausente e "desligado" decidem aqui; o resto fica a cargo do
+        // `aplica`.
+        let aplicab = esperado(id)
+            .map(|x| aplicabilidade(x, &ctx.stacks, ctx.visibilidade, &ctx.config, true));
+        if aplicab == Some(Aplicabilidade::SoPublico) {
             continue;
         }
         if desligado(&ctx.config, id) {
-            resultados.insert(id.to_string(), pulado(id, msg::validator_disabled()));
+            // Stack ausente continua `pulado`; o que se aplicaria e foi desligado é `nao_verificado`.
+            let r = if aplicab == Some(Aplicabilidade::StackAusente) {
+                pulado(id, msg::validator_disabled())
+            } else {
+                desligado_nao_verificado(id)
+            };
+            resultados.insert(id.to_string(), r);
             continue;
         }
         let v: Arc<dyn Validador> = Arc::from(v);
@@ -460,7 +493,7 @@ pub fn executar_todos(
         match aplicabilidade(esp, &ctx.stacks, ctx.visibilidade, &ctx.config, false) {
             Aplicabilidade::StackAusente | Aplicabilidade::SoPublico => continue,
             Aplicabilidade::Desligado => {
-                saida.push(pulado(esp.id, msg::validator_disabled()));
+                saida.push(desligado_nao_verificado(esp.id));
                 continue;
             }
             Aplicabilidade::NaoImplementado | Aplicabilidade::Roda => {}

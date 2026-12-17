@@ -7,7 +7,7 @@ use crate::escopo::{Escopo, EstadoHistorico, descobrir_raiz, montar_escopo};
 use crate::ferramentas::checagem::{FerramentaAusente, checar};
 use crate::i18n::{Idioma, Msg, msg, t};
 use crate::modelo::{ConferirAMao, Perfil, Texto, VALIDADOR_ESCOPO, Visibilidade};
-use crate::politica::{LimiteFalha, avaliar};
+use crate::politica::{LimiteFalha, avaliar, avaliar_com_ignorados};
 use crate::relatorio::{CoberturaEscopo, Relatorio};
 use crate::stack::{self, Stack};
 use crate::validador::{
@@ -402,7 +402,15 @@ pub fn executar_scan_completo(
         observacoes.push(m);
     }
     github::ajustar_como_resolver(&mut resultados, como_github);
-    let avaliacao = avaliar(&resultados, perfil, visibilidade, &cfg, o.fail_on, hoje);
+    let avaliacao = avaliar_com_ignorados(
+        &resultados,
+        perfil,
+        visibilidade,
+        &cfg,
+        o.fail_on,
+        hoje,
+        &ignorados,
+    );
     conferir_a_mao.extend(
         resultados
             .iter()

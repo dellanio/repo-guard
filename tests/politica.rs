@@ -1,5 +1,6 @@
 use chrono::{Days, NaiveDate};
 use repoguard::config::{AgentePermitido, AlcanceWaiver, ConfigProjeto, Waiver};
+use repoguard::escopo::Ignorado;
 use repoguard::i18n::msg;
 use repoguard::modelo::{
     Categoria, Cobertura, Critica, Evidencia, Grupo, Local, NaoVerificado, Nivel, Perfil, Texto,
@@ -93,6 +94,8 @@ fn waiver_repo(id: &str, expira: Option<NaiveDate>) -> Waiver {
         motivo: Some("motivo".into()),
         autor: Some("autor".into()),
         expira_em: expira,
+        pacote: None,
+        vulnerabilidade: None,
     }
 }
 
@@ -907,4 +910,427 @@ fn id_igual_em_qualquer_idioma() {
         pt["findings"][0]["evidence"],
         "faltam seções: tests, limitations"
     );
+}
+
+// ---- waiver de dependência: vale para o pacote e a vulnerabilidade indicados ----
+
+fn cve(arquivo: &str, pacote: &str, ids: &[&str]) -> Critica {
+    let ids: Vec<String> = ids.iter().map(|s| s.to_string()).collect();
+    Critica {
+        regra: "dependencies.cve".to_string(),
+        nivel_origem: Some(Nivel::Alto),
+        local: Local {
+            grupo: Grupo::Rastreado,
+            arquivo: Some(arquivo.to_string()),
+            linha: None,
+            commit: None,
+        },
+        evidencia: Evidencia::dependencia(
+            format!("{pacote} 1.0.0 (npm): {}", ids.join(", ")),
+            pacote,
+            ids,
+        ),
+        ferramenta: "osv-scanner".to_string(),
+    }
+}
+
+fn waiver_cve(arquivo: &str, pacote: Option<&str>, vuln: Option<&str>) -> Waiver {
+    Waiver {
+        alcance: AlcanceWaiver::Arquivo {
+            arquivo: arquivo.to_string(),
+            linha: None,
+            hash_linha: None,
+        },
+        pacote: pacote.map(str::to_string),
+        vulnerabilidade: vuln.map(str::to_string),
+        ..waiver_repo("dependencies.cve", Some(hoje() + Days::new(5)))
+    }
+}
+
+fn com_cves(criticas: Vec<Critica>) -> Vec<ResultadoValidador> {
+    com(
+        todos_ok(),
+        res("dependencies", EstadoValidador::ComCriticas, criticas),
+    )
+}
+
+fn estado_da(a: &Avaliacao, trecho: &str) -> EstadoCritica {
+    a.criticas
+        .iter()
+        .find(|c| {
+            c.critica
+                .evidencia
+                .em(repoguard::i18n::Idioma::En)
+                .contains(trecho)
+        })
+        .unwrap_or_else(|| panic!("sem crítica com {trecho}"))
+        .estado
+}
+
+#[test]
+fn waiver_de_um_pacote_aceita_so_ele() {
+    let r = com_cves(vec![
+        cve("package-lock.json", "lodash", &["CVE-2020-8203"]),
+        cve("package-lock.json", "lodash", &["CVE-2021-23337"]),
+        cve("package-lock.json", "minimist", &["CVE-2020-8203"]),
+    ]);
+    let mut c = cfg();
+    c.waivers.push(waiver_cve(
+        "package-lock.json",
+        Some("lodash"),
+        Some("CVE-2020-8203"),
+    ));
+    let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
+    assert_eq!(a.criticas.len(), 3);
+    assert!(matches!(
+        estado_da(&a, "lodash 1.0.0 (npm): CVE-2020-8203"),
+        EstadoCritica::Aceita { waiver: 0, .. }
+    ));
+    // Outro CVE do mesmo pacote e o mesmo CVE em outro pacote continuam ativos.
+    assert_eq!(
+        estado_da(&a, "CVE-2021-23337"),
+        EstadoCritica::Ativa(Tipo::Erro)
+    );
+    assert_eq!(estado_da(&a, "minimist"), EstadoCritica::Ativa(Tipo::Erro));
+    assert_eq!(a.veredito, Veredito::Inseguro);
+    assert_eq!(a.codigo_saida, 1);
+}
+
+#[test]
+fn alias_fora_do_texto_casa_com_o_waiver() {
+    // O texto da evidência mostra só os cinco primeiros ids; o sexto só existe na lista da evidência.
+    let ids = [
+        "CVE-2020-0001",
+        "CVE-2020-0002",
+        "CVE-2020-0003",
+        "CVE-2020-0004",
+        "CVE-2020-0005",
+        "CVE-2020-0006",
+    ];
+    let mut critica = cve("package-lock.json", "lodash", &ids);
+    critica.evidencia = Evidencia::dependencia(
+        "lodash 1.0.0 (npm): CVE-2020-0001, CVE-2020-0002, CVE-2020-0003, CVE-2020-0004, CVE-2020-0005",
+        "lodash",
+        ids.iter().map(|s| s.to_string()).collect(),
+    );
+    let r = com_cves(vec![critica]);
+    let mut c = cfg();
+    c.waivers.push(waiver_cve(
+        "package-lock.json",
+        Some("lodash"),
+        Some("CVE-2020-0006"),
+    ));
+    let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
+    assert!(matches!(
+        estado_da(&a, "lodash"),
+        EstadoCritica::Aceita { .. }
+    ));
+    assert_eq!(a.codigo_saida, 0);
+}
+
+#[test]
+fn waiver_com_espacos_nas_pontas_ainda_casa_mas_o_nome_e_exato() {
+    let r = com_cves(vec![cve("package-lock.json", "lodash", &["CVE-2020-8203"])]);
+    let mut c = cfg();
+    c.waivers.push(waiver_cve(
+        "package-lock.json",
+        Some(" lodash "),
+        Some(" CVE-2020-8203 "),
+    ));
+    let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
+    assert!(matches!(
+        estado_da(&a, "lodash"),
+        EstadoCritica::Aceita { .. }
+    ));
+    let mut c = cfg();
+    c.waivers.push(waiver_cve(
+        "package-lock.json",
+        Some("Lodash"),
+        Some("CVE-2020-8203"),
+    ));
+    let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
+    assert_eq!(estado_da(&a, "lodash"), EstadoCritica::Ativa(Tipo::Erro));
+}
+
+#[test]
+fn waiver_de_cve_sem_pacote_ou_sem_vulnerabilidade_e_invalido() {
+    let r = com_cves(vec![cve("package-lock.json", "lodash", &["CVE-2020-8203"])]);
+    for (pacote, vuln) in [
+        (None, None),
+        (Some("lodash"), None),
+        (None, Some("CVE-2020-8203")),
+        (Some("  "), Some("CVE-2020-8203")),
+        (Some("lodash"), Some("")),
+    ] {
+        let w = waiver_cve("package-lock.json", pacote, vuln);
+        assert!(
+            situacao_waiver(&w, hoje()) == SituacaoWaiver::Invalido,
+            "{pacote:?} {vuln:?}"
+        );
+        let mut c = cfg();
+        c.waivers.push(w);
+        let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
+        // Nada é aceito, o waiver não está ativo e sai `waivers.invalid` dizendo o que falta.
+        assert_eq!(
+            estado_da(&a, "lodash"),
+            EstadoCritica::Ativa(Tipo::Erro),
+            "{pacote:?} {vuln:?}"
+        );
+        assert!(a.waivers_ativos.is_empty());
+        let invalida = a
+            .criticas
+            .iter()
+            .find(|x| x.critica.regra == "waivers.invalid")
+            .unwrap_or_else(|| panic!("sem waivers.invalid: {pacote:?} {vuln:?}"));
+        assert_eq!(
+            invalida.critica.evidencia.codigo(),
+            Some("waiver.dependency_needs_both")
+        );
+        assert_eq!(a.codigo_saida, 1);
+    }
+}
+
+#[test]
+fn package_ou_vulnerability_em_outra_regra_e_invalido() {
+    let mut w = waiver_repo("secrets.secret-in-code", Some(hoje() + Days::new(5)));
+    w.pacote = Some("lodash".into());
+    assert!(situacao_waiver(&w, hoje()) == SituacaoWaiver::Invalido);
+    let mut w = waiver_repo("secrets.secret-in-code", Some(hoje() + Days::new(5)));
+    w.vulnerabilidade = Some("CVE-2020-8203".into());
+    assert!(situacao_waiver(&w, hoje()) == SituacaoWaiver::Invalido);
+    let mut c = cfg();
+    c.waivers.push(w);
+    let r = com_critica("secrets", crit("secrets.secret-in-code"));
+    let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
+    assert_eq!(a.criticas[0].estado, EstadoCritica::Ativa(Tipo::Erro));
+    let invalida = a
+        .criticas
+        .iter()
+        .find(|x| x.critica.regra == "waivers.invalid")
+        .expect("waivers.invalid");
+    assert_eq!(
+        invalida.critica.evidencia.codigo(),
+        Some("waiver.dependency_fields_only_for_cve")
+    );
+}
+
+#[test]
+fn evidencia_sem_dependencia_nao_casa_com_waiver_de_pacote() {
+    let mut texto = cve("package-lock.json", "lodash", &["CVE-2020-8203"]);
+    texto.evidencia = Evidencia::texto("lodash 1.0.0 (npm): CVE-2020-8203");
+    let r = com_cves(vec![texto]);
+    let mut c = cfg();
+    c.waivers.push(waiver_cve(
+        "package-lock.json",
+        Some("lodash"),
+        Some("CVE-2020-8203"),
+    ));
+    let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
+    assert_eq!(a.criticas[0].estado, EstadoCritica::Ativa(Tipo::Erro));
+}
+
+// ---- checagem desligada: nunca vira "tudo certo" ----
+
+fn nv_desligado(id: &str) -> ResultadoValidador {
+    let nv = NaoVerificado {
+        validador: id.to_string(),
+        o_que: Texto::Msg(msg::validator_whole()),
+        motivo: msg::validator_disabled(),
+        como_resolver: msg::validator_fix_disabled(),
+    };
+    res(id, EstadoValidador::NaoVerificado(nv), vec![])
+}
+
+#[test]
+fn desligado_pesa_em_qualquer_perfil() {
+    // `dependencies` e `sast` não são obrigatórios na `poc`; `android-artifact` não é no `standard`.
+    for (id, perfil) in [
+        ("secrets", Perfil::Poc),
+        ("secrets", Perfil::Padrao),
+        ("secrets", Perfil::Producao),
+        ("dependencies", Perfil::Poc),
+        ("dependencies", Perfil::Padrao),
+        ("android-artifact", Perfil::Poc),
+        ("android-artifact", Perfil::Padrao),
+        ("github", Perfil::Poc),
+        ("github", Perfil::Padrao),
+    ] {
+        let r = com(todos_ok(), nv_desligado(id));
+        let a = aval(&r, perfil, Visibilidade::Privada, &cfg());
+        assert_eq!(a.veredito, Veredito::NaoVerificado, "{id} {perfil:?}");
+        assert_eq!(a.codigo_saida, 2, "{id} {perfil:?}");
+    }
+}
+
+#[test]
+fn desligado_com_waiver_de_validador_vira_ressalva() {
+    let r = com(todos_ok(), nv_desligado("secrets"));
+    for perfil in [Perfil::Poc, Perfil::Padrao, Perfil::Producao] {
+        let mut c = cfg();
+        c.waivers
+            .push(waiver_repo("secrets", Some(hoje() + Days::new(5))));
+        let a = aval(&r, perfil, Visibilidade::Privada, &c);
+        assert_eq!(a.veredito, Veredito::ComRessalvas, "{perfil:?}");
+        assert_eq!(a.codigo_saida, 0, "{perfil:?}");
+        assert_eq!(a.nao_verificados_aceitos.len(), 1);
+        assert!(a.nao_verificados.is_empty());
+    }
+}
+
+#[test]
+fn desligado_com_waiver_vencido_continua_nao_verificado() {
+    let r = com(todos_ok(), nv_desligado("secrets"));
+    let mut c = cfg();
+    c.waivers
+        .push(waiver_repo("secrets", Some(hoje() - Days::new(1))));
+    let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &c);
+    assert_eq!(a.veredito, Veredito::NaoVerificado);
+    assert_eq!(a.codigo_saida, 2);
+}
+
+// ---- arquivos ignorados: o que `ignored` esconde não passa por "tudo certo" ----
+
+fn ignorado(glob: &str, caminhos: &[&str], nao_ignoraveis: &[&str]) -> Ignorado {
+    Ignorado {
+        glob: glob.to_string(),
+        caminhos: caminhos.iter().map(|s| s.to_string()).collect(),
+        nao_ignoraveis: nao_ignoraveis.iter().map(|s| s.to_string()).collect(),
+    }
+}
+
+fn aval_ign(perfil: Perfil, vis: Visibilidade, c: &ConfigProjeto, ig: &[Ignorado]) -> Avaliacao {
+    avaliar_com_ignorados(&todos_ok(), perfil, vis, c, None, hoje(), ig)
+}
+
+fn waiver_escopo(alcance: AlcanceWaiver) -> Waiver {
+    Waiver {
+        alcance,
+        ..waiver_repo("scope", Some(hoje() + Days::new(5)))
+    }
+}
+
+#[test]
+fn ignorado_com_caminhos_e_nao_verificado_em_qualquer_perfil() {
+    let ig = [ignorado("vendor/**", &["vendor/a.rs", "vendor/b.rs"], &[])];
+    for perfil in [Perfil::Poc, Perfil::Padrao, Perfil::Producao] {
+        let a = aval_ign(perfil, Visibilidade::Privada, &cfg(), &ig);
+        assert_eq!(a.veredito, Veredito::NaoVerificado, "{perfil:?}");
+        assert_eq!(a.codigo_saida, 2, "{perfil:?}");
+        assert_eq!(a.nao_verificados.len(), 1);
+        let nv = &a.nao_verificados[0];
+        assert_eq!(nv.validador, "scope");
+        assert_eq!(nv.motivo.chave(), "scope.ignored_hides_files");
+        assert_eq!(nv.como_resolver.chave(), "scope.fix_ignored");
+        let o_que = nv.o_que.em(repoguard::i18n::Idioma::En);
+        assert!(
+            o_que.contains("vendor/**") && o_que.contains('2'),
+            "{o_que}"
+        );
+    }
+}
+
+#[test]
+fn ignorado_em_repositorio_publico_tira_o_pode_publicar() {
+    let ig = [ignorado("vendor/**", &["vendor/a.rs"], &[])];
+    let a = aval_ign(Perfil::Padrao, Visibilidade::Publica, &cfg(), &ig);
+    assert_eq!(a.pode_publicar, Some(PodePublicar::NaoVerificado));
+}
+
+#[test]
+fn glob_sem_caminho_nao_gera_item() {
+    let ig = [ignorado("vendor/**", &[], &[])];
+    let a = aval_ign(Perfil::Padrao, Visibilidade::Privada, &cfg(), &ig);
+    assert!(a.nao_verificados.is_empty());
+    assert_eq!(a.veredito, Veredito::Seguro);
+    assert_eq!(a.codigo_saida, 0);
+}
+
+#[test]
+fn caminho_que_nao_pode_ser_ignorado_nao_conta_como_escondido() {
+    let ig = [ignorado(
+        ".claude/**",
+        &[".claude/settings.json"],
+        &[".claude/settings.json"],
+    )];
+    let a = aval_ign(Perfil::Padrao, Visibilidade::Privada, &cfg(), &ig);
+    assert!(a.nao_verificados.is_empty());
+    assert_eq!(a.codigo_saida, 0);
+}
+
+#[test]
+fn waiver_de_pasta_que_cobre_tudo_aceita_o_ignorado() {
+    let ig = [ignorado(
+        "vendor/**",
+        &["vendor/a.rs", "vendor/x/b.rs"],
+        &[],
+    )];
+    let mut c = cfg();
+    c.waivers
+        .push(waiver_escopo(AlcanceWaiver::Pasta("vendor".into())));
+    let a = aval_ign(Perfil::Padrao, Visibilidade::Privada, &c, &ig);
+    assert!(a.nao_verificados.is_empty());
+    assert_eq!(a.nao_verificados_aceitos.len(), 1);
+    assert_eq!(a.veredito, Veredito::ComRessalvas);
+    assert_eq!(a.codigo_saida, 0);
+}
+
+#[test]
+fn waiver_que_cobre_so_parte_mantem_nao_verificado() {
+    let ig = [ignorado("**/*.rs", &["vendor/a.rs", "src/b.rs"], &[])];
+    let mut c = cfg();
+    c.waivers
+        .push(waiver_escopo(AlcanceWaiver::Pasta("vendor".into())));
+    let a = aval_ign(Perfil::Padrao, Visibilidade::Privada, &c, &ig);
+    assert_eq!(a.nao_verificados.len(), 1);
+    assert!(a.nao_verificados_aceitos.is_empty());
+    assert_eq!(a.veredito, Veredito::NaoVerificado);
+    assert_eq!(a.codigo_saida, 2);
+}
+
+#[test]
+fn waivers_de_arquivo_sem_linha_somam_para_cobrir() {
+    let ig = [ignorado("vendor/**", &["vendor/a.rs", "vendor/b.rs"], &[])];
+    let arquivo = |p: &str, linha| {
+        waiver_escopo(AlcanceWaiver::Arquivo {
+            arquivo: p.into(),
+            linha,
+            hash_linha: None,
+        })
+    };
+    let mut c = cfg();
+    c.waivers.push(arquivo("vendor/a.rs", None));
+    let a = aval_ign(Perfil::Padrao, Visibilidade::Privada, &c, &ig);
+    assert_eq!(a.codigo_saida, 2, "só um dos dois caminhos coberto");
+    c.waivers.push(arquivo("vendor/b.rs", None));
+    let a = aval_ign(Perfil::Padrao, Visibilidade::Privada, &c, &ig);
+    assert_eq!(a.codigo_saida, 0);
+    assert_eq!(a.veredito, Veredito::ComRessalvas);
+    // Waiver de arquivo com linha não cobre o arquivo.
+    let mut c = cfg();
+    c.waivers.push(arquivo("vendor/a.rs", Some(3)));
+    c.waivers.push(arquivo("vendor/b.rs", Some(1)));
+    let a = aval_ign(Perfil::Padrao, Visibilidade::Privada, &c, &ig);
+    assert_eq!(a.codigo_saida, 2);
+}
+
+#[test]
+fn waiver_de_repositorio_cobre_tudo_e_waiver_vencido_nao_cobre() {
+    let ig = [ignorado("vendor/**", &["vendor/a.rs"], &[])];
+    let mut c = cfg();
+    c.waivers.push(waiver_escopo(AlcanceWaiver::Repositorio));
+    let a = aval_ign(Perfil::Padrao, Visibilidade::Privada, &c, &ig);
+    assert_eq!(a.codigo_saida, 0);
+    let mut c = cfg();
+    c.waivers.push(Waiver {
+        expira_em: Some(hoje() - Days::new(1)),
+        ..waiver_escopo(AlcanceWaiver::Repositorio)
+    });
+    let a = aval_ign(Perfil::Padrao, Visibilidade::Privada, &c, &ig);
+    assert_eq!(a.codigo_saida, 2);
+}
+
+#[test]
+fn waiver_com_id_scope_e_valido() {
+    let w = waiver_escopo(AlcanceWaiver::Repositorio);
+    assert!(situacao_waiver(&w, hoje()) == SituacaoWaiver::Valido);
 }

@@ -112,7 +112,7 @@ Add `--lang pt-BR|es|fr|zh-CN` for another language, and `--format json` or `--f
 - 🔌 **Offline scan by default:** `scan` never touches the network unless you pass `--github OWNER/REPO`; `github.repo` in `.repoguard.yml` alone never makes it go online. Besides that, only `github check` (which reads `api.github.com`) and `doctor` (`--install` and `--update-db`) use the network.
 - 🔐 **Verified external tools:** a built-in manifest pins each tool's version, URL and SHA-256 per platform. The hash is checked before the package is opened; a mismatch installs nothing.
 - 🙈 **Secrets never leave the scanner:** Gitleaks runs with `--redact`, and the report shows `[REDACTED:gitleaks:<rule>]` instead of the value.
-- 🚫 **The scanned repository cannot switch checks off:** its `.gitleaks.toml`, `.gitleaksignore` and inline Gitleaks suppressions are ignored. Only waivers with an author, a reason and an expiry date (90 days at most) count.
+- 🚫 **The scanned repository cannot switch checks off in silence:** its `.gitleaks.toml`, `.gitleaksignore` and inline Gitleaks suppressions are ignored. `disabled:` and `ignored:` in `.repoguard.yml` exist, but what they take out of the scan comes out as `not_verified` (exit code `2`), never as `safe`. To accept it, use a waiver with an author, a reason and an expiry date (90 days at most).
 - 🧭 **Public or private aware:** some checks only matter when the repository is, or is about to become, public.
 - 🧩 **One folder per check:** every connector lives in `src/conectores/<id>/` with its rules in YAML; the catalog is generated at build time. See the [connector guide](docs/connectors.md).
 - 🧾 **Machine-readable output:** JSON with `schema_version`, stable rule ids, and exit codes made for CI.
@@ -246,6 +246,35 @@ Reads nginx, Apache, HAProxy, Caddy and Traefik configuration, `go.mod`, `go.wor
 | `waivers.expired` | 🟡 | A waiver past its expiry date: the exception is over and the check applies again. |
 | `waivers.invalid` | 🟡 | A waiver that is incomplete or does not match any finding. |
 
+`disabled:` and `ignored:` in `.repoguard.yml` exist, but what they take out of the scan comes out as `not_verified` (exit code `2`) in every profile, never as `safe`. To accept it, write a waiver with an author, a reason and an expiry date (90 days at most):
+
+- **Disabled check:** `id: <connector>` and `scope: repository`.
+- **Ignored files:** `id: scope` and `folder`, `file` or `scope: repository`. Every hidden path must be covered.
+- **Vulnerable dependency:** `dependencies.cve` reports each vulnerable package as its own finding. The waiver needs `package` and `vulnerability` and covers only them. On the command line, use `--package` and `--vulnerability` with `waiver add`.
+
+```yaml
+waivers:
+  - id: secrets              # disabled check
+    scope: repository
+    reason: Another scanner covers this in CI
+    author: your-name
+    expires_on: 2027-03-01
+  - id: scope                # ignored files
+    folder: docs/generated
+    reason: Generated output, reviewed elsewhere
+    author: your-name
+    expires_on: 2027-03-01
+  - id: dependencies.cve     # one package, one vulnerability
+    file: package-lock.json
+    package: example-package
+    vulnerability: GHSA-xxxx-xxxx-xxxx
+    reason: No fixed version yet
+    author: your-name
+    expires_on: 2027-03-01
+```
+
+Limit: whoever proposes a pull request can also include a waiver in it. It shows at the top of the report, and changes to `.repoguard.yml` need review. In a private repository, publication checks never change the exit code, so turning one off does not either.
+
 #### `sast`: weak cryptography (Opengrep 2.1.0)
 
 Runs the manifest's Opengrep on a copy of the working tree, with rules written for repo-guard and embedded in the binary (Python, JavaScript/TypeScript, Java, Kotlin, Go, C#, PHP and Ruby). It has no code of its own: it is a declarative connector (see the [connector guide](docs/connectors.md#the-declarative-flavor), in English). Folders such as `tests/` and `vendor/` are scanned too. The evidence of a finding is the rule's own message, never the line of code, so the report does not carry values from the file.
@@ -282,7 +311,7 @@ Applies rules of its own and runs zizmor and actionlint, offline, on the workflo
 
 #### `dependencies`: known vulnerabilities (OSV-Scanner 2.7.1)
 
-Runs the manifest's OSV-Scanner with `--offline` on a copy that holds only the lockfiles, against a local copy of the OSV vulnerability database (8 ecosystems: npm, PyPI, Go, Packagist, Maven, RubyGems, crates.io and NuGet; about 312 MB, see [Vulnerability database](#vulnerability-database)). Nothing goes over the network during the scan. The level of a finding comes from the OSV score of its vulnerability group (9.0 or more is critical, 7.0 to 8.9 high, 4.0 to 6.9 medium, below 4.0 or no score low), and a malicious package (any `MAL-*` advisory) is always critical. A manifest with no lockfile, a lockfile that cannot be read or that OSV-Scanner did not read, and an ecosystem with no database come out as `not_verified` with the fix, never as `ok`. The database age is the one of the oldest ecosystem the repository uses: more than 7 days adds a low finding, and with the `production` profile more than 30 days makes the connector `not_verified`.
+Runs the manifest's OSV-Scanner with `--offline` on a copy that holds only the lockfiles, against a local copy of the OSV vulnerability database (8 ecosystems: npm, PyPI, Go, Packagist, Maven, RubyGems, crates.io and NuGet; about 312 MB, see [Vulnerability database](#vulnerability-database)). Nothing goes over the network during the scan. The level of a finding comes from the OSV score of its vulnerability group (9.0 or more is critical, 7.0 to 8.9 high, 4.0 to 6.9 medium, below 4.0 or no score low), and a malicious package (any `MAL-*` advisory) is always critical. A manifest with no lockfile, a lockfile that cannot be read or that OSV-Scanner did not read, and an ecosystem with no database come out as `not_verified` with the fix, never as `ok`. The database age is the one of the oldest ecosystem the repository uses: more than 7 days adds a low finding, and with the `production` profile more than 30 days makes the connector `not_verified`. Each vulnerable package is its own finding, and its waiver needs `package` and `vulnerability`.
 
 | Rule | Severity | Objective |
 |---|:---:|---|
@@ -647,6 +676,9 @@ repoguard init --profile standard --private
 # Record a time-boxed exception (90 days at most)
 repoguard waiver add --rule hygiene.missing-security-md --repository-scope --reason "Internal tool" --author "your-name" --expires-on 2027-03-01
 
+# Exception for one vulnerable dependency (package and vulnerability are required)
+repoguard waiver add --rule dependencies.cve --file package-lock.json --package example-package --vulnerability GHSA-xxxx-xxxx-xxxx --reason "No fixed version yet" --author "your-name" --expires-on 2027-03-01
+
 # Show installed and missing tools, the denylist, and the effective profile and visibility
 repoguard doctor
 
@@ -692,7 +724,7 @@ repoguard doctor --update-db
 | `2` | `not_verified` (not verified), with no reason for `1` |
 | `3` | Usage error or an internal repo-guard error |
 
-`1` wins over `2`.
+`1` wins over `2`. A check turned off with `disabled:` or files hidden with `ignored:` also give `2`, unless a waiver covers them.
 
 ### Report formats
 
