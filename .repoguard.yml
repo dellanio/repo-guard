@@ -14,14 +14,38 @@ waivers:
   author: Dellanio
   expires_on: 2027-03-10
 - id: personal-data.real-data-in-fixture
+  file: tests/denylist.rs
+  line: 49
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.real-data-in-fixture
   file: tests/relatorio.rs
   line: 14
   reason: Synthetic test value in an old commit; public history is not rewritten
   author: Dellanio
   expires_on: 2027-03-10
 - id: personal-data.real-data-in-fixture
+  file: tests/v_android_artifact.rs
+  line: 1005
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.real-data-in-fixture
   file: tests/v_arquivos_proibidos.rs
   line: 363
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.real-data-in-fixture
+  file: tests/v_dados_pessoais_detectores.rs
+  line: 111
+  reason: Synthetic test value in an old commit; public history is not rewritten
+  author: Dellanio
+  expires_on: 2027-03-10
+- id: personal-data.real-data-in-fixture
+  file: tests/v_dados_pessoais_detectores.rs
+  line: 118
   reason: Synthetic test value in an old commit; public history is not rewritten
   author: Dellanio
   expires_on: 2027-03-10
