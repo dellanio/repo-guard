@@ -1075,6 +1075,8 @@ fn waiver_alvo_github_cobre_critica_e_nao_verificado() {
         motivo: Some("controle compensatório registrado".into()),
         autor: Some("teste".into()),
         expira_em: NaiveDate::from_ymd_opt(2027, 1, 31),
+        pacote: None,
+        vulnerabilidade: None,
     };
     let cfg = ConfigProjeto {
         waivers: vec![w("github.unprotected-branch"), w("github")],

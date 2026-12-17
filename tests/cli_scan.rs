@@ -937,9 +937,15 @@ fn detect_e_scan_concordam_na_aplicabilidade() {
                 || (id == "android-artifact"
                     && sit == "would run"
                     && motivo == "android-artifact.no_artifact");
+            assert!(sem_candidatos, "{id}: detect '{sit}' x scan '{motivo}'");
+        } else if sit.starts_with("turned off") {
+            // Desligado que se aplicaria não é mais `skipped`: é `not_verified` com o motivo
+            // `validator.disabled` (a checagem não foi feita).
             assert!(
-                sem_candidatos || (sit.starts_with("turned off") && motivo == "validator.disabled"),
-                "{id}: detect '{sit}' x scan '{motivo}'"
+                val["status"] == "not_verified" && val["reason_code"] == "validator.disabled",
+                "{id}: detect '{sit}' x scan {} {}",
+                val["status"],
+                val["reason_code"]
             );
         } else {
             assert!(
@@ -1309,4 +1315,184 @@ fn privacy_nao_aceita_titulo_em_codigo_nem_politica_de_terceiro() {
         let (_, v) = json(&r, &[]);
         assert!(tem_regra(&v, "privacy.missing-policy"), "{readme:?}: {v}");
     }
+}
+
+// ---- as duas brechas da 1.0.0, de ponta a ponta ----
+
+fn nao_verificado_de<'a>(v: &'a Value, validador: &str) -> Vec<&'a Value> {
+    v["not_verified"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["validator"] == validador)
+        .collect()
+}
+
+/// Um pull request liga `disabled: [secrets]` no `.repoguard.yml` e o veredito não pode ficar seguro.
+#[test]
+fn checagem_desligada_nao_da_codigo_0() {
+    for perfil in ["poc", "standard"] {
+        let r = repo(true);
+        r.escrever(".repoguard.yml", "disabled: [secrets]\n");
+        r.commit("cfg");
+        let (codigo, v) = json(&r, &["--profile", perfil]);
+        assert_eq!(codigo, 2, "{perfil}: {v}");
+        assert_eq!(v["verdict"], "not_verified", "{perfil}");
+        let validador = v["validators"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == "secrets")
+            .expect("secrets no relatório");
+        assert_eq!(validador["status"], "not_verified", "{perfil}");
+        assert_eq!(validador["reason_code"], "validator.disabled", "{perfil}");
+        let nv = nao_verificado_de(&v, "secrets");
+        assert_eq!(nv.len(), 1, "{perfil}: {v}");
+        assert_eq!(nv[0]["code"], "validator.disabled");
+        assert_eq!(nv[0]["accepted"], false);
+        assert_eq!(
+            v["disabled"][0], "secrets",
+            "o relatório mostra o que foi desligado"
+        );
+    }
+}
+
+#[test]
+fn checagem_desligada_com_waiver_valido_vira_ressalva_visivel() {
+    let r = repo(true);
+    r.escrever(".repoguard.yml", "disabled: [secrets]\n");
+    r.commit("cfg");
+    waiver_add(&r, "secrets", &["--repository-scope"], 30).code(0);
+    let (codigo, v) = json(&r, &["--profile", "standard"]);
+    // Com as ferramentas todas instaladas (CI) é 0; sem alguma, outro validador pode pesar.
+    assert!(codigo == 0 || codigo == 2, "{v}");
+    let nv = nao_verificado_de(&v, "secrets");
+    assert_eq!(nv.len(), 1, "{v}");
+    assert_eq!(nv[0]["accepted"], true, "{v}");
+    assert_eq!(v["active_waivers"][0]["id"], "secrets");
+    assert_ne!(v["verdict"], "unsafe");
+}
+
+#[test]
+fn github_desligado_sem_ser_pedido_nao_pesa() {
+    let r = repo(true);
+    r.escrever(".repoguard.yml", "disabled: [github]\n");
+    r.commit("cfg");
+    let (_, v) = json(&r, &["--profile", "standard"]);
+    assert!(nao_verificado_de(&v, "github").is_empty(), "{v}");
+}
+
+/// Um pull request esconde código com `ignored` e o veredito não pode ficar seguro.
+#[test]
+fn arquivos_ignorados_nao_dao_codigo_0() {
+    for perfil in ["poc", "standard"] {
+        let r = repo(true);
+        r.escrever(".repoguard.yml", "ignored:\n  - \"fixtures/**\"\n");
+        r.escrever("fixtures/a.txt", "x\n");
+        r.commit("cfg");
+        let (codigo, v) = json(&r, &["--profile", perfil]);
+        assert_eq!(codigo, 2, "{perfil}: {v}");
+        assert_eq!(v["verdict"], "not_verified", "{perfil}");
+        let nv = nao_verificado_de(&v, "scope");
+        assert_eq!(nv.len(), 1, "{perfil}: {v}");
+        assert_eq!(nv[0]["code"], "scope.ignored_hides_files");
+        assert_eq!(nv[0]["accepted"], false);
+        assert!(nv[0]["what"].as_str().unwrap().contains("fixtures/**"));
+    }
+}
+
+#[test]
+fn arquivos_ignorados_com_waiver_de_pasta_ficam_aceitos() {
+    let r = repo(true);
+    r.escrever(".repoguard.yml", "ignored:\n  - \"fixtures/**\"\n");
+    r.escrever("fixtures/a.txt", "x\n");
+    r.commit("cfg");
+    waiver_add(&r, "scope", &["--folder", "fixtures"], 30).code(0);
+    let (codigo, v) = json(&r, &["--profile", "standard"]);
+    assert!(codigo == 0 || codigo == 2, "{v}");
+    let nv = nao_verificado_de(&v, "scope");
+    assert_eq!(nv.len(), 1, "{v}");
+    assert_eq!(nv[0]["accepted"], true, "{v}");
+}
+
+#[test]
+fn glob_ignorado_sem_caminho_nao_gera_item() {
+    let r = repo(true);
+    r.escrever(".repoguard.yml", "ignored:\n  - \"nada-aqui/**\"\n");
+    r.commit("cfg");
+    let (_, v) = json(&r, &["--profile", "standard"]);
+    assert!(nao_verificado_de(&v, "scope").is_empty(), "{v}");
+}
+
+#[test]
+fn waiver_add_de_cve_exige_pacote_e_vulnerabilidade() {
+    let r = repo(true);
+    let alvo = ["--file", "package-lock.json"];
+    waiver_add(&r, "dependencies.cve", &alvo, 10).code(3);
+    let so_pacote = ["--file", "package-lock.json", "--package", "lodash"];
+    waiver_add(&r, "dependencies.cve", &so_pacote, 10).code(3);
+    let so_vuln = [
+        "--file",
+        "package-lock.json",
+        "--vulnerability",
+        "CVE-2020-8203",
+    ];
+    waiver_add(&r, "dependencies.cve", &so_vuln, 10).code(3);
+    let em_branco = [
+        "--file",
+        "package-lock.json",
+        "--package",
+        " ",
+        "--vulnerability",
+        "CVE-2020-8203",
+    ];
+    waiver_add(&r, "dependencies.cve", &em_branco, 10).code(3);
+    assert!(!r.caminho().join(".repoguard.yml").exists());
+    let completo = [
+        "--file",
+        "package-lock.json",
+        "--package",
+        "lodash",
+        "--vulnerability",
+        "CVE-2020-8203",
+    ];
+    waiver_add(&r, "dependencies.cve", &completo, 10).code(0);
+    let texto = std::fs::read_to_string(r.caminho().join(".repoguard.yml")).unwrap();
+    assert!(texto.contains("package: lodash"), "{texto}");
+    assert!(texto.contains("vulnerability: CVE-2020-8203"), "{texto}");
+    rg(r.caminho())
+        .args(["waiver", "list"])
+        .assert()
+        .code(0)
+        .stdout(predicate::str::contains("lodash").and(predicate::str::contains("CVE-2020-8203")));
+}
+
+#[test]
+fn waiver_add_recusa_pacote_em_outra_regra() {
+    let r = repo(true);
+    waiver_add(
+        &r,
+        "personal-data.email",
+        &["--repository-scope", "--package", "lodash"],
+        10,
+    )
+    .code(3);
+    waiver_add(
+        &r,
+        "personal-data.email",
+        &["--repository-scope", "--vulnerability", "CVE-2020-8203"],
+        10,
+    )
+    .code(3);
+    assert!(!r.caminho().join(".repoguard.yml").exists());
+}
+
+#[test]
+fn waiver_add_aceita_o_id_scope_mas_disabled_nao() {
+    let r = repo(true);
+    waiver_add(&r, "scope", &["--folder", "fixtures"], 10).code(0);
+    let r = repo(true);
+    r.escrever(".repoguard.yml", "disabled: [scope]\n");
+    let s = rg(r.caminho()).arg("scan").output().unwrap();
+    assert_eq!(s.status.code(), Some(3));
 }

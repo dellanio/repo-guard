@@ -1219,6 +1219,83 @@ mod osv {
         }
     }
 
+    /// Um lockfile com cinco grupos de vulnerabilidades do mesmo pacote sai com as cinco críticas, e um
+    /// waiver de dependência aceita só a que ele nomeia (por id ou por alias).
+    #[test]
+    fn varios_cves_do_mesmo_lockfile_saem_todos_e_o_waiver_vale_para_um() {
+        use chrono::NaiveDate;
+        use repoguard::config::{AlcanceWaiver, ConfigProjeto, Waiver};
+        use repoguard::politica::{EstadoCritica, avaliar};
+        use repoguard::validador::{EstadoValidador, ResultadoValidador};
+
+        let pasta = tempfile::tempdir().unwrap();
+        let rel = interpretar(
+            Some(1),
+            Some(&json("npm-lodash", pasta.path())),
+            &stderr("npm-lodash", pasta.path()),
+            pasta.path(),
+        )
+        .unwrap();
+        let levar = vec![("package-lock.json".to_string(), "npm")];
+        let origens = vec![origem("package-lock.json")];
+        let s = montar(rel, &levar, &origens, SaidaValidador::default()).unwrap();
+        assert_eq!(s.criticas.len(), 5, "{:?}", s.criticas);
+        let hoje = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+        let waiver = |vuln: &str| Waiver {
+            id: "dependencies.cve".to_string(),
+            alcance: AlcanceWaiver::Arquivo {
+                arquivo: "package-lock.json".to_string(),
+                linha: None,
+                hash_linha: None,
+            },
+            motivo: Some("m".to_string()),
+            autor: Some("a".to_string()),
+            expira_em: Some(hoje + chrono::Days::new(5)),
+            pacote: Some("lodash".to_string()),
+            vulnerabilidade: Some(vuln.to_string()),
+        };
+        let resultado = ResultadoValidador {
+            id: "dependencies".to_string(),
+            ferramenta: "osv-scanner".to_string(),
+            versao: None,
+            estado: EstadoValidador::ComCriticas,
+            duracao_ms: 0,
+            cobertura: s.cobertura.clone(),
+            nao_verificados: vec![],
+            criticas: s.criticas.clone(),
+            conferir_a_mao: vec![],
+        };
+        // O id de aviso (GHSA) e o alias (CVE) do mesmo grupo casam.
+        for vuln in ["CVE-2021-23337", "GHSA-35jh-r3h4-6jhm"] {
+            let cfg = ConfigProjeto {
+                waivers: vec![waiver(vuln)],
+                ..Default::default()
+            };
+            let a = avaliar(
+                std::slice::from_ref(&resultado),
+                Perfil::Padrao,
+                repoguard::modelo::Visibilidade::Privada,
+                &cfg,
+                None,
+                hoje,
+            );
+            let aceitas: Vec<String> = a
+                .criticas
+                .iter()
+                .filter(|c| matches!(c.estado, EstadoCritica::Aceita { .. }))
+                .map(|c| c.critica.evidencia.em(Idioma::En))
+                .collect();
+            assert_eq!(aceitas.len(), 1, "{vuln}: {aceitas:?}");
+            assert!(aceitas[0].contains("CVE-2021-23337"), "{vuln}: {aceitas:?}");
+            let ativas = a
+                .criticas
+                .iter()
+                .filter(|c| matches!(c.estado, EstadoCritica::Ativa(_)))
+                .count();
+            assert_eq!(ativas, 4, "{vuln}");
+        }
+    }
+
     /// Revisão final, Importante 1: lockfile levado sem resultado, sem linha `Scanned` e sem erro de
     /// extração a ferramenta nunca leu: `not_verified` parcial, não `coverage.tool_skipped`.
     #[test]

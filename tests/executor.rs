@@ -2,7 +2,7 @@ use repoguard::config::ConfigProjeto;
 use repoguard::escopo::montar_escopo;
 use repoguard::i18n::{Idioma, Msg, msg};
 use repoguard::modelo::{
-    Categoria, Cobertura, Critica, Evidencia, Grupo, Local, NaoVerificado, Perfil, Texto,
+    Categoria, Cobertura, Critica, Evidencia, Grupo, Local, NaoVerificado, Nivel, Perfil, Texto,
     Visibilidade,
 };
 use repoguard::stack::Stack;
@@ -44,6 +44,12 @@ enum Comportamento {
     NaoAplica,
     PanicoNaVersao,
     PanicoNoId,
+    /// Três vulnerabilidades de pacotes diferentes no mesmo lockfile (sem linha).
+    TresCves,
+    /// O mesmo achado, idêntico e sem linha, emitido duas vezes.
+    AchadoRepetidoSemLinha,
+    /// Dois achados do mesmo arquivo e da mesma linha, com evidências diferentes.
+    DoisNaMesmaLinha,
 }
 
 struct Falso {
@@ -72,6 +78,27 @@ fn critica_de(regra: &str) -> Critica {
         },
         evidencia: Evidencia::texto("e"),
         ferramenta: "falso".into(),
+    }
+}
+
+/// Uma vulnerabilidade no `Cargo.lock`, sem linha, como o `dependencies` a emite.
+fn cve(pacote: &str, ids: &[&str]) -> Critica {
+    let ids: Vec<String> = ids.iter().map(|s| s.to_string()).collect();
+    Critica {
+        regra: "dependencies.cve".into(),
+        nivel_origem: Some(Nivel::Alto),
+        local: Local {
+            grupo: Grupo::Rastreado,
+            arquivo: Some("Cargo.lock".into()),
+            linha: None,
+            commit: None,
+        },
+        evidencia: Evidencia::dependencia(
+            format!("{pacote} 1.0.0 (crates.io): {}", ids.join(", ")),
+            pacote,
+            ids,
+        ),
+        ferramenta: "osv-scanner".into(),
     }
 }
 
@@ -122,6 +149,43 @@ impl Validador for Falso {
                 }],
                 conferir_a_mao: vec![],
             }),
+            Comportamento::TresCves => Ok(SaidaValidador {
+                criticas: vec![
+                    cve("lodash", &["CVE-2020-8203", "GHSA-p6mc-m468-83gw"]),
+                    cve("minimist", &["CVE-2021-44906"]),
+                    cve("lodash", &["CVE-2021-23337"]),
+                ],
+                cobertura: Cobertura {
+                    itens_varridos: 1,
+                    fora: vec![],
+                },
+                nao_verificados: vec![],
+                conferir_a_mao: vec![],
+            }),
+            Comportamento::AchadoRepetidoSemLinha => Ok(SaidaValidador {
+                criticas: vec![cve("lodash", &["CVE-2020-8203"]); 2],
+                cobertura: Cobertura {
+                    itens_varridos: 1,
+                    fora: vec![],
+                },
+                nao_verificados: vec![],
+                conferir_a_mao: vec![],
+            }),
+            Comportamento::DoisNaMesmaLinha => {
+                let mut a = critica_de(&regra_de(self.id));
+                let mut b = a.clone();
+                a.evidencia = Evidencia::texto("primeiro");
+                b.evidencia = Evidencia::texto("segundo");
+                Ok(SaidaValidador {
+                    criticas: vec![a, b],
+                    cobertura: Cobertura {
+                        itens_varridos: 1,
+                        fora: vec![],
+                    },
+                    nao_verificados: vec![],
+                    conferir_a_mao: vec![],
+                })
+            }
             Comportamento::Erro(m) => Err(msg::history_err_read_commit(m)),
             Comportamento::Panico => panic!("explodiu"),
             Comportamento::Dorme(ms) => {
@@ -236,19 +300,89 @@ fn timeout_vira_nao_verificado() {
     }
 }
 
+/// Desligar uma checagem que se aplicaria não a apaga: ela vira `nao_verificado` inteiro e não roda.
 #[test]
-fn desligado_vira_pulado() {
+fn desligado_vira_nao_verificado_inteiro() {
     let c = ctx(vec![], Visibilidade::Publica, &["zeta", "secrets"]);
     let r = executar_todos(vec![f("zeta", Comportamento::Achados)], c, T);
+    for id in ["zeta", "secrets"] {
+        let v = achar(&r, id);
+        match &v.estado {
+            EstadoValidador::NaoVerificado(n) => {
+                assert_eq!(n.validador, id);
+                assert_eq!(n.o_que, Texto::Msg(msg::validator_whole()));
+                assert_eq!(n.motivo.chave(), "validator.disabled");
+                assert_eq!(n.como_resolver.chave(), "validator.fix_disabled");
+            }
+            e => panic!("{id}: esperava NaoVerificado, veio {e:?}"),
+        }
+        // Desligado não roda: nenhuma crítica nem cobertura do validador falso.
+        assert!(v.criticas.is_empty(), "{id}");
+        assert_eq!(v.cobertura.itens_varridos, 0, "{id}");
+    }
+}
+
+/// O que nunca se aplicaria continua `pulado`: só público em repositório privado, stack ausente.
+#[test]
+fn desligado_que_nao_se_aplicaria_continua_pulado_ou_omitido() {
+    // Só público, em repositório privado: omitido por inteiro, desligado ou não.
+    let c = ctx(vec![], Visibilidade::Privada, &["authors"]);
+    let r = executar_todos(vec![f("authors", Comportamento::Achados)], c, T);
+    assert!(r.iter().all(|x| x.id != "authors"));
+    // Stack ausente, com o validador implementado: pulado.
+    let c = ctx(vec![], Visibilidade::Publica, &["android-manifest"]);
+    let r = executar_todos(vec![f("android-manifest", Comportamento::Achados)], c, T);
     assert_eq!(
-        achar(&r, "zeta").estado,
+        achar(&r, "android-manifest").estado,
         EstadoValidador::Pulado(msg::validator_disabled())
     );
-    // esperado e sem implementação, mas desligado: Pulado, não NaoVerificado
-    assert_eq!(
-        achar(&r, "secrets").estado,
-        EstadoValidador::Pulado(msg::validator_disabled())
+    // Stack ausente, sem implementação: nem aparece.
+    let c = ctx(vec![], Visibilidade::Publica, &["android-manifest"]);
+    let r = executar_todos(vec![], c, T);
+    assert!(r.iter().all(|x| x.id != "android-manifest"));
+}
+
+/// A deduplicação não junta achados diferentes: três CVEs no mesmo lockfile saem as três.
+#[test]
+fn tres_cves_no_mesmo_lockfile_saem_as_tres() {
+    let r = executar_todos(
+        vec![f("dependencies", Comportamento::TresCves)],
+        ctx_simples(),
+        T,
     );
+    let d = achar(&r, "dependencies");
+    assert_eq!(d.estado, EstadoValidador::ComCriticas);
+    let ev: Vec<String> = d
+        .criticas
+        .iter()
+        .map(|c| c.evidencia.em(Idioma::En))
+        .collect();
+    assert_eq!(ev.len(), 3, "{ev:?}");
+    assert!(ev.iter().any(|e| e.contains("CVE-2020-8203")), "{ev:?}");
+    assert!(ev.iter().any(|e| e.contains("CVE-2021-44906")), "{ev:?}");
+    assert!(ev.iter().any(|e| e.contains("CVE-2021-23337")), "{ev:?}");
+}
+
+/// O achado idêntico e sem linha continua saindo uma vez só.
+#[test]
+fn achado_igual_sem_linha_sai_uma_vez() {
+    let r = executar_todos(
+        vec![f("dependencies", Comportamento::AchadoRepetidoSemLinha)],
+        ctx_simples(),
+        T,
+    );
+    assert_eq!(achar(&r, "dependencies").criticas.len(), 1);
+}
+
+/// Com linha, a chave da deduplicação não muda: mesma regra, arquivo e linha viram uma só.
+#[test]
+fn com_linha_a_deduplicacao_continua_a_mesma() {
+    let r = executar_todos(
+        vec![f("hygiene", Comportamento::DoisNaMesmaLinha)],
+        ctx_simples(),
+        T,
+    );
+    assert_eq!(achar(&r, "hygiene").criticas.len(), 1);
 }
 
 #[test]
