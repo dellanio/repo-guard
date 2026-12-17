@@ -37,6 +37,8 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
                     "reason": w.motivo,
                     "author": w.autor,
                     "expires_on": expira_str(w),
+                    "package": w.pacote,
+                    "vulnerability": w.vulnerabilidade,
                 })
             });
             json!({
@@ -93,6 +95,8 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
                 "reason": w.motivo,
                 "author": w.autor,
                 "expires_on": expira_str(w),
+                "package": w.pacote,
+                "vulnerability": w.vulnerabilidade,
             })
         })
         .collect();

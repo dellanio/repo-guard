@@ -133,6 +133,13 @@ enum TipoEvidencia {
     Mascarada(String),
     /// Frase descritiva do catálogo, montada no idioma do relatório.
     Msg(Msg),
+    /// Dependência vulnerável: o texto mostrado, o nome do pacote e TODOS os ids e aliases do grupo
+    /// (o texto corta a lista; o waiver e a deduplicação olham a lista inteira).
+    Dependencia {
+        texto: String,
+        pacote: String,
+        ids: Vec<String>,
+    },
 }
 
 impl Evidencia {
@@ -152,10 +159,35 @@ impl Evidencia {
         Self(TipoEvidencia::Msg(m))
     }
 
+    /// Evidência de uma dependência vulnerável: `texto` é o que se mostra; `pacote` e `ids` (ids e aliases
+    /// do grupo, sem corte) servem ao waiver de dependência e à deduplicação. Não carrega valor sensível.
+    pub fn dependencia(
+        texto: impl Into<String>,
+        pacote: impl Into<String>,
+        ids: Vec<String>,
+    ) -> Self {
+        Self(TipoEvidencia::Dependencia {
+            texto: texto.into(),
+            pacote: pacote.into(),
+            ids,
+        })
+    }
+
+    /// O pacote e os ids da evidência de dependência; `None` nas demais.
+    pub(crate) fn da_dependencia(&self) -> Option<(&str, &[String])> {
+        match &self.0 {
+            TipoEvidencia::Dependencia { pacote, ids, .. } => {
+                Some((pacote.as_str(), ids.as_slice()))
+            }
+            _ => None,
+        }
+    }
+
     /// O texto da evidência no idioma. É o único caminho dos renderizadores até ela.
     pub fn em(&self, idioma: Idioma) -> String {
         match &self.0 {
             TipoEvidencia::Texto(s) | TipoEvidencia::Mascarada(s) => s.clone(),
+            TipoEvidencia::Dependencia { texto, .. } => texto.clone(),
             TipoEvidencia::Msg(m) => t(idioma, m),
         }
     }
@@ -173,6 +205,7 @@ impl Evidencia {
     pub(crate) fn para_id(&self) -> String {
         match &self.0 {
             TipoEvidencia::Texto(s) | TipoEvidencia::Mascarada(s) => s.clone(),
+            TipoEvidencia::Dependencia { texto, .. } => texto.clone(),
             TipoEvidencia::Msg(m) => {
                 let args: Vec<String> = m.args().iter().map(|(n, v)| format!("{n}={v}")).collect();
                 format!("{}({})", m.chave(), args.join(","))
@@ -187,6 +220,11 @@ impl Evidencia {
             TipoEvidencia::Texto(s) => TipoEvidencia::Texto(f(s)),
             TipoEvidencia::Mascarada(s) => TipoEvidencia::Mascarada(f(s)),
             TipoEvidencia::Msg(m) => TipoEvidencia::Msg(m.mapear_args(f)),
+            TipoEvidencia::Dependencia { texto, pacote, ids } => TipoEvidencia::Dependencia {
+                texto: f(texto),
+                pacote: f(pacote),
+                ids: ids.iter().map(|i| f(i)).collect(),
+            },
         })
     }
 }

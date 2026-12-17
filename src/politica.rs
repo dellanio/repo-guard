@@ -4,10 +4,11 @@
 
 use crate::catalogo::{self, NivelRegra};
 use crate::config::{AlcanceWaiver, ConfigProjeto, Waiver};
-use crate::i18n::msg;
+use crate::escopo::Ignorado;
+use crate::i18n::{Msg, msg};
 use crate::modelo::{
-    Categoria, Critica, Evidencia, Grupo, Local, NaoVerificado, Nivel, Perfil, VALIDADOR_ESCOPO,
-    Visibilidade,
+    Categoria, Critica, Evidencia, Grupo, Local, NaoVerificado, Nivel, Perfil, Texto,
+    VALIDADOR_ESCOPO, Visibilidade,
 };
 use crate::validador::{EstadoValidador, ResultadoValidador, esperado};
 use chrono::{Days, NaiveDate};
@@ -15,6 +16,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 const REGRA_AGENTE: &str = "forbidden-files.agent-trace";
+const REGRA_CVE: &str = "dependencies.cve";
 pub const PRAZO_MAXIMO_WAIVER_DIAS: u64 = 90;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -115,11 +117,27 @@ fn preenchido(s: &Option<String>) -> bool {
     s.as_deref().is_some_and(|t| !t.trim().is_empty())
 }
 
+/// O que está errado nos campos `package` e `vulnerability` de um waiver, se algo estiver: o
+/// `dependencies.cve` exige os dois preenchidos, e nenhuma outra regra os aceita.
+fn defeito_de_dependencia(w: &Waiver) -> Option<Msg> {
+    if w.id == REGRA_CVE {
+        (!(preenchido(&w.pacote) && preenchido(&w.vulnerabilidade)))
+            .then(|| msg::waiver_dependency_needs_both(&w.id))
+    } else if w.pacote.is_some() || w.vulnerabilidade.is_some() {
+        Some(msg::waiver_dependency_fields_only_for_cve(&w.id))
+    } else {
+        None
+    }
+}
+
 /// Situação de um waiver em `hoje`: válido, vencido ou inválido (campos faltando, prazo > 90 dias ou
-/// `id` desconhecido, isto é, que não é regra do catálogo nem conector conhecido).
+/// `id` desconhecido, isto é, que não é regra do catálogo, conector conhecido nem o `scope` do núcleo).
 pub fn situacao_waiver(w: &Waiver, hoje: NaiveDate) -> SituacaoWaiver {
     // Waiver de id que não existe (inclusive um id antigo, já renomeado) nunca é aceito nem ignorado calado.
-    if catalogo::buscar(&w.id).is_none() && !crate::config::conector_conhecido(&w.id) {
+    if !crate::config::id_de_waiver_conhecido(&w.id) {
+        return SituacaoWaiver::Invalido;
+    }
+    if defeito_de_dependencia(w).is_some() {
         return SituacaoWaiver::Invalido;
     }
     let Some(expira) = w.expira_em else {
@@ -137,8 +155,25 @@ pub fn situacao_waiver(w: &Waiver, hoje: NaiveDate) -> SituacaoWaiver {
     }
 }
 
+/// O waiver de dependência vale só para o pacote e a vulnerabilidade que nomeia: o pacote é o da
+/// evidência e a vulnerabilidade está entre os ids e aliases do grupo (comparação exata, sem os espaços
+/// das pontas). Evidência que não é de dependência não casa.
+fn dependencia_casa(w: &Waiver, c: &Critica) -> bool {
+    let (Some(pacote), Some(vuln)) = (w.pacote.as_deref(), w.vulnerabilidade.as_deref()) else {
+        return false;
+    };
+    c.evidencia
+        .da_dependencia()
+        .is_some_and(|(p, ids)| p == pacote.trim() && ids.iter().any(|i| i == vuln.trim()))
+}
+
 fn waiver_casa(w: &Waiver, c: &Critica) -> bool {
     if w.id != c.regra {
+        return false;
+    }
+    if (w.id == REGRA_CVE || w.pacote.is_some() || w.vulnerabilidade.is_some())
+        && !dependencia_casa(w, c)
+    {
         return false;
     }
     match &w.alcance {
@@ -217,7 +252,11 @@ fn obrigatorio(perfil: Perfil, validador: &str, presentes: &[&str]) -> bool {
 /// Um não verificado pesa no resumo da sua categoria: o validador é obrigatório no perfil, ou é o
 /// `github` pedido e não lido de jeito nenhum (não verificado inteiro) fora do `poc`.
 fn nv_pesa(perfil: Perfil, nv: &NaoVerificado, presentes: &[&str]) -> bool {
-    obrigatorio(perfil, &nv.validador, presentes)
+    // Checagem desligada e arquivo escondido por `ignored` pesam em qualquer perfil: quem os traz pode ser
+    // um pull request, e o repo-guard não sabe que a checagem seria inofensiva.
+    nv.motivo.chave() == msg::validator_disabled().chave()
+        || nv.validador == VALIDADOR_ESCOPO
+        || obrigatorio(perfil, &nv.validador, presentes)
         || (perfil != Perfil::Poc
             && nv.validador == "github"
             && nv.o_que.codigo() == Some(msg::validator_whole().chave()))
@@ -229,6 +268,11 @@ fn categoria_do_validador(id: &str) -> Categoria {
 }
 
 fn critica_de_waiver(regra: &str, w: &Waiver) -> Critica {
+    // O waiver inválido por falta (ou excesso) de `package`/`vulnerability` diz o que está errado.
+    let evidencia = match (regra, defeito_de_dependencia(w)) {
+        ("waivers.invalid", Some(m)) => Evidencia::msg(m),
+        _ => Evidencia::texto(w.id.clone()),
+    };
     Critica {
         regra: regra.to_string(),
         nivel_origem: None,
@@ -238,9 +282,38 @@ fn critica_de_waiver(regra: &str, w: &Waiver) -> Critica {
             linha: None,
             commit: None,
         },
-        evidencia: Evidencia::texto(w.id.clone()),
+        evidencia,
         ferramenta: "repo-guard".to_string(),
     }
+}
+
+/// Os caminhos que um glob de `ignored` escondeu de verdade: os casados menos os que continuaram no escopo
+/// por serem de segurança ou rastro de agente.
+fn caminhos_escondidos(i: &Ignorado) -> Vec<&str> {
+    i.caminhos
+        .iter()
+        .filter(|c| !i.nao_ignoraveis.contains(c))
+        .map(String::as_str)
+        .collect()
+}
+
+/// Um waiver `scope` válido cobre o caminho: `file` sem linha, `folder` ou `scope: repository`.
+fn escopo_coberto(cfg: &ConfigProjeto, ativos: &[usize], caminho: &str) -> bool {
+    ativos.iter().map(|&i| &cfg.waivers[i]).any(|w| {
+        w.id == VALIDADOR_ESCOPO
+            && match &w.alcance {
+                AlcanceWaiver::Arquivo {
+                    arquivo,
+                    linha: None,
+                    ..
+                } => arquivo == caminho,
+                AlcanceWaiver::Pasta(p) => {
+                    caminho.starts_with(&format!("{}/", p.trim_end_matches('/')))
+                }
+                AlcanceWaiver::Repositorio => true,
+                _ => false,
+            }
+    })
 }
 
 struct Candidata {
@@ -283,6 +356,19 @@ pub fn avaliar(
     cfg: &ConfigProjeto,
     fail_on: Option<LimiteFalha>,
     hoje: NaiveDate,
+) -> Avaliacao {
+    avaliar_com_ignorados(resultados, perfil, vis, cfg, fail_on, hoje, &[])
+}
+
+/// Como `avaliar`, sabendo também o que os globs de `ignored` esconderam da varredura.
+pub fn avaliar_com_ignorados(
+    resultados: &[ResultadoValidador],
+    perfil: Perfil,
+    vis: Visibilidade,
+    cfg: &ConfigProjeto,
+    fail_on: Option<LimiteFalha>,
+    hoje: NaiveDate,
+    ignorados: &[Ignorado],
 ) -> Avaliacao {
     let privada = vis == Visibilidade::Privada;
     let limite = limite_do_perfil(perfil);
@@ -380,12 +466,34 @@ pub fn avaliar(
         }
         todos_nv.extend(r.nao_verificados.iter().cloned());
     }
-    let (nao_verificados_aceitos, nao_verificados): (Vec<_>, Vec<_>) =
+    let (mut nao_verificados_aceitos, mut nao_verificados): (Vec<_>, Vec<_>) =
         todos_nv.into_iter().partition(|nv| {
             waivers_ativos
                 .iter()
                 .any(|&i| waiver_de_validador_casa(&cfg.waivers[i], nv, &presentes))
         });
+    // Cada glob de `ignored` que escondeu algo da varredura é um não verificado do núcleo (`scope`); só
+    // fica aceito se um waiver `scope` válido cobrir CADA caminho escondido.
+    for ig in ignorados {
+        let escondidos = caminhos_escondidos(ig);
+        if escondidos.is_empty() {
+            continue;
+        }
+        let nv = NaoVerificado {
+            validador: VALIDADOR_ESCOPO.to_string(),
+            o_que: Texto::Msg(msg::scope_ignored_glob(escondidos.len() as u64, &ig.glob)),
+            motivo: msg::scope_ignored_hides_files(),
+            como_resolver: msg::scope_fix_ignored(),
+        };
+        if escondidos
+            .iter()
+            .all(|c| escopo_coberto(cfg, &waivers_ativos, c))
+        {
+            nao_verificados_aceitos.push(nv);
+        } else {
+            nao_verificados.push(nv);
+        }
+    }
 
     let nv_obrigatorio = |cat: Categoria| {
         nao_verificados.iter().any(|nv| {
@@ -467,7 +575,7 @@ pub fn avaliar(
             categoria_do_validador(&nv.validador) == Categoria::Publicacao
                 || matches!(
                     nv.validador.as_str(),
-                    "secrets" | "forbidden-files" | "ai-traces" | "github"
+                    "secrets" | "forbidden-files" | "ai-traces" | "github" | VALIDADOR_ESCOPO
                 )
         });
         Some(if impede {

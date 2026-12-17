@@ -113,6 +113,11 @@ pub struct AchadoOsv {
     pub nivel: Nivel,
     /// `"<nome> <versão> (<Eco>): <CVEs ou ids> — <resumo>"`, com até 300 caracteres.
     pub evidencia: String,
+    /// O nome do pacote, como o OSV-Scanner o informa.
+    pub pacote: String,
+    /// TODOS os ids e aliases do grupo, sem repetição e sem o corte de `MAX_IDS` (que vale só para o
+    /// texto): é o que um waiver de dependência confere.
+    pub ids: Vec<String>,
 }
 
 /// O que o repo-guard tira da execução do OSV-Scanner. Caminhos relativos à pasta varrida, com `/`.
@@ -291,6 +296,17 @@ fn evidencia(p: &InfoPacote, g: &GrupoOsv, vulns: &[VulnOsv]) -> String {
         .collect()
 }
 
+/// Os ids e aliases do grupo, na ordem em que aparecem e sem repetição.
+fn ids_do_grupo(g: &GrupoOsv) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    for i in g.ids.iter().chain(&g.aliases) {
+        if !v.contains(i) {
+            v.push(i.clone());
+        }
+    }
+    v
+}
+
 /// Confere o código de saída, o stderr e o JSON (`--output-file`) de uma execução sobre `pasta`.
 ///
 /// - sinal (`None`): `Err`; `128` (nenhum pacote lido): `Err` (`dependencies.no_lockfile_read`); código fora
@@ -367,6 +383,8 @@ pub fn interpretar(
                     arquivo: arquivo.clone(),
                     nivel: nivel_do_grupo(&g.ids, &g.max_severity)?,
                     evidencia: evidencia(&p.package, g, &p.vulnerabilities),
+                    pacote: p.package.name.clone(),
+                    ids: ids_do_grupo(g),
                 });
             }
         }
@@ -462,7 +480,8 @@ pub fn conferir_base(
 }
 
 /// Junta o relatório da ferramenta a `base` (o plano, a pré-checagem e a materialização):
-/// - cada achado vira `dependencies.cve` no lockfile (sem linha), com o nível do grupo em `nivel_origem`;
+/// - cada achado vira `dependencies.cve` no lockfile (sem linha), com o nível do grupo em `nivel_origem` e a
+///   evidência de dependência (pacote e todos os ids), que o waiver de dependência e a deduplicação usam;
 /// - base que não carregou na hora vira `dependencies.database_missing`; lockfile ilegível vira
 ///   `dependencies.lockfile_unreadable`;
 /// - `itens_varridos` conta os lockfiles levados que aparecem em `results[].source.path`, fora os de
@@ -507,7 +526,7 @@ pub fn montar(
             regra: "dependencies.cve".to_string(),
             nivel_origem: Some(a.nivel),
             local,
-            evidencia: Evidencia::texto(a.evidencia.clone()),
+            evidencia: Evidencia::dependencia(a.evidencia.clone(), a.pacote.clone(), a.ids.clone()),
             ferramenta: FERRAMENTA.to_string(),
         });
     }

@@ -48,6 +48,10 @@ pub struct Waiver {
     pub motivo: Option<String>,
     pub autor: Option<String>,
     pub expira_em: Option<NaiveDate>,
+    /// Só em `dependencies.cve`: o pacote que o waiver cobre.
+    pub pacote: Option<String>,
+    /// Só em `dependencies.cve`: o id (ou alias) da vulnerabilidade que o waiver cobre.
+    pub vulnerabilidade: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -167,6 +171,14 @@ struct WaiverBruto {
         skip_serializing_if = "Option::is_none"
     )]
     expira_em: Option<NaiveDate>,
+    #[serde(default, rename = "package", skip_serializing_if = "Option::is_none")]
+    pacote: Option<String>,
+    #[serde(
+        default,
+        rename = "vulnerability",
+        skip_serializing_if = "Option::is_none"
+    )]
+    vulnerabilidade: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -448,6 +460,8 @@ fn waiver_de(w: WaiverBruto) -> Result<Waiver, Msg> {
         motivo: w.motivo,
         autor: w.autor,
         expira_em: w.expira_em,
+        pacote: w.pacote,
+        vulnerabilidade: w.vulnerabilidade,
     })
 }
 
@@ -456,6 +470,14 @@ fn waiver_de(w: WaiverBruto) -> Result<Waiver, Msg> {
 pub fn conector_conhecido(id: &str) -> bool {
     crate::validador::esperado(id).is_some()
         || crate::catalogo::todas().iter().any(|r| r.dono == id)
+}
+
+/// Ids que um waiver aceita: regra do catálogo, conector conhecido ou o `scope` do núcleo (arquivos
+/// escondidos por `ignored`). O `scope` não vale em `disabled:`.
+pub fn id_de_waiver_conhecido(id: &str) -> bool {
+    crate::catalogo::buscar(id).is_some()
+        || conector_conhecido(id)
+        || id == crate::modelo::VALIDADOR_ESCOPO
 }
 
 fn converter(b: ConfigBruta) -> Result<ConfigProjeto, Msg> {
@@ -609,6 +631,8 @@ fn texto_config(cfg: &ConfigProjeto) -> io::Result<String> {
                     motivo: w.motivo.clone(),
                     autor: w.autor.clone(),
                     expira_em: w.expira_em,
+                    pacote: w.pacote.clone(),
+                    vulnerabilidade: w.vulnerabilidade.clone(),
                 };
                 match &w.alcance {
                     AlcanceWaiver::Arquivo {
