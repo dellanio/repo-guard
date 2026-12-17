@@ -112,7 +112,7 @@ Ajoutez `--lang pt-BR|es|fr|zh-CN` pour une autre langue, et `--format json` ou 
 - 🔌 **Analyse hors ligne par défaut :** `scan` ne touche jamais au réseau, sauf avec `--github PROPRIÉTAIRE/DÉPÔT` ; `github.repo` dans `.repoguard.yml` seul ne le met jamais en ligne. En dehors de cela, seuls `github check` (qui lit `api.github.com`) et `doctor` (`--install` et `--update-db`) utilisent le réseau.
 - 🔐 **Outils externes vérifiés :** un manifeste intégré fige la version, l'URL et le SHA-256 de chaque outil par plateforme. Le hash est vérifié avant l'ouverture du paquet ; en cas de différence, rien n'est installé.
 - 🙈 **Les secrets ne quittent jamais le scanner :** Gitleaks s'exécute avec `--redact`, et le rapport affiche `[REDACTED:gitleaks:<rule>]` à la place de la valeur.
-- 🚫 **Le dépôt analysé ne peut pas désactiver les vérifications :** ses fichiers `.gitleaks.toml` et `.gitleaksignore` et ses suppressions Gitleaks en ligne sont ignorés. Seuls comptent les waivers avec un auteur, un motif et une date d'expiration (90 jours au maximum).
+- 🚫 **Le dépôt analysé ne peut pas désactiver les vérifications en silence :** ses fichiers `.gitleaks.toml` et `.gitleaksignore` et ses suppressions Gitleaks en ligne sont ignorés. `disabled:` et `ignored:` dans `.repoguard.yml` existent, mais ce qu'ils retirent de l'analyse ressort comme `not_verified` (code `2`), jamais comme `safe`. Pour l'accepter, utilisez un waiver avec un auteur, un motif et une date d'expiration (90 jours au maximum).
 - 🧭 **Sensible à la visibilité publique ou privée :** certaines vérifications n'ont d'intérêt que si le dépôt est, ou va devenir, public.
 - 🧩 **Un dossier par vérification :** chaque connecteur vit dans `src/conectores/<id>/` avec ses règles en YAML ; le catalogue est généré à la compilation. Voir le [guide des connecteurs](docs/connectors.md).
 - 🧾 **Sortie lisible par machine :** JSON avec `schema_version`, identifiants de règles stables et codes de sortie pensés pour la CI.
@@ -246,6 +246,35 @@ Lit la configuration de nginx, Apache, HAProxy, Caddy et Traefik, `go.mod`, `go.
 | `waivers.expired` | 🟡 | Un waiver dont la date d'expiration est passée : l'exception est terminée et la vérification s'applique de nouveau. |
 | `waivers.invalid` | 🟡 | Un waiver incomplet ou qui ne correspond à aucun constat. |
 
+`disabled:` et `ignored:` dans `.repoguard.yml` existent, mais ce qu'ils retirent de l'analyse ressort comme `not_verified` (code de sortie `2`) dans tous les profils, jamais comme `safe`. Pour l'accepter, écrivez un waiver avec un auteur, un motif et une date d'expiration (90 jours au maximum) :
+
+- **Vérification désactivée :** `id: <connecteur>` et `scope: repository`.
+- **Fichiers ignorés :** `id: scope` et `folder`, `file` ou `scope: repository`. Chaque chemin masqué doit être couvert.
+- **Dépendance vulnérable :** `dependencies.cve` présente chaque paquet vulnérable comme un constat. Le waiver exige `package` et `vulnerability` et ne vaut que pour eux. En ligne de commande, utilisez `--package` et `--vulnerability` avec `waiver add`.
+
+```yaml
+waivers:
+  - id: secrets              # disabled check
+    scope: repository
+    reason: Another scanner covers this in CI
+    author: your-name
+    expires_on: 2027-03-01
+  - id: scope                # ignored files
+    folder: docs/generated
+    reason: Generated output, reviewed elsewhere
+    author: your-name
+    expires_on: 2027-03-01
+  - id: dependencies.cve     # one package, one vulnerability
+    file: package-lock.json
+    package: example-package
+    vulnerability: GHSA-xxxx-xxxx-xxxx
+    reason: No fixed version yet
+    author: your-name
+    expires_on: 2027-03-01
+```
+
+Limite : qui propose une pull request peut aussi y inclure un waiver. Il apparaît en haut du rapport, et les changements dans `.repoguard.yml` demandent une relecture. Dans un dépôt privé, les vérifications de publication ne changent jamais le code de sortie ; en désactiver une ne le change donc pas non plus.
+
 #### `sast` : cryptographie faible (Opengrep 2.1.0)
 
 Exécute l'Opengrep du manifeste sur une copie de l'arbre de travail, avec des règles écrites pour repo-guard et intégrées au binaire (Python, JavaScript/TypeScript, Java, Kotlin, Go, C#, PHP et Ruby). Il n'a pas de code propre : c'est un connecteur déclaratif (voir le [guide des connecteurs](docs/connectors.md#the-declarative-flavor), en anglais). Des dossiers comme `tests/` et `vendor/` sont analysés aussi. La preuve d'un constat est le message de la règle elle-même, jamais la ligne de code, donc le rapport ne transporte pas de valeurs du fichier.
@@ -282,7 +311,7 @@ Applique des règles propres et exécute zizmor et actionlint, hors ligne, sur l
 
 #### `dependencies` : vulnérabilités connues (OSV-Scanner 2.7.1)
 
-Exécute l'OSV-Scanner du manifeste avec `--offline` sur une copie qui ne contient que les lockfiles, contre une copie locale de la base de vulnérabilités d'OSV (8 écosystèmes : npm, PyPI, Go, Packagist, Maven, RubyGems, crates.io et NuGet ; environ 312 Mo, voir [Base de vulnérabilités](#base-de-vulnérabilités)). Rien ne passe par le réseau pendant l'analyse. Le niveau d'un constat vient du score OSV de son groupe de vulnérabilités (9,0 ou plus est critique, de 7,0 à 8,9 élevé, de 4,0 à 6,9 moyen, moins de 4,0 ou sans score faible), et un paquet malveillant (tout avis `MAL-*`) est toujours critique. Un manifeste sans lockfile, un lockfile illisible ou qu'OSV-Scanner n'a pas lu, et un écosystème sans base ressortent comme `not_verified` avec la correction, jamais comme `ok`. L'âge de la base est celui de l'écosystème le plus ancien parmi ceux que le dépôt utilise : plus de 7 jours ajoute un constat faible, et avec le profil `production` plus de 30 jours met le connecteur en `not_verified`.
+Exécute l'OSV-Scanner du manifeste avec `--offline` sur une copie qui ne contient que les lockfiles, contre une copie locale de la base de vulnérabilités d'OSV (8 écosystèmes : npm, PyPI, Go, Packagist, Maven, RubyGems, crates.io et NuGet ; environ 312 Mo, voir [Base de vulnérabilités](#base-de-vulnérabilités)). Rien ne passe par le réseau pendant l'analyse. Le niveau d'un constat vient du score OSV de son groupe de vulnérabilités (9,0 ou plus est critique, de 7,0 à 8,9 élevé, de 4,0 à 6,9 moyen, moins de 4,0 ou sans score faible), et un paquet malveillant (tout avis `MAL-*`) est toujours critique. Un manifeste sans lockfile, un lockfile illisible ou qu'OSV-Scanner n'a pas lu, et un écosystème sans base ressortent comme `not_verified` avec la correction, jamais comme `ok`. L'âge de la base est celui de l'écosystème le plus ancien parmi ceux que le dépôt utilise : plus de 7 jours ajoute un constat faible, et avec le profil `production` plus de 30 jours met le connecteur en `not_verified`. Chaque paquet vulnérable est un constat à part, et son waiver exige `package` et `vulnerability`.
 
 | Règle | Gravité | Objectif |
 |---|:---:|---|
@@ -647,6 +676,9 @@ repoguard init --profile standard --private
 # Enregistrer une exception limitée dans le temps (90 jours au maximum)
 repoguard waiver add --rule hygiene.missing-security-md --repository-scope --reason "Internal tool" --author "your-name" --expires-on 2027-03-01
 
+# Exception pour une dépendance vulnérable (package et vulnerability sont obligatoires)
+repoguard waiver add --rule dependencies.cve --file package-lock.json --package example-package --vulnerability GHSA-xxxx-xxxx-xxxx --reason "No fixed version yet" --author "your-name" --expires-on 2027-03-01
+
 # Afficher les outils installés et manquants, la liste de refus, ainsi que le profil et la visibilité effectifs
 repoguard doctor
 
@@ -692,7 +724,7 @@ repoguard doctor --update-db
 | `2` | `not_verified` (non vérifié), sans motif pour `1` |
 | `3` | Erreur d'usage ou erreur interne de repo-guard |
 
-`1` l'emporte sur `2`.
+`1` l'emporte sur `2`. Une vérification désactivée avec `disabled:` ou des fichiers masqués avec `ignored:` donnent aussi `2`, sauf si un waiver les couvre.
 
 ### Formats de rapport
 

@@ -85,7 +85,8 @@ output is a verdict, a list of findings with levels, and an explicit list of wha
    `.semgrepignore`, `.safe-anything-ignore`, `osv-scanner.toml`, `zizmor.yml`, `actionlint.yml`) are never
    handed to the tools, and each withheld file is listed in the coverage. Inline suppression is turned off
    where the tool allows it, and a leftover suppression comment is itself a finding. The only sanctioned
-   exception mechanism is the waiver (section 8).
+   exception mechanism is the waiver (section 8). `disabled:` and `ignored:` in `.repoguard.yml` are not an
+   exception: what they take out of the scan is `not_verified` until a waiver accepts it.
 6. **Evidence is masked.** The report shows the file, line and kind of a finding, never the secret, the
    personal value or the conversation. Secrets are redacted by the scanner before repo-guard reads them. The
    mask applies identically in text, JSON and Markdown, so pasting a report into a pull request leaks nothing.
@@ -127,6 +128,14 @@ read, which is what keeps a properly ignored local agent folder from generating 
 report states how many files of each group, how many commits, refs and notes were read, and what was left out
 and why. Without a `.git` directory only the folder group exists and every history check is `not_verified`.
 A shallow clone makes every history check `not_verified` with the fix "fetch the full history".
+
+`.repoguard.yml` can list connectors in `disabled:` and globs in `ignored:`. A disabled connector that would
+apply does not run, and it comes out as `not_verified` as a whole, with the fix "remove it from `disabled:` or
+register a waiver". Each `ignored:` glob that hid at least one path comes out as one `not_verified` item of the
+`scope` check, with the glob and how many paths it hid; a glob that hid nothing produces no item. Security
+files and agent-trace files stay evaluated even if a glob matches them. Both are `not_verified` in every
+profile, so neither can end in `safe` without a waiver (section 8). Publication checks never change
+the exit code of a private repository, so turning one off there does not either.
 
 **Connectors** produce findings and a coverage record. External tools run on a temporary copy of the scope
 that contains only what the tool should see, with a cleared environment, no network, a time limit and capped
@@ -180,7 +189,7 @@ src/conectores/<id>/
 - **Planned connectors.** A connector with status `planned` appears as `not_verified` ("not available yet"),
   so nothing disappears silently.
 - **Applicability.** A connector either applies to the detected stacks and visibility, or is `skipped` with a
-  reason. Detected stacks that have no stack-specific connector are listed as "partial evaluation": they are
+  reason. Turning a connector off in `disabled:` is not a reason to skip it: see section 4. Detected stacks that have no stack-specific connector are listed as "partial evaluation": they are
   still covered by the universal connectors, so the verdict does not change, but the report says so.
 - **Acceptance criteria for a contributed connector:** failing and clean fixtures, primary sources on security
   rules, honest coverage, no network access and no execution of the target.
@@ -222,7 +231,7 @@ size, entries, depth and compression ratio, and without Java.
 | `ok` | The connector ran, covered what it should and found nothing. |
 | finding (`error`, `warning`, `info`) | A finding, by kind. |
 | `not_verified` | Could not be verified, in whole or in part, with a reason and a fix. |
-| `skipped` | Does not apply or was disabled, with a reason. |
+| `skipped` | Does not apply to the detected stacks or the visibility, with a reason. A connector turned off in `disabled:` is `not_verified`, not `skipped`. |
 | `accepted` | Covered by a valid waiver; still visible. |
 | `allowed` | An agent instruction file declared as allowed in a private repository; still visible. |
 | `manual_review` | Something repo-guard cannot see and a person must check. |
@@ -305,7 +314,8 @@ catalog and `repoguard explain <rule>` prints the full text of any rule, with it
 - **Licenses** recognizes the project license against SPDX texts embedded in the binary (word-bigram Dice
   coefficient, threshold 0.90) and reads dependency licenses from `package-lock.json`, `npm-shrinkwrap.json`
   and `composer.lock` only. Other ecosystems are `not_verified` in public scans. No external tool, no network.
-- **Dependencies** runs OSV-Scanner offline against a local copy of the OSV database. An ecosystem with a
+- **Dependencies** runs OSV-Scanner offline against a local copy of the OSV database. Each vulnerable package
+  is its own finding, so one lockfile can produce several `dependencies.cve` findings. An ecosystem with a
   manifest and no lockfile, a lockfile that could not be read, or an ecosystem with no database is
   `not_verified`, never `ok`. A database older than 7 days adds a warning; with `production`, older than 30
   days makes the connector `not_verified`.
@@ -340,6 +350,17 @@ hides a finding without a trace. Waivers live in `.repoguard.yml` and require a 
 file and line, a folder, the `github` target, or an explicit repository-wide scope that the report highlights),
 a reason, an author and an expiry date.
 
+Besides the rule waiver, three kinds cover what would otherwise stay unverified or too broad:
+
+- **A disabled connector:** `id: <connector>` and `scope: repository`.
+- **Ignored files:** `id: scope` and `folder`, `file` or `scope: repository`. The item of a glob becomes
+  `accepted` only when every path it hid is covered by a valid waiver; one uncovered path keeps it
+  `not_verified`.
+- **A vulnerable dependency:** `dependencies.cve` needs `package` and `vulnerability`, and the waiver covers
+  only that package and that vulnerability (compared with the ids and aliases of the group). Without both, or
+  with either on another rule, the waiver is invalid and covers nothing. `repoguard waiver add` takes
+  `--package` and `--vulnerability`.
+
 - **Maximum 90 days.** An expiry more than 90 days after the scan date makes the waiver invalid.
 - **Always visible.** Every active waiver is listed at the top of the report, right under the summary.
 - **Expired or incomplete waivers do not apply.** The finding returns and an additional finding records the
@@ -349,9 +370,12 @@ a reason, an author and an expiry date.
   personal data and AI traces.
 - **Trust model.** repo-guard trusts what is written, including the author field. Accountability comes from
   the waiver being visible, time-boxed and in version control.
-- Paths ignored through configuration leave the scope but are always listed at the top of the report; security
-  files and agent-trace files stay evaluated even if a glob matches them, so ignoring cannot act as a silent
-  waiver. `repoguard waiver add|list` helps write the file.
+- Paths ignored through configuration leave the scope but are always listed at the top of the report, and they
+  are `not_verified` until a waiver accepts them (see above); security files and agent-trace files stay
+  evaluated even if a glob matches them, so ignoring cannot act as a silent waiver. `repoguard waiver add|list`
+  helps write the file.
+- **Limit.** Whoever proposes a pull request can include a waiver in it. The waiver is visible in the report,
+  but nothing in repo-guard stops it from being merged, so changes to `.repoguard.yml` need review.
 
 ### The private owner denylist
 

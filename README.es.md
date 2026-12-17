@@ -112,7 +112,7 @@ Usa `--lang pt-BR|es|fr|zh-CN` para otro idioma, y `--format json` o `--format m
 - 🔌 **Análisis sin conexión por defecto:** `scan` nunca toca la red, salvo con `--github DUEÑO/REPO`; `github.repo` en `.repoguard.yml` por sí solo nunca lo conecta. Aparte de eso, solo `github check` (que lee `api.github.com`) y `doctor` (`--install` y `--update-db`) usan la red.
 - 🔐 **Herramientas externas verificadas:** un manifiesto integrado fija la versión, la URL y el SHA-256 de cada herramienta por plataforma. El hash se comprueba antes de abrir el paquete; si no coincide, no se instala nada.
 - 🙈 **Los secretos nunca salen del escáner:** Gitleaks se ejecuta con `--redact` y el informe muestra `[REDACTED:gitleaks:<rule>]` en lugar del valor.
-- 🚫 **El repositorio analizado no puede desactivar verificaciones:** se ignoran su `.gitleaks.toml`, su `.gitleaksignore` y las supresiones de Gitleaks en línea. Solo cuentan los waivers con autor, motivo y fecha de vencimiento (90 días como máximo).
+- 🚫 **El repositorio analizado no puede desactivar verificaciones en silencio:** se ignoran su `.gitleaks.toml`, su `.gitleaksignore` y las supresiones de Gitleaks en línea. `disabled:` e `ignored:` en `.repoguard.yml` existen, pero lo que quitan del análisis sale como `not_verified` (código `2`), nunca como `safe`. Para aceptarlo, usa un waiver con autor, motivo y fecha de vencimiento (90 días como máximo).
 - 🧭 **Distingue entre público y privado:** algunas verificaciones solo importan cuando el repositorio es público, o está a punto de serlo.
 - 🧩 **Una carpeta por verificación:** cada conector vive en `src/conectores/<id>/` con sus reglas en YAML; el catálogo se genera en tiempo de compilación. Consulta la [guía de conectores](docs/connectors.md).
 - 🧾 **Salida legible por máquinas:** JSON con `schema_version`, ids de regla estables y códigos de salida pensados para CI.
@@ -246,6 +246,35 @@ Lee la configuración de nginx, Apache, HAProxy, Caddy y Traefik, `go.mod`, `go.
 | `waivers.expired` | 🟡 | Un waiver con la fecha de vencimiento superada: la excepción terminó y la verificación vuelve a aplicarse. |
 | `waivers.invalid` | 🟡 | Un waiver incompleto o que no corresponde a ningún hallazgo. |
 
+`disabled:` e `ignored:` en `.repoguard.yml` existen, pero lo que quitan del análisis sale como `not_verified` (código de salida `2`) en cualquier perfil, nunca como `safe`. Para aceptarlo, escribe un waiver con autor, motivo y fecha de vencimiento (90 días como máximo):
+
+- **Verificación desactivada:** `id: <conector>` y `scope: repository`.
+- **Archivos ignorados:** `id: scope` y `folder`, `file` o `scope: repository`. Cada ruta oculta debe estar cubierta.
+- **Dependencia vulnerable:** `dependencies.cve` muestra cada paquete vulnerable como un hallazgo. El waiver exige `package` y `vulnerability` y vale solo para ellos. En la línea de comandos, usa `--package` y `--vulnerability` con `waiver add`.
+
+```yaml
+waivers:
+  - id: secrets              # disabled check
+    scope: repository
+    reason: Another scanner covers this in CI
+    author: your-name
+    expires_on: 2027-03-01
+  - id: scope                # ignored files
+    folder: docs/generated
+    reason: Generated output, reviewed elsewhere
+    author: your-name
+    expires_on: 2027-03-01
+  - id: dependencies.cve     # one package, one vulnerability
+    file: package-lock.json
+    package: example-package
+    vulnerability: GHSA-xxxx-xxxx-xxxx
+    reason: No fixed version yet
+    author: your-name
+    expires_on: 2027-03-01
+```
+
+Límite: quien propone un pull request también puede incluir un waiver en él. Aparece al inicio del informe, y los cambios en `.repoguard.yml` necesitan revisión. En un repositorio privado, las verificaciones de publicación nunca cambian el código de salida, así que desactivar una tampoco lo cambia.
+
 #### `sast`: criptografía débil (Opengrep 2.1.0)
 
 Ejecuta el Opengrep del manifiesto sobre una copia del árbol de trabajo, con reglas escritas para repo-guard e integradas en el binario (Python, JavaScript/TypeScript, Java, Kotlin, Go, C#, PHP y Ruby). No tiene código propio: es un conector declarativo (consulta la [guía de conectores](docs/connectors.md#the-declarative-flavor), en inglés). Carpetas como `tests/` y `vendor/` también se analizan. La evidencia de un hallazgo es el mensaje de la propia regla, nunca la línea de código, así que el informe no lleva valores del archivo.
@@ -282,7 +311,7 @@ Aplica reglas propias y ejecuta zizmor y actionlint, sin red, sobre los workflow
 
 #### `dependencies`: vulnerabilidades conocidas (OSV-Scanner 2.7.1)
 
-Ejecuta el OSV-Scanner del manifiesto con `--offline` sobre una copia que contiene solo los lockfiles, contra una copia local de la base de datos de vulnerabilidades de OSV (8 ecosistemas: npm, PyPI, Go, Packagist, Maven, RubyGems, crates.io y NuGet; unos 312 MB, consulta [Base de datos de vulnerabilidades](#base-de-datos-de-vulnerabilidades)). Nada sale por la red durante el análisis. El nivel de un hallazgo sale de la puntuación OSV de su grupo de vulnerabilidades (9,0 o más es crítico, de 7,0 a 8,9 alto, de 4,0 a 6,9 medio, menos de 4,0 o sin puntuación bajo), y un paquete malicioso (cualquier aviso `MAL-*`) es siempre crítico. Un manifiesto sin lockfile, un lockfile ilegible o que OSV-Scanner no leyó, y un ecosistema sin base de datos salen como `not_verified` con la corrección, nunca como `ok`. La antigüedad de la base de datos es la del ecosistema más antiguo entre los que usa el repositorio: más de 7 días añade un hallazgo bajo, y con el perfil `production` más de 30 días deja el conector en `not_verified`.
+Ejecuta el OSV-Scanner del manifiesto con `--offline` sobre una copia que contiene solo los lockfiles, contra una copia local de la base de datos de vulnerabilidades de OSV (8 ecosistemas: npm, PyPI, Go, Packagist, Maven, RubyGems, crates.io y NuGet; unos 312 MB, consulta [Base de datos de vulnerabilidades](#base-de-datos-de-vulnerabilidades)). Nada sale por la red durante el análisis. El nivel de un hallazgo sale de la puntuación OSV de su grupo de vulnerabilidades (9,0 o más es crítico, de 7,0 a 8,9 alto, de 4,0 a 6,9 medio, menos de 4,0 o sin puntuación bajo), y un paquete malicioso (cualquier aviso `MAL-*`) es siempre crítico. Un manifiesto sin lockfile, un lockfile ilegible o que OSV-Scanner no leyó, y un ecosistema sin base de datos salen como `not_verified` con la corrección, nunca como `ok`. La antigüedad de la base de datos es la del ecosistema más antiguo entre los que usa el repositorio: más de 7 días añade un hallazgo bajo, y con el perfil `production` más de 30 días deja el conector en `not_verified`. Cada paquete vulnerable es un hallazgo propio, y su waiver exige `package` y `vulnerability`.
 
 | Regla | Severidad | Objetivo |
 |---|:---:|---|
@@ -647,6 +676,9 @@ repoguard init --profile standard --private
 # Registra una excepción con plazo (90 días como máximo)
 repoguard waiver add --rule hygiene.missing-security-md --repository-scope --reason "Internal tool" --author "your-name" --expires-on 2027-03-01
 
+# Excepción para una dependencia vulnerable (package y vulnerability son obligatorios)
+repoguard waiver add --rule dependencies.cve --file package-lock.json --package example-package --vulnerability GHSA-xxxx-xxxx-xxxx --reason "No fixed version yet" --author "your-name" --expires-on 2027-03-01
+
 # Muestra las herramientas instaladas y ausentes, la lista de bloqueo, y el perfil y la visibilidad efectivos
 repoguard doctor
 
@@ -692,7 +724,7 @@ repoguard doctor --update-db
 | `2` | `not_verified` (no verificado), sin motivo para `1` |
 | `3` | Error de uso o un error interno de repo-guard |
 
-`1` prevalece sobre `2`.
+`1` prevalece sobre `2`. Una verificación desactivada con `disabled:` o archivos ocultos con `ignored:` también dan `2`, salvo que un waiver los cubra.
 
 ### Formatos de informe
 
