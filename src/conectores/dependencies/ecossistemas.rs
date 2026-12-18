@@ -206,7 +206,7 @@ fn e_libs_versions(caminho: &str) -> bool {
 }
 
 /// A pasta de locks por configuração que contém `caminho` (`gradle/dependency-locks`, `app/gradle/...`).
-fn pasta_de_locks_gradle(caminho: &str) -> Option<&str> {
+pub fn pasta_de_locks_gradle(caminho: &str) -> Option<&str> {
     let p = pasta(caminho);
     let e = p == DEPENDENCY_LOCKS || p.ends_with(&format!("/{DEPENDENCY_LOCKS}"));
     (e && caminho.ends_with(".lockfile")).then_some(p)

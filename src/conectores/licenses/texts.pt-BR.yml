@@ -39,12 +39,18 @@ messages:
   licenses.lockfile_unreadable: "o lockfile não é um JSON válido ou não tem os campos esperados"
   licenses.lockfile_version_unsupported: "o lockfile não tem o campo de licença (package-lock.json com lockfileVersion 1 ou sem a versão)"
   licenses.dependency_licenses_what: "licenças das dependências de {ecosystems} (lockfiles, e manifestos sem lockfile)"
-  licenses.dependency_licenses_unavailable: "não dá para ler as licenças dessas dependências, então a checagem de licenças incompatíveis (copyleft forte num projeto permissivo) não as cobriu: só o package-lock.json (lockfileVersion 2 ou 3) e o composer.lock trazem esse dado"
+  licenses.dependency_licenses_unavailable: "não dá para ler as licenças dessas dependências, então a checagem de licenças incompatíveis (copyleft forte num projeto permissivo) não as cobriu: só o package-lock.json (lockfileVersion 2 ou 3), o composer.lock, os lockfiles do Gradle, o pom.xml e o Cargo.lock trazem esse dado (Gradle, Maven e Cargo pelos caches locais de pacotes desta máquina)"
   licenses.fix_dependency_licenses_unavailable: "Confira as licenças dessas dependências com as ferramentas do seu gerenciador de pacotes antes de publicar; no npm, gere o package-lock.json de novo com o npm 7 ou mais novo (lockfileVersion 3)."
   licenses.fix_unparsed_dependency_license: "Confira à mão as licenças dessas dependências. Se um pacote não declara licença ou usa uma que não é SPDX (por exemplo \"GPLv3 or any later version\"), peça aos mantenedores que usem uma expressão SPDX."
   licenses.unparsed_dependency_license:
     one: "{count} licença de dependência está ausente ou não é uma expressão SPDX válida, então não foi checada"
     other: "{count} licenças de dependências estão ausentes ou não são expressões SPDX válidas, então não foram checadas"
+  licenses.dependency_not_in_cache:
+    one: "{count} dependência de `{file}` não está no cache local do gerenciador de pacotes, então a licença dela não foi checada"
+    other: "{count} dependências de `{file}` não estão no cache local do gerenciador de pacotes, então as licenças delas não foram checadas"
+  licenses.fix_dependency_not_in_cache: "Compile o projeto nesta máquina (`gradle build`, `mvn dependency:resolve` ou `cargo fetch`) e rode de novo."
+  licenses.pom_direct_only: "só as dependências diretas deste pom.xml foram checadas; as transitivas não"
+  licenses.fix_pom_direct_only: "Confira as licenças das dependências transitivas com o próprio Maven (`mvn dependency:tree` lista todas) antes de publicar."
   licenses.assets_without_notice_in:
     one: "{count} arquivo de asset em `{folder}`, e nenhum arquivo NOTICE ou THIRD_PARTY_NOTICES na raiz do repositório"
     other: "{count} arquivos de asset em `{folder}`, e nenhum arquivo NOTICE ou THIRD_PARTY_NOTICES na raiz do repositório"

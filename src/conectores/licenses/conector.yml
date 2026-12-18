@@ -63,12 +63,18 @@ messages:
   licenses.lockfile_unreadable: "the lockfile is not valid JSON or lacks the expected fields"
   licenses.lockfile_version_unsupported: "the lockfile has no license field (package-lock.json lockfileVersion 1 or missing)"
   licenses.dependency_licenses_what: "dependency licenses of {ecosystems} (lockfiles, and manifests without a lockfile)"
-  licenses.dependency_licenses_unavailable: "these dependencies' licenses cannot be read, so the check for incompatible licenses (strong copyleft in a permissive project) did not cover them: only package-lock.json (lockfileVersion 2 or 3) and composer.lock carry them"
+  licenses.dependency_licenses_unavailable: "these dependencies' licenses cannot be read, so the check for incompatible licenses (strong copyleft in a permissive project) did not cover them: only package-lock.json (lockfileVersion 2 or 3), composer.lock, Gradle lockfiles, pom.xml and Cargo.lock carry them (Gradle, Maven and Cargo through the local package caches of this machine)"
   licenses.fix_dependency_licenses_unavailable: "Check these dependencies' licenses with your package manager's own tools before publishing; for npm, regenerate package-lock.json with npm 7 or later (lockfileVersion 3)."
   licenses.fix_unparsed_dependency_license: "Check these dependencies' licenses by hand. If a package declares no license or a non-SPDX one (for example \"GPLv3 or any later version\"), ask its maintainers to use an SPDX expression."
   licenses.unparsed_dependency_license:
     one: "{count} dependency license is missing or is not a valid SPDX expression, so it was not checked"
     other: "{count} dependency licenses are missing or are not valid SPDX expressions, so they were not checked"
+  licenses.dependency_not_in_cache:
+    one: "{count} dependency in `{file}` is not in the package manager's local cache, so its license was not checked"
+    other: "{count} dependencies in `{file}` are not in the package manager's local cache, so their licenses were not checked"
+  licenses.fix_dependency_not_in_cache: "Build the project on this machine (`gradle build`, `mvn dependency:resolve` or `cargo fetch`) and run again."
+  licenses.pom_direct_only: "only the direct dependencies of this pom.xml were checked; the transitive ones were not"
+  licenses.fix_pom_direct_only: "Check the transitive dependencies' licenses with Maven itself (`mvn dependency:tree` lists them) before publishing."
   licenses.assets_without_notice_in:
     one: "{count} asset file in `{folder}`, and no NOTICE or THIRD_PARTY_NOTICES file at the repository root"
     other: "{count} asset files in `{folder}`, and no NOTICE or THIRD_PARTY_NOTICES file at the repository root"

@@ -24,6 +24,7 @@ gix = { version = "0.91", default-features = false, features = ["sha1", "index",
 globset = "0.4.22"
 hex = "0.4.3"
 regex = "1.13.2"
+roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_yaml_ng = "0.10"

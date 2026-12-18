@@ -4,7 +4,8 @@
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use repoguard::conectores::licenses::{
-    Caches, cargo_toml_no_cache, coordenada_java_valida, pom_no_cache,
+    Caches, cargo_toml_no_cache, coordenada_java_valida, copyleft_forte, licenca_do_pom,
+    licencas_gradle_lockfile, licencas_pom_xml, pom_no_cache, spdx_de_licenca_maven,
 };
 use std::fs;
 use std::path::Path;
@@ -239,4 +240,413 @@ fn cargo_nome_ou_versao_invalidos_sao_recusados() {
     ] {
         assert!(cargo_toml_no_cache(&c, n, v).is_none(), "{n} {v}");
     }
+}
+
+// ---- Task 3: licenças de POM, lockfiles do Gradle e pom.xml ----------------------------------------
+
+fn pom_com_licenca(nome: &str, url: &str) -> String {
+    format!(
+        "<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><licenses><license><name>{nome}</name>\
+         <url>{url}</url></license></licenses></project>"
+    )
+}
+
+/// Guarda um POM no cache do Gradle (hash `h`).
+fn no_gradle(t: &TempDir, g: &str, a: &str, v: &str, pom: &str) {
+    escrever(
+        &t.path()
+            .join("gradle/caches/modules-2/files-2.1")
+            .join(g)
+            .join(a)
+            .join(v)
+            .join("h")
+            .join(format!("{a}-{v}.pom")),
+        pom.as_bytes(),
+    );
+}
+
+/// Guarda um POM no Maven local.
+fn no_maven(t: &TempDir, g: &str, a: &str, v: &str, pom: &str) {
+    let mut p = t.path().join("m2");
+    for parte in g.split('.') {
+        p.push(parte);
+    }
+    escrever(
+        &p.join(a).join(v).join(format!("{a}-{v}.pom")),
+        pom.as_bytes(),
+    );
+}
+
+#[test]
+fn traduz_nomes_e_urls_comuns_de_licenca() {
+    for (nome, url, id) in [
+        ("The Apache Software License, Version 2.0", "", "Apache-2.0"),
+        ("Apache License, Version 2.0", "", "Apache-2.0"),
+        (
+            "",
+            "https://www.apache.org/licenses/LICENSE-2.0.txt",
+            "Apache-2.0",
+        ),
+        (
+            "Some Name",
+            "http://apache.org/licenses/LICENSE-2.0/",
+            "Apache-2.0",
+        ),
+        ("The MIT License", "", "MIT"),
+        ("MIT license", "", "MIT"),
+        ("Eclipse Public License - v 1.0", "", "EPL-1.0"),
+        ("Eclipse Public License v2.0", "", "EPL-2.0"),
+        ("Eclipse Distribution License - v 1.0", "", "BSD-3-Clause"),
+        (
+            "GNU Lesser General Public License, version 2.1",
+            "",
+            "LGPL-2.1",
+        ),
+        ("GNU General Public License, version 2", "", "GPL-2.0"),
+        ("GNU General Public License v3.0", "", "GPL-3.0"),
+        ("", "https://www.gnu.org/licenses/gpl-3.0.html", "GPL-3.0"),
+        (
+            "GNU General Public License, version 2 with the Classpath Exception",
+            "",
+            "GPL-2.0-only WITH Classpath-exception-2.0",
+        ),
+        (
+            "GPL2 w/ CPE",
+            "",
+            "GPL-2.0-only WITH Classpath-exception-2.0",
+        ),
+        ("Mozilla Public License, Version 2.0", "", "MPL-2.0"),
+        ("CC0 1.0 Universal", "", "CC0-1.0"),
+        ("The Unlicense", "", "Unlicense"),
+        ("ISC License", "", "ISC"),
+    ] {
+        assert_eq!(spdx_de_licenca_maven(nome, url), Some(id), "{nome} {url}");
+    }
+    assert_eq!(spdx_de_licenca_maven("Licença Proprietária XYZ", ""), None);
+    assert_eq!(spdx_de_licenca_maven("", ""), None);
+    assert_eq!(spdx_de_licenca_maven("X", "https://exemplo.com/lic"), None);
+}
+
+#[test]
+fn licenca_do_pom_le_do_gradle_e_do_maven_e_junta_varias_com_or() {
+    let t = TempDir::new().unwrap();
+    no_gradle(&t, "org.a", "x", "1", &pom_com_licenca("MIT", ""));
+    no_maven(&t, "org.b", "y", "2", &pom_com_licenca("Apache-2.0", ""));
+    let dupla = "<project><licenses>\
+        <license><name>MIT</name></license>\
+        <license><name>Apache License 2.0</name></license></licenses></project>";
+    no_gradle(&t, "org.c", "z", "3", dupla);
+    let c = caches(&t);
+    assert_eq!(
+        licenca_do_pom(&c, "org.a", "x", "1", true).as_deref(),
+        Some("MIT")
+    );
+    assert_eq!(
+        licenca_do_pom(&c, "org.b", "y", "2", true).as_deref(),
+        Some("Apache-2.0")
+    );
+    assert_eq!(
+        licenca_do_pom(&c, "org.c", "z", "3", true).as_deref(),
+        Some("MIT OR Apache-2.0")
+    );
+    assert_eq!(licenca_do_pom(&c, "org.sumiu", "n", "1", true), None);
+}
+
+#[test]
+fn nome_desconhecido_junto_de_gpl_deixa_a_expressao_vazia() {
+    let t = TempDir::new().unwrap();
+    let pom = "<project><licenses>\
+        <license><name>Licença Proprietária XYZ</name></license>\
+        <license><name>GNU General Public License v3.0</name></license></licenses></project>";
+    no_gradle(&t, "org.a", "x", "1", pom);
+    let c = caches(&t);
+    let l = licenca_do_pom(&c, "org.a", "x", "1", true).unwrap();
+    assert_eq!(l, "");
+    assert_eq!(copyleft_forte(&l), None);
+}
+
+#[test]
+fn licenca_do_pom_segue_o_pai_ate_8_niveis() {
+    let t = TempDir::new().unwrap();
+    // p0 é o pacote; p1..p9 são os pais em cadeia; a licença está no pai do nível `n`.
+    let monta = |t: &TempDir, nivel_da_licenca: usize| {
+        for i in 0..=9usize {
+            let pom = if i == nivel_da_licenca {
+                pom_com_licenca("MIT", "")
+            } else {
+                format!(
+                    "<project><parent><groupId>g</groupId><artifactId>p{}</artifactId>\
+                     <version>1</version></parent></project>",
+                    i + 1
+                )
+            };
+            no_gradle(t, "g", &format!("p{i}"), "1", &pom);
+        }
+    };
+    monta(&t, 8);
+    let c = caches(&t);
+    assert_eq!(
+        licenca_do_pom(&c, "g", "p0", "1", true).as_deref(),
+        Some("MIT")
+    );
+    let t2 = TempDir::new().unwrap();
+    monta(&t2, 9);
+    assert_eq!(
+        licenca_do_pom(&caches(&t2), "g", "p0", "1", true).as_deref(),
+        Some("")
+    );
+    // Pai que não está no cache: licença não lida, não "fora do cache".
+    let t3 = TempDir::new().unwrap();
+    no_gradle(
+        &t3,
+        "g",
+        "filho",
+        "1",
+        "<project><parent><groupId>g</groupId><artifactId>pai</artifactId>\
+         <version>1</version></parent></project>",
+    );
+    assert_eq!(
+        licenca_do_pom(&caches(&t3), "g", "filho", "1", true).as_deref(),
+        Some("")
+    );
+}
+
+#[test]
+fn pom_invalido_ou_sem_licenca_e_licenca_nao_lida() {
+    let t = TempDir::new().unwrap();
+    no_gradle(&t, "g", "a", "1", "<project><x>");
+    no_gradle(&t, "g", "b", "1", "<project></project>");
+    let c = caches(&t);
+    assert_eq!(licenca_do_pom(&c, "g", "a", "1", true).as_deref(), Some(""));
+    assert_eq!(licenca_do_pom(&c, "g", "b", "1", true).as_deref(), Some(""));
+}
+
+#[test]
+fn lockfile_do_gradle_so_le_configuracoes_de_producao() {
+    let t = TempDir::new().unwrap();
+    for (a, lic) in [
+        ("prod", "MIT"),
+        ("rel", "MIT"),
+        ("teste", "GNU General Public License v3.0"),
+        ("unit", "GNU General Public License v3.0"),
+        ("proc", "GNU General Public License v3.0"),
+        ("kapt", "GNU General Public License v3.0"),
+        ("lint", "GNU General Public License v3.0"),
+    ] {
+        no_gradle(&t, "org.x", a, "1", &pom_com_licenca(lic, ""));
+    }
+    let lock = "# comentario\n\
+        org.x:prod:1=compileClasspath,testCompileClasspath\n\
+        org.x:rel:1=releaseRuntimeClasspath\n\
+        org.x:teste:1=testRuntimeClasspath\n\
+        org.x:unit:1=debugUnitTestRuntimeClasspath\n\
+        org.x:proc:1=annotationProcessor\n\
+        org.x:kapt:1=kapt\n\
+        org.x:lint:1=lintChecks\n\
+        \n\
+        empty=annotationProcessor\n";
+    let r = licencas_gradle_lockfile(lock.as_bytes(), None, &caches(&t));
+    assert_eq!(r.fora_do_cache, 0);
+    assert_eq!(
+        r.pacotes,
+        vec![
+            ("org.x:prod".to_string(), "1".to_string(), "MIT".to_string()),
+            ("org.x:rel".to_string(), "1".to_string(), "MIT".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn gpl_em_compile_classpath_aparece_e_so_em_teste_nao() {
+    let t = TempDir::new().unwrap();
+    no_gradle(
+        &t,
+        "org.x",
+        "gpl",
+        "1",
+        &pom_com_licenca("GNU General Public License, version 3", ""),
+    );
+    let c = caches(&t);
+    let r = licencas_gradle_lockfile(b"org.x:gpl:1=compileClasspath\n", None, &c);
+    assert_eq!(r.pacotes.len(), 1);
+    assert_eq!(copyleft_forte(&r.pacotes[0].2), Some(true));
+    let r = licencas_gradle_lockfile(b"org.x:gpl:1=testRuntimeClasspath\n", None, &c);
+    assert!(r.pacotes.is_empty());
+    assert_eq!(r.fora_do_cache, 0);
+}
+
+#[test]
+fn lock_por_configuracao_usa_o_nome_do_arquivo() {
+    let t = TempDir::new().unwrap();
+    no_gradle(&t, "org.x", "a", "1", &pom_com_licenca("MIT", ""));
+    let c = caches(&t);
+    let r = licencas_gradle_lockfile(b"org.x:a:1\n", Some("runtimeClasspath"), &c);
+    assert_eq!(r.pacotes.len(), 1);
+    for conf in ["testRuntimeClasspath", "annotationProcessor", "runtime"] {
+        let r = licencas_gradle_lockfile(b"org.x:a:1\n", Some(conf), &c);
+        assert!(r.pacotes.is_empty(), "{conf}");
+        assert_eq!(r.fora_do_cache, 0, "{conf}");
+    }
+}
+
+#[test]
+fn dependencia_fora_do_cache_e_contada_sem_duplicar() {
+    let t = TempDir::new().unwrap();
+    let c = caches(&t);
+    let lock = "zz.inventado:nada:9.9.9=compileClasspath\n\
+        zz.inventado:nada:9.9.9=runtimeClasspath\n\
+        zz.inventado:outra:1.0=compileClasspath\n";
+    let r = licencas_gradle_lockfile(lock.as_bytes(), None, &c);
+    assert!(r.pacotes.is_empty());
+    assert_eq!(r.fora_do_cache, 2);
+}
+
+#[test]
+fn coordenada_maliciosa_no_lockfile_nao_le_fora_do_cache() {
+    let t = TempDir::new().unwrap();
+    // Um POM "fora do cache", que só seria lido se o `..` escapasse da raiz.
+    escrever(
+        &t.path().join("gradle/segredo/1/h/x-1.pom"),
+        pom_com_licenca("MIT", "").as_bytes(),
+    );
+    escrever(
+        &t.path().join("m2/x/1/x-1.pom"),
+        pom_com_licenca("MIT", "").as_bytes(),
+    );
+    let c = caches(&t);
+    let lock = "../../x:y:1=compileClasspath\n\
+        a:b:../../etc=compileClasspath\n\
+        a/b:c:1=compileClasspath\n\
+        a:b\\c:1=compileClasspath\n\
+        so:duas=compileClasspath\n\
+        a:b:c:d=compileClasspath\n";
+    let r = licencas_gradle_lockfile(lock.as_bytes(), None, &c);
+    assert!(r.pacotes.is_empty(), "{:?}", r.pacotes);
+    assert_eq!(r.fora_do_cache, 6);
+}
+
+#[test]
+fn lockfile_gradle_sem_configuracao_e_formato_inesperado() {
+    let t = TempDir::new().unwrap();
+    let r = licencas_gradle_lockfile(b"org.x:a:1\n", None, &caches(&t));
+    assert!(r.pacotes.is_empty());
+    assert_eq!(r.fora_do_cache, 1);
+}
+
+const POM_RAIZ: &str = r#"<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <groupId>app</groupId><artifactId>meu</artifactId><version>3.1</version>
+  <properties><lib.versao>2.0</lib.versao></properties>
+  <dependencyManagement><dependencies>
+    <dependency><groupId>org.m</groupId><artifactId>gerenciada</artifactId><version>7</version></dependency>
+    <dependency><groupId>org.m</groupId><artifactId>so-gerenciada</artifactId><version>1</version></dependency>
+  </dependencies></dependencyManagement>
+  <dependencies>
+    <dependency><groupId>org.m</groupId><artifactId>literal</artifactId><version>1.0</version></dependency>
+    <dependency><groupId>org.m</groupId><artifactId>prop</artifactId><version>${lib.versao}</version></dependency>
+    <dependency><groupId>org.m</groupId><artifactId>gerenciada</artifactId></dependency>
+    <dependency><groupId>org.m</groupId><artifactId>irmao</artifactId><version>${project.version}</version></dependency>
+    <dependency><groupId>org.m</groupId><artifactId>teste</artifactId><version>1</version><scope>test</scope></dependency>
+    <dependency><groupId>org.m</groupId><artifactId>provida</artifactId><version>1</version><scope>provided</scope></dependency>
+    <dependency><groupId>org.m</groupId><artifactId>sistema</artifactId><version>1</version><scope>system</scope></dependency>
+    <dependency><groupId>org.m</groupId><artifactId>intervalo</artifactId><version>[1.0,2.0)</version></dependency>
+    <dependency><groupId>org.m</groupId><artifactId>solta</artifactId><version>${nao.existe}</version></dependency>
+    <dependency><groupId>org.m</groupId><artifactId>semversao</artifactId></dependency>
+  </dependencies>
+  <build><plugins><plugin><groupId>org.p</groupId><artifactId>plugin</artifactId><version>1</version>
+    <dependencies><dependency><groupId>org.p</groupId><artifactId>do-plugin</artifactId><version>1</version></dependency></dependencies>
+  </plugin></plugins></build>
+</project>"#;
+
+#[test]
+fn pom_xml_resolve_versoes_filtra_escopos_e_so_olha_as_diretas() {
+    let t = TempDir::new().unwrap();
+    for (a, v) in [
+        ("literal", "1.0"),
+        ("prop", "2.0"),
+        ("gerenciada", "7"),
+        ("irmao", "3.1"),
+        // Estas não podem ser lidas nem contadas:
+        ("teste", "1"),
+        ("provida", "1"),
+        ("sistema", "1"),
+        ("do-plugin", "1"),
+        ("so-gerenciada", "1"),
+    ] {
+        let g = if a == "do-plugin" { "org.p" } else { "org.m" };
+        no_maven(&t, g, a, v, &pom_com_licenca("MIT", ""));
+    }
+    let r = licencas_pom_xml(POM_RAIZ.as_bytes(), &caches(&t)).unwrap();
+    assert_eq!(r.fora_do_cache, 0);
+    let nomes: Vec<(&str, &str, &str)> = r
+        .pacotes
+        .iter()
+        .map(|(n, v, l)| (n.as_str(), v.as_str(), l.as_str()))
+        .collect();
+    assert_eq!(
+        nomes,
+        vec![
+            ("org.m:literal", "1.0", "MIT"),
+            ("org.m:prop", "2.0", "MIT"),
+            ("org.m:gerenciada", "7", "MIT"),
+            ("org.m:irmao", "3.1", "MIT"),
+            // Intervalo, propriedade inexistente e sem versão: licença não lida.
+            ("org.m:intervalo", "", ""),
+            ("org.m:solta", "", ""),
+            ("org.m:semversao", "", ""),
+        ]
+    );
+}
+
+#[test]
+fn pom_xml_dependencia_fora_do_cache_e_contada() {
+    let t = TempDir::new().unwrap();
+    let pom = "<project><dependencies>\
+        <dependency><groupId>zz.inventado</groupId><artifactId>nada</artifactId><version>9.9.9</version></dependency>\
+        </dependencies></project>";
+    let r = licencas_pom_xml(pom.as_bytes(), &caches(&t)).unwrap();
+    assert!(r.pacotes.is_empty());
+    assert_eq!(r.fora_do_cache, 1);
+}
+
+#[test]
+fn pom_xml_procura_primeiro_no_maven_e_depois_no_gradle() {
+    let t = TempDir::new().unwrap();
+    no_maven(&t, "org.m", "a", "1", &pom_com_licenca("MIT", ""));
+    no_gradle(&t, "org.m", "a", "1", &pom_com_licenca("Apache-2.0", ""));
+    no_gradle(&t, "org.m", "so-gradle", "1", &pom_com_licenca("ISC", ""));
+    let pom = "<project><dependencies>\
+        <dependency><groupId>org.m</groupId><artifactId>a</artifactId><version>1</version></dependency>\
+        <dependency><groupId>org.m</groupId><artifactId>so-gradle</artifactId><version>1</version></dependency>\
+        </dependencies></project>";
+    let r = licencas_pom_xml(pom.as_bytes(), &caches(&t)).unwrap();
+    assert_eq!(r.pacotes[0].2, "MIT");
+    assert_eq!(r.pacotes[1].2, "ISC");
+}
+
+#[test]
+fn pom_xml_invalido_ou_com_dtd_e_erro() {
+    let t = TempDir::new().unwrap();
+    let c = caches(&t);
+    assert!(licencas_pom_xml(b"<project><dependencies>", &c).is_err());
+    assert!(licencas_pom_xml(b"nao e xml", &c).is_err());
+    assert!(licencas_pom_xml(b"<outro/>", &c).is_err());
+    assert!(licencas_pom_xml(&[0xff, 0xfe, 0x00], &c).is_err());
+    let xxe = "<?xml version=\"1.0\"?><!DOCTYPE project [<!ENTITY e SYSTEM \"file:///etc/passwd\">]>\
+        <project><dependencies><dependency><groupId>&e;</groupId><artifactId>a</artifactId>\
+        <version>1</version></dependency></dependencies></project>";
+    assert!(licencas_pom_xml(xxe.as_bytes(), &c).is_err());
+}
+
+#[test]
+fn propriedade_que_se_referencia_nao_trava_nem_estoura() {
+    let t = TempDir::new().unwrap();
+    let pom = "<project><properties><a>${a}${a}</a></properties><dependencies>\
+        <dependency><groupId>g</groupId><artifactId>x</artifactId><version>${a}</version></dependency>\
+        </dependencies></project>";
+    let r = licencas_pom_xml(pom.as_bytes(), &caches(&t)).unwrap();
+    assert_eq!(r.fora_do_cache, 0);
+    assert_eq!(
+        r.pacotes,
+        vec![("g:x".to_string(), String::new(), String::new())]
+    );
 }
