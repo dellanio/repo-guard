@@ -328,6 +328,52 @@ fn dependencies_so_em_buildscript_subprojects_ou_comentario_nao_contam() {
     assert_eq!(nvs(&p), vec![]);
 }
 
+const BUILDSCRIPT_COM_URL: &str = "buildscript { repositories { maven { url = uri(\"https://x/y\") } } }\nplugins { id(\"x\") apply false }\n";
+
+fn nvs_raiz(texto: &str) -> Vec<(String, &'static str)> {
+    nvs(&plano_com(
+        &["build.gradle.kts", "buildscript-gradle.lockfile"],
+        &[("build.gradle.kts", texto)],
+    ))
+}
+
+#[test]
+fn url_com_barras_no_buildscript_nao_esconde_dependencies_depois() {
+    let com = format!("{BUILDSCRIPT_COM_URL}dependencies {{ implementation(\"a:b:1\") }}\n");
+    assert_eq!(
+        nvs_raiz(&com),
+        vec![(
+            "build.gradle.kts".to_string(),
+            "dependencies.lockfile_missing"
+        )]
+    );
+    assert_eq!(nvs_raiz(BUILDSCRIPT_COM_URL), vec![]);
+}
+
+#[test]
+fn dependencies_dentro_de_string_nao_conta() {
+    let texto = "val s = \"dependencies {\"\nval t = 'dependencies {'\nval u = \"\"\"\ndependencies {\n\"\"\"\nplugins { id(\"x\") }\n";
+    assert_eq!(nvs_raiz(texto), vec![]);
+}
+
+#[test]
+fn buildscript_ou_string_sem_fechar_nao_trava() {
+    for texto in [
+        "buildscript { repositories { \n plugins { }\n",
+        "val s = \"aberta\nplugins { }\n",
+        "/* aberto\nplugins { }\n",
+    ] {
+        assert_eq!(
+            nvs_raiz(texto),
+            vec![(
+                "build.gradle.kts".to_string(),
+                "dependencies.lockfile_missing"
+            )],
+            "{texto}"
+        );
+    }
+}
+
 #[test]
 fn buildscript_lockfile_so_em_subpasta_nao_trava_a_raiz() {
     let p = plano_com(

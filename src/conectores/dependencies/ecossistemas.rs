@@ -440,34 +440,78 @@ fn travado(
         || (gerenciador == Gerenciador::Python && pastas_requirements.contains(pasta(caminho)))
 }
 
-/// Tira os comentários `//` e `/* */` de um manifesto Gradle, mantendo o resto (inclusive as aspas).
-fn sem_comentarios(texto: &str) -> String {
+/// Tira os comentários `//` e `/* */` de um manifesto Gradle e troca o conteúdo das strings (`"..."` e
+/// `'...'` com escapes, `"""..."""` e `'''...'''`) por espaços, para que `//`, chaves e a palavra
+/// `dependencies` dentro de uma string não contem. `None` se um comentário de bloco ou uma string ficar
+/// sem fechar: o manifesto não é entendido e não deve valer como travado.
+fn sem_comentarios_e_strings(texto: &str) -> Option<String> {
     let c: Vec<char> = texto.chars().collect();
     let mut saida = String::with_capacity(texto.len());
     let mut i = 0;
     while i < c.len() {
-        if c[i] == '/' && c.get(i + 1) == Some(&'/') {
+        let x = c[i];
+        if x == '/' && c.get(i + 1) == Some(&'/') {
             while i < c.len() && c[i] != '\n' {
                 i += 1;
             }
-        } else if c[i] == '/' && c.get(i + 1) == Some(&'*') {
+        } else if x == '/' && c.get(i + 1) == Some(&'*') {
             i += 2;
-            while i < c.len() && !(c[i] == '*' && c.get(i + 1) == Some(&'/')) {
+            while !(i >= c.len() || c[i] == '*' && c.get(i + 1) == Some(&'/')) {
                 i += 1;
+            }
+            if i >= c.len() {
+                return None;
             }
             i += 2;
             saida.push(' ');
+        } else if x == '"' || x == '\'' {
+            let triplo = c.get(i + 1) == Some(&x) && c.get(i + 2) == Some(&x);
+            saida.push(x);
+            if triplo {
+                i += 3;
+                loop {
+                    if i >= c.len() {
+                        return None;
+                    }
+                    if c[i] == x && c.get(i + 1) == Some(&x) && c.get(i + 2) == Some(&x) {
+                        i += 3;
+                        break;
+                    }
+                    saida.push(' ');
+                    i += 1;
+                }
+            } else {
+                i += 1;
+                loop {
+                    match c.get(i) {
+                        None | Some('\n') => return None,
+                        Some('\\') => {
+                            saida.push_str("  ");
+                            i += 2;
+                        }
+                        Some(&f) if f == x => {
+                            i += 1;
+                            break;
+                        }
+                        Some(_) => {
+                            saida.push(' ');
+                            i += 1;
+                        }
+                    }
+                }
+            }
+            saida.push(x);
         } else {
-            saida.push(c[i]);
+            saida.push(x);
             i += 1;
         }
     }
-    saida
+    Some(saida)
 }
 
 /// Tira do texto os blocos `<palavra> { ... }` (por contagem de chaves), onde `palavra` é uma palavra
-/// inteira. Bloco sem fechamento vai até o fim do texto.
-fn sem_bloco(texto: &str, palavra: &str) -> String {
+/// inteira. `None` se algum bloco não fecha.
+fn sem_bloco(texto: &str, palavra: &str) -> Option<String> {
     let b = texto.as_bytes();
     let e_id = |x: u8| x.is_ascii_alphanumeric() || x == b'_' || x == b'.';
     let mut saida = String::with_capacity(texto.len());
@@ -486,27 +530,28 @@ fn sem_bloco(texto: &str, palavra: &str) -> String {
         }
         let abre = texto.len() - resto.len();
         let mut nivel = 0usize;
-        let mut fecha = texto.len();
+        let mut fecha = None;
         for (k, x) in b.iter().enumerate().skip(abre) {
             match x {
                 b'{' => nivel += 1,
                 b'}' => {
                     nivel -= 1;
                     if nivel == 0 {
-                        fecha = k + 1;
+                        fecha = Some(k + 1);
                         break;
                     }
                 }
                 _ => {}
             }
         }
+        let fecha = fecha?;
         saida.push_str(&texto[copiado..ini]);
         saida.push(' ');
         copiado = fecha;
         i = fecha;
     }
     saida.push_str(&texto[copiado..]);
-    saida
+    Some(saida)
 }
 
 /// O manifesto Gradle (já sem comentários nem `buildscript`/`subprojects`) declara dependências do projeto:
@@ -544,8 +589,13 @@ fn gradle_so_plugins_travado(
     let Some(bytes) = ler(caminho) else {
         return false;
     };
-    let texto = sem_comentarios(&String::from_utf8_lossy(&bytes));
-    let texto = sem_bloco(&sem_bloco(&texto, "buildscript"), "subprojects");
+    let Some(texto) = sem_comentarios_e_strings(&String::from_utf8_lossy(&bytes))
+        .and_then(|t| sem_bloco(&t, "buildscript"))
+        .and_then(|t| sem_bloco(&t, "subprojects"))
+    else {
+        // Comentário, string ou bloco sem fechar: não dá para afirmar que só há plugins.
+        return false;
+    };
     !declara_dependencias(&texto)
 }
 
