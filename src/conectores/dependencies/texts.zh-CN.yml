@@ -20,7 +20,7 @@ messages:
   dependencies.direct_dependencies_only: "pom.xml 只会读取带字面版本号的直接依赖；传递依赖不会被扫描"
   dependencies.fix_lockfile_npm: "运行 `npm install` 并提交 package-lock.json（或 pnpm、yarn、bun 的 lockfile）。"
   dependencies.fix_lockfile_python: "锁定依赖（`uv lock`、`poetry lock`、`pipenv lock` 或 `pip freeze > requirements.txt`）并提交 lockfile。"
-  dependencies.fix_lockfile_gradle: "开启 Gradle 依赖锁定，运行 `gradle dependencies --write-locks` 并提交 gradle.lockfile。"
+  dependencies.fix_lockfile_gradle: "开启 Gradle 依赖锁定，运行 `gradle dependencies --write-locks` 并提交 gradle.lockfile。或者，如果该文件只声明插件，则提交 buildscript-gradle.lockfile（用 `--write-locks` 生成）。"
   dependencies.fix_lockfile_cargo: "运行 `cargo generate-lockfile` 并提交 Cargo.lock。"
   dependencies.fix_lockfile_ruby: "运行 `bundle install` 并提交 Gemfile.lock。"
   dependencies.fix_lockfile_composer: "运行 `composer install` 并提交 composer.lock。"

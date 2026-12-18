@@ -91,7 +91,7 @@ struct Dependencias {
 fn dependencias(escopo: &Escopo, arquivos: &[String]) -> Dependencias {
     let mut d = Dependencias::default();
     d.indisponiveis.extend(
-        manifestos_sem_lockfile(arquivos)
+        manifestos_sem_lockfile(arquivos, &|r| escopo.ler(r))
             .into_iter()
             .map(|(_, rotulo)| rotulo),
     );

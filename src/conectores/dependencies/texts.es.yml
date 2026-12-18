@@ -21,7 +21,7 @@ messages:
   dependencies.direct_dependencies_only: "de pom.xml solo se leen las dependencias directas con versión literal; las transitivas no se analizan"
   dependencies.fix_lockfile_npm: "Ejecute `npm install` y haga commit de package-lock.json (o del lockfile de pnpm, yarn o bun)."
   dependencies.fix_lockfile_python: "Fije las dependencias (`uv lock`, `poetry lock`, `pipenv lock` o `pip freeze > requirements.txt`) y haga commit del lockfile."
-  dependencies.fix_lockfile_gradle: "Active el bloqueo de dependencias de Gradle, ejecute `gradle dependencies --write-locks` y haga commit de gradle.lockfile."
+  dependencies.fix_lockfile_gradle: "Active el bloqueo de dependencias de Gradle, ejecute `gradle dependencies --write-locks` y haga commit de gradle.lockfile. O, si el archivo solo declara plugins, haga commit de buildscript-gradle.lockfile (generado con `--write-locks`)."
   dependencies.fix_lockfile_cargo: "Ejecute `cargo generate-lockfile` y haga commit de Cargo.lock."
   dependencies.fix_lockfile_ruby: "Ejecute `bundle install` y haga commit de Gemfile.lock."
   dependencies.fix_lockfile_composer: "Ejecute `composer install` y haga commit de composer.lock."
