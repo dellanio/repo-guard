@@ -9,11 +9,13 @@
 //! - `licenses.cc-by-sa-without-attribution` (`trechos`, só em modo público);
 //! - `licenses.assets-without-notice` (só em modo público) e `licenses.asset-without-origin` (`assets`).
 pub mod assets;
+pub mod caches;
 pub mod dependencias;
 pub mod expressao;
 pub mod spdx;
 pub mod trechos;
 
+pub use caches::{Caches, cargo_toml_no_cache, coordenada_java_valida, pom_no_cache};
 pub use dependencias::{licencas_composer, licencas_npm};
 pub use expressao::copyleft_forte;
 pub use spdx::{
