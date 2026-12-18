@@ -13,7 +13,7 @@ use repoguard::conectores::licenses::{
 };
 use repoguard::config::ConfigProjeto;
 use repoguard::escopo::Escopo;
-use repoguard::i18n::Idioma;
+use repoguard::i18n::{Idioma, t};
 use repoguard::modelo::{Critica, Perfil, Visibilidade};
 use repoguard::politica::{EstadoCritica, Tipo, avaliar};
 use repoguard::validador::{Contexto, EstadoValidador, SaidaValidador, Validador, executar_todos};
@@ -393,7 +393,19 @@ fn copyleft_forte_pelas_expressoes() {
         ("GPL", Some(true)),
         ("agpl", Some(true)),
         ("AGPL-3.0-only WITH x", Some(true)),
-        ("GPL-2.0-only WITH Classpath-exception-2.0", Some(true)),
+        ("GPL-2.0-only WITH Classpath-exception-2.0", Some(false)),
+        ("GPL-2.0-only WITH classpath-exception-2.0", Some(false)),
+        ("GPL-2.0-only WITH CLASSPATH-EXCEPTION-2.0", Some(false)),
+        (
+            "(MIT AND GPL-2.0-only WITH Classpath-exception-2.0)",
+            Some(false),
+        ),
+        (
+            "GPL-2.0-only WITH Classpath-exception-2.0 AND GPL-3.0-only",
+            Some(true),
+        ),
+        ("GPL-3.0-only WITH GCC-exception-3.1", Some(true)),
+        ("GPL-2.0-only WITH Classpath-exception-2.0x", Some(true)),
         ("(MIT AND GPL-3.0-only)", Some(true)),
         ("GPL-3.0-only OR AGPL-3.0-only", Some(true)),
         ("(GPL-3.0-only OR MIT) AND Apache-2.0", Some(false)),
@@ -577,8 +589,8 @@ fn npm_v1_nao_verificado() {
 }
 
 #[test]
-fn cargo_lock_nao_verificado_so_em_publico() {
-    let arquivos = [("LICENSE", MIT), ("Cargo.lock", "version = 3\n")];
+fn cargo_lock_ilegivel_nao_verificado_so_em_publico() {
+    let arquivos = [("LICENSE", MIT), ("Cargo.lock", "x")];
     let s = rodar_em(&arquivos, Visibilidade::Publica);
     assert!(s.criticas.is_empty(), "{:?}", s.criticas);
     assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
@@ -597,6 +609,21 @@ fn cargo_lock_nao_verificado_so_em_publico() {
     let p = rodar_em(&arquivos, Visibilidade::Privada);
     assert!(p.nao_verificados.is_empty(), "{:?}", p.nao_verificados);
     assert!(p.criticas.is_empty());
+}
+
+#[test]
+fn cargo_lock_valido_com_crate_fora_do_cache_vira_dependency_not_in_cache() {
+    // Crate inventado: não está em nenhum cache real da máquina.
+    let lock = "version = 3\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n\
+        dependencies = [\"zz-inventado-nada\"]\n\n[[package]]\nname = \"zz-inventado-nada\"\n\
+        version = \"9.9.9\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+    let s = rodar(&[("LICENSE", MIT), ("Cargo.lock", lock)]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+    let n = &s.nao_verificados[0];
+    assert_eq!(n.motivo.chave(), "licenses.dependency_not_in_cache");
+    assert_eq!(n.motivo.contagem(), Some(1));
+    assert_eq!(n.o_que.em(Idioma::En), "Cargo.lock");
 }
 
 #[test]
@@ -908,7 +935,7 @@ fn requirements_e_locks_do_gradle_contam_como_ecossistema_sem_licenca() {
     assert!(s.nao_verificados[0].o_que.em(Idioma::En).contains("PyPI"));
     let s = rodar(&[
         ("LICENSE", MIT),
-        ("gradle/dependency-locks/runtime.lockfile", "x\n"),
+        ("gradle/libs.versions.toml", "[versions]\n"),
         ("Gemfile.lock", "x\n"),
         ("uv.lock", "x\n"),
     ]);
@@ -1248,4 +1275,168 @@ fn dependencia_gplv3_em_projeto_mit_e_incompativel() {
         .map(|c| evid(c))
         .collect();
     assert_eq!(evs, vec!["velha 0.1.0: GPLv3"], "{:?}", s.criticas);
+}
+
+// ---- Gradle e Maven pelos caches locais (nada aqui depende do cache real da máquina) -----------------
+
+#[test]
+fn gradle_e_maven_lidos_nao_deixam_maven_indisponivel() {
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        ("build.gradle.kts", "plugins { id(\"x\") }\n"),
+        ("gradle.lockfile", "empty=annotationProcessor\n"),
+        (
+            "gradle/dependency-locks/runtimeClasspath.lockfile",
+            "# vazio\n",
+        ),
+        (
+            "buildscript-gradle.lockfile",
+            "org.jetbrains:plug:1=classpath\n",
+        ),
+        ("pom.xml", "<project></project>"),
+    ]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    // Só o aviso de que o pom.xml tem as diretas checadas.
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+    assert_eq!(
+        s.nao_verificados[0].motivo.chave(),
+        "licenses.pom_direct_only"
+    );
+    assert_eq!(s.nao_verificados[0].o_que.em(Idioma::En), "pom.xml");
+}
+
+#[test]
+fn buildscript_lockfile_conta_como_lido_sem_dependencias() {
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        (
+            "buildscript-gradle.lockfile",
+            "zz.inventado:plugin:1=classpath\n",
+        ),
+    ]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+}
+
+#[test]
+fn gradle_lockfile_ilegivel_ou_manifesto_sem_lockfile_continua_indisponivel() {
+    // `gradle.lockfile` listado mas ausente no disco.
+    let d = TempDir::new().unwrap();
+    fs::write(d.path().join("LICENSE"), MIT).unwrap();
+    let e = Escopo::para_teste(
+        d.path().to_path_buf(),
+        v(&["LICENSE", "gradle.lockfile"]),
+        vec![],
+    );
+    let s = Licenses
+        .executar(&contexto(e, Visibilidade::Publica))
+        .unwrap();
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+    assert_eq!(
+        s.nao_verificados[0].motivo.chave(),
+        "licenses.dependency_licenses_unavailable"
+    );
+    assert!(s.nao_verificados[0].o_que.em(Idioma::En).contains("Maven"));
+    // pom.xml que não é XML.
+    let s = rodar(&[("LICENSE", MIT), ("pom.xml", "isto não é xml")]);
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+    assert_eq!(
+        s.nao_verificados[0].motivo.chave(),
+        "licenses.dependency_licenses_unavailable"
+    );
+    // Manifesto do Gradle sem lockfile.
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        ("build.gradle", "dependencies { implementation 'a:b:1' }\n"),
+    ]);
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+    assert!(s.nao_verificados[0].o_que.em(Idioma::En).contains("Maven"));
+}
+
+#[test]
+fn gradle_lockfile_fora_do_cache_vira_nao_verificado_por_arquivo() {
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        (
+            "app/gradle.lockfile",
+            "zz.inventado:nada:9.9.9=compileClasspath\nzz.inventado:outra:1=releaseRuntimeClasspath\n",
+        ),
+        (
+            "gradle/dependency-locks/runtimeClasspath.lockfile",
+            "zz.inventado:terceira:1\n",
+        ),
+    ]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    assert_eq!(s.nao_verificados.len(), 2, "{:?}", s.nao_verificados);
+    let mut v: Vec<(String, String)> = s
+        .nao_verificados
+        .iter()
+        .map(|n| {
+            assert_eq!(n.motivo.chave(), "licenses.dependency_not_in_cache");
+            (n.o_que.em(Idioma::En), t(Idioma::En, &n.motivo))
+        })
+        .collect();
+    v.sort();
+    assert_eq!(v[0].0, "app/gradle.lockfile");
+    assert!(
+        v[0].1
+            .starts_with("2 dependencies in `app/gradle.lockfile`"),
+        "{}",
+        v[0].1
+    );
+    assert!(v[1].1.starts_with("1 dependency in "), "{}", v[1].1);
+}
+
+#[test]
+fn gradle_so_em_configuracao_de_teste_nao_pede_cache() {
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        (
+            "gradle.lockfile",
+            "zz.inventado:nada:9.9.9=testRuntimeClasspath,debugUnitTestRuntimeClasspath\n\
+             zz.inventado:proc:1=annotationProcessor,kapt\n",
+        ),
+    ]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+}
+
+#[test]
+fn pom_xml_fora_do_cache_traz_os_dois_avisos_e_so_em_publico() {
+    let pom = "<project><dependencies><dependency><groupId>zz.inventado</groupId>\
+        <artifactId>nada</artifactId><version>9.9.9</version></dependency></dependencies></project>";
+    let arquivos = [("LICENSE", MIT), ("pom.xml", pom)];
+    let s = rodar_em(&arquivos, Visibilidade::Publica);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    let mut chaves: Vec<&str> = s.nao_verificados.iter().map(|n| n.motivo.chave()).collect();
+    chaves.sort();
+    assert_eq!(
+        chaves,
+        vec![
+            "licenses.dependency_not_in_cache",
+            "licenses.pom_direct_only"
+        ]
+    );
+    let p = rodar_em(&arquivos, Visibilidade::Privada);
+    assert!(p.nao_verificados.is_empty(), "{:?}", p.nao_verificados);
+}
+
+#[test]
+fn saida_das_dependencias_java_e_deterministica() {
+    let arquivos = [
+        ("LICENSE", MIT),
+        ("b/gradle.lockfile", "zz.inventado:b:1=compileClasspath\n"),
+        ("a/gradle.lockfile", "zz.inventado:a:1=compileClasspath\n"),
+        ("c/pom.xml", "<project></project>"),
+    ];
+    let texto = |s: &SaidaValidador| -> Vec<String> {
+        s.nao_verificados
+            .iter()
+            .map(|n| format!("{} {}", n.o_que.em(Idioma::En), n.motivo.chave()))
+            .collect()
+    };
+    let primeira = texto(&rodar(&arquivos));
+    for _ in 0..3 {
+        assert_eq!(texto(&rodar(&arquivos)), primeira);
+    }
 }

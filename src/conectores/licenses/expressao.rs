@@ -75,6 +75,15 @@ fn licenca(id: &str) -> Option<bool> {
 fn forte(e: &Expressao) -> Option<bool> {
     let (v, decide) = match e {
         Expressao::Licenca(id) => return licenca(id),
+        // `GPL-2.0-only WITH Classpath-exception-2.0` não obriga quem linka; outra exceção não muda nada.
+        Expressao::Com(id, excecao) => {
+            let r = licenca(id);
+            return if r == Some(true) && excecao.eq_ignore_ascii_case("Classpath-exception-2.0") {
+                Some(false)
+            } else {
+                r
+            };
+        }
         Expressao::E(v) => (v, true),
         Expressao::Ou(v) => (v, false),
     };

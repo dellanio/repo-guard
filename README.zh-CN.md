@@ -320,7 +320,7 @@ waivers:
 
 #### `licenses`：许可证（无需外部工具）
 
-用 Rust 读取仓库，不使用外部工具，也不联网。它把许可证文件与内置于二进制文件中的 SPDX 文本比对，以识别项目许可证。在公开扫描中，它还会检查依赖的许可证、没有署名的 CC-BY-SA 内容（规则 `licenses.cc-by-sa-without-attribution`）和第三方资源。
+用 Rust 读取仓库，不使用外部工具，也不联网。它把许可证文件与内置于二进制文件中的 SPDX 文本比对，以识别项目许可证。在公开扫描中，它还会检查依赖的许可证（npm、Composer、Gradle、Maven 和 Cargo）、没有署名的 CC-BY-SA 内容（规则 `licenses.cc-by-sa-without-attribution`）和第三方资源。
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
@@ -821,14 +821,15 @@ cargo test --locked
 - 在 Unix 上，每个工具都在自己的进程组中运行，因此对 repo-guard 按 Ctrl+C 不会传到工具的进程：它们会继续运行，直到自行结束。
 - OSV 服务器没有为其数据库 zip 发布签名或校验和。`doctor` 只检查每个 zip 能否打开、每个条目能否通过 CRC32，因此只能发现损坏的下载，发现不了篡改。
 - 只扫描数据库所含 8 个生态的锁文件。其他生态（Conan、Pub、Hex 等）的锁文件会在覆盖范围中列为未扫描。
-- 在所在文件夹或上级文件夹中没有锁文件的清单（`package.json`、`pyproject.toml`、`Cargo.toml`、`Gemfile`、`composer.json`、`build.gradle`、`*.csproj`，或只有 `gradle/libs.versions.toml`）会显示为 `not_verified` 并附带说明。它绝不会是 `ok`，也绝不会按版本范围的最低版本去猜。
+- 在所在文件夹或上级文件夹中没有锁文件的清单（`package.json`、`pyproject.toml`、`Cargo.toml`、`Gemfile`、`composer.json`、`build.gradle`、`*.csproj`，或只有 `gradle/libs.versions.toml`）会显示为 `not_verified` 并附带说明。它绝不会是 `ok`，也绝不会按版本范围的最低版本去猜。此外，只声明插件的 `build.gradle` 或 `build.gradle.kts`（在 `buildscript { }` 和 `subprojects { }` 之外没有 `dependencies` 块），如果同一文件夹中有 `buildscript-gradle.lockfile`，就算已锁定。
 - requirements 文件只有在每个依赖都用 `==` 固定时才会被扫描。带有 `-r` 或 `-c` 引用时，只有被引用的仓库内文件也全部固定，才算固定（引用链上限为深度 32 和 1000 个文件）。否则该文件不会发送给 OSV-Scanner，并显示为未验证。OSV-Scanner 只读取文件名中 `requirements` 和 `.txt` 都是小写的 requirements 文件，因此像 `Requirements.txt` 这样的文件也不会发送，并显示为未验证。
 - repo-guard 无法交给 OSV-Scanner 的锁文件（超过 5,000,000 字节、符号链接、无法读取或文件名不可移植），以及 OSV-Scanner 收到但没有读取的锁文件，都会显示为未验证，绝不会是 `ok`。OSV-Scanner 读取后没有找到任何包的锁文件会列在覆盖范围中。当 OSV-Scanner 以退出码 1 结束并写出 repo-guard 无法识别的错误行时，该连接器同样会部分未验证。
 - 从 `pom.xml` 中只读取带字面版本号的直接依赖，该文件会列在覆盖范围中。
 - `gradle/dependency-locks/` 中的 Gradle 锁文件不会被 OSV-Scanner 读取：该模块会显示为“格式不受支持”。`gradle.lockfile` 和 `buildscript-gradle.lockfile` 会被发送。
 - OSV-Scanner 还会把信息性通告（例如 RustSec 的 “unmaintained” 通告）作为 `dependencies.cve` 报告，没有评分时级别为低。对本仓库的扫描会显示一条（chrono 0.4.45，RUSTSEC-2026-0543）。恶意软件包（任何 `MAL-*` 通告）显示为严重。
 - 项目许可证的识别方式是：把许可证文件与内置于二进制文件中的 21 个 SPDX 文本比对（词二元组 Dice 系数至少 0.90），或者文件中只有 `SPDX-License-Identifier` 行，且其中每个标识符都在 SPDX 许可证列表中（已内置，共 740 个标识符）或是 `LicenseRef-*` 标识符；其他任何标识符都会给出 `licenses.non-spdx`。这 21 个之外的有效 SPDX 标识符或 `LicenseRef-*` 标识符会被识别，但按非宽松许可处理。括号嵌套超过 64 层的表达式不会被识别。文本和标识符列表来自 `spdx/license-list-data` v3.29.0。
-- 依赖的许可证只从 `package-lock.json` 和 `npm-shrinkwrap.json`（lockfileVersion 2 或 3；在其所在文件夹中以 shrinkwrap 为准）以及 `composer.lock` 读取。其他所有生态（包括已固定的 requirements 和 Gradle 锁文件），以及所在文件夹或上级文件夹中没有其包管理器锁文件的依赖清单（例如没有 `package-lock.json` 的 `package.json`，或没有 `Cargo.lock` 的 `Cargo.toml`），合起来只会给出一条“依赖许可证不可用”的未验证项，且仅限公开扫描。只有项目许可证被识别且为宽松许可时才会执行该检查。开发依赖不在检查范围内，LGPL 不会被标记。GPL 常见的非 SPDX 写法（`GPLv2`、`GPLv3`、`GPL-2`、`GPL-3`、`GPL2`、`GPL3` 和 `AGPLv3`，也包括带 `+` 或 `-or-later` 的写法）按强 copyleft 处理。用文字写出的 "GPLv3 or later" 按 `GPLv3+` 处理。缺失、括号嵌套超过 64 层，或依赖于非 SPDX 标识符的词（例如 "GPLv3 or any later version"）的依赖许可证无法解析，其锁文件会被报告为未验证。
+- 依赖的许可证从 `package-lock.json` 和 `npm-shrinkwrap.json`（lockfileVersion 2 或 3；在其所在文件夹中以 shrinkwrap 为准）、`composer.lock` 读取；Gradle、Maven 和 Cargo 见下一条。其他所有生态（包括已固定的 requirements），以及所在文件夹或上级文件夹中没有其包管理器锁文件的依赖清单（例如没有 `package-lock.json` 的 `package.json`，或没有 `Cargo.lock` 的 `Cargo.toml`），合起来只会给出一条“依赖许可证不可用”的未验证项，且仅限公开扫描。只有项目许可证被识别且为宽松许可时才会执行该检查。开发依赖不在检查范围内，LGPL 不会被标记。GPL 常见的非 SPDX 写法（`GPLv2`、`GPLv3`、`GPL-2`、`GPL-3`、`GPL2`、`GPL3` 和 `AGPLv3`，也包括带 `+` 或 `-or-later` 的写法）按强 copyleft 处理。用文字写出的 "GPLv3 or later" 按 `GPLv3+` 处理。缺失、括号嵌套超过 64 层，或依赖于非 SPDX 标识符的词（例如 "GPLv3 or any later version"）的依赖许可证无法解析，其锁文件会被报告为未验证。
+- Gradle、Maven 和 Cargo 项目的依赖许可证从包管理器的本地缓存读取，离线进行，不执行任何程序：Gradle 读取 `gradle.lockfile` 和 `gradle/dependency-locks/*.lockfile`（按配置的锁文件；只算生产配置，即名称含 `classpath` 且不含 `test`；构建类路径 `buildscript-gradle.lockfile` 算作已读取，没有包），Maven 读取 `pom.xml`（只看直接依赖；`test`、`provided` 和 `system` 作用域不计，并会给出未验证项 `licenses.pom_direct_only`，说明传递依赖未检查），Cargo 读取 `Cargo.lock`（不含开发依赖和构建依赖）。每个包的 POM 或 `Cargo.toml` 会在 `GRADLE_USER_HOME`（默认 `~/.gradle`）、`REPOGUARD_MAVEN_REPO`（默认 `~/.m2/repository`）和 `CARGO_HOME`（默认 `~/.cargo`）中查找；Java 坐标会同时在 Gradle 和 Maven 缓存中查找。因此结果取决于运行扫描的机器上缓存了什么：缓存中缺少的包会为每个锁文件增加一条未验证项 `licenses.dependency_not_in_cache`，并提示先在该机器上构建项目（`gradle build`、`mvn dependency:resolve` 或 `cargo fetch`）。无法对应到 SPDX 标识符的 POM 许可证名称按未读取处理，绝不会被当作兼容。
 - CC-BY-SA 署名检查（规则 `licenses.cc-by-sa-without-attribution`）和第三方资源检查都是启发式的。CC-BY-SA 扫描会在覆盖范围中列出超过 1 MiB 的文本文件和无法读取的文件。
 - 英语以外的翻译在 AI 协助下完成，可能有错误；缺少的文本会以英语输出（参见[报告语言](#报告语言)）。
 

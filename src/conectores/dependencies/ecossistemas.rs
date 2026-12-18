@@ -206,7 +206,7 @@ fn e_libs_versions(caminho: &str) -> bool {
 }
 
 /// A pasta de locks por configuração que contém `caminho` (`gradle/dependency-locks`, `app/gradle/...`).
-fn pasta_de_locks_gradle(caminho: &str) -> Option<&str> {
+pub fn pasta_de_locks_gradle(caminho: &str) -> Option<&str> {
     let p = pasta(caminho);
     let e = p == DEPENDENCY_LOCKS || p.ends_with(&format!("/{DEPENDENCY_LOCKS}"));
     (e && caminho.ends_with(".lockfile")).then_some(p)
@@ -400,7 +400,8 @@ fn nao_verificado(caminho: &str, motivo: Msg, como_resolver: Msg) -> NaoVerifica
 }
 
 /// Lockfiles do gerenciador que travam um manifesto dele. No Gradle só o `gradle.lockfile` conta: o
-/// `buildscript-gradle.lockfile` trava o classpath do build, não as dependências do projeto.
+/// `buildscript-gradle.lockfile` trava o classpath do build, não as dependências do projeto (a exceção
+/// é o manifesto que só declara plugins, ver [`gradle_so_plugins_travado`]).
 fn trava_manifesto(l: &Lockfile) -> bool {
     match l.gerenciador {
         Gerenciador::Gradle => l.nome == "gradle.lockfile",
@@ -439,6 +440,165 @@ fn travado(
         || (gerenciador == Gerenciador::Python && pastas_requirements.contains(pasta(caminho)))
 }
 
+/// Tira os comentários `//` e `/* */` de um manifesto Gradle e troca o conteúdo das strings (`"..."` e
+/// `'...'` com escapes, `"""..."""` e `'''...'''`) por espaços, para que `//`, chaves e a palavra
+/// `dependencies` dentro de uma string não contem. `None` se um comentário de bloco ou uma string ficar
+/// sem fechar: o manifesto não é entendido e não deve valer como travado.
+fn sem_comentarios_e_strings(texto: &str) -> Option<String> {
+    let c: Vec<char> = texto.chars().collect();
+    let mut saida = String::with_capacity(texto.len());
+    let mut i = 0;
+    while i < c.len() {
+        let x = c[i];
+        if x == '/' && c.get(i + 1) == Some(&'/') {
+            while i < c.len() && c[i] != '\n' {
+                i += 1;
+            }
+        } else if x == '/' && c.get(i + 1) == Some(&'*') {
+            i += 2;
+            while !(i >= c.len() || c[i] == '*' && c.get(i + 1) == Some(&'/')) {
+                i += 1;
+            }
+            if i >= c.len() {
+                return None;
+            }
+            i += 2;
+            saida.push(' ');
+        } else if x == '"' || x == '\'' {
+            let triplo = c.get(i + 1) == Some(&x) && c.get(i + 2) == Some(&x);
+            saida.push(x);
+            if triplo {
+                i += 3;
+                loop {
+                    if i >= c.len() {
+                        return None;
+                    }
+                    if c[i] == x && c.get(i + 1) == Some(&x) && c.get(i + 2) == Some(&x) {
+                        i += 3;
+                        break;
+                    }
+                    saida.push(' ');
+                    i += 1;
+                }
+            } else {
+                i += 1;
+                loop {
+                    match c.get(i) {
+                        None | Some('\n') => return None,
+                        Some('\\') => {
+                            saida.push_str("  ");
+                            i += 2;
+                        }
+                        Some(&f) if f == x => {
+                            i += 1;
+                            break;
+                        }
+                        Some(_) => {
+                            saida.push(' ');
+                            i += 1;
+                        }
+                    }
+                }
+            }
+            saida.push(x);
+        } else {
+            saida.push(x);
+            i += 1;
+        }
+    }
+    Some(saida)
+}
+
+/// Tira do texto os blocos `<palavra> { ... }` (por contagem de chaves), onde `palavra` é uma palavra
+/// inteira. `None` se algum bloco não fecha.
+fn sem_bloco(texto: &str, palavra: &str) -> Option<String> {
+    let b = texto.as_bytes();
+    let e_id = |x: u8| x.is_ascii_alphanumeric() || x == b'_' || x == b'.';
+    let mut saida = String::with_capacity(texto.len());
+    let mut i = 0;
+    let mut copiado = 0;
+    while let Some(rel) = texto[i..].find(palavra) {
+        let ini = i + rel;
+        let fim = ini + palavra.len();
+        i = fim;
+        if (ini > 0 && e_id(b[ini - 1])) || b.get(fim).is_some_and(|x| e_id(*x)) {
+            continue;
+        }
+        let resto = texto[fim..].trim_start();
+        if !resto.starts_with('{') {
+            continue;
+        }
+        let abre = texto.len() - resto.len();
+        let mut nivel = 0usize;
+        let mut fecha = None;
+        for (k, x) in b.iter().enumerate().skip(abre) {
+            match x {
+                b'{' => nivel += 1,
+                b'}' => {
+                    nivel -= 1;
+                    if nivel == 0 {
+                        fecha = Some(k + 1);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let fecha = fecha?;
+        saida.push_str(&texto[copiado..ini]);
+        saida.push(' ');
+        copiado = fecha;
+        i = fecha;
+    }
+    saida.push_str(&texto[copiado..]);
+    Some(saida)
+}
+
+/// O manifesto Gradle (já sem comentários nem `buildscript`/`subprojects`) declara dependências do projeto:
+/// a palavra `dependencies` seguida, após espaços, de `{` ou `(`.
+fn declara_dependencias(texto: &str) -> bool {
+    let b = texto.as_bytes();
+    let e_id = |x: u8| x.is_ascii_alphanumeric() || x == b'_' || x == b'.';
+    texto.match_indices("dependencies").any(|(ini, p)| {
+        let fim = ini + p.len();
+        (ini == 0 || !e_id(b[ini - 1]))
+            && matches!(texto[fim..].trim_start().chars().next(), Some('{' | '('))
+    })
+}
+
+/// Um `build.gradle(.kts)` que só declara plugins vale como travado quando o `buildscript-gradle.lockfile`
+/// está na mesma pasta: os plugins são o classpath do build, que esse lockfile trava. Arquivo ilegível:
+/// regra antiga (não travado).
+fn gradle_so_plugins_travado(
+    caminho: &str,
+    existentes: &BTreeSet<&str>,
+    ler: &dyn Fn(&str) -> Option<Vec<u8>>,
+) -> bool {
+    if !matches!(nome_base(caminho), "build.gradle" | "build.gradle.kts") {
+        return false;
+    }
+    let p = pasta(caminho);
+    let irmao = if p.is_empty() {
+        "buildscript-gradle.lockfile".to_string()
+    } else {
+        format!("{p}/buildscript-gradle.lockfile")
+    };
+    if !existentes.contains(irmao.as_str()) {
+        return false;
+    }
+    let Some(bytes) = ler(caminho) else {
+        return false;
+    };
+    let Some(texto) = sem_comentarios_e_strings(&String::from_utf8_lossy(&bytes))
+        .and_then(|t| sem_bloco(&t, "buildscript"))
+        .and_then(|t| sem_bloco(&t, "subprojects"))
+    else {
+        // Comentário, string ou bloco sem fechar: não dá para afirmar que só há plugins.
+        return false;
+    };
+    !declara_dependencias(&texto)
+}
+
 /// O rótulo do ecossistema de um gerenciador, o mesmo de [`rotulo_de_lockfile`] para os lockfiles dele.
 fn rotulo_do_gerenciador(g: Gerenciador) -> String {
     LOCKFILES
@@ -451,8 +611,14 @@ fn rotulo_do_gerenciador(g: Gerenciador) -> String {
 /// Para o `licenses`: os manifestos (de [`MANIFESTOS`] e o catálogo de versões do Gradle) sem lockfile do
 /// mesmo gerenciador na pasta deles ou acima, com o rótulo do ecossistema, na ordem da lista. Só pelos
 /// nomes: qualquer `requirements*.txt` na mesma pasta trava um manifesto Python (o `licenses` não lê as
-/// licenças de nenhum dos dois), e o catálogo do Gradle vale com um lock do Gradle em qualquer pasta.
-pub fn manifestos_sem_lockfile(arquivos: &[String]) -> Vec<(String, String)> {
+/// licenças de nenhum dos dois), e o catálogo do Gradle vale com um lock do Gradle em qualquer pasta. `ler`
+/// só é chamado para um `build.gradle(.kts)` com `buildscript-gradle.lockfile` na pasta, para ver se ele só
+/// declara plugins.
+pub fn manifestos_sem_lockfile(
+    arquivos: &[String],
+    ler: &dyn Fn(&str) -> Option<Vec<u8>>,
+) -> Vec<(String, String)> {
+    let existentes: BTreeSet<&str> = arquivos.iter().map(String::as_str).collect();
     let travas: BTreeSet<(&str, Gerenciador)> =
         arquivos.iter().filter_map(|c| trava_por_nome(c)).collect();
     let pastas_requirements: BTreeSet<&str> = arquivos
@@ -464,7 +630,9 @@ pub fn manifestos_sem_lockfile(arquivos: &[String]) -> Vec<(String, String)> {
     let mut v = Vec::new();
     for c in arquivos {
         if let Some(m) = manifesto_de(nome_base(c)) {
-            if !travado(c, m.gerenciador, &travas, &pastas_requirements) {
+            if !travado(c, m.gerenciador, &travas, &pastas_requirements)
+                && !gradle_so_plugins_travado(c, &existentes, ler)
+            {
                 v.push((c.clone(), rotulo_do_gerenciador(m.gerenciador)));
             }
         } else if e_libs_versions(c) && !gradle_travado {
@@ -553,7 +721,9 @@ pub fn planejar(arquivos: &[String], ler: &dyn Fn(&str) -> Option<Vec<u8>>) -> P
     }
 
     for (caminho, gerenciador) in manifestos {
-        if !travado(caminho, gerenciador, &travas, &pastas_requirements) {
+        if !travado(caminho, gerenciador, &travas, &pastas_requirements)
+            && !gradle_so_plugins_travado(caminho, &existentes, ler)
+        {
             plano.nao_verificados.push(nao_verificado(
                 caminho,
                 msg::dependencies_lockfile_missing(),

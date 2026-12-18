@@ -189,10 +189,12 @@ pub(super) fn id_valido(p: &str) -> bool {
 /// repositório hostil (`(((...MIT...)))` com milhares de níveis) não estoura a pilha do validador.
 pub const MAX_ANINHAMENTO: usize = 64;
 
-/// Uma expressão de licença SPDX já analisada. Os ids saem sem o `+`; as exceções (`WITH`) não entram.
+/// Uma expressão de licença SPDX já analisada. Os ids saem sem o `+`; a exceção (`WITH`) fica à parte do id.
 #[derive(Debug, PartialEq)]
 pub(super) enum Expressao {
     Licenca(String),
+    /// `id WITH exceção`: a licença e o id da exceção.
+    Com(String, String),
     E(Vec<Expressao>),
     Ou(Vec<Expressao>),
 }
@@ -200,7 +202,7 @@ pub(super) enum Expressao {
 impl Expressao {
     fn coletar_ids(&self, ids: &mut Vec<String>) {
         match self {
-            Expressao::Licenca(id) => ids.push(id.clone()),
+            Expressao::Licenca(id) | Expressao::Com(id, _) => ids.push(id.clone()),
             Expressao::E(v) | Expressao::Ou(v) => v.iter().for_each(|e| e.coletar_ids(ids)),
         }
     }
@@ -265,10 +267,14 @@ impl<'a> Parser<'a> {
             Tok::Id(p) if id_valido(p) => {
                 let id = p.strip_suffix('+').unwrap_or(p).to_string();
                 self.i += 1;
+                let mut excecao = None;
                 if self.proximo() == Some(&Tok::Com) {
                     self.i += 1;
                     match self.t.get(self.i)? {
-                        Tok::Id(e) if id_valido(e) => self.i += 1,
+                        Tok::Id(e) if id_valido(e) => {
+                            excecao = Some(e.to_string());
+                            self.i += 1;
+                        }
                         _ => return None,
                     }
                 }
@@ -279,7 +285,10 @@ impl<'a> Parser<'a> {
                 {
                     self.i += 2;
                 }
-                Some(Expressao::Licenca(id))
+                Some(match excecao {
+                    Some(e) => Expressao::Com(id, e),
+                    None => Expressao::Licenca(id),
+                })
             }
             _ => None,
         }

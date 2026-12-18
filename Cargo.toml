@@ -1,6 +1,6 @@
 [package]
 name = "repoguard"
-version = "1.0.1"
+version = "1.1.0"
 edition = "2024"
 rust-version = "1.95"
 description = "Orquestra scanners de segurança locais e emite um relatório sobre um repositório."
@@ -24,6 +24,7 @@ gix = { version = "0.91", default-features = false, features = ["sha1", "index",
 globset = "0.4.22"
 hex = "0.4.3"
 regex = "1.13.2"
+roxmltree = "0.21"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde_yaml_ng = "0.10"

@@ -3,25 +3,37 @@
 //!   `licenses.missing-license` (nenhum arquivo de licença na raiz) e `licenses.non-spdx` (arquivo de
 //!   licença que não é um texto SPDX);
 //! - `licenses.incompatible-dependency`: licenças das dependências de produção lidas do
-//!   `package-lock.json` (v2/v3) e do `composer.lock` (`dependencias`, `expressao`), só em modo público e
-//!   só num projeto permissivo. Os lockfiles dos demais ecossistemas (e o `package-lock.json` v1), e os
+//!   `package-lock.json` (v2/v3) e do `composer.lock` (`dependencias`, `expressao`) e, pelos caches
+//!   locais do gerenciador (`caches`, `java`, `cargo`), dos lockfiles do Gradle, do `pom.xml` e do
+//!   `Cargo.lock`; só em modo público
+//!   e só num projeto permissivo. O que não está no cache vira `not_verified`. Os lockfiles dos demais ecossistemas (e o `package-lock.json` v1), e os
 //!   manifestos de dependência sem lockfile do gerenciador, deixam um `not_verified` parcial;
 //! - `licenses.cc-by-sa-without-attribution` (`trechos`, só em modo público);
 //! - `licenses.assets-without-notice` (só em modo público) e `licenses.asset-without-origin` (`assets`).
 pub mod assets;
+pub mod caches;
+pub mod cargo;
 pub mod dependencias;
 pub mod expressao;
+pub mod java;
 pub mod spdx;
 pub mod trechos;
 
+pub use caches::{Caches, cargo_toml_no_cache, coordenada_java_valida, pom_no_cache};
+pub use cargo::licencas_cargo;
 pub use dependencias::{licencas_composer, licencas_npm};
 pub use expressao::copyleft_forte;
+pub use java::{
+    LidasDoCache, licenca_do_pom, licencas_gradle_lockfile, licencas_pom_xml, spdx_de_licenca_maven,
+};
 pub use spdx::{
     LicencaProjeto, arquivos_de_licenca, licenca_do_projeto, pontuacoes, reconhecer,
     reconhecer_todos, textos_embutidos,
 };
 
-use crate::conectores::dependencies::ecossistemas::{manifestos_sem_lockfile, rotulo_de_lockfile};
+use crate::conectores::dependencies::ecossistemas::{
+    manifestos_sem_lockfile, pasta_de_locks_gradle, rotulo_de_lockfile,
+};
 use crate::escopo::Escopo;
 use crate::i18n::{Msg, msg};
 use crate::modelo::{
@@ -78,6 +90,10 @@ struct Dependencias {
     criticas: Vec<Critica>,
     /// Lockfile e quantas licenças de dependência nele não deu para checar.
     sem_leitura: Vec<(String, u64)>,
+    /// Lockfile (ou `pom.xml`) e quantas dependências dele não estavam no cache local do gerenciador.
+    fora_do_cache: Vec<(String, u64)>,
+    /// `pom.xml` lidos: só as dependências diretas foram checadas.
+    so_diretas: Vec<String>,
     indisponiveis: BTreeSet<String>,
     lidos: u64,
 }
@@ -90,8 +106,9 @@ struct Dependencias {
 /// o `package-lock.json` ao lado dele não é lido.
 fn dependencias(escopo: &Escopo, arquivos: &[String]) -> Dependencias {
     let mut d = Dependencias::default();
+    let caches = Caches::do_ambiente();
     d.indisponiveis.extend(
-        manifestos_sem_lockfile(arquivos)
+        manifestos_sem_lockfile(arquivos, &|r| escopo.ler(r))
             .into_iter()
             .map(|(_, rotulo)| rotulo),
     );
@@ -100,7 +117,7 @@ fn dependencias(escopo: &Escopo, arquivos: &[String]) -> Dependencias {
         let Some(rotulo) = rotulo_de_lockfile(arq) else {
             continue;
         };
-        let lidas = match base {
+        let lidas: Option<Result<LidasDoCache, Msg>> = match base {
             "package-lock.json" | "npm-shrinkwrap.json" => {
                 if base == "package-lock.json" {
                     let irmao = match arq.rsplit_once('/') {
@@ -111,19 +128,51 @@ fn dependencias(escopo: &Escopo, arquivos: &[String]) -> Dependencias {
                         continue;
                     }
                 }
-                escopo.ler(arq).map(|b| licencas_npm(&b))
+                escopo.ler(arq).map(|b| licencas_npm(&b).map(de_pacotes))
             }
-            "composer.lock" => escopo.ler(arq).map(|b| licencas_composer(&b)),
+            "composer.lock" => escopo
+                .ler(arq)
+                .map(|b| licencas_composer(&b).map(de_pacotes)),
+            "Cargo.lock" => escopo.ler(arq).map(|b| {
+                let manifestos: Vec<Vec<u8>> = arquivos
+                    .iter()
+                    .filter(|a| nome_base(a) == "Cargo.toml")
+                    .filter_map(|a| escopo.ler(a))
+                    .collect();
+                licencas_cargo(&b, &manifestos, &caches)
+            }),
+            "gradle.lockfile" => escopo
+                .ler(arq)
+                .map(|b| Ok(licencas_gradle_lockfile(&b, None, &caches))),
+            // Classpath do build (plugins): não vai no produto, como `devDependencies` no npm.
+            "buildscript-gradle.lockfile" => escopo.ler(arq).map(|_| Ok(LidasDoCache::default())),
+            "pom.xml" => escopo.ler(arq).map(|b| licencas_pom_xml(&b, &caches)),
+            _ if pasta_de_locks_gradle(arq).is_some() => escopo.ler(arq).map(|b| {
+                Ok(licencas_gradle_lockfile(
+                    &b,
+                    base.strip_suffix(".lockfile"),
+                    &caches,
+                ))
+            }),
             _ => None,
         };
-        let pacotes = match lidas {
-            Some(Ok(p)) => p,
+        let LidasDoCache {
+            pacotes,
+            fora_do_cache,
+        } = match lidas {
+            Some(Ok(l)) => l,
             _ => {
                 d.indisponiveis.insert(rotulo);
                 continue;
             }
         };
         d.lidos += 1;
+        if fora_do_cache > 0 {
+            d.fora_do_cache.push((arq.clone(), fora_do_cache));
+        }
+        if base == "pom.xml" {
+            d.so_diretas.push(arq.clone());
+        }
         let grupo = grupo_de(escopo, arq);
         let mut vistos = BTreeSet::new();
         let mut sem_leitura = 0u64;
@@ -148,6 +197,13 @@ fn dependencias(escopo: &Escopo, arquivos: &[String]) -> Dependencias {
         }
     }
     d
+}
+
+fn de_pacotes(pacotes: Vec<(String, String, String)>) -> LidasDoCache {
+    LidasDoCache {
+        pacotes,
+        fora_do_cache: 0,
+    }
 }
 
 fn pasta_para_mostrar(pasta: &str) -> &str {
@@ -212,6 +268,22 @@ impl Validador for Licenses {
                     o_que: Texto::literal(arq),
                     motivo: msg::licenses_unparsed_dependency_license(n),
                     como_resolver: msg::licenses_fix_unparsed_dependency_license(),
+                });
+            }
+            for (arq, n) in d.fora_do_cache {
+                saida.nao_verificados.push(NaoVerificado {
+                    validador: ID.to_string(),
+                    motivo: msg::licenses_dependency_not_in_cache(n, &arq),
+                    o_que: Texto::literal(arq),
+                    como_resolver: msg::licenses_fix_dependency_not_in_cache(),
+                });
+            }
+            for arq in d.so_diretas {
+                saida.nao_verificados.push(NaoVerificado {
+                    validador: ID.to_string(),
+                    o_que: Texto::literal(arq),
+                    motivo: msg::licenses_pom_direct_only(),
+                    como_resolver: msg::licenses_fix_pom_direct_only(),
                 });
             }
             if !d.indisponiveis.is_empty() {

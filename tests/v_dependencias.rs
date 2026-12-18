@@ -2,7 +2,7 @@
 //! função pura sobre a lista de arquivos da árvore de trabalho; estes testes não tocam o disco.
 
 use repoguard::conectores::dependencies::ecossistemas::{
-    LOCKFILES, MANIFESTOS, Plano, planejar, tem_arquivo_de_dependencia,
+    LOCKFILES, MANIFESTOS, Plano, manifestos_sem_lockfile, planejar, tem_arquivo_de_dependencia,
 };
 use repoguard::modelo::Texto;
 
@@ -269,6 +269,135 @@ fn dependency_locks_trava_o_modulo_sem_lockfile_missing() {
             "gradle/dependency-locks".to_string(),
             "dependencies.lockfile_format_unsupported"
         )]
+    );
+}
+
+const RAIZ_SO_PLUGINS: &str = "plugins { id(\"x\") version \"1\" apply false }\n";
+
+fn arquivos_android() -> Vec<&'static str> {
+    vec![
+        "build.gradle.kts",
+        "buildscript-gradle.lockfile",
+        "app/build.gradle.kts",
+        "app/gradle.lockfile",
+    ]
+}
+
+#[test]
+fn raiz_gradle_so_com_plugins_vale_com_buildscript_lockfile() {
+    let p = plano_com(
+        &arquivos_android(),
+        &[("build.gradle.kts", RAIZ_SO_PLUGINS)],
+    );
+    assert_eq!(nvs(&p), vec![]);
+}
+
+#[test]
+fn raiz_gradle_com_dependencies_do_projeto_continua_sem_lockfile() {
+    let raiz = "dependencies { implementation(\"a:b:1\") }\n";
+    let p = plano_com(
+        &["build.gradle.kts", "buildscript-gradle.lockfile"],
+        &[("build.gradle.kts", raiz)],
+    );
+    assert_eq!(
+        nvs(&p),
+        vec![(
+            "build.gradle.kts".to_string(),
+            "dependencies.lockfile_missing"
+        )]
+    );
+    // Com espaço antes do parêntese e fora do buildscript, num arquivo com buildscript também.
+    let raiz = "buildscript { dependencies { classpath(\"x:y:1\") } }\ndependencies (\"a\")\n";
+    let p = plano_com(
+        &["build.gradle", "buildscript-gradle.lockfile"],
+        &[("build.gradle", raiz)],
+    );
+    assert_eq!(
+        nvs(&p),
+        vec![("build.gradle".to_string(), "dependencies.lockfile_missing")]
+    );
+}
+
+#[test]
+fn dependencies_so_em_buildscript_subprojects_ou_comentario_nao_contam() {
+    let raiz = "// dependencies { x }\n/* dependencies {\n y } */\nbuildscript {\n  repositories { }\n  dependencies { classpath(\"x:y:1\") }\n}\nsubprojects { dependencies { implementation(\"a:b:1\") } }\nplugins { id(\"x\") apply false }\n";
+    let p = plano_com(
+        &["build.gradle", "buildscript-gradle.lockfile"],
+        &[("build.gradle", raiz)],
+    );
+    assert_eq!(nvs(&p), vec![]);
+}
+
+const BUILDSCRIPT_COM_URL: &str = "buildscript { repositories { maven { url = uri(\"https://x/y\") } } }\nplugins { id(\"x\") apply false }\n";
+
+fn nvs_raiz(texto: &str) -> Vec<(String, &'static str)> {
+    nvs(&plano_com(
+        &["build.gradle.kts", "buildscript-gradle.lockfile"],
+        &[("build.gradle.kts", texto)],
+    ))
+}
+
+#[test]
+fn url_com_barras_no_buildscript_nao_esconde_dependencies_depois() {
+    let com = format!("{BUILDSCRIPT_COM_URL}dependencies {{ implementation(\"a:b:1\") }}\n");
+    assert_eq!(
+        nvs_raiz(&com),
+        vec![(
+            "build.gradle.kts".to_string(),
+            "dependencies.lockfile_missing"
+        )]
+    );
+    assert_eq!(nvs_raiz(BUILDSCRIPT_COM_URL), vec![]);
+}
+
+#[test]
+fn dependencies_dentro_de_string_nao_conta() {
+    let texto = "val s = \"dependencies {\"\nval t = 'dependencies {'\nval u = \"\"\"\ndependencies {\n\"\"\"\nplugins { id(\"x\") }\n";
+    assert_eq!(nvs_raiz(texto), vec![]);
+}
+
+#[test]
+fn buildscript_ou_string_sem_fechar_nao_trava() {
+    for texto in [
+        "buildscript { repositories { \n plugins { }\n",
+        "val s = \"aberta\nplugins { }\n",
+        "/* aberto\nplugins { }\n",
+    ] {
+        assert_eq!(
+            nvs_raiz(texto),
+            vec![(
+                "build.gradle.kts".to_string(),
+                "dependencies.lockfile_missing"
+            )],
+            "{texto}"
+        );
+    }
+}
+
+#[test]
+fn buildscript_lockfile_so_em_subpasta_nao_trava_a_raiz() {
+    let p = plano_com(
+        &["build.gradle.kts", "app/buildscript-gradle.lockfile"],
+        &[("build.gradle.kts", RAIZ_SO_PLUGINS)],
+    );
+    assert_eq!(
+        nvs(&p),
+        vec![(
+            "build.gradle.kts".to_string(),
+            "dependencies.lockfile_missing"
+        )]
+    );
+}
+
+#[test]
+fn manifestos_sem_lockfile_respeita_a_raiz_so_com_plugins() {
+    let arquivos = lista(&arquivos_android());
+    let ler = |rel: &str| (rel == "build.gradle.kts").then(|| RAIZ_SO_PLUGINS.as_bytes().to_vec());
+    assert_eq!(manifestos_sem_lockfile(&arquivos, &ler), vec![]);
+    // Ilegível: regra antiga.
+    assert_eq!(
+        manifestos_sem_lockfile(&arquivos, &|_| None),
+        vec![("build.gradle.kts".to_string(), "Maven".to_string())]
     );
 }
 
