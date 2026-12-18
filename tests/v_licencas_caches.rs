@@ -5,7 +5,8 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use repoguard::conectores::licenses::{
     Caches, cargo_toml_no_cache, coordenada_java_valida, copyleft_forte, licenca_do_pom,
-    licencas_gradle_lockfile, licencas_pom_xml, pom_no_cache, spdx_de_licenca_maven,
+    licencas_cargo, licencas_gradle_lockfile, licencas_pom_xml, pom_no_cache,
+    spdx_de_licenca_maven,
 };
 use std::fs;
 use std::path::Path;
@@ -649,4 +650,241 @@ fn propriedade_que_se_referencia_nao_trava_nem_estoura() {
         r.pacotes,
         vec![("g:x".to_string(), String::new(), String::new())]
     );
+}
+
+#[test]
+fn pom_gpl2_com_classpath_exception_nao_e_copyleft_forte() {
+    let t = TempDir::new().unwrap();
+    no_gradle(&t, "org.x", "cpe", "1", &pom_com_licenca("GPL2 w/ CPE", ""));
+    let c = caches(&t);
+    let l = licenca_do_pom(&c, "org.x", "cpe", "1", true).unwrap();
+    assert_eq!(l, "GPL-2.0-only WITH Classpath-exception-2.0");
+    assert_eq!(copyleft_forte(&l), Some(false));
+    let r = licencas_gradle_lockfile(b"org.x:cpe:1=compileClasspath\n", None, &c);
+    assert_eq!(r.pacotes.len(), 1);
+    assert_eq!(copyleft_forte(&r.pacotes[0].2), Some(false));
+}
+
+// ---- Task 4: licenças de dependências Cargo --------------------------------------------------------
+
+/// Guarda o `Cargo.toml` de um crate em `registry/src` (com a licença, se houver).
+fn no_cargo(t: &TempDir, nome: &str, versao: &str, licenca: Option<&str>) {
+    let lic = licenca
+        .map(|l| format!("license = \"{l}\"\n"))
+        .unwrap_or_default();
+    escrever(
+        &t.path()
+            .join("cargo/registry/src/index.crates.io-abc")
+            .join(format!("{nome}-{versao}"))
+            .join("Cargo.toml"),
+        format!("[package]\nname = \"{nome}\"\nversion = \"{versao}\"\n{lic}").as_bytes(),
+    );
+}
+
+const REGISTRO: &str = "registry+https://github.com/rust-lang/crates.io-index";
+
+fn entrada_lock(nome: &str, versao: &str, fonte: Option<&str>, deps: &[&str]) -> String {
+    let mut s = format!("[[package]]\nname = \"{nome}\"\nversion = \"{versao}\"\n");
+    if let Some(f) = fonte {
+        s.push_str(&format!("source = \"{f}\"\n"));
+    }
+    if !deps.is_empty() {
+        let l: Vec<String> = deps.iter().map(|d| format!("\"{d}\"")).collect();
+        s.push_str(&format!("dependencies = [{}]\n", l.join(", ")));
+    }
+    s.push('\n');
+    s
+}
+
+fn lock_de(entradas: &[String]) -> Vec<u8> {
+    format!("version = 3\n\n{}", entradas.concat()).into_bytes()
+}
+
+fn nomes(r: &repoguard::conectores::licenses::LidasDoCache) -> Vec<&str> {
+    r.pacotes.iter().map(|p| p.0.as_str()).collect()
+}
+
+#[test]
+fn cargo_so_dependencias_de_producao_dos_membros() {
+    let t = TempDir::new().unwrap();
+    for (n, l) in [
+        ("ok-crate", "MIT"),
+        ("real-gpl", "GPL-3.0"),
+        ("dev-gpl", "GPL-3.0"),
+        ("build-gpl", "GPL-3.0"),
+        ("alvo-mit", "MIT"),
+        ("trans-gpl", "GPL-3.0-only"),
+    ] {
+        no_cargo(&t, n, "1.0.0", Some(l));
+    }
+    let manifesto = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n\
+        [dependencies]\nok-crate = \"1\"\nrenomeada = { package = \"real-gpl\", version = \"1\" }\n\n\
+        [dev-dependencies]\ndev-gpl = \"1\"\n\n[build-dependencies]\nbuild-gpl = \"1\"\n\n\
+        [target.'cfg(unix)'.dependencies]\nalvo-mit = \"1\"\n";
+    let lock = lock_de(&[
+        entrada_lock(
+            "app",
+            "0.1.0",
+            None,
+            &[
+                "ok-crate 1.0.0",
+                "real-gpl",
+                "dev-gpl",
+                "build-gpl",
+                "alvo-mit",
+            ],
+        ),
+        entrada_lock("ok-crate", "1.0.0", Some(REGISTRO), &["trans-gpl"]),
+        entrada_lock("real-gpl", "1.0.0", Some(REGISTRO), &[]),
+        entrada_lock("dev-gpl", "1.0.0", Some(REGISTRO), &[]),
+        entrada_lock("build-gpl", "1.0.0", Some(REGISTRO), &[]),
+        entrada_lock("alvo-mit", "1.0.0", Some(REGISTRO), &[]),
+        entrada_lock("trans-gpl", "1.0.0", Some(REGISTRO), &[]),
+    ]);
+    let r = licencas_cargo(&lock, &[manifesto.as_bytes().to_vec()], &caches(&t)).unwrap();
+    assert_eq!(
+        nomes(&r),
+        vec!["alvo-mit", "ok-crate", "real-gpl", "trans-gpl"]
+    );
+    assert_eq!(r.fora_do_cache, 0);
+    let gpl: Vec<&str> = r
+        .pacotes
+        .iter()
+        .filter(|p| copyleft_forte(&p.2) == Some(true))
+        .map(|p| p.0.as_str())
+        .collect();
+    assert_eq!(gpl, vec!["real-gpl", "trans-gpl"]);
+}
+
+#[test]
+fn cargo_licenca_com_barra_vira_or_e_sem_licenca_fica_vazia() {
+    let t = TempDir::new().unwrap();
+    no_cargo(&t, "dupla", "1.0.0", Some("MIT/Apache-2.0"));
+    no_cargo(&t, "sem-licenca", "1.0.0", None);
+    escrever(
+        &t.path()
+            .join("cargo/registry/src/index.crates.io-abc/so-arquivo-1.0.0/Cargo.toml"),
+        b"[package]\nname = \"so-arquivo\"\nlicense-file = \"LICENSE\"\n",
+    );
+    let lock = lock_de(&[
+        entrada_lock(
+            "app",
+            "0.1.0",
+            None,
+            &["dupla", "sem-licenca", "so-arquivo"],
+        ),
+        entrada_lock("dupla", "1.0.0", Some(REGISTRO), &[]),
+        entrada_lock("sem-licenca", "1.0.0", Some(REGISTRO), &[]),
+        entrada_lock("so-arquivo", "1.0.0", Some(REGISTRO), &[]),
+    ]);
+    let r = licencas_cargo(&lock, &[], &caches(&t)).unwrap();
+    assert_eq!(
+        r.pacotes,
+        vec![
+            (
+                "dupla".to_string(),
+                "1.0.0".to_string(),
+                "MIT OR Apache-2.0".to_string()
+            ),
+            (
+                "sem-licenca".to_string(),
+                "1.0.0".to_string(),
+                String::new()
+            ),
+            ("so-arquivo".to_string(), "1.0.0".to_string(), String::new()),
+        ]
+    );
+}
+
+#[test]
+fn cargo_git_nao_le_e_fora_do_cache_e_contado_sem_duplicar() {
+    let t = TempDir::new().unwrap();
+    let lock = lock_de(&[
+        entrada_lock(
+            "app",
+            "0.1.0",
+            None,
+            &[
+                "de-git",
+                "zz-inventado-nada 9.9.9",
+                "zz-inventado-nada 8.0.0",
+            ],
+        ),
+        entrada_lock(
+            "de-git",
+            "0.3.0",
+            Some("git+https://example.com/x.git#abc"),
+            &[],
+        ),
+        entrada_lock("zz-inventado-nada", "9.9.9", Some(REGISTRO), &[]),
+        entrada_lock("zz-inventado-nada", "8.0.0", Some(REGISTRO), &[]),
+    ]);
+    let r = licencas_cargo(&lock, &[], &caches(&t)).unwrap();
+    assert_eq!(
+        r.pacotes,
+        vec![("de-git".to_string(), "0.3.0".to_string(), String::new())]
+    );
+    assert_eq!(r.fora_do_cache, 2);
+}
+
+#[test]
+fn cargo_membro_sem_manifesto_segue_todas_as_arestas() {
+    let t = TempDir::new().unwrap();
+    no_cargo(&t, "a", "1.0.0", Some("MIT"));
+    no_cargo(&t, "b", "1.0.0", Some("GPL-3.0"));
+    let lock = lock_de(&[
+        entrada_lock("app", "0.1.0", None, &["a", "b"]),
+        entrada_lock("a", "1.0.0", Some(REGISTRO), &[]),
+        entrada_lock("b", "1.0.0", Some(REGISTRO), &[]),
+    ]);
+    // Sem `Cargo.toml` do membro: todas as arestas valem.
+    let r = licencas_cargo(&lock, &[], &caches(&t)).unwrap();
+    assert_eq!(nomes(&r), vec!["a", "b"]);
+    // Manifesto de outro pacote não diz nada sobre `app`.
+    let outro = b"[package]\nname = \"outro\"\n\n[dependencies]\na = \"1\"\n".to_vec();
+    let r = licencas_cargo(&lock, &[outro], &caches(&t)).unwrap();
+    assert_eq!(nomes(&r), vec!["a", "b"]);
+    // Com o manifesto do membro, só o que ele declara em produção.
+    let meu = b"[package]\nname = \"app\"\n\n[dependencies]\na = \"1\"\n\n[dev-dependencies]\nb = \"1\"\n"
+        .to_vec();
+    let r = licencas_cargo(&lock, &[meu], &caches(&t)).unwrap();
+    assert_eq!(nomes(&r), vec!["a"]);
+}
+
+#[test]
+fn cargo_le_o_crate_empacotado_quando_nao_ha_codigo_extraido() {
+    let t = TempDir::new().unwrap();
+    escrever(
+        &t.path()
+            .join("cargo/registry/cache/index.crates.io-abc/emp-1.0.0.crate"),
+        &crate_tar_gz(
+            "emp-1.0.0",
+            b"[package]\nname = \"emp\"\nlicense = \"AGPL-3.0\"\n",
+        ),
+    );
+    let lock = lock_de(&[
+        entrada_lock("app", "0.1.0", None, &["emp"]),
+        entrada_lock("emp", "1.0.0", Some("sparse+https://index.crates.io/"), &[]),
+    ]);
+    let r = licencas_cargo(&lock, &[], &caches(&t)).unwrap();
+    assert_eq!(
+        r.pacotes,
+        vec![(
+            "emp".to_string(),
+            "1.0.0".to_string(),
+            "AGPL-3.0".to_string()
+        )]
+    );
+}
+
+#[test]
+fn cargo_lock_invalido_e_erro() {
+    let t = TempDir::new().unwrap();
+    let c = caches(&t);
+    assert!(licencas_cargo(b"x", &[], &c).is_err());
+    assert!(licencas_cargo(&[0xff, 0xfe], &[], &c).is_err());
+    assert!(licencas_cargo(b"package = 3\n", &[], &c).is_err());
+    let vazio = licencas_cargo(b"version = 3\n", &[], &c).unwrap();
+    assert!(vazio.pacotes.is_empty());
+    assert_eq!(vazio.fora_do_cache, 0);
 }

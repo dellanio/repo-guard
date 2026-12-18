@@ -4,13 +4,15 @@
 //!   licença que não é um texto SPDX);
 //! - `licenses.incompatible-dependency`: licenças das dependências de produção lidas do
 //!   `package-lock.json` (v2/v3) e do `composer.lock` (`dependencias`, `expressao`) e, pelos caches
-//!   locais do gerenciador (`caches`, `java`), dos lockfiles do Gradle e do `pom.xml`; só em modo público
+//!   locais do gerenciador (`caches`, `java`, `cargo`), dos lockfiles do Gradle, do `pom.xml` e do
+//!   `Cargo.lock`; só em modo público
 //!   e só num projeto permissivo. O que não está no cache vira `not_verified`. Os lockfiles dos demais ecossistemas (e o `package-lock.json` v1), e os
 //!   manifestos de dependência sem lockfile do gerenciador, deixam um `not_verified` parcial;
 //! - `licenses.cc-by-sa-without-attribution` (`trechos`, só em modo público);
 //! - `licenses.assets-without-notice` (só em modo público) e `licenses.asset-without-origin` (`assets`).
 pub mod assets;
 pub mod caches;
+pub mod cargo;
 pub mod dependencias;
 pub mod expressao;
 pub mod java;
@@ -18,6 +20,7 @@ pub mod spdx;
 pub mod trechos;
 
 pub use caches::{Caches, cargo_toml_no_cache, coordenada_java_valida, pom_no_cache};
+pub use cargo::licencas_cargo;
 pub use dependencias::{licencas_composer, licencas_npm};
 pub use expressao::copyleft_forte;
 pub use java::{
@@ -130,6 +133,14 @@ fn dependencias(escopo: &Escopo, arquivos: &[String]) -> Dependencias {
             "composer.lock" => escopo
                 .ler(arq)
                 .map(|b| licencas_composer(&b).map(de_pacotes)),
+            "Cargo.lock" => escopo.ler(arq).map(|b| {
+                let manifestos: Vec<Vec<u8>> = arquivos
+                    .iter()
+                    .filter(|a| nome_base(a) == "Cargo.toml")
+                    .filter_map(|a| escopo.ler(a))
+                    .collect();
+                licencas_cargo(&b, &manifestos, &caches)
+            }),
             "gradle.lockfile" => escopo
                 .ler(arq)
                 .map(|b| Ok(licencas_gradle_lockfile(&b, None, &caches))),

@@ -393,7 +393,19 @@ fn copyleft_forte_pelas_expressoes() {
         ("GPL", Some(true)),
         ("agpl", Some(true)),
         ("AGPL-3.0-only WITH x", Some(true)),
-        ("GPL-2.0-only WITH Classpath-exception-2.0", Some(true)),
+        ("GPL-2.0-only WITH Classpath-exception-2.0", Some(false)),
+        ("GPL-2.0-only WITH classpath-exception-2.0", Some(false)),
+        ("GPL-2.0-only WITH CLASSPATH-EXCEPTION-2.0", Some(false)),
+        (
+            "(MIT AND GPL-2.0-only WITH Classpath-exception-2.0)",
+            Some(false),
+        ),
+        (
+            "GPL-2.0-only WITH Classpath-exception-2.0 AND GPL-3.0-only",
+            Some(true),
+        ),
+        ("GPL-3.0-only WITH GCC-exception-3.1", Some(true)),
+        ("GPL-2.0-only WITH Classpath-exception-2.0x", Some(true)),
         ("(MIT AND GPL-3.0-only)", Some(true)),
         ("GPL-3.0-only OR AGPL-3.0-only", Some(true)),
         ("(GPL-3.0-only OR MIT) AND Apache-2.0", Some(false)),
@@ -577,8 +589,8 @@ fn npm_v1_nao_verificado() {
 }
 
 #[test]
-fn cargo_lock_nao_verificado_so_em_publico() {
-    let arquivos = [("LICENSE", MIT), ("Cargo.lock", "version = 3\n")];
+fn cargo_lock_ilegivel_nao_verificado_so_em_publico() {
+    let arquivos = [("LICENSE", MIT), ("Cargo.lock", "x")];
     let s = rodar_em(&arquivos, Visibilidade::Publica);
     assert!(s.criticas.is_empty(), "{:?}", s.criticas);
     assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
@@ -597,6 +609,21 @@ fn cargo_lock_nao_verificado_so_em_publico() {
     let p = rodar_em(&arquivos, Visibilidade::Privada);
     assert!(p.nao_verificados.is_empty(), "{:?}", p.nao_verificados);
     assert!(p.criticas.is_empty());
+}
+
+#[test]
+fn cargo_lock_valido_com_crate_fora_do_cache_vira_dependency_not_in_cache() {
+    // Crate inventado: não está em nenhum cache real da máquina.
+    let lock = "version = 3\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\n\
+        dependencies = [\"zz-inventado-nada\"]\n\n[[package]]\nname = \"zz-inventado-nada\"\n\
+        version = \"9.9.9\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+    let s = rodar(&[("LICENSE", MIT), ("Cargo.lock", lock)]);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+    let n = &s.nao_verificados[0];
+    assert_eq!(n.motivo.chave(), "licenses.dependency_not_in_cache");
+    assert_eq!(n.motivo.contagem(), Some(1));
+    assert_eq!(n.o_que.em(Idioma::En), "Cargo.lock");
 }
 
 #[test]
