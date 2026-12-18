@@ -313,11 +313,19 @@ catalog and `repoguard explain <rule>` prints the full text of any rule, with it
 - **Authors** flags commit, committer and tagger e-mails that are not in `allowed_git_emails`.
 - **Licenses** recognizes the project license against SPDX texts embedded in the binary (word-bigram Dice
   coefficient, threshold 0.90) and reads dependency licenses from `package-lock.json`, `npm-shrinkwrap.json`
-  and `composer.lock` only. Other ecosystems are `not_verified` in public scans. No external tool, no network.
+  and `composer.lock`, and, from the package managers' local caches (offline, running nothing), for Gradle
+  (`gradle.lockfile` and `gradle/dependency-locks/*.lockfile`, production configurations only; the build
+  classpath `buildscript-gradle.lockfile` is excluded), Maven (`pom.xml`, direct dependencies only) and Cargo
+  (`Cargo.lock`, without dev and build dependencies). The caches are `GRADLE_USER_HOME` (default `~/.gradle`),
+  `REPOGUARD_MAVEN_REPO` (default `~/.m2/repository`) and `CARGO_HOME` (default `~/.cargo`), so the result
+  depends on what is cached on the machine: what is missing is `not_verified`, with the hint to build the
+  project there first. A POM license name that does not map to an SPDX id counts as unread. Other ecosystems
+  are `not_verified` in public scans. No external tool, no network.
 - **Dependencies** runs OSV-Scanner offline against a local copy of the OSV database. Each vulnerable package
   is its own finding, so one lockfile can produce several `dependencies.cve` findings. An ecosystem with a
   manifest and no lockfile, a lockfile that could not be read, or an ecosystem with no database is
-  `not_verified`, never `ok`. A database older than 7 days adds a warning; with `production`, older than 30
+  `not_verified`, never `ok`. A `build.gradle(.kts)` that declares only plugins counts as locked by a
+  `buildscript-gradle.lockfile` in the same folder. A database older than 7 days adds a warning; with `production`, older than 30
   days makes the connector `not_verified`.
 - **Secure defaults** reports only an explicit regression from a secure runtime default (TLS verification
   turned off, legacy TLS, a fixed key-exchange group list that excludes every hybrid post-quantum group, a Go
@@ -468,7 +476,9 @@ The README lists limitations per connector; the ones that shape the design are:
 - **Dependencies.** Only the lockfiles of eight ecosystems are scanned; other lockfiles are listed as not
   scanned. Gradle lock files under `gradle/dependency-locks/` are not read by OSV-Scanner and are reported as
   an unsupported format. A requirements file is scanned only when every requirement is pinned.
-- **Licenses.** Dependency licenses are read from npm and Composer lockfiles only.
+- **Licenses.** Dependency licenses are read from npm and Composer lockfiles and, for Gradle, Maven (direct
+  dependencies only) and Cargo, from the local caches of the package managers, so they depend on what the
+  machine has cached.
 - **GitHub.** Only `api.github.com` is supported (not GitHub Enterprise Server); the content of issues,
   comments and Actions logs is not scanned.
 - **Artifacts.** `.apk` and `.aab` only. An AAB signature is never verified cryptographically.
