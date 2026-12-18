@@ -1,6 +1,6 @@
 [package]
 name = "repoguard"
-version = "1.0.1"
+version = "1.1.0"
 edition = "2024"
 rust-version = "1.95"
 description = "Orquestra scanners de segurança locais e emite um relatório sobre um repositório."

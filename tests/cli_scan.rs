@@ -1496,3 +1496,84 @@ fn waiver_add_aceita_o_id_scope_mas_disabled_nao() {
     let s = rg(r.caminho()).arg("scan").output().unwrap();
     assert_eq!(s.status.code(), Some(3));
 }
+
+// ---- licenças de dependências Gradle pelo cache local, de ponta a ponta ----
+
+const POM_GPL: &str = "<project><modelVersion>4.0.0</modelVersion><groupId>org.zz</groupId>\
+<artifactId>copyleft</artifactId><version>1.0</version><licenses><license>\
+<name>GNU General Public License v3.0</name></license></licenses></project>";
+
+/// Repositório público com licença MIT e um `gradle.lockfile` que trava `org.zz:copyleft:1.0`.
+fn repo_gradle() -> RepoTeste {
+    let r = repo(true);
+    r.escrever("LICENSE", "SPDX-License-Identifier: MIT\n");
+    r.escrever("PRIVACY.md", "Este projeto não coleta nem envia dados.\n");
+    r.escrever(
+        ".github/workflows/ci.yml",
+        format!("{WORKFLOW_PR}permissions:\n  contents: read\n"),
+    );
+    r.escrever(
+        "gradle.lockfile",
+        "# lockfile\norg.zz:copyleft:1.0=compileClasspath,runtimeClasspath\nempty=\n",
+    );
+    r.commit("gradle");
+    r
+}
+
+/// Roda o scan público com os caches e o HOME dentro de pastas temporárias, para os caches reais da
+/// máquina nunca entrarem no resultado. `com_pom` põe o POM no cache do Gradle.
+fn json_com_caches(r: &RepoTeste, com_pom: bool) -> (i32, Value) {
+    let base = tempfile::tempdir().unwrap();
+    let gradle = base.path().join("gradle");
+    let maven = base.path().join("maven");
+    let cargo = base.path().join("cargo");
+    let casa = base.path().join("casa");
+    let ferramentas = base.path().join("ferramentas");
+    for d in [&gradle, &maven, &cargo, &casa, &ferramentas] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    if com_pom {
+        let pasta = gradle.join("caches/modules-2/files-2.1/org.zz/copyleft/1.0/abc123");
+        std::fs::create_dir_all(&pasta).unwrap();
+        std::fs::write(pasta.join("copyleft-1.0.pom"), POM_GPL).unwrap();
+    }
+    let saida = rg(r.caminho())
+        .env("REPOGUARD_TOOLS_DIR", &ferramentas)
+        .env("GRADLE_USER_HOME", &gradle)
+        .env("REPOGUARD_MAVEN_REPO", &maven)
+        .env("CARGO_HOME", &cargo)
+        .env("HOME", &casa)
+        .env("USERPROFILE", &casa)
+        .args(["scan", "--public", "--format", "json"])
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&saida.stdout).unwrap_or_else(|e| {
+        panic!(
+            "json inválido ({e}): {}",
+            String::from_utf8_lossy(&saida.stdout)
+        )
+    });
+    (saida.status.code().unwrap(), v)
+}
+
+#[test]
+fn gradle_gpl_no_cache_local_sai_1_com_incompativel() {
+    let r = repo_gradle();
+    let (codigo, v) = json_com_caches(&r, true);
+    assert!(tem_regra(&v, "licenses.incompatible-dependency"), "{v}");
+    assert_eq!(codigo, 1, "{v}");
+}
+
+#[test]
+fn gradle_cache_vazio_sai_2_com_dica_de_compilar() {
+    let r = repo_gradle();
+    let (codigo, v) = json_com_caches(&r, false);
+    assert!(!tem_regra(&v, "licenses.incompatible-dependency"), "{v}");
+    let nv = nao_verificado_de(&v, "licenses");
+    assert!(
+        nv.iter()
+            .any(|n| n["code"] == "licenses.dependency_not_in_cache"),
+        "{nv:?}"
+    );
+    assert_eq!(codigo, 2, "{v}");
+}
