@@ -543,8 +543,8 @@ flowchart TD
 Windows x64（PowerShell）：下载，用 `SHA256SUMS` 校验 SHA-256，然后解压。
 
 ```powershell
-# 按你的平台调整版本和目标。
-$v = "1.0.0"
+# 使用最新版本；按你的平台调整目标。
+$v = (Invoke-RestMethod "https://api.github.com/repos/dellanio/repo-guard/releases/latest").tag_name.TrimStart("v")
 $t = "x86_64-pc-windows-msvc"
 $base = "https://github.com/dellanio/repo-guard/releases/download/v$v"
 Invoke-WebRequest "$base/repoguard-$v-$t.zip" -OutFile "repoguard-$v-$t.zip"
@@ -560,8 +560,8 @@ Expand-Archive "repoguard-$v-$t.zip" -DestinationPath .
 Linux x64 或 ARM64（bash）：下载、校验并安装。
 
 ```bash
-# 按你的平台调整版本和目标。
-v=1.0.0
+# 使用最新版本；按你的平台调整目标。
+v=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/dellanio/repo-guard/releases/latest); v=${v##*/v}
 t=x86_64-unknown-linux-gnu   # aarch64-unknown-linux-gnu
 base="https://github.com/dellanio/repo-guard/releases/download/v$v"
 curl -fsSLO "$base/repoguard-$v-$t.tar.gz"
@@ -573,7 +573,7 @@ install -m 755 "repoguard-$v-$t/repoguard" ~/.local/bin/repoguard
 repoguard --version
 ```
 
-这些 URL 指向 `$v` / `v` 所指版本的 Release，文件名里也带有该版本号。下面的命令使用 `1.0.0`：请把 `$v` / `v` 改成你想要的版本（见 [Releases 页面](https://github.com/dellanio/repo-guard/releases)）。
+这些 URL 指向 `$v` / `v` 所指版本的 Release，文件名里也带有该版本号。上面的命令会自动取最新的 Release；如需安装其他版本，请把 `$v` / `v` 改成对应的版本号，例如 `1.1.0`（见 [Releases 页面](https://github.com/dellanio/repo-guard/releases)）。
 
 用 [GitHub CLI](https://cli.github.com/) 确认文件的构建位置和方式（文件名要与你下载的一致）：
 
@@ -792,7 +792,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-运行真实工具（Gitleaks、Opengrep、Safe Anything、zizmor、actionlint 和 OSV-Scanner）的测试只有在执行 `repoguard doctor --install`（它也会获取 OSV 数据库）之后、并设置 `REPOGUARD_TEST_TOOLS=1` 时才会运行。CI 在 Windows 和 Linux 上运行相同的步骤，然后用 repo-guard 自身扫描本仓库，并把报告发布到运行摘要中。参见 [CONTRIBUTING](CONTRIBUTING.md)。
+运行真实工具（Gitleaks、Opengrep、Safe Anything、zizmor、actionlint 和 OSV-Scanner）的测试只有在执行 `repoguard doctor --install`（它也会获取 OSV 数据库）之后、并设置 `REPOGUARD_TEST_TOOLS=1` 时才会运行。CI 在 Windows 和 Linux 上运行相同的步骤，然后用 repo-guard 自身扫描本仓库，并把报告发布到运行摘要中。参见 [CONTRIBUTING](CONTRIBUTING.md)。各版本的变更见 [CHANGELOG](CHANGELOG.md)（英文）。
 
 ---
 

@@ -543,8 +543,8 @@ Chaque [Release GitHub](https://github.com/dellanio/repo-guard/releases) fournit
 Windows x64 (PowerShell) : téléchargez, vérifiez le SHA-256 avec `SHA256SUMS` et décompressez.
 
 ```powershell
-# Adaptez la version et la cible à votre plateforme.
-$v = "1.0.0"
+# La dernière version ; adaptez la cible à votre plateforme.
+$v = (Invoke-RestMethod "https://api.github.com/repos/dellanio/repo-guard/releases/latest").tag_name.TrimStart("v")
 $t = "x86_64-pc-windows-msvc"
 $base = "https://github.com/dellanio/repo-guard/releases/download/v$v"
 Invoke-WebRequest "$base/repoguard-$v-$t.zip" -OutFile "repoguard-$v-$t.zip"
@@ -560,8 +560,8 @@ Expand-Archive "repoguard-$v-$t.zip" -DestinationPath .
 Linux x64 ou ARM64 (bash) : téléchargez, vérifiez et installez.
 
 ```bash
-# Adaptez la version et la cible à votre plateforme.
-v=1.0.0
+# La dernière version ; adaptez la cible à votre plateforme.
+v=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/dellanio/repo-guard/releases/latest); v=${v##*/v}
 t=x86_64-unknown-linux-gnu   # aarch64-unknown-linux-gnu
 base="https://github.com/dellanio/repo-guard/releases/download/v$v"
 curl -fsSLO "$base/repoguard-$v-$t.tar.gz"
@@ -573,7 +573,7 @@ install -m 755 "repoguard-$v-$t/repoguard" ~/.local/bin/repoguard
 repoguard --version
 ```
 
-Les URL pointent vers la Release de la version indiquée dans `$v` / `v`, et le nom des fichiers contient cette version. Les commandes utilisent `1.0.0` : remplacez `$v` / `v` par la version voulue (voir la [page des Releases](https://github.com/dellanio/repo-guard/releases)).
+Les URL pointent vers la Release de la version indiquée dans `$v` / `v`, et le nom des fichiers contient cette version. Les commandes ci-dessus prennent la dernière Release ; pour en installer une autre, mettez son numéro dans `$v` / `v`, par exemple `1.1.0` (voir la [page des Releases](https://github.com/dellanio/repo-guard/releases)).
 
 Vérifiez où et comment le fichier a été construit, avec le [GitHub CLI](https://cli.github.com/) (le nom du fichier doit être celui que vous avez téléchargé) :
 
@@ -792,7 +792,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-Les tests qui exécutent les vrais outils (Gitleaks, Opengrep, Safe Anything, zizmor, actionlint et OSV-Scanner) ne s'exécutent qu'avec `REPOGUARD_TEST_TOOLS=1`, après `repoguard doctor --install` (qui récupère aussi la base OSV). La CI exécute les mêmes étapes sous Windows et Linux, puis analyse ce dépôt avec repo-guard lui-même et publie le rapport dans le résumé de l'exécution. Voir [CONTRIBUTING](CONTRIBUTING.md).
+Les tests qui exécutent les vrais outils (Gitleaks, Opengrep, Safe Anything, zizmor, actionlint et OSV-Scanner) ne s'exécutent qu'avec `REPOGUARD_TEST_TOOLS=1`, après `repoguard doctor --install` (qui récupère aussi la base OSV). La CI exécute les mêmes étapes sous Windows et Linux, puis analyse ce dépôt avec repo-guard lui-même et publie le rapport dans le résumé de l'exécution. Voir [CONTRIBUTING](CONTRIBUTING.md). Les changements de chaque version figurent dans le [CHANGELOG](CHANGELOG.md) (en anglais).
 
 ---
 

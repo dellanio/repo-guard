@@ -35,7 +35,10 @@ cargo test --locked -- --ignored translations_complete
 
 ## Cutting a release
 
-1. Bump `version` in `Cargo.toml` and `Cargo.lock` in a PR, and merge it.
+1. In a PR, bump `version` in `Cargo.toml` and `Cargo.lock`, and in [CHANGELOG.md](CHANGELOG.md) give the
+   unreleased entries the version and its date and update the comparison links. Then merge it.
+   A squash merge is authored with the e-mail of your GitHub account: turn on **Keep my email addresses
+   private** in GitHub's e-mail settings, or merge with `gh pr merge --squash --author-email <noreply address>`.
 2. On `main`, tag the merge commit `vX.Y.Z` (the tag must match `Cargo.toml`) and push the tag.
 3. The `Release` workflow builds Windows x64, Linux x64 and Linux ARM64, then creates a **draft** Release with
    the archives, `SHA256SUMS`, the SBOM and the provenance attestation.
