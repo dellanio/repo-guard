@@ -148,6 +148,54 @@ rules:
     how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.human-review`)"
     sources:
       - "https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches"
+  - id: github.code-scanning-disabled
+    level: medium
+    public_only: true
+    title: "No active code scanning"
+    why: "Without code scanning, flaws that an analysis of the code would catch reach the published repository unnoticed."
+    how_to_fix: "In Settings > Advanced Security, under CodeQL analysis, choose Set up > Default, or add a code scanning workflow that runs on the default branch."
+    how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.code-scanning-disabled`)"
+    sources:
+      - "https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/configure-code-scanning/configure-code-scanning"
+      - "https://docs.github.com/en/rest/code-scanning/code-scanning"
+  - id: github.deploy-key-write
+    level: medium
+    public_only: false
+    title: "Deploy key with write access"
+    why: "A deploy key does not expire and is not tied to a person, so whoever copies it can push to the repository."
+    how_to_fix: "In Settings > Deploy keys, delete the key and add it again without Allow write access, or remove it."
+    how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.deploy-key-write`)"
+    sources:
+      - "https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys"
+  - id: github.insecure-webhook
+    level: medium
+    public_only: false
+    title: "Insecure webhook"
+    why: "A webhook over http, without TLS verification or without a secret lets the delivery be read or forged on the way."
+    how_to_fix: "In Settings > Webhooks, edit the webhook: use an https URL, keep SSL verification enabled and set a secret that the receiver checks."
+    how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.insecure-webhook`)"
+    sources:
+      - "https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks"
+      - "https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries"
+  - id: github.sha-pinning-not-required
+    level: low
+    public_only: false
+    title: "Actions not required to be pinned to a SHA"
+    why: "A tag or a branch of an action can be moved to different code; a full-length commit SHA cannot."
+    how_to_fix: "In Settings > Actions > General, turn on Require actions to be pinned to a full-length commit SHA."
+    how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.sha-pinning-not-required`)"
+    sources:
+      - "https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository"
+      - "https://docs.github.com/en/actions/reference/security/secure-use"
+  - id: github.outside-collaborators
+    level: info
+    public_only: false
+    title: "Outside collaborators with write access"
+    why: "People outside the organization, or other than the owner of a personal repository, can change the code."
+    how_to_fix: "In Settings > Collaborators (Collaborators and teams on an organization repository), remove the access that is no longer needed."
+    how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.outside-collaborators`)"
+    sources:
+      - "https://docs.github.com/en/organizations/managing-user-access-to-your-organizations-repositories/managing-outside-collaborators/adding-outside-collaborators-to-repositories-in-your-organization"
   - id: github.history-outside-git
     level: high
     category: publication
@@ -244,3 +292,21 @@ messages:
   github.area_count: "count of {endpoint}"
   github.ev_plan_unknown: "private repository: GitHub says its plan does not enforce protection or rulesets"
   github.fix_after_publish: "run `repoguard github check --public` again right after the repository becomes public"
+  github.area_code_scanning: "code scanning default setup"
+  github.area_code_scanning_analyses: "code scanning analyses of the branch {branch}"
+  github.area_languages: "languages of the repository"
+  github.area_deploy_keys: "deploy keys"
+  github.area_webhooks: "repository webhooks"
+  github.area_actions_permissions: "Actions permissions (SHA pinning)"
+  github.area_collaborators: "collaborators with write access"
+  github.area_commit_email: "the Keep my email addresses private setting of your account"
+  github.commit_email_public: "without it, merges made on the site can record your personal address in public history; repo-guard cannot read this setting: turn it on at https://github.com/settings/emails"
+  github.field_unreadable: "the API returned {field} in a form repo-guard cannot read"
+  github.ev_code_scanning_none: "{branch}: default setup not configured and no successful code scanning analysis in the last {days} days"
+  github.ev_code_scanning_old: "{branch}: default setup not configured; last successful code scanning analysis {days} days ago"
+  github.ev_deploy_key: "deploy key {id} has write access"
+  github.ev_webhook: "webhook {id}: {reasons}"
+  github.ev_sha_pinning: "sha_pinning_required: false"
+  github.ev_collaborators: "outside collaborators with write access: {count}"
+  github.ev_collaborators_min: "outside collaborators with write access: at least {count}"
+  github.analyses_truncated: "there are more analyses than one page holds, and none of the ones read succeeded"

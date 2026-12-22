@@ -362,6 +362,36 @@ const ESPERADO: &[(&str, Nivel, Categoria, bool)] = &[
         false,
     ),
     (
+        "github.code-scanning-disabled",
+        Nivel::Medio,
+        Categoria::Seguranca,
+        true,
+    ),
+    (
+        "github.deploy-key-write",
+        Nivel::Medio,
+        Categoria::Seguranca,
+        false,
+    ),
+    (
+        "github.insecure-webhook",
+        Nivel::Medio,
+        Categoria::Seguranca,
+        false,
+    ),
+    (
+        "github.sha-pinning-not-required",
+        Nivel::Baixo,
+        Categoria::Seguranca,
+        false,
+    ),
+    (
+        "github.outside-collaborators",
+        Nivel::Info,
+        Categoria::Seguranca,
+        false,
+    ),
+    (
         "personal-data.tax-id",
         Nivel::Alto,
         Categoria::Publicacao,
@@ -714,7 +744,7 @@ const ESPERADO: &[(&str, Nivel, Categoria, bool)] = &[
 
 #[test]
 fn catalogo_bate_com_a_especificacao() {
-    assert_eq!(ESPERADO.len(), 121);
+    assert_eq!(ESPERADO.len(), 126);
     for (id, nivel, categoria, so_publico) in ESPERADO {
         let regra = buscar(id).unwrap_or_else(|| panic!("regra ausente no catálogo: {id}"));
         assert_eq!(regra.nivel, NivelRegra::Fixo(*nivel), "nível de {id}");

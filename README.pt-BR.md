@@ -14,7 +14,7 @@
 [![Binary](https://img.shields.io/badge/Binary-Single%20executable-success.svg?style=flat)](#-download-e-primeiros-passos)
 [![Scan](https://img.shields.io/badge/Scan-100%25%20offline-blue.svg?style=flat)](#-modelo-de-segurança-e-privacidade)
 [![License](https://img.shields.io/badge/License-Apache--2.0-green.svg?style=flat)](LICENSE)
-[![Checks](https://img.shields.io/badge/Checks-124%20rules%20%C2%B7%2024%20connectors-6f42c1.svg?style=flat)](#visão-geral)
+[![Checks](https://img.shields.io/badge/Checks-129%20rules%20%C2%B7%2024%20connectors-6f42c1.svg?style=flat)](#visão-geral)
 
 *Rode antes de dar push, antes de abrir o repositório ao público ou no CI. O repo-guard lê o repositório, nunca executa nada que venha dele e diz se é seguro publicar.*
 
@@ -45,7 +45,7 @@ Cada um desses casos pede uma ferramenta diferente, uma configuração diferente
 
 O **repo-guard** (`repoguard`) é um único binário de linha de comando que roda um conjunto de verificações em um repositório e responde a uma pergunta: **isto pode ser publicado?**
 
-O repo-guard traz **24 conectores e 124 regras** em três comandos: `repoguard scan` (o repositório, offline), `repoguard github check` (as configurações do repositório no GitHub) e `repoguard artifact check` (arquivos APK e AAB publicados).
+O repo-guard traz **24 conectores e 129 regras** em três comandos: `repoguard scan` (o repositório, offline), `repoguard github check` (as configurações do repositório no GitHub) e `repoguard artifact check` (arquivos APK e AAB publicados).
 
 1. **Ele inspeciona tudo o que o Git guarda:** a árvore atual, todos os commits do histórico e as Git Notes.
 2. **Ele roda verificações nativas e scanners externos com versão fixa** (Gitleaks, Opengrep, Safe Anything, zizmor, actionlint e OSV-Scanner), cada um isolado, offline e com limite de tempo.
@@ -117,7 +117,7 @@ Use `--lang pt-BR|es|fr|zh-CN` para outro idioma, e `--format json` ou `--format
 - 🧩 **Uma pasta por verificação:** cada conector fica em `src/conectores/<id>/` com suas regras em YAML; o catálogo é gerado na compilação. Veja o [guia de conectores](docs/connectors.md).
 - 🧾 **Saída legível por máquina:** JSON com `schema_version`, ids de regra estáveis e códigos de saída feitos para o CI.
 - 🏷️ **Releases verificáveis:** cada [Release](https://github.com/dellanio/repo-guard/releases) traz `SHA256SUMS`, um SBOM CycloneDX e uma atestação de proveniência do build, que você confere com `gh attestation verify`.
-- 🐙 **`github check`:** lê as configurações do repositório pela REST API do GitHub: proteção de branch e rulesets, secret scanning e push protection, Dependabot, token do Actions, runners, tags de release.
+- 🐙 **`github check`:** lê as configurações do repositório pela REST API do GitHub: proteção de branch e rulesets, secret scanning e push protection, Dependabot, token do Actions, runners, tags de release, code scanning, chaves de deploy, webhooks, exigência de SHA e colaboradores externos.
 - 📱 **`artifact check`:** inspeciona o APK e o AAB que de fato foram publicados (certificado de debug, flag debuggable, esquemas de assinatura), e não só o código-fonte.
 - 🌍 **Relatórios em 5 idiomas:** English, Português (pt-BR), Español, Français e 简体中文, com `--lang`.
 
@@ -178,10 +178,10 @@ Cada achado tem um id de regra, uma gravidade, uma explicação (`why`), uma cor
 | [`android-build`](#android-manifest-android-build-android-webview-e-android-pipeline-código-fonte-android-sem-ferramenta-externa) | Senhas de assinatura no Gradle, sem minificação, `targetSdk` antigo | nativo | stack Android detectada | 4 |
 | [`android-webview`](#android-manifest-android-build-android-webview-e-android-pipeline-código-fonte-android-sem-ferramenta-externa) | Acesso a arquivos, pontes JavaScript, depuração, CSP fraca | nativo | stack Android detectada | 5 |
 | [`android-pipeline`](#android-manifest-android-build-android-webview-e-android-pipeline-código-fonte-android-sem-ferramenta-externa) | Releases construídos com tarefas debug ou com fallback para debug | nativo | stack Android detectada | 2 |
-| [`github`](#github-configurações-do-repositório-no-github-rest-api-do-github) | Proteção de branch, secret scanning, Dependabot, token do Actions, rulesets, inventário | nativo (REST API do GitHub) | `github check`, `scan --github` | 18 |
+| [`github`](#github-configurações-do-repositório-no-github-rest-api-do-github) | Proteção de branch, secret scanning, Dependabot, token do Actions, rulesets, code scanning, chaves de deploy, webhooks, inventário | nativo (REST API do GitHub) | `github check`, `scan --github` | 23 |
 | [`android-artifact`](#android-artifact-apk-e-aab-publicados-sem-ferramenta-externa-apksigner-opcional) | Certificado de debug, flag debuggable e assinatura fraca em APK e AAB publicados | nativo (`apksigner` opcional) | `artifact check`, `scan --github` | 6 |
 
-**Total: 24 conectores, 124 regras.**
+**Total: 24 conectores, 129 regras.**
 
 `actions.zizmor.*`, `patterns.*` e `dependencies.cve` são famílias: os ids concretos das regras vêm da ferramenta externa (zizmor, Safe Anything, OSV-Scanner), então a contagem acima lista cada família uma vez. `github.inventory.*` também é uma família.
 
@@ -486,15 +486,18 @@ Esses conectores são donos dos achados Android do Safe Anything (`mobile.androi
 
 #### `github`: configurações do repositório no GitHub (REST API do GitHub)
 
-Roda só quando você nomeia o repositório: `repoguard github check DONO/REPO` ou `repoguard scan --github DONO/REPO` (o `github.repo` do `.repoguard.yml` é o alvo padrão só do `github check`). Lê a proteção clássica da branch padrão junto com os rulesets efetivos, o `security_and_analysis` (incluindo padrões que não são de provedor e a verificação de validade), os alertas do Dependabot, a permissão padrão do token das Actions, a política de aprovação de pull requests de fork, os runners self-hosted, os rulesets das tags de release `v*` e o Immutable Releases. Com `--public`, também lista um inventário pré-publicação e, quando o GitHub ainda diz que o repositório é privado, procura issues, pull requests fechados, comentários e execuções antigas das Actions que ficariam públicos junto com ele.
+Roda só quando você nomeia o repositório: `repoguard github check DONO/REPO` ou `repoguard scan --github DONO/REPO` (o `github.repo` do `.repoguard.yml` é o alvo padrão só do `github check`). Lê a proteção clássica da branch padrão junto com os rulesets efetivos, o `security_and_analysis` (incluindo padrões que não são de provedor e a verificação de validade), os alertas do Dependabot, a permissão padrão do token das Actions, a política de aprovação de pull requests de fork, os runners self-hosted, os rulesets das tags de release `v*`, o Immutable Releases, as chaves de deploy, os webhooks do repositório, a exigência de SHA nas actions e os colaboradores externos com escrita. Num relatório público, também confere o code scanning na branch padrão. Com `--public`, também lista um inventário pré-publicação e, quando o GitHub ainda diz que o repositório é privado, procura issues, pull requests fechados, comentários e execuções antigas das Actions que ficariam públicos junto com ele.
 
-- **Token:** `GH_TOKEN`, depois `GITHUB_TOKEN`, depois a saída de `gh auth token` (o binário `gh` roda com limite de tempo e sem shell). A maioria das verificações (proteção clássica, alertas do Dependabot, permissões das Actions, aprovação de fork, runners, Immutable Releases e `security_and_analysis`) pede `Administration: read` (token fine-grained), o escopo `repo` (token clássico) ou admin; só rulesets, issues, pull requests e execuções das Actions funcionam com leitura. O token nunca aparece em log, erro ou relatório.
+- **Token:** `GH_TOKEN`, depois `GITHUB_TOKEN`, depois a saída de `gh auth token` (o binário `gh` roda com limite de tempo e sem shell). A maioria das verificações (proteção clássica, alertas do Dependabot, permissões das Actions e exigência de SHA, aprovação de fork, runners, Immutable Releases, `security_and_analysis`, configuração padrão do code scanning e chaves de deploy) pede `Administration: read` (token fine-grained), o escopo `repo` (token clássico) ou admin. As análises de code scanning pedem `Code scanning alerts: read`, os webhooks pedem `Webhooks: read` (token clássico: `repo`) e a lista de colaboradores pede `Metadata: read` e acesso de push ao repositório. Rulesets, linguagens do repositório, issues, pull requests e execuções das Actions funcionam com leitura. O token nunca aparece em log, erro ou relatório.
 - **Sem token ou sem permissão:** cada configuração que não pôde ser lida vira `not_verified` parcial com a permissão que falta, nunca `ok`. Pesa no veredito com `production` e no `can_publish` com `--public`; com `standard`, só um repositório que não pôde ser lido de jeito nenhum deixa o veredito `not_verified`.
 - **Repositório não informado ou inexistente:** sem alvo, o relatório fecha com `GitHub not validated: not provided` (no idioma do relatório) e o veredito não muda. Um 404 só quer dizer "não existe" quando o login do token (`GET /user`) é o próprio dono e o token é clássico com o escopo `repo` (cabeçalho `X-OAuth-Scopes`): o relatório fecha com `GitHub not validated: repository does not exist`, e o veredito não muda. Nos outros casos (sem token, outro login, dono organização, token fine-grained ou token só com `public_repo`) o token pode só não enxergar o repositório: o relatório fecha com `GitHub not validated: repository does not exist or the token cannot see it`, e o `github` inteiro fica `not_verified`. O `github check` sai com pelo menos `2` sempre que nada foi validado.
-- **Limites de plano e de visibilidade:** um recurso que o GitHub não oferece a este repositório privado (a resposta "Upgrade to GitHub Pro", o Private Vulnerability Reporting e a aprovação de fork, que só existem em repositório público, ou o `security_and_analysis` ausente para admin) sai com o recurso e o limite, nunca como falta de permissão: com `--public` é um `not_verified` parcial, então o `can_publish` nunca sai `yes` sem essa verificação; num relatório privado vai para `manual_review`. As outras recusas guardam a mensagem do GitHub (uma linha, até 200 caracteres) e o endpoint no motivo do `not_verified`.
+- **Limites de plano e de visibilidade:** um recurso que o GitHub não oferece a este repositório privado (a resposta "Upgrade to GitHub Pro", o Private Vulnerability Reporting e a aprovação de fork, que só existem em repositório público, ou o `security_and_analysis` ausente para admin) sai com o recurso e o limite, nunca como falta de permissão: com `--public` é um `not_verified` parcial, então o `can_publish` nunca sai `yes` sem essa verificação; num relatório privado vai para `manual_review`. As outras recusas guardam a mensagem do GitHub (uma linha, até 200 caracteres) e o endpoint no motivo do `not_verified`; em chaves de deploy, webhooks e colaboradores, a mensagem do GitHub não é repetida.
 - **Contagens:** listas paginadas por cursor (como issues) são lidas página a página; passando do teto de 10 páginas, a contagem sai como `≥N`.
 - **Visibilidade:** sem `--public`/`--private` e sem `visibility:` no `.repoguard.yml`, vale a visibilidade que o GitHub mostra.
 - **Plano gratuito:** num repositório privado de conta gratuita, a proteção da branch e os rulesets não são aplicados; isso sai uma vez como `github.plan-without-protection`, no lugar das regras da branch.
+- **Code scanning (só em relatório público):** basta a configuração padrão ativada, ou uma análise sem erro, de qualquer ferramenta, na branch padrão nos últimos 90 dias. O achado exige a configuração padrão lida como não ativada, nenhuma análise dessas e uma linguagem que o CodeQL analise.
+- **Chaves de deploy, webhooks, SHA, colaboradores:** um webhook é apontado quando não está inativo e usa `http://`, não verifica o TLS ou não tem segredo. O relatório traz o id da chave ou do webhook, ou o número de colaboradores, nunca a URL, o título da chave ou um login. A exigência de SHA não é apontada quando as Actions estão desligadas ou só permitem actions do próprio dono. Em repositório pessoal conta todo colaborador que não seja o dono; convites pendentes não são contados. Webhooks e secrets da organização não são lidos.
+- **O seu e-mail de commit:** todo relatório público que lê o GitHub pede em `manual_review` que você ligue o "Keep my email addresses private", que o repo-guard não consegue ler, então o veredito dele é no máximo `safe_with_remarks`.
 - **Waivers:** `target: github` cobre estas críticas, e um waiver com `id: github` e `target: github` cobre os `not_verified` dele.
 
 | Regra | Gravidade | Objetivo |
@@ -513,9 +516,14 @@ Roda só quando você nomeia o repositório: `repoguard github check DONO/REPO` 
 | `github.pvr-disabled` | 🟡 🌐 | Private Vulnerability Reporting desligado. |
 | `github.unprotected-release-tags` | 🟡 🌐 | Tags de release que podem ser movidas para outro código. |
 | `github.plan-without-protection` | 🟡 | Um repositório privado em plano gratuito, onde a proteção de branch não é aplicada. |
+| `github.code-scanning-disabled` | 🟡 🌐 | Nenhum code scanning ativo na branch padrão. |
+| `github.deploy-key-write` | 🟡 | Chave de deploy com acesso de escrita. |
+| `github.insecure-webhook` | 🟡 | Webhook por `http://`, sem verificar TLS ou sem segredo. |
 | `github.secret-scanning-without-extras` | 🔵 🌐 | Secret scanning sem padrões personalizados nem verificação de validade. |
 | `github.mutable-releases` | 🔵 🌐 | Releases cujos binários podem ser trocados depois de publicados. |
+| `github.sha-pinning-not-required` | 🔵 | As actions não precisam ser fixadas por SHA de commit. |
 | `github.human-review` | ⚪ | Revisão humana não exigida antes do merge. |
+| `github.outside-collaborators` | ⚪ | Quantos colaboradores externos podem escrever. |
 | `github.inventory.*` | ⚪ 🌐 | Inventário pré-publicação: `actions-runs`, `issues`, `pull-requests`, `comments`, `wiki` e `pages` (só o que existe). |
 
 #### `android-artifact`: APK e AAB publicados (sem ferramenta externa; `apksigner` opcional)
@@ -853,7 +861,7 @@ Os testes que rodam as ferramentas de verdade (Gitleaks, Opengrep, Safe Anything
 - O `secure-defaults` não segue um `include` relativo de um arquivo que não seja, ele mesmo, um candidato (por exemplo `include snippets/tls.inc;` no nginx). Um `include` de um arquivo fora do repositório também não é seguido: ele aparece em `coverage.excluded` (fora da cobertura) e não muda o veredito.
 - O `secrets` analisa uma cópia temporária achatada do escopo, então as exclusões de pasta padrão do Gitleaks (como `node_modules/` e `vendor/`) não valem. Isso pode acrescentar achados, nunca escondê-los. Arquivos com mais de 5.000.000 de bytes são pulados e listados na cobertura com o motivo.
 - Stacks detectadas sem conector próprio resultam em uma avaliação parcial.
-- O `github` fala só com `api.github.com` (o GitHub Enterprise Server não é suportado) e não segue redirecionamento, então um repositório renomeado precisa do nome novo. Um 404 dos endpoints de alertas do Dependabot e de Immutable Releases só conta como "desligado" quando o token é admin do repositório; senão vira `not_verified` ou item de `manual_review`. Runners compartilhados por uma organização não aparecem no endpoint do repositório e vão para `manual_review`. Listas são lidas até 10 páginas e 20 rulesets de tag. O conteúdo de issues, comentários e logs das Actions não é varrido.
+- O `github` fala só com `api.github.com` (o GitHub Enterprise Server não é suportado) e não segue redirecionamento, então um repositório renomeado precisa do nome novo. Um 404 dos endpoints de alertas do Dependabot e de Immutable Releases só conta como "desligado" quando o token é admin do repositório; senão vira `not_verified` ou item de `manual_review`. Runners compartilhados por uma organização não aparecem no endpoint do repositório e vão para `manual_review`. Listas são lidas até 10 páginas e 20 rulesets de tag. Webhooks e secrets da organização não são lidos, convites pendentes não contam como colaboradores e, no code scanning, vale a análise de qualquer ferramenta, cubra ela o que cobrir. O conteúdo de issues, comentários e logs das Actions não é varrido.
 - O `android-artifact` lê só `.apk` e `.aab` (não `.apks`, `.xapk` nem o arquivo da assinatura v4), não roda o MobSF e ainda não tem regra para componentes exportados. A assinatura de um AAB nunca é verificada criptograficamente. Quando o manifesto traz `debuggable` ou `allowBackup` como referência a recurso, o valor não é resolvido e o item vira `not_verified` parcial; `allowBackup` ausente conta como ligado, como na plataforma.
 - Conteúdo que existe só no histórico (binários grandes, configuração de cliente na nuvem) ainda não é avaliado e aparece em `manual_review`.
 - `sast`, `patterns`, `actions` e a parte de código do `secure-defaults` olham só a árvore de trabalho (arquivos rastreados e arquivos não rastreados que o Git não ignora), não o histórico. O `secrets`, o `forbidden-files`, o `personal-data`, o `authors`, o `ai-traces` e o `metadata` olham o histórico.

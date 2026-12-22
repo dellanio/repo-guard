@@ -474,6 +474,11 @@ fn tudo_certo(visibilidade: &str) -> ClienteFalso {
             200,
             json!({"total_count": 0, "workflow_runs": []}),
         );
+    c = protecoes_em_ordem(c).com(
+        &format!("{R}/code-scanning/default-setup"),
+        200,
+        json!({"state": "configured", "languages": ["python"]}),
+    );
     for p in [
         "/issues?state=all&per_page=1",
         "/pulls?state=all&per_page=1",
@@ -486,6 +491,23 @@ fn tudo_certo(visibilidade: &str) -> ClienteFalso {
         c = c.com_resposta(&caminho, contagem(&caminho, 0));
     }
     c
+}
+
+/// Chaves, webhooks, permissão das Actions, colaboradores e linguagens sem nada a apontar.
+fn protecoes_em_ordem(c: ClienteFalso) -> ClienteFalso {
+    c.com(&format!("{R}/languages"), 200, json!({}))
+        .com(&format!("{R}/keys?per_page=100"), 200, json!([]))
+        .com(&format!("{R}/hooks?per_page=100"), 200, json!([]))
+        .com(
+            &format!("{R}/actions/permissions"),
+            200,
+            json!({"enabled": true, "allowed_actions": "all", "sha_pinning_required": true}),
+        )
+        .com(
+            &format!("{R}/collaborators?affiliation=all&per_page=100"),
+            200,
+            json!([{"login": "Dono", "permissions": {"push": true, "admin": true}}]),
+        )
 }
 
 struct Rodada {
@@ -533,6 +555,7 @@ fn rodar_com(
         nota,
         visibilidade,
     } = preparar(&alvo, dyn_cliente, token.then(self::token));
+    let validador = validador.map(|g| g.na_data(hoje()));
     let vis_efetiva = vis.or(visibilidade).unwrap_or(Visibilidade::Privada);
     let d = tempfile::tempdir().unwrap();
     let ctx = Arc::new(Contexto {
@@ -575,7 +598,8 @@ fn tudo_ligado_em_publico_sai_seguro_e_pode_publicar() {
         r.nv_motivos()
     );
     assert_eq!(r.github().estado, EstadoValidador::Ok);
-    assert_eq!(r.avaliacao.veredito, Veredito::Seguro);
+    // O item de e-mail para conferir à mão impede o `seguro` sem ressalvas.
+    assert_eq!(r.avaliacao.veredito, Veredito::ComRessalvas);
     assert_eq!(r.avaliacao.pode_publicar, Some(PodePublicar::Sim));
     assert!(
         r.preparado_nota.starts_with("GitHub validated: dono/repo"),
@@ -719,8 +743,9 @@ fn token_sem_permissao_vira_nao_verificado_com_a_permissao() {
         "{motivos:?}"
     );
     assert!(matches!(r.github().estado, EstadoValidador::Ok));
-    // `standard`: o parcial não muda o veredito; em público, `pode_publicar` fica `not_verified`.
-    assert_eq!(r.avaliacao.veredito, Veredito::Seguro);
+    // `standard`: o parcial não muda o veredito; em público, `pode_publicar` fica `not_verified`. A
+    // ressalva é o item de e-mail para conferir à mão.
+    assert_eq!(r.avaliacao.veredito, Veredito::ComRessalvas);
     assert_eq!(r.avaliacao.pode_publicar, Some(PodePublicar::NaoVerificado));
 }
 
@@ -982,7 +1007,8 @@ fn releases_imutaveis_sem_prova_vao_para_conferir_a_mao() {
         .com(&format!("{R}/vulnerability-alerts"), 204, Value::Null);
     let r = rodar(c, None, Perfil::Padrao);
     assert!(!r.regras().contains(&"github.mutable-releases".to_string()));
-    assert_eq!(r.github().conferir_a_mao.len(), 1);
+    // Releases imutáveis e o e-mail.
+    assert_eq!(r.github().conferir_a_mao.len(), 2);
     assert_eq!(r.avaliacao.veredito, Veredito::ComRessalvas);
     // Com admin, o 404 é "desligado" (documentação da API).
     let c = tudo_certo("public").com(
@@ -1238,6 +1264,11 @@ fn cliente_que_ecoa_o_token() -> ClienteFalso {
         "/immutable-releases",
         "/issues?state=all&per_page=1",
         "/rules/branches/main?per_page=100",
+        "/code-scanning/default-setup",
+        "/keys?per_page=100",
+        "/hooks?per_page=100",
+        "/actions/permissions",
+        "/collaborators?affiliation=all&per_page=100",
     ] {
         c = c.com(&format!("{R}{p}"), 403, eco.clone());
     }
@@ -1324,10 +1355,12 @@ const REAIS: &[&str] = &[
 
 /// O repositório privado do plano gratuito, como a API real respondeu.
 fn cliente_real() -> ClienteFalso {
-    REAIS.iter().fold(ClienteFalso::default(), |c, n| {
+    let c = REAIS.iter().fold(ClienteFalso::default(), |c, n| {
         let (caminho, r) = real(n);
         c.com_resposta(&caminho, Ok(r))
-    })
+    });
+    // Os endpoints sem captura real respondem "nada a apontar".
+    protecoes_em_ordem(c)
 }
 
 #[test]
@@ -1729,4 +1762,658 @@ fn inexistente_so_com_token_classico_do_dono_com_escopo_repo() {
         r.preparado_nota,
         "GitHub not validated: repository does not exist"
     );
+}
+
+// ---- Análise de código, chaves, webhooks, SHA, colaboradores e e-mail ----
+
+/// Um exemplo da descrição OpenAPI do GitHub (`tests/dados/github-docs/`): o caminho e o corpo.
+fn exemplo(nome: &str) -> (String, Value) {
+    let caminho = format!(
+        "{}/tests/dados/github-docs/{nome}.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&caminho).unwrap()).unwrap();
+    (
+        v["caminho"].as_str().unwrap().to_string(),
+        v["corpo"].clone(),
+    )
+}
+
+const ANALISES: &str =
+    "/repos/dono/repo/code-scanning/analyses?ref=refs%2Fheads%2Fmain&per_page=30";
+const LINGUAGENS: &str = "/repos/dono/repo/languages";
+const SETUP: &str = "/repos/dono/repo/code-scanning/default-setup";
+
+/// Uma análise do exemplo do GitHub com a data e o erro trocados.
+fn analise(data: &str, erro: &str) -> Value {
+    let (_, corpo) = exemplo("analises");
+    let mut a = corpo[0].clone();
+    a["created_at"] = json!(data);
+    a["error"] = json!(erro);
+    a
+}
+
+/// `default-setup` sem configuração (o exemplo do GitHub com `state` trocado), Python no repositório.
+fn sem_default_setup(analises: Value) -> ClienteFalso {
+    let (_, mut setup) = exemplo("default-setup");
+    setup["state"] = json!("not-configured");
+    let (_, linguagens) = exemplo("linguagens");
+    tudo_certo("public")
+        .com(SETUP, 200, setup)
+        .com(ANALISES, 200, analises)
+        .com(LINGUAGENS, 200, linguagens)
+}
+
+fn evidencias(r: &Rodada, regra: &str) -> Vec<String> {
+    r.avaliacao
+        .criticas
+        .iter()
+        .filter(|c| c.critica.regra == regra)
+        .map(|c| c.critica.evidencia.em(repoguard::i18n::Idioma::En))
+        .collect()
+}
+
+const CS: &str = "github.code-scanning-disabled";
+
+#[test]
+fn default_setup_configurado_nao_pede_mais_nada() {
+    let r = rodar(tudo_certo("public"), None, Perfil::Padrao);
+    assert!(r.regras().is_empty(), "{:?}", r.regras());
+    assert!(r.cliente.pediu(SETUP));
+    assert!(!r.cliente.pediu(&format!("{R}/code-scanning/analyses")));
+    assert!(!r.cliente.pediu(LINGUAGENS));
+}
+
+#[test]
+fn analise_por_workflow_proprio_nao_e_achado() {
+    // 10 e 90 dias antes de 2026-12-13: conta, de qualquer ferramenta, e as linguagens nem são pedidas.
+    for data in ["2026-12-03T15:05:21Z", "2026-09-14T00:00:00Z"] {
+        let mut a = analise(data, "");
+        a["tool"]["name"] = json!("Outra ferramenta");
+        let r = rodar(sem_default_setup(json!([a])), None, Perfil::Padrao);
+        assert!(r.regras().is_empty(), "{data}: {:?}", r.regras());
+        assert!(r.avaliacao.nao_verificados.is_empty(), "{data}");
+        assert!(!r.cliente.pediu(LINGUAGENS));
+    }
+    // A mais nova sem erro vale, mesmo com falhas depois dela.
+    let r = rodar(
+        sem_default_setup(json!([
+            analise("2026-12-12T00:00:00Z", "falhou"),
+            analise("2026-12-01T00:00:00Z", "")
+        ])),
+        None,
+        Perfil::Padrao,
+    );
+    assert!(r.regras().is_empty(), "{:?}", r.regras());
+
+    let r = rodar(
+        sem_default_setup(json!([analise("2026-09-13T23:00:00Z", "")])),
+        None,
+        Perfil::Padrao,
+    );
+    assert_eq!(r.regras(), vec![CS]);
+    assert!(
+        evidencias(&r, CS)[0].contains("91 days ago"),
+        "{:?}",
+        evidencias(&r, CS)
+    );
+    assert_eq!(r.avaliacao.pode_publicar, Some(PodePublicar::Nao));
+
+    // Sem análise: 404 `no analysis found`, lista vazia, ou só análises com erro.
+    for c in [
+        sem_default_setup(json!([])).com(ANALISES, 404, json!({"message": "no analysis found"})),
+        sem_default_setup(json!([])),
+        sem_default_setup(json!([analise("2026-12-12T00:00:00Z", "falhou")])),
+    ] {
+        let r = rodar(c, None, Perfil::Padrao);
+        assert_eq!(r.regras(), vec![CS]);
+        assert!(
+            evidencias(&r, CS)[0].contains("no successful"),
+            "{:?}",
+            evidencias(&r, CS)
+        );
+        assert!(
+            r.avaliacao.nao_verificados.is_empty(),
+            "{:?}",
+            r.nv_motivos()
+        );
+    }
+
+    // Sem linguagem do CodeQL: não se aplica.
+    for linguagens in [json!({}), json!({"Shell": 10, "Dockerfile": 3, "PHP": 9})] {
+        let c = sem_default_setup(json!([])).com(LINGUAGENS, 200, linguagens);
+        let r = rodar(c, None, Perfil::Padrao);
+        assert!(r.regras().is_empty(), "{:?}", r.regras());
+        assert!(r.avaliacao.nao_verificados.is_empty());
+    }
+
+    // Repositório privado, relatório privado: não roda.
+    let r = rodar(tudo_certo("private"), None, Perfil::Producao);
+    assert!(!r.cliente.pediu(&format!("{R}/code-scanning")));
+    assert!(!r.cliente.pediu(LINGUAGENS));
+}
+
+#[test]
+fn analise_na_branch_padrao_com_barra_vai_codificada() {
+    let mut repo = repo_json("public", true);
+    repo["default_branch"] = json!("release/v1");
+    let c = sem_default_setup(json!([])).com(R, 200, repo);
+    let r = rodar(c, None, Perfil::Padrao);
+    assert!(r.cliente.pediu(&format!(
+        "{R}/code-scanning/analyses?ref=refs%2Fheads%2Frelease%2Fv1&per_page=30"
+    )));
+}
+
+#[test]
+fn analise_de_codigo_sem_prova_fica_nao_verificada() {
+    let proibido = json!({"message": "Resource not accessible by personal access token"});
+    let recente = json!([analise("2026-12-01T00:00:00Z", "")]);
+    // `default-setup` ilegível mas análise recente: está provado.
+    let c = sem_default_setup(recente).com(SETUP, 403, proibido.clone());
+    let r = rodar(c, None, Perfil::Padrao);
+    assert!(r.regras().is_empty() && r.avaliacao.nao_verificados.is_empty());
+
+    let casos: Vec<(ClienteFalso, &str)> = vec![
+        (
+            sem_default_setup(json!([])).com(SETUP, 403, proibido.clone()),
+            "Administration: read",
+        ),
+        (
+            sem_default_setup(json!([])).com(ANALISES, 403, proibido.clone()),
+            "Code scanning alerts: read",
+        ),
+        (
+            // 404 que não fala de análise não é prova.
+            sem_default_setup(json!([])).com(ANALISES, 404, json!({"message": "Not Found"})),
+            "Code scanning alerts: read",
+        ),
+        (
+            sem_default_setup(json!([])).com(SETUP, 200, json!({"state": "outro"})),
+            "state",
+        ),
+        (sem_default_setup(json!({"x": 1})), "analyses"),
+        (
+            sem_default_setup(json!([analise("2026-12-15T00:00:00Z", "")])),
+            "created_at",
+        ),
+        (
+            sem_default_setup(json!([analise("ontem", "")])),
+            "created_at",
+        ),
+        (
+            sem_default_setup(json!([])).com(LINGUAGENS, 200, json!([1])),
+            "languages",
+        ),
+        (
+            sem_default_setup(json!([])).com(LINGUAGENS, 403, proibido.clone()),
+            "Metadata: read",
+        ),
+    ];
+    for (c, parte) in casos {
+        let r = rodar(c, None, Perfil::Padrao);
+        assert!(r.regras().is_empty(), "{parte}: {:?}", r.regras());
+        let motivos = r.nv_motivos();
+        assert!(
+            motivos.iter().any(|m| m.contains(parte)),
+            "{parte}: {motivos:?}"
+        );
+        assert_eq!(r.avaliacao.pode_publicar, Some(PodePublicar::NaoVerificado));
+    }
+
+    // Uma data de amanhã (fuso) ainda vale.
+    let c = sem_default_setup(json!([analise("2026-12-14T01:00:00Z", "")]));
+    let r = rodar(c, None, Perfil::Padrao);
+    assert!(r.regras().is_empty() && r.avaliacao.nao_verificados.is_empty());
+
+    // Página cheia só de falhas recentes: pode haver uma análise boa na página seguinte.
+    let link = format!(r#"<https://api.github.com{ANALISES}&page=2>; rel="next""#);
+    let c = sem_default_setup(json!([])).com_resposta(
+        ANALISES,
+        pagina(
+            json!([analise("2026-12-12T00:00:00Z", "falhou")]),
+            Some(link),
+        ),
+    );
+    let r = rodar(c, None, Perfil::Padrao);
+    assert!(r.regras().is_empty(), "{:?}", r.regras());
+    assert!(
+        r.nv_motivos()
+            .iter()
+            .any(|m| m.contains("more analyses than one page"))
+    );
+}
+
+#[test]
+fn analise_de_codigo_em_privado_com_public_e_limite_de_visibilidade() {
+    let recusa = json!({"message": "Code Security must be enabled for this repository to use code scanning."});
+    let c = tudo_certo("private")
+        .com(SETUP, 403, recusa.clone())
+        .com(ANALISES, 403, recusa.clone())
+        .com(LINGUAGENS, 200, json!({"Rust": 1}));
+    let r = rodar(c, Some(Visibilidade::Publica), Perfil::Padrao);
+    assert!(r.regras().is_empty(), "{:?}", r.regras());
+    let motivos = r.nv_motivos();
+    assert!(
+        motivos
+            .iter()
+            .any(|m| m.contains("only on public repositories")),
+        "{motivos:?}"
+    );
+    assert!(
+        !motivos.iter().any(|m| m.contains("Code scanning alerts")),
+        "{motivos:?}"
+    );
+}
+
+const CHAVES: &str = "/repos/dono/repo/keys?per_page=100";
+const GANCHOS: &str = "/repos/dono/repo/hooks?per_page=100";
+
+fn chave(id: u64, so_leitura: bool) -> Value {
+    let (_, corpo) = exemplo("chaves");
+    let mut k = corpo[0].clone();
+    k["id"] = json!(id);
+    k["read_only"] = json!(so_leitura);
+    k["title"] = json!("TITULO-SECRETO-DA-CHAVE");
+    k["added_by"] = json!("LOGIN-DE-QUEM-ADICIONOU");
+    k
+}
+
+#[test]
+fn chave_de_deploy_com_escrita() {
+    let c = tudo_certo("private").com(
+        CHAVES,
+        200,
+        json!([chave(11, false), chave(12, true), chave(13, false)]),
+    );
+    let r = rodar(c, None, Perfil::Padrao);
+    assert_eq!(
+        r.regras(),
+        vec!["github.deploy-key-write", "github.deploy-key-write"]
+    );
+    assert_eq!(
+        evidencias(&r, "github.deploy-key-write"),
+        vec![
+            "deploy key 11 has write access",
+            "deploy key 13 has write access"
+        ]
+    );
+}
+
+#[test]
+fn chave_so_leitura() {
+    let mut desligada = chave(14, false);
+    desligada["enabled"] = json!(false);
+    let c = tudo_certo("private").com(CHAVES, 200, json!([chave(12, true), desligada]));
+    let r = rodar(c, None, Perfil::Producao);
+    assert!(r.regras().is_empty(), "{:?}", r.regras());
+    assert!(r.avaliacao.nao_verificados.is_empty());
+
+    // Sem `read_only` não há prova nem de um lado nem do outro.
+    let mut sem_campo = chave(15, false);
+    sem_campo.as_object_mut().unwrap().remove("read_only");
+    let c = tudo_certo("private").com(CHAVES, 200, json!([sem_campo]));
+    let r = rodar(c, None, Perfil::Producao);
+    assert!(r.regras().is_empty(), "{:?}", r.regras());
+    assert!(r.nv_motivos().iter().any(|m| m.contains("read_only")));
+}
+
+#[test]
+fn chaves_e_webhooks_seguem_a_paginacao_e_a_lista_cortada_fica_nao_verificada() {
+    let proxima = |c: &str| format!(r#"<https://api.github.com{c}&page=2>; rel="next""#);
+    let c = tudo_certo("private")
+        .com_resposta(
+            CHAVES,
+            pagina(json!([chave(1, true)]), Some(proxima(CHAVES))),
+        )
+        .com(&format!("{CHAVES}&page=2"), 200, json!([chave(2, false)]));
+    let r = rodar(c, None, Perfil::Padrao);
+    assert_eq!(
+        evidencias(&r, "github.deploy-key-write"),
+        vec!["deploy key 2 has write access"]
+    );
+
+    let fora = r#"<https://evil.example/x>; rel="next""#.to_string();
+    for caminho in [CHAVES, GANCHOS] {
+        let c = tudo_certo("private").com_resposta(caminho, pagina(json!([]), Some(fora.clone())));
+        let r = rodar(c, None, Perfil::Padrao);
+        assert!(!r.avaliacao.nao_verificados.is_empty(), "{caminho}");
+    }
+}
+
+fn gancho(id: u64, url: &str, insecure_ssl: Value, segredo: Option<&str>) -> Value {
+    let (_, corpo) = exemplo("webhooks");
+    let mut g = corpo[0].clone();
+    g["id"] = json!(id);
+    g["config"]["url"] = json!(url);
+    g["config"]["insecure_ssl"] = insecure_ssl;
+    if let Some(s) = segredo {
+        g["config"]["secret"] = json!(s);
+    }
+    g
+}
+
+const URL_SECRETA: &str = "https://ganchos.example.invalid/SEGREDO-NO-CAMINHO";
+
+#[test]
+fn webhook_inseguro() {
+    let http = "HTTP://ganchos.example.invalid/SEGREDO-NO-CAMINHO";
+    let mut inativo = gancho(9, http, json!("1"), None);
+    inativo["active"] = json!(false);
+    let c = tudo_certo("private").com(
+        GANCHOS,
+        200,
+        json!([
+            gancho(1, http, json!("0"), Some("********")),
+            gancho(2, URL_SECRETA, json!("1"), Some("********")),
+            gancho(3, URL_SECRETA, json!(0), None),
+            gancho(4, URL_SECRETA, json!("0"), Some("")),
+            gancho(5, http, json!(1), None),
+            gancho(6, URL_SECRETA, json!("0"), Some("********")),
+            inativo,
+        ]),
+    );
+    let r = rodar(c, None, Perfil::Padrao);
+    assert_eq!(
+        evidencias(&r, "github.insecure-webhook"),
+        vec![
+            "webhook 1: url: http",
+            "webhook 2: insecure_ssl: 1",
+            "webhook 3: secret: none",
+            "webhook 4: secret: none",
+            "webhook 5: url: http; insecure_ssl: 1; secret: none",
+        ]
+    );
+    assert!(
+        r.avaliacao.nao_verificados.is_empty(),
+        "{:?}",
+        r.nv_motivos()
+    );
+}
+
+#[test]
+fn webhook_incompleto_fica_nao_verificado() {
+    let segredo = Some("********");
+    let mut sem_config = gancho(1, URL_SECRETA, json!("0"), segredo);
+    sem_config.as_object_mut().unwrap().remove("config");
+    let mut sem_url = gancho(2, URL_SECRETA, json!("0"), segredo);
+    sem_url["config"].as_object_mut().unwrap().remove("url");
+    let mut sem_ssl = gancho(3, URL_SECRETA, json!("0"), segredo);
+    sem_ssl["config"]
+        .as_object_mut()
+        .unwrap()
+        .remove("insecure_ssl");
+    let mut segredo_numero = gancho(4, URL_SECRETA, json!("0"), None);
+    segredo_numero["config"]["secret"] = json!(5);
+    for g in [
+        sem_config,
+        sem_url,
+        sem_ssl,
+        segredo_numero,
+        gancho(5, URL_SECRETA, json!("2"), segredo),
+        gancho(6, "ftp://ganchos.example.invalid/x", json!("0"), segredo),
+    ] {
+        let c = tudo_certo("private").com(GANCHOS, 200, json!([g.clone()]));
+        let r = rodar(c, None, Perfil::Padrao);
+        assert!(r.regras().is_empty(), "{g}: {:?}", r.regras());
+        assert_eq!(r.avaliacao.nao_verificados.len(), 1, "{g}");
+    }
+    // Sem `active`, conta como ligado.
+    let mut sem_active = gancho(7, URL_SECRETA, json!("0"), None);
+    sem_active.as_object_mut().unwrap().remove("active");
+    let c = tudo_certo("private").com(GANCHOS, 200, json!([sem_active]));
+    let r = rodar(c, None, Perfil::Padrao);
+    assert_eq!(r.regras(), vec!["github.insecure-webhook"]);
+}
+
+#[test]
+fn url_de_webhook_titulo_de_chave_e_login_nao_saem_em_nenhum_formato() {
+    let d = tempfile::tempdir().unwrap();
+    let eco = json!({
+        "message": format!("Bad {URL_SECRETA} TITULO-SECRETO-DA-CHAVE LOGIN-DE-QUEM-ADICIONOU")
+    });
+    let listas = |status: u16| {
+        let corpo = |lista: Value| if status == 200 { lista } else { eco.clone() };
+        tudo_certo("public")
+            .com(
+                GANCHOS,
+                status,
+                corpo(json!([
+                    gancho(1, URL_SECRETA, json!("1"), None),
+                    gancho(2, URL_SECRETA, json!("x"), None),
+                ])),
+            )
+            .com(CHAVES, status, corpo(json!([chave(11, false)])))
+            .com(
+                &format!("{R}/collaborators?affiliation=all&per_page=100"),
+                status,
+                corpo(json!([
+                    {"login": "LOGIN-DE-QUEM-ADICIONOU", "permissions": {"push": true}}
+                ])),
+            )
+    };
+    for status in [200, 403, 422] {
+        let mut o = opcoes(d.path(), Some("dono/repo"));
+        o.perfil = Some(Perfil::Producao);
+        let (_, r) = check(&o, listas(status), true);
+        let mut saidas = todas_as_saidas(&r);
+        saidas.push(format!("{:?}", r.resultados));
+        for s in saidas {
+            for proibido in [
+                "SEGREDO-NO-CAMINHO",
+                "ganchos.example",
+                "TITULO-SECRETO",
+                "LOGIN-DE-QUEM",
+                "ssh-rsa",
+            ] {
+                assert!(!s.contains(proibido), "{status}: {proibido} vazou:\n{s}");
+            }
+        }
+    }
+}
+
+#[test]
+fn sha_nao_exigido() {
+    let permissoes = format!("{R}/actions/permissions");
+    let (_, mut exemplo_de_permissoes) = exemplo("permissoes-actions");
+    exemplo_de_permissoes["sha_pinning_required"] = json!(false);
+    let c = tudo_certo("private").com(&permissoes, 200, exemplo_de_permissoes);
+    let r = rodar(c, None, Perfil::Padrao);
+    assert_eq!(r.regras(), vec!["github.sha-pinning-not-required"]);
+
+    // Actions desligadas ou só locais: não há o que exigir.
+    for corpo in [
+        json!({"enabled": false}),
+        json!({"enabled": true, "allowed_actions": "local_only", "sha_pinning_required": false}),
+    ] {
+        let c = tudo_certo("private").com(&permissoes, 200, corpo);
+        let r = rodar(c, None, Perfil::Padrao);
+        assert!(r.regras().is_empty(), "{:?}", r.regras());
+        assert!(r.avaliacao.nao_verificados.is_empty());
+    }
+    // Campo ausente, tipo errado ou valor desconhecido: nem achado nem `ok`.
+    for corpo in [
+        json!({"enabled": true, "allowed_actions": "all"}),
+        json!({"enabled": true, "allowed_actions": "all", "sha_pinning_required": "false"}),
+        json!({"allowed_actions": "all", "sha_pinning_required": false}),
+        json!({"enabled": true, "allowed_actions": "novo", "sha_pinning_required": false}),
+    ] {
+        let c = tudo_certo("private").com(&permissoes, 200, corpo.clone());
+        let r = rodar(c, None, Perfil::Producao);
+        assert!(r.regras().is_empty(), "{corpo}: {:?}", r.regras());
+        assert_eq!(r.avaliacao.nao_verificados.len(), 1, "{corpo}");
+        assert_eq!(r.avaliacao.veredito, Veredito::NaoVerificado);
+    }
+}
+
+const OUTSIDE: &str = "/repos/dono/repo/collaborators?affiliation=outside&per_page=100";
+const TODOS_COL: &str = "/repos/dono/repo/collaborators?affiliation=all&per_page=100";
+const COL: &str = "github.outside-collaborators";
+
+fn colaborador(login: &str, push: bool) -> Value {
+    let (_, corpo) = exemplo("colaboradores");
+    let mut c = corpo[0].clone();
+    c["login"] = json!(login);
+    c["permissions"]["push"] = json!(push);
+    c
+}
+
+fn de_organizacao(lista: Value) -> ClienteFalso {
+    let mut repo = repo_json("private", true);
+    repo["owner"]["type"] = json!("Organization");
+    tudo_certo("private")
+        .com(R, 200, repo)
+        .com(OUTSIDE, 200, lista)
+}
+
+#[test]
+fn colaboradores_externos() {
+    let c = de_organizacao(json!([
+        colaborador("a", true),
+        colaborador("b", true),
+        colaborador("c", false)
+    ]));
+    let r = rodar(c, None, Perfil::Padrao);
+    assert_eq!(r.regras(), vec![COL]);
+    assert_eq!(
+        evidencias(&r, COL),
+        vec!["outside collaborators with write access: 2"]
+    );
+    assert_eq!(r.avaliacao.veredito, Veredito::Seguro);
+
+    let r = rodar(de_organizacao(json!([])), None, Perfil::Producao);
+    assert!(r.regras().is_empty() && r.avaliacao.nao_verificados.is_empty());
+
+    // Conta pessoal: todos menos o dono, sem diferenciar maiúsculas.
+    let c = tudo_certo("private").com(
+        TODOS_COL,
+        200,
+        json!([colaborador("DONO", true), colaborador("outra", true)]),
+    );
+    let r = rodar(c, None, Perfil::Padrao);
+    assert_eq!(
+        evidencias(&r, COL),
+        vec!["outside collaborators with write access: 1"]
+    );
+    assert!(!r.cliente.pediu(OUTSIDE));
+
+    // Lista cortada: "pelo menos".
+    let fora = r#"<https://evil.example/x>; rel="next""#.to_string();
+    let c = tudo_certo("private").com_resposta(
+        TODOS_COL,
+        pagina(json!([colaborador("outra", true)]), Some(fora.clone())),
+    );
+    let r = rodar(c, None, Perfil::Padrao);
+    assert_eq!(
+        evidencias(&r, COL),
+        vec!["outside collaborators with write access: at least 1"]
+    );
+    // Cortada sem ninguém contado: não há prova de que não há.
+    let c = tudo_certo("private").com_resposta(TODOS_COL, pagina(json!([]), Some(fora)));
+    let r = rodar(c, None, Perfil::Padrao);
+    assert!(r.regras().is_empty());
+    assert_eq!(r.avaliacao.nao_verificados.len(), 1);
+
+    // Sem `permissions`, sem prova.
+    let mut sem = colaborador("outra", true);
+    sem.as_object_mut().unwrap().remove("permissions");
+    let c = tudo_certo("private").com(TODOS_COL, 200, json!([sem]));
+    let r = rodar(c, None, Perfil::Padrao);
+    assert!(r.regras().is_empty(), "{:?}", r.regras());
+    assert!(r.nv_motivos().iter().any(|m| m.contains("permissions")));
+}
+
+#[test]
+fn sem_administrador() {
+    for (status, mensagem) in [
+        (403, "Resource not accessible by personal access token"),
+        (404, "Not Found"),
+    ] {
+        let corpo = json!({"message": mensagem});
+        let c = tudo_certo("private")
+            .com(R, 200, repo_json("private", false))
+            .com(CHAVES, status, corpo.clone())
+            .com(GANCHOS, status, corpo.clone());
+        let r = rodar(c, None, Perfil::Producao);
+        assert!(r.regras().is_empty(), "{:?}", r.regras());
+        let motivos = r.nv_motivos();
+        for (caminho, permissao) in [
+            ("/repos/dono/repo/keys", "Administration: read"),
+            ("/repos/dono/repo/hooks", "Webhooks: read"),
+        ] {
+            assert!(
+                motivos
+                    .iter()
+                    .any(|m| m.contains(caminho) && m.contains(permissao)),
+                "{status} {caminho}: {motivos:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn email_privado_e_item_para_conferir() {
+    let email = |r: &Rodada| {
+        textos_de_conferir(r)
+            .into_iter()
+            .filter(|t| t.contains("Keep my email addresses private"))
+            .collect::<Vec<_>>()
+    };
+    let r = rodar(tudo_certo("public"), None, Perfil::Padrao);
+    let itens = email(&r);
+    assert_eq!(itens.len(), 1, "{itens:?}");
+    assert!(
+        itens[0].contains("https://github.com/settings/emails"),
+        "{itens:?}"
+    );
+    assert!(itens[0].contains("personal address"), "{itens:?}");
+    let r = rodar(tudo_certo("private"), None, Perfil::Padrao);
+    assert!(email(&r).is_empty());
+}
+
+/// As formas das respostas que o GitHub deu a um admin deste próprio projeto em 22/12/2026: `default-setup`
+/// `not-configured` com workflow próprio ativo, análises recentes com `error` vazio, listas vazias,
+/// `sha_pinning_required: false` e o dono na lista de colaboradores.
+#[test]
+fn respostas_de_um_repositorio_com_codeql_proprio_so_apontam_o_sha() {
+    let analise_real =
+        |data: &str| json!({"created_at": data, "error": "", "tool": {"name": "CodeQL"}});
+    let c = tudo_certo("public")
+        .com(SETUP, 200, json!({"state": "not-configured"}))
+        .com(
+            ANALISES,
+            200,
+            json!([
+                analise_real("2026-12-22T17:27:59Z"),
+                analise_real("2026-12-22T12:51:50Z"),
+                analise_real("2026-12-22T12:46:31Z")
+            ]),
+        )
+        .com(
+            &format!("{R}/actions/permissions"),
+            200,
+            json!({"enabled": true, "allowed_actions": "all", "sha_pinning_required": false}),
+        )
+        .com(
+            TODOS_COL,
+            200,
+            json!([{"login": "dono", "role_name": "admin", "permissions": {"push": true}}]),
+        );
+    let d = tempfile::tempdir().unwrap();
+    let cliente: Arc<dyn ClienteHttp> = Arc::new(c);
+    let acesso = move || Acesso {
+        cliente: Arc::clone(&cliente),
+        token: Some(token()),
+    };
+    let dia = NaiveDate::from_ymd_opt(2026, 12, 22).unwrap();
+    let r = executar_github_check(&opcoes(d.path(), Some("dono/repo")), dia, &acesso).unwrap();
+    let regras: Vec<&str> = r
+        .avaliacao
+        .criticas
+        .iter()
+        .map(|c| c.critica.regra.as_str())
+        .collect();
+    assert_eq!(regras, vec!["github.sha-pinning-not-required"]);
+    assert!(r.avaliacao.nao_verificados.is_empty());
+    assert_eq!(r.conferir_a_mao.len(), 1);
+    assert!(renderizar(&r, Formato::Texto).contains("Keep my email addresses private"));
 }

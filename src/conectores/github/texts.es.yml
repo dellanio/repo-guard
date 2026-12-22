@@ -81,6 +81,31 @@ github.human-review:
   why: "Sin revisión obligatoria, cualquiera con acceso de escritura fusiona sin una segunda lectura."
   how_to_fix: "Exija al menos una aprobación de PR en la regla de protección de la rama."
 
+github.code-scanning-disabled:
+  title: "Sin code scanning activo"
+  why: "Sin code scanning, los fallos que un análisis del código detectaría llegan al repositorio publicado sin aviso."
+  how_to_fix: "En Settings > Advanced Security, en CodeQL analysis, elija Set up > Default, o añada un workflow de code scanning que se ejecute en la rama predeterminada."
+
+github.deploy-key-write:
+  title: "Clave de despliegue con escritura"
+  why: "La clave de despliegue no caduca ni está ligada a una persona: quien la copie puede hacer push al repositorio."
+  how_to_fix: "En Settings > Deploy keys, elimine la clave y vuelva a añadirla sin Allow write access, o quítela."
+
+github.insecure-webhook:
+  title: "Webhook inseguro"
+  why: "Un webhook por http, sin verificación TLS o sin secreto permite leer o falsificar la entrega en el camino."
+  how_to_fix: "En Settings > Webhooks, edite el webhook: use una URL https, mantenga activada la verificación SSL y defina un secreto que el receptor compruebe."
+
+github.sha-pinning-not-required:
+  title: "Actions sin exigencia de SHA"
+  why: "Una etiqueta o rama de una action puede moverse a otro código; un SHA de commit completo, no."
+  how_to_fix: "En Settings > Actions > General, active Require actions to be pinned to a full-length commit SHA."
+
+github.outside-collaborators:
+  title: "Colaboradores externos con escritura"
+  why: "Personas ajenas a la organización, o distintas del dueño en un repositorio personal, pueden cambiar el código."
+  how_to_fix: "En Settings > Collaborators (Collaborators and teams en un repositorio de organización), quite el acceso que ya no sea necesario."
+
 github.history-outside-git:
   title: "Se expondría historial que está fuera de Git"
   why: "Hacer público el repositorio expone issues, PRs, comentarios y registros de Actions que Git no almacena."
@@ -169,3 +194,21 @@ messages:
   github.area_count: "recuento de {endpoint}"
   github.ev_plan_unknown: "repositorio privado: GitHub indica que su plan no aplica protección ni rulesets"
   github.fix_after_publish: "ejecute `repoguard github check --public` de nuevo justo después de que el repositorio sea público"
+  github.area_code_scanning: "configuración predeterminada de code scanning"
+  github.area_code_scanning_analyses: "análisis de code scanning de la rama {branch}"
+  github.area_languages: "lenguajes del repositorio"
+  github.area_deploy_keys: "claves de despliegue"
+  github.area_webhooks: "webhooks del repositorio"
+  github.area_actions_permissions: "permisos de Actions (fijación por SHA)"
+  github.area_collaborators: "colaboradores con acceso de escritura"
+  github.area_commit_email: "el ajuste Keep my email addresses private de su cuenta"
+  github.commit_email_public: "sin él, las fusiones hechas en el sitio pueden registrar su correo personal en el historial público; repo-guard no puede leer este ajuste: actívelo en https://github.com/settings/emails"
+  github.field_unreadable: "la API devolvió {field} en un formato que repo-guard no puede leer"
+  github.ev_code_scanning_none: "{branch}: configuración predeterminada no activada y ningún análisis de code scanning correcto en los últimos {days} días"
+  github.ev_code_scanning_old: "{branch}: configuración predeterminada no activada; último análisis de code scanning correcto hace {days} días"
+  github.ev_deploy_key: "la clave de despliegue {id} tiene acceso de escritura"
+  github.ev_collaborators: "colaboradores externos con acceso de escritura: {count}"
+  github.ev_collaborators_min: "colaboradores externos con acceso de escritura: al menos {count}"
+  github.ev_webhook: "webhook {id}: {reasons}"
+  github.ev_sha_pinning: "sha_pinning_required: false"
+  github.analyses_truncated: "hay más análisis de los que caben en una página, y ninguno de los leídos fue correcto"

@@ -9,6 +9,7 @@
 pub mod alvo;
 pub mod api;
 pub mod http;
+mod protecoes;
 
 use crate::i18n::{Msg, msg};
 use crate::modelo::{
@@ -17,7 +18,9 @@ use crate::modelo::{
 use crate::validador::{Contexto, SaidaValidador, Validador};
 use alvo::Alvo;
 use api::{Api, Contagem, Falha, Lido, Lista};
+use chrono::NaiveDate;
 use http::{ClienteHttp, ErroHttp, Token, VERSAO_API};
+use protecoes::verificar_protecoes;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -148,6 +151,7 @@ pub fn preparar(alvo: &Alvo, cliente: Arc<dyn ClienteHttp>, token: Option<Token>
             token: token.clone(),
             estado: Estado::Falhou(motivo),
             como_resolver: como,
+            hoje: crate::scan::hoje_utc(),
         }),
         nota: msg::github_not_validated_failed(alvo),
         visibilidade: None,
@@ -204,6 +208,7 @@ pub fn preparar(alvo: &Alvo, cliente: Arc<dyn ClienteHttp>, token: Option<Token>
             token,
             estado: Estado::Pronto(Box::new(repo)),
             como_resolver: msg::github_fix_retry(),
+            hoje: crate::scan::hoje_utc(),
         }),
         nota,
         visibilidade,
@@ -258,9 +263,17 @@ pub struct Github {
     token: Option<Token>,
     estado: Estado,
     como_resolver: Msg,
+    /// A data contra a qual se mede a idade do que foi lido.
+    hoje: NaiveDate,
 }
 
 impl Github {
+    /// A mesma data do relatório; sem isto vale o dia de hoje em UTC.
+    pub fn na_data(mut self, hoje: NaiveDate) -> Github {
+        self.hoje = hoje;
+        self
+    }
+
     /// Como resolver o `not_verified` inteiro (quando a consulta inicial falhou).
     pub fn como_resolver(&self) -> &Msg {
         &self.como_resolver
@@ -297,6 +310,7 @@ impl Validador for Github {
                     &api,
                     repo,
                     ctx.visibilidade == Visibilidade::Publica,
+                    self.hoje,
                 ))
             }
         }
@@ -416,7 +430,7 @@ struct Verificacao<'a> {
 }
 
 /// Lê tudo o que §4.5 pede. `publico` liga as leituras das regras `pub`, do inventário e da armadilha.
-pub fn verificar(api: &Api, repo: &Repositorio, publico: bool) -> SaidaValidador {
+pub fn verificar(api: &Api, repo: &Repositorio, publico: bool, hoje: NaiveDate) -> SaidaValidador {
     let mut v = Verificacao {
         api,
         repo,
@@ -437,6 +451,7 @@ pub fn verificar(api: &Api, repo: &Repositorio, publico: bool) -> SaidaValidador
         v.releases_imutaveis();
         v.inventario_e_armadilha();
     }
+    verificar_protecoes(&mut v, hoje);
     v.saida
 }
 

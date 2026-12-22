@@ -225,6 +225,7 @@ pub fn executar_github_check(
         nota,
         visibilidade: vis_api,
     } = github::etapa(alvo.as_deref(), acesso).map_err(ErroScan::Github)?;
+    let validador = validador.map(|g| g.na_data(hoje));
     let (visibilidade, visibilidade_informada, obs) =
         visibilidade_efetiva(o.visibilidade, cfg.visibilidade, vis_api);
     let perfil = o.perfil.or(cfg.perfil).unwrap_or(Perfil::Padrao);
@@ -316,6 +317,7 @@ pub fn executar_scan_completo(
         nota: nota_github,
         visibilidade: vis_api,
     } = github::etapa(o.github.as_deref(), acesso).map_err(ErroScan::Github)?;
+    let github = github.map(|g| g.na_data(hoje));
     let denylist = carregar_denylist()?;
     let escopo = montar_escopo(&o.caminho, &cfg.ignorados).map_err(ErroScan::Escopo)?;
     let stacks = stack::detectar(&escopo);

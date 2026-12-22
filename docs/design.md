@@ -348,11 +348,13 @@ catalog and `repoguard explain <rule>` prints the full text of any rule, with it
   available; otherwise it reports "certificate read, signature not cryptographically verified" as partial
   `not_verified`. repo-guard never downloads `apksigner`.
 - **GitHub** reads branch protection together with effective rulesets, `security_and_analysis`, Dependabot
-  alerts, the Actions token permission, fork pull request approval, self-hosted runners, release-tag rules and
-  Immutable Releases. A setting that cannot be read is `not_verified` and names the missing permission. A
-  repository that is not given, or that does not exist, ends the report with a note and does not change the
-  verdict. The token comes from `GH_TOKEN`, `GITHUB_TOKEN` or `gh auth token`, needs read access only and
-  never appears in logs or reports.
+  alerts, the Actions token permission, fork pull request approval, self-hosted runners, release-tag rules,
+  Immutable Releases, deploy keys, repository webhooks, the SHA pinning requirement, outside collaborators and,
+  in a public report, code scanning on the default branch (default setup, or a recent analysis from any tool).
+  Organization webhooks and secrets are not read. A setting that cannot be read is `not_verified` and names the
+  missing permission. A repository that is not given, or that does not exist, ends the report with a note and
+  does not change the verdict. The token comes from `GH_TOKEN`, `GITHUB_TOKEN` or `gh auth token`, is only used
+  to read (listing collaborators needs push access) and never appears in logs or reports.
 
 When a value that the connector needs comes from outside the repository (`${VAR}`, `process.env`, an include
 outside the root, a secret manager), that single item is never `ok`: it becomes a `manual_review` entry with
