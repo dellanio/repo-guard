@@ -448,3 +448,12 @@ fn enderecos_de_servico_do_github_nao_acusam() {
     acusa(&format!("contato {pessoa}"), EMAIL);
     assert!(!email_de_servico(&pessoa));
 }
+
+#[test]
+fn atalhos_do_emulador_android_nao_acusam() {
+    ignora("http://10.0.2.2:8080");
+    ignora("http://10.0.3.2:8080");
+    for v in [["10.0", ".2.3"].concat(), ["10.0", ".4.2"].concat()] {
+        acusa(&format!("host {v}"), IP);
+    }
+}
