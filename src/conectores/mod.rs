@@ -61,6 +61,9 @@ pub mod rastro_ia;
 /// Público para os testes do parser e do mapeamento do relatório do Gitleaks.
 #[path = "secrets/mod.rs"]
 pub mod segredos;
+/// Público para os testes do detector puro de caracteres invisíveis.
+#[path = "hidden-text/mod.rs"]
+pub mod texto_invisivel;
 
 /// O modelo só compila nos testes, para não envelhecer sem aviso; nunca é registrado.
 #[cfg(test)]
