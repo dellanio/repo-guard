@@ -1231,3 +1231,247 @@ fn grande_nos_limites_em_utf16_no_historico_e_em_note() {
         [linha_da_nota]
     );
 }
+
+// ---------------------------------------------------------------------------------------------------
+// Arquivos que o Gitleaks 8.30.1 ignora pelo nome ou pelos primeiros bytes (REPOGUARD_TEST_TOOLS=1)
+// ---------------------------------------------------------------------------------------------------
+
+/// Um nome por padrão de caminho de `[allowlist] paths` (config/gitleaks.toml da v8.30.1) que um
+/// nome de arquivo pode casar, e um por extensão que `archives.Identify` toma por compactado. Ao subir
+/// a versão do Gitleaks: releia as duas listas, atualize `src/nomes_gitleaks.rs` e esta.
+const IGNORADOS_PELO_NOME: &[&str] = &[
+    "x.gitleaks.toml",
+    "a.bmp",
+    "b.gif",
+    "c.jpg",
+    "d.jpeg",
+    "e.png",
+    "LOGO.SVG",
+    "f.tif",
+    "g.tiff",
+    "h.eot",
+    "i.otf",
+    "j.ttf",
+    "k.woff",
+    "l.woff2",
+    "m.doc",
+    "n.docx",
+    "o.xls",
+    "p.xlsx",
+    "notas.pdf",
+    "config.bin",
+    "q.socket",
+    "r.vsidx",
+    "s.v2",
+    "t.suo",
+    "u.wsuo",
+    "v.xdll",
+    "w.pdb",
+    "x.exe",
+    "y.gltf",
+    "go.mod",
+    "go.work",
+    "gradlew",
+    "gradlew.bat",
+    "gradle.lockfile",
+    "mvnw",
+    "mvnw.cmd",
+    "node_modules",
+    "deno.lock",
+    "npm-shrinkwrap.json",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "bower_components",
+    "angular-config.js",
+    "bootstrap.min.js",
+    "jquery-ui.js",
+    "jquery.min.js.map",
+    "plotly.js",
+    "swagger-ui.js",
+    "javascript.json",
+    "Pipfile.lock",
+    "poetry.lock",
+    "pacote-1.0.dist-info",
+    "z.gem",
+    "Database.refactorlog",
+    "a.br",
+    ".browserslistrc",
+    "a.bz2",
+    "dados.gz",
+    "a.lz4",
+    "a.lz",
+    "a.mz",
+    "a.sz",
+    "a.s2",
+    "a.xz",
+    "a.zz",
+    "a.zst",
+    "a.rar",
+    "a.7z",
+    "a.tar.txt",
+    "a.zip",
+];
+
+#[test]
+fn texto_com_nome_que_o_gitleaks_ignora_e_varrido() {
+    let Some(bin) = gitleaks("texto_com_nome_que_o_gitleaks_ignora_e_varrido") else {
+        return;
+    };
+    let r = RepoTeste::novo();
+    for (i, nome) in IGNORADOS_PELO_NOME.iter().enumerate() {
+        r.escrever(nome, format!("token={}\n", token(3_000 + i as u64)));
+    }
+    // UTF-16: a cópia em UTF-8 também muda de nome.
+    let mut utf16 = vec![0xFF, 0xFE];
+    utf16.extend(
+        format!("a=1\nb={}\n", token(2_999))
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes),
+    );
+    r.escrever("utf16.svg", utf16);
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    let perdidos: Vec<&&str> = IGNORADOS_PELO_NOME
+        .iter()
+        .filter(|n| linhas_de(&s, NO_CODIGO, n) != [1])
+        .collect();
+    assert!(perdidos.is_empty(), "perdidos: {perdidos:?}");
+    assert_eq!(linhas_de(&s, NO_CODIGO, "utf16.svg"), [2]);
+}
+
+/// Regras do Gitleaks que dependem do caminho continuam valendo, mesmo quando o nome também é um dos
+/// ignorados (`.tar.` e `.br` no meio do nome).
+#[test]
+fn regras_que_olham_o_caminho_nao_se_perdem() {
+    let Some(bin) = gitleaks("regras_que_olham_o_caminho_nao_se_perdem") else {
+        return;
+    };
+    let aleatorio = &token(4_000)[4..];
+    let senha = format!("password = \"{}\"\n", aleatorio[..16].to_lowercase());
+    let k8s = format!("kind: Secret\ndata:\n  password: {}\n", &aleatorio[..24]);
+    let nuget = format!("<add key=\"Password\" value=\"{}\" />\n", &aleatorio[..20]);
+    let php = format!("\"secret_key\" => \"sk_{}\"\n", &aleatorio[..29]);
+    let casos = [
+        ("main.tf", &senha, "hashicorp-tf-password"),
+        ("a.br.tf", &senha, "hashicorp-tf-password"),
+        ("main.tar.hcl", &senha, "hashicorp-tf-password"),
+        ("deploy.yml", &k8s, "kubernetes-secret-yaml"),
+        ("deploy.tar.yaml", &k8s, "kubernetes-secret-yaml"),
+        ("nuget.config", &nuget, "nuget-config-password"),
+        ("a.br.nuget.config", &nuget, "nuget-config-password"),
+        ("index.php", &php, "freemius-secret-key"),
+        ("a.zip.php", &php, "freemius-secret-key"),
+        ("cert.p12", &senha, "pkcs12-file"),
+        ("cert.tar.pfx", &senha, "pkcs12-file"),
+    ];
+    let r = RepoTeste::novo();
+    for (nome, conteudo, _) in casos {
+        r.escrever(nome, conteudo);
+    }
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    let perdidos: Vec<&str> = casos
+        .iter()
+        .filter(|(nome, _, regra)| {
+            !criticas(&s, NO_CODIGO).iter().any(|c| {
+                c.local.arquivo.as_deref() == Some(nome)
+                    && c.evidencia.em(Idioma::En) == format!("[REDACTED:gitleaks:{regra}]")
+            })
+        })
+        .map(|c| c.0)
+        .collect();
+    assert!(perdidos.is_empty(), "perdidos: {perdidos:?}");
+}
+
+/// O Gitleaks pula, pelos primeiros bytes, o que toma por `application/*`: o texto é varrido assim
+/// mesmo, na linha certa, pequeno, grande ou em note.
+#[test]
+fn texto_que_parece_binario_pelos_primeiros_bytes_e_varrido() {
+    let Some(bin) = gitleaks("texto_que_parece_binario_pelos_primeiros_bytes_e_varrido") else {
+        return;
+    };
+    let inicios = [
+        "%PDF-1.4",
+        "PK\u{3}\u{4}",
+        "{\\rtf1",
+        "MZ",
+        "%!PS",
+        "BZh9",
+        "SQLi",
+        "CWS",
+        "Cr24",
+        "MSCF",
+        "!<arch>",
+        "LZIP",
+    ];
+    let r = RepoTeste::novo();
+    for (i, inicio) in inicios.iter().enumerate() {
+        let t = token(5_000 + i as u64);
+        r.escrever(&format!("{i}.txt"), format!("{inicio}\nx={t}\n"));
+    }
+    r.escrever(
+        "grande.txt",
+        format!("MZ\n{}x={}\n", "a b\n".repeat(40_000), token(5_100)),
+    );
+    r.commit("um");
+    r.nota(&format!("%PDF\nx={}", token(5_200)));
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    let perdidos: Vec<&&str> = inicios
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| linhas_de(&s, NO_CODIGO, &format!("{i}.txt")) != [2])
+        .map(|(_, p)| p)
+        .collect();
+    assert!(perdidos.is_empty(), "perdidos: {perdidos:?}");
+    assert_eq!(linhas_de(&s, NO_CODIGO, "grande.txt"), [40_002]);
+    assert_eq!(linhas_de(&s, NO_HISTORICO, "refs/notes/commits"), [2]);
+}
+
+/// O que não é varrido é dito: binário e os tipos que só dão achado falso saem na cobertura, por
+/// grupo, sem mudar o veredito.
+#[test]
+fn binario_e_tipo_com_achado_falso_saem_na_cobertura() {
+    let Some(bin) = gitleaks("binario_e_tipo_com_achado_falso_saem_na_cobertura") else {
+        return;
+    };
+    let r = RepoTeste::novo();
+    r.escrever("README.md", "# x\n");
+    r.escrever("a.png", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR");
+    r.escrever("img/b.PNG", b"\0\0");
+    let t = token(6_000);
+    r.escrever("go.sum", format!("{t}\n"));
+    r.escrever("sub/go.work.sum", format!("{t}\n"));
+    r.escrever("gradle/verification-metadata.xml", format!("{t}\n"));
+    r.commit("um");
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+    assert_eq!(s.cobertura.itens_varridos, 3);
+    let fora: Vec<(String, &str)> = s
+        .cobertura
+        .fora
+        .iter()
+        .map(|f| (f.o_que.em(Idioma::En), f.motivo.chave()))
+        .collect();
+    let esperado = [
+        ("*.png (2 files)", "secrets.binary_content"),
+        ("go.sum (1 file)", "secrets.noisy_kind"),
+        ("go.work.sum (1 file)", "secrets.noisy_kind"),
+        ("verification-metadata.xml (1 file)", "secrets.noisy_kind"),
+    ];
+    assert_eq!(fora, esperado.map(|(o, m)| (o.to_string(), m)).to_vec());
+
+    let o = comum::repoguard()
+        .current_dir(r.caminho())
+        .env("REPOGUARD_DENYLIST", r.caminho().join("nao-existe.yml"))
+        .args(["scan", "--private", "--format", "json"])
+        .output()
+        .unwrap();
+    let j: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let secrets = j["validators"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["id"] == "secrets")
+        .unwrap();
+    assert_eq!(secrets["status"], "ok", "{secrets}");
+}

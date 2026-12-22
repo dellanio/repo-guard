@@ -7,7 +7,7 @@ mod comum;
 
 use comum::RepoTeste;
 use repoguard::escopo::{Escopo, montar_escopo};
-use repoguard::i18n::msg;
+use repoguard::i18n::{Idioma, msg};
 use repoguard::materializar::{
     BLOCO_GITLEAKS_BYTES, CABECALHO_DA_PARTE, CONFIGS_DE_FERRAMENTA, LIMITE_ARQUIVO_BYTES,
     LIMITE_MATERIALIZACAO_BYTES, Materializado, SOBREPOSICAO_BYTES, caminho_da_ferramenta,
@@ -1040,4 +1040,123 @@ fn limite_total_nao_conta_a_sobreposicao() {
     );
     assert_eq!(origem(&m, Grupo::NaoRastreado, "b.txt").len(), 1);
     assert_eq!(m.cobertura.itens_varridos, 2);
+}
+
+// O que o Gitleaks pularia calado: nome neutro, primeira linha neutra, ou dito em `fora`.
+
+/// Nome-base do arquivo materializado da primeira origem de `arquivo` na árvore.
+fn nome_na_pasta(m: &Materializado, arquivo: &str) -> String {
+    let o = origem(m, Grupo::Rastreado, arquivo);
+    o[0].relativo_na_pasta
+        .rsplit('/')
+        .next()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn texto_ignorado_pelo_nome_ganha_nome_neutro() {
+    let casos = [
+        ("web/package-lock.json", "arquivo.txt"),
+        ("logo.SVG", "arquivo.txt"),
+        ("dados.gz", "arquivo.txt"),
+        ("a.tar.yml", "arquivo.yml"),
+        ("a.br.tf", "arquivo.tf"),
+        ("a.br.nuget.config", "nuget.config"),
+        // O nome serve: fica como está.
+        ("src/a.txt", "a.txt"),
+        ("nuget.config", "nuget.config"),
+        ("jquery.md", "jquery.md"),
+    ];
+    let r = RepoTeste::novo();
+    for (rel, _) in casos {
+        r.escrever(rel, "x\n");
+    }
+    r.commit("um");
+    let m = materializar(&escopo_de(&r), LIMITE_MATERIALIZACAO_BYTES).unwrap();
+    for (rel, nome) in casos {
+        assert_eq!(nome_na_pasta(&m, rel), nome, "{rel}");
+    }
+    assert!(m.cobertura.fora.is_empty(), "{:?}", m.cobertura.fora);
+}
+
+#[test]
+fn texto_que_parece_aplicacao_ganha_primeira_linha_neutra() {
+    // Cabe num bloco sozinho, mas não com o cabeçalho: duas partes.
+    let mut no_limite = b"MZ\n".to_vec();
+    no_limite.extend(linhas_numeradas(99_900));
+    let mut grande = b"%PDF\n".to_vec();
+    grande.extend(linhas_numeradas(150_000));
+    let r = RepoTeste::novo();
+    r.escrever("pequeno.txt", "%PDF\nx\n");
+    r.escrever("no-limite.txt", &no_limite);
+    r.escrever("grande.txt", &grande);
+    r.commit("um");
+    let m = materializar(&escopo_de(&r), LIMITE_MATERIALIZACAO_BYTES).unwrap();
+    let pequeno = origem(&m, Grupo::Rastreado, "pequeno.txt");
+    assert_eq!(pequeno.len(), 1);
+    assert!(pequeno[0].parte.unwrap().com_cabecalho);
+    assert_eq!(
+        conteudo(&m, &pequeno[0].relativo_na_pasta),
+        [CABECALHO_DA_PARTE, b"%PDF\nx\n"].concat()
+    );
+    for (nome, original, partes) in [("no-limite.txt", no_limite, 2), ("grande.txt", grande, 2)] {
+        let o = origem(&m, Grupo::Rastreado, nome);
+        assert_eq!(o.len(), partes, "{nome}");
+        for o in o {
+            let bytes = conteudo(&m, &o.relativo_na_pasta);
+            assert!(bytes.len() < BLOCO_GITLEAKS_BYTES);
+            assert!(bytes.starts_with(CABECALHO_DA_PARTE), "{nome}");
+            assert!(o.parte.unwrap().com_cabecalho);
+        }
+        let ultima = origem(&m, Grupo::Rastreado, nome).pop().unwrap();
+        assert!(
+            original
+                .ends_with(&conteudo(&m, &ultima.relativo_na_pasta)[CABECALHO_DA_PARTE.len()..])
+        );
+    }
+    assert_eq!(m.cobertura.itens_varridos, 3);
+}
+
+#[test]
+fn binario_vai_como_esta_e_o_que_nao_e_varrido_sai_em_fora() {
+    let png = b"\x89PNG\0\0x".to_vec();
+    let mut utf16 = vec![0xFF, 0xFE];
+    utf16.extend("a=1\n".encode_utf16().flat_map(u16::to_le_bytes));
+    let r = RepoTeste::novo();
+    r.escrever("a.png", &png);
+    r.escrever("sem-extensao", &png);
+    r.escrever("u.svg", &utf16);
+    r.escrever("go.sum", "x\n");
+    r.escrever("sub/go.sum", "y\n");
+    r.commit("um");
+    let m = materializar(&escopo_de(&r), LIMITE_MATERIALIZACAO_BYTES).unwrap();
+    let o = origem(&m, Grupo::Rastreado, "a.png");
+    assert_eq!(nome_na_pasta(&m, "a.png"), "a.png");
+    assert_eq!(conteudo(&m, &o[0].relativo_na_pasta), png);
+    // O UTF-16 original é binário e mantém o nome; a cópia em UTF-8 é texto e ganha o neutro.
+    let nomes: Vec<&str> = origem(&m, Grupo::Rastreado, "u.svg")
+        .iter()
+        .map(|o| o.relativo_na_pasta.rsplit('/').next().unwrap())
+        .collect();
+    assert_eq!(nomes, ["arquivo.txt", "u.svg"]);
+    assert!(origem(&m, Grupo::Rastreado, "go.sum").is_empty());
+    let fora: Vec<(String, &str)> = m
+        .cobertura
+        .fora
+        .iter()
+        .map(|f| (f.o_que.em(Idioma::En), f.motivo.chave()))
+        .collect();
+    assert_eq!(
+        fora,
+        [
+            ("*.png (1 file)".to_string(), "secrets.binary_content"),
+            (
+                "sem-extensao (1 file)".to_string(),
+                "secrets.binary_content"
+            ),
+            ("go.sum (2 files)".to_string(), "secrets.noisy_kind"),
+        ]
+    );
+    assert_eq!(m.cobertura.itens_varridos, 3);
 }

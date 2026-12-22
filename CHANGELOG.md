@@ -41,6 +41,11 @@ Changes that matter to people who use repo-guard. The format follows
   finding for it, in files, past versions and Git Notes larger than about 100,000 bytes. It is not known
   since which version. Such content is now handed to Gitleaks in overlapping parts, so `scan` may report
   more than before.
+- `secrets` missed secrets in text files that Gitleaks skips by name or by their first bytes, such as
+  `package-lock.json`, `yarn.lock`, `*.svg`, `*.pdf`, `*.bin`, `gradlew`, `*.min.js` of some libraries,
+  `*.gz` or a text starting with `MZ` or `%PDF`, and counted those files as scanned. They are now searched,
+  so `scan` may report more. `go.sum`, `go.work.sum` and `verification-metadata.xml` are still not
+  searched, because of false findings, and binary content may not be: the coverage now says both.
 
 ## [1.1.1] - 2026-12-22
 

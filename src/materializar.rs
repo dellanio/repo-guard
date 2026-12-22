@@ -21,6 +21,9 @@
 //!   conteúdo maior que um bloco vai em partes menores que ele, com `SOBREPOSICAO_BYTES` repetidos,
 //!   cada uma na sua pasta numerada, e `Origem.parte` diz onde a parte começa no original. Conteúdo
 //!   binário (NUL nos primeiros 8 KiB) vai inteiro: partido, o Gitleaks passaria a varrer o que pula.
+//! - Em `materializar_ate`, o que o Gitleaks pularia calado (`nomes_gitleaks`) é entregue com nome neutro
+//!   ou depois de uma primeira linha neutra; o binário vai como está e sai em `fora`, por grupo, como
+//!   conteúdo que pode não ter sido varrido; os tipos que só dão achado falso não vão, e saem em `fora`.
 //! - A tabela `origens` leva cada arquivo materializado de volta ao grupo, caminho e commit originais.
 //! - O blob do histórico idêntico (SHA-256) ao arquivo atual no mesmo caminho não é materializado: a
 //!   crítica do arquivo atual já cobre, e a correção dela manda limpar o histórico.
@@ -35,6 +38,7 @@
 use crate::escopo::{BlobIntroduzido, Escopo, EstadoHistorico, LIMITE_BLOB_BYTES};
 use crate::i18n::{Msg, msg};
 use crate::modelo::{Cobertura, Grupo, ItemFora, Local, NaoVerificado, Texto};
+use crate::nomes_gitleaks::{nome_neutro, parece_aplicacao, so_da_achado_falso};
 use crate::texto_utf16::para_utf8;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -105,6 +109,19 @@ pub struct Parte {
     pub com_cabecalho: bool,
 }
 
+/// Conteúdo binário pela regra do Git: um NUL nos primeiros 8 KiB.
+fn e_binario(conteudo: &[u8]) -> bool {
+    conteudo.iter().take(AMOSTRA_BINARIO).any(|&b| b == 0)
+}
+
+/// `*.ext`, ou o nome quando não há extensão.
+fn rotulo_de_binario(nome: &str) -> String {
+    match nome.rsplit_once('.') {
+        Some((antes, ext)) if !antes.is_empty() => format!("*.{}", ext.to_lowercase()),
+        _ => nome.to_string(),
+    }
+}
+
 /// Os trechos `(início, fim)` em que um conteúdo maior que um bloco é partido: cada um cabe num bloco
 /// com o cabeçalho, repete ao menos `SOBREPOSICAO_BYTES` do anterior e começa e termina numa quebra de
 /// linha quando há uma a menos de `FOLGA_DO_CORTE` do corte.
@@ -163,6 +180,10 @@ struct Montagem {
     contador: u64,
     /// Arquivos, blobs e notas materializados (cópias em UTF-8 e partes não contam).
     itens: u64,
+    /// Rótulos do binário entregue como está, para agrupar em `fora`.
+    binarios: Vec<String>,
+    /// Nomes dos arquivos não entregues por só darem achado falso, para agrupar em `fora`.
+    falsos: Vec<String>,
     estourou: bool,
     prazo: Option<Instant>,
     esgotado: bool,
@@ -196,7 +217,20 @@ impl Montagem {
         conteudo: &[u8],
         local: Local,
     ) -> Result<(), Msg> {
-        if let Some(texto) = para_utf8(conteudo) {
+        let base = local
+            .arquivo
+            .as_deref()
+            .and_then(|a| a.rsplit('/').next())
+            .unwrap_or("");
+        if nome.is_some() && so_da_achado_falso(base) {
+            self.falsos.push(base.to_string());
+            return Ok(());
+        }
+        let utf16 = para_utf8(conteudo);
+        if nome.is_some() && utf16.is_none() && e_binario(conteudo) {
+            self.binarios.push(rotulo_de_binario(base));
+        }
+        if let Some(texto) = utf16 {
             if texto.len() as u64 > LIMITE_ARQUIVO_BYTES {
                 let o_que = local.arquivo.clone().unwrap_or_default();
                 self.fora(&o_que, msg::coverage_too_large());
@@ -210,7 +244,9 @@ impl Montagem {
     }
 
     /// Grava o conteúdo inteiro ou, se não cabe num bloco do Gitleaks e não é binário, em partes
-    /// (conferindo o prazo entre elas). O limite total conta os bytes do original, sem a repetição.
+    /// (conferindo o prazo entre elas). O texto que o Gitleaks pularia pelo nome ganha um nome neutro, e
+    /// o que ele pularia pelos primeiros bytes, a primeira linha neutra. O limite total conta os bytes do
+    /// original, sem a repetição.
     fn gravar_em_partes(
         &mut self,
         pasta: &str,
@@ -219,15 +255,30 @@ impl Montagem {
         local: Local,
     ) -> Result<(), Msg> {
         self.total += conteudo.len() as u64;
-        let binario = conteudo.iter().take(AMOSTRA_BINARIO).any(|&b| b == 0);
-        if conteudo.len() <= BLOCO_GITLEAKS_BYTES || binario {
+        let binario = e_binario(conteudo);
+        let neutro = nome.filter(|_| !binario).and_then(nome_neutro);
+        let nome = neutro.as_deref().or(nome);
+        let cabecalho = !binario && parece_aplicacao(conteudo);
+        let tamanho = conteudo.len()
+            + if cabecalho {
+                CABECALHO_DA_PARTE.len()
+            } else {
+                0
+            };
+        if binario || (!cabecalho && tamanho <= BLOCO_GITLEAKS_BYTES) {
             return self.gravar_um(pasta, nome, conteudo, local, None);
         }
         let id = self.contador + 1;
         // `lido` é até onde as quebras de linha já foram contadas; `linha`, onde começa a linha ali.
         let (mut lido, mut linha, mut linhas_antes) = (0, 0, 0);
         let mut bytes = Vec::with_capacity(BLOCO_GITLEAKS_BYTES);
-        for (inicio, fim) in trechos(conteudo) {
+        // Com o cabeçalho, o que ainda cabe num bloco vai numa parte só.
+        let trechos = if tamanho <= BLOCO_GITLEAKS_BYTES {
+            vec![(0, conteudo.len())]
+        } else {
+            trechos(conteudo)
+        };
+        for (inicio, fim) in trechos {
             if self.venceu() {
                 break;
             }
@@ -244,7 +295,7 @@ impl Montagem {
                 conteudo: id,
                 linhas_antes,
                 bytes_antes_na_linha: (inicio - linha) as u64,
-                com_cabecalho: inicio > 0,
+                com_cabecalho: inicio > 0 || cabecalho,
             };
             bytes.clear();
             if parte.com_cabecalho {
@@ -344,6 +395,8 @@ pub fn materializar_ate(
         limite: limite_bytes,
         contador: 0,
         itens: 0,
+        binarios: Vec::new(),
+        falsos: Vec::new(),
         estourou: false,
         prazo,
         esgotado: false,
@@ -495,6 +548,17 @@ pub fn materializar_ate(
             msg::scan_materialization_timeout_fix(),
         ));
     }
+    for (rotulos, motivo) in [
+        (m.binarios, msg::secrets_binary_content()),
+        (m.falsos, msg::secrets_noisy_kind()),
+    ] {
+        for (rotulo, n) in agrupar_rotulos(rotulos) {
+            m.fora.push(ItemFora {
+                o_que: Texto::Msg(msg::secrets_skipped_group(n, rotulo)),
+                motivo: motivo.clone(),
+            });
+        }
+    }
     let cobertura = Cobertura {
         itens_varridos: m.itens,
         fora: m.fora,
@@ -602,6 +666,8 @@ pub fn materializar_arvore(
         limite: limite_bytes,
         contador: 0,
         itens: 0,
+        binarios: Vec::new(),
+        falsos: Vec::new(),
         estourou: false,
         prazo,
         esgotado: false,
