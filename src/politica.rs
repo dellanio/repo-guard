@@ -3,6 +3,7 @@
 //! código de saída. É uma função pura: não lê arquivo, relógio nem rede.
 
 use crate::catalogo::{self, NivelRegra};
+use crate::conectores::cadeia::pacote::host_de;
 use crate::config::{AlcanceWaiver, ConfigProjeto, Waiver};
 use crate::escopo::Ignorado;
 use crate::i18n::{Msg, msg};
@@ -130,6 +131,38 @@ fn defeito_de_dependencia(w: &Waiver) -> Option<Msg> {
     }
 }
 
+/// As regras cujo achado é de um host: o waiver delas tem de dizer qual.
+pub const REGRAS_COM_HOST: [&str; 4] = [
+    "supply-chain.insecure-source",
+    "supply-chain.unknown-source",
+    "supply-chain.unpinned-git",
+    "supply-chain.wrapper-unverified",
+];
+
+/// O `host` de um waiver como é comparado: sem espaços nas pontas, em minúsculas e sem um ponto final.
+/// `None` se não é só um host (com esquema, caminho, porta, usuário ou `*`).
+pub fn host_do_waiver(h: &str) -> Option<String> {
+    let h = h.trim().to_ascii_lowercase();
+    let h = h.strip_suffix('.').unwrap_or(&h);
+    (host_de(&format!("https://{h}/")).as_deref() == Some(h)).then(|| h.to_string())
+}
+
+/// O que está errado no `host` de um waiver, se algo estiver. A mensagem nunca repete o valor.
+fn defeito_de_host(w: &Waiver) -> Option<Msg> {
+    if !REGRAS_COM_HOST.contains(&w.id.as_str()) {
+        return w
+            .host
+            .is_some()
+            .then(|| msg::waiver_host_not_allowed(&w.id));
+    }
+    match w.host.as_deref() {
+        Some(h) if !h.trim().is_empty() => host_do_waiver(h)
+            .is_none()
+            .then(|| msg::waiver_host_malformed(&w.id)),
+        _ => Some(msg::waiver_host_required(&w.id)),
+    }
+}
+
 /// Situação de um waiver em `hoje`: válido, vencido ou inválido (campos faltando, prazo > 90 dias ou
 /// `id` desconhecido, isto é, que não é regra do catálogo, conector conhecido nem o `scope` do núcleo).
 pub fn situacao_waiver(w: &Waiver, hoje: NaiveDate) -> SituacaoWaiver {
@@ -137,7 +170,7 @@ pub fn situacao_waiver(w: &Waiver, hoje: NaiveDate) -> SituacaoWaiver {
     if !crate::config::id_de_waiver_conhecido(&w.id) {
         return SituacaoWaiver::Invalido;
     }
-    if defeito_de_dependencia(w).is_some() {
+    if defeito_de_dependencia(w).is_some() || defeito_de_host(w).is_some() {
         return SituacaoWaiver::Invalido;
     }
     let Some(expira) = w.expira_em else {
@@ -173,6 +206,15 @@ fn waiver_casa(w: &Waiver, c: &Critica) -> bool {
     }
     if (w.id == REGRA_CVE || w.pacote.is_some() || w.vulnerabilidade.is_some())
         && !dependencia_casa(w, c)
+    {
+        return false;
+    }
+    // Só o achado daquele host; o achado sem host não tem waiver nas regras que o exigem.
+    if (REGRAS_COM_HOST.contains(&w.id.as_str()) || w.host.is_some())
+        && w.host
+            .as_deref()
+            .and_then(host_do_waiver)
+            .is_none_or(|h| c.evidencia.do_host() != Some(h.as_str()))
     {
         return false;
     }
@@ -268,8 +310,9 @@ fn categoria_do_validador(id: &str) -> Categoria {
 }
 
 fn critica_de_waiver(regra: &str, w: &Waiver) -> Critica {
-    // O waiver inválido por falta (ou excesso) de `package`/`vulnerability` diz o que está errado.
-    let evidencia = match (regra, defeito_de_dependencia(w)) {
+    // O waiver inválido por `package`, `vulnerability` ou `host` diz o que está errado.
+    let defeito = defeito_de_dependencia(w).or_else(|| defeito_de_host(w));
+    let evidencia = match (regra, defeito) {
         ("waivers.invalid", Some(m)) => Evidencia::msg(m),
         _ => Evidencia::texto(w.id.clone()),
     };

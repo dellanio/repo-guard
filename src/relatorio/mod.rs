@@ -259,6 +259,7 @@ fn mapear_textos(r: &Relatorio, l: &dyn Fn(&str) -> String) -> Relatorio {
         w.autor = w.autor.as_deref().map(l);
         w.pacote = w.pacote.as_deref().map(l);
         w.vulnerabilidade = w.vulnerabilidade.as_deref().map(l);
+        w.host = w.host.as_deref().map(l);
         w.alcance = match &w.alcance {
             AlcanceWaiver::Arquivo {
                 arquivo,

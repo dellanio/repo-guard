@@ -3,17 +3,17 @@
 supply-chain.insecure-source:
   title: "依赖在未加密的连接上下载"
   why: "通过 http、ftp、svn 或不带 TLS 的 git 下载时，网络路径上的任何人都可以替换将要安装的代码。"
-  how_to_fix: "在声明它的清单或配置中把地址改为 https 或 ssh，然后重新生成锁文件。在 Gradle 中还要删除 allowInsecureProtocol。"
+  how_to_fix: "在声明它的清单或配置中把地址改为 https 或 ssh，然后重新生成锁文件。在 Gradle 中还要删除 allowInsecureProtocol。如要接受某个主机，请使用 `repoguard waiver add --rule supply-chain.insecure-source --host <主机>`，并给出范围、理由和到期日；豁免覆盖该范围内该主机的所有包，不覆盖其他主机。"
 
 supply-chain.unknown-source:
   title: "依赖来自非官方注册表的来源"
   why: "来自其他地址的代码没有官方注册表的保护，被改动的锁文件可以悄悄指向那里。"
-  how_to_fix: "确认该地址是预期的。公司镜像或知名的附加仓库是正当的：可用 `repoguard waiver add` 对该文件设置豁免。否则改回官方注册表并重新生成锁文件。"
+  how_to_fix: "确认该地址是预期的。公司镜像或知名的附加仓库是正当的：可用 `repoguard waiver add --rule supply-chain.unknown-source --host <主机>` 接受该主机，并给出范围、理由和到期日；豁免覆盖该范围内该主机的所有包，不覆盖其他主机。指向官方注册表中另一个包的地址不能豁免：请修改文件。否则改回官方注册表并重新生成锁文件。"
 
 supply-chain.unpinned-git:
   title: "Git 依赖未固定到提交"
   why: "分支或标签可以被移动，下一次安装可能拿到不同的代码。"
-  how_to_fix: "用完整的提交 id 声明该依赖，并重新生成锁文件。"
+  how_to_fix: "用完整的提交 id 声明该依赖，并重新生成锁文件。如要接受某个主机，请使用 `repoguard waiver add --rule supply-chain.unpinned-git --host <主机>`，并给出范围、理由和到期日；豁免覆盖该范围内该主机的所有包，不覆盖其他主机。"
 
 supply-chain.missing-integrity:
   title: "依赖没有哈希值"
@@ -23,7 +23,7 @@ supply-chain.missing-integrity:
 supply-chain.wrapper-unverified:
   title: "Gradle Wrapper 发行版未经校验"
   why: "wrapper 会下载并运行 Gradle 发行版；没有它的 SHA-256，或来自其他主机时，被替换的文件会在构建中运行。"
-  how_to_fix: "使用 services.gradle.org 的发行版并记录校验和：`./gradlew wrapper --gradle-version <版本> --gradle-distribution-sha256-sum <sha256>`，取值见 gradle.org/release-checksums。"
+  how_to_fix: "使用 services.gradle.org 的发行版并记录校验和：`./gradlew wrapper --gradle-version <版本> --gradle-distribution-sha256-sum <sha256>`，取值见 gradle.org/release-checksums。如要接受某个主机，请使用 `repoguard waiver add --rule supply-chain.wrapper-unverified --host <主机>`，并给出范围、理由和到期日；豁免覆盖该范围内该主机的所有包，不覆盖其他主机。"
 
 supply-chain.install-script:
   title: "安装时运行的脚本"

@@ -12,7 +12,7 @@ rules:
     public_only: false
     title: "Dependency downloaded without encryption"
     why: "Over http, ftp, svn or git without TLS, anyone on the network path can swap the code that gets installed."
-    how_to_fix: "Change the address to https or ssh in the manifest or configuration that declares it and generate the lockfile again. In Gradle, also remove allowInsecureProtocol."
+    how_to_fix: "Change the address to https or ssh in the manifest or configuration that declares it and generate the lockfile again. In Gradle, also remove allowInsecureProtocol. To accept one host, use `repoguard waiver add --rule supply-chain.insecure-source --host <host>` with a scope, a reason and an expiry date; it covers every package of that host in that scope and no other host."
     how_to_verify: "repoguard scan --format json (filter rule `supply-chain.insecure-source`)"
     sources:
       - https://docs.gradle.org/current/userguide/declaring_repositories.html
@@ -23,7 +23,7 @@ rules:
     public_only: false
     title: "Dependency from a source that is not the official registry"
     why: "Code from another address is not covered by the protections of the official registry, and a changed lockfile can point there unnoticed."
-    how_to_fix: "Check that the address is expected. A company mirror or a well-known extra repository is legitimate: accept it with `repoguard waiver add` for that file. Otherwise point back to the official registry and generate the lockfile again."
+    how_to_fix: "Check that the address is expected. A company mirror or a well-known extra repository is legitimate: accept that host with `repoguard waiver add --rule supply-chain.unknown-source --host <host>` with a scope, a reason and an expiry date; it covers every package of that host in that scope and no other host. An official registry address of another package cannot be waived: fix the file. Otherwise point back to the official registry and generate the lockfile again."
     how_to_verify: "repoguard scan --format json (filter rule `supply-chain.unknown-source`)"
     sources:
       - https://docs.npmjs.com/cli/v11/configuring-npm/package-lock-json
@@ -35,7 +35,7 @@ rules:
     public_only: false
     title: "Git dependency not pinned to a commit"
     why: "A branch or a tag can be moved, so the next install may bring different code."
-    how_to_fix: "Declare the dependency with the full commit id and generate the lockfile again."
+    how_to_fix: "Declare the dependency with the full commit id and generate the lockfile again. To accept one host, use `repoguard waiver add --rule supply-chain.unpinned-git --host <host>` with a scope, a reason and an expiry date; it covers every package of that host in that scope and no other host."
     how_to_verify: "repoguard scan --format json (filter rule `supply-chain.unpinned-git`)"
     sources:
       - https://docs.npmjs.com/cli/v11/configuring-npm/package-json
@@ -57,7 +57,7 @@ rules:
     public_only: false
     title: "Gradle Wrapper distribution not verified"
     why: "The wrapper downloads and runs a Gradle distribution; without its SHA-256, or from another host, a changed file runs as part of the build."
-    how_to_fix: "Use a distribution from services.gradle.org and record its checksum: `./gradlew wrapper --gradle-version <version> --gradle-distribution-sha256-sum <sha256>`, with the value published at gradle.org/release-checksums."
+    how_to_fix: "Use a distribution from services.gradle.org and record its checksum: `./gradlew wrapper --gradle-version <version> --gradle-distribution-sha256-sum <sha256>`, with the value published at gradle.org/release-checksums. To accept one host, use `repoguard waiver add --rule supply-chain.wrapper-unverified --host <host>` with a scope, a reason and an expiry date; it covers every package of that host in that scope and no other host."
     how_to_verify: "repoguard scan --format json (filter rule `supply-chain.wrapper-unverified`)"
     sources:
       - https://docs.gradle.org/current/userguide/gradle_wrapper.html

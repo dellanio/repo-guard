@@ -162,6 +162,7 @@ report.waiver_line: "{id} em {scope}{warning}: {reason} (autor {author}, expira 
 report.waiver_whole_repo_text: "[ATENÇÃO: cobre o repositório inteiro]"
 report.waiver_whole_repo_md: "**(cobre o repositório inteiro)**"
 report.waiver_dependency: "pacote {package}, vulnerabilidade {vulnerability}"
+report.waiver_host: "host {host}"
 report.ignored_count:
   one: "{count} caminho ignorado"
   other: "{count} caminhos ignorados"
@@ -358,6 +359,12 @@ waiver.dependency_needs_both: "waiver '{id}': exige `package` e `vulnerability`"
 waiver.dependency_fields_only_for_cve: "waiver '{id}': `package` e `vulnerability` só valem para dependencies.cve"
 waiver.package_and_vulnerability_required: "--package e --vulnerability são obrigatórios para {rule}"
 waiver.package_and_vulnerability_not_allowed: "--package e --vulnerability só valem para dependencies.cve"
+waiver.host_required: "waiver '{id}': precisa de `host` (o host mostrado na evidência)"
+waiver.host_malformed: "waiver '{id}': `host` tem de ser só o host, sem esquema, caminho, porta, usuário ou `*`"
+waiver.host_not_allowed: "waiver '{id}': `host` só vale em supply-chain.insecure-source, .unknown-source, .unpinned-git e .wrapper-unverified"
+waiver.host_flag_required: "--host é obrigatório em {rule}: informe o host mostrado na evidência"
+waiver.host_flag_malformed: "--host recebe só o host, sem esquema, caminho, porta, usuário ou `*`"
+waiver.host_flag_not_allowed: "--host só vale em supply-chain.insecure-source, .unknown-source, .unpinned-git e .wrapper-unverified"
 
 # ---- detect ----
 

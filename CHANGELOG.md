@@ -21,6 +21,9 @@ Changes that matter to people who use repo-guard. The format follows
   for example, a `requirements.txt` pinned without `--hash`, a Gradle Wrapper without
   `distributionSha256Sum`, or a lockfile that this connector does not read (`yarn.lock`, `poetry.lock`,
   `go.mod`, `pom.xml`, `gradle.lockfile`, `Gemfile.lock` and others).
+- Waivers of `supply-chain.insecure-source`, `.unknown-source`, `.unpinned-git` and `.wrapper-unverified` are
+  bound to a host: the new `host` field (and `waiver add --host`) is required, and the waiver covers only
+  that host. It is refused for every other rule.
 - `metadata` now also reads videos and audio (`.mp4`, `.mov`, `.m4v`, `.m4a`), HEIC and AVIF images, Office
   and OpenDocument files and the images inside Jupyter notebooks, besides PNG, JPEG, WebP and PDF. A
   repository that passed before may now fail or become not verified.

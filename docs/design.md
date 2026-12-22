@@ -367,7 +367,7 @@ hides a finding without a trace. Waivers live in `.repoguard.yml` and require a 
 file and line, a folder, the `github` target, or an explicit repository-wide scope that the report highlights),
 a reason, an author and an expiry date.
 
-Besides the rule waiver, three kinds cover what would otherwise stay unverified or too broad:
+Besides the rule waiver, four kinds cover what would otherwise stay unverified or too broad:
 
 - **A disabled connector:** `id: <connector>` and `scope: repository`.
 - **Ignored files:** `id: scope` and `folder`, `file` or `scope: repository`. The item of a glob becomes
@@ -377,6 +377,12 @@ Besides the rule waiver, three kinds cover what would otherwise stay unverified 
   only that package and that vulnerability (compared with the ids and aliases of the group). Without both, or
   with either on another rule, the waiver is invalid and covers nothing. `repoguard waiver add` takes
   `--package` and `--vulnerability`.
+- **A source of a dependency:** `supply-chain.insecure-source`, `.unknown-source`, `.unpinned-git` and
+  `.wrapper-unverified` need `host`, the host shown in the evidence (compared without case and without a
+  trailing dot; no scheme, path, port, user or wildcard), and the waiver covers only that host. Without it, or
+  with it on another rule, the waiver is invalid and covers nothing. A finding with no host, and an
+  official-registry address of another package, cannot be waived. The waiver accepts every package of that
+  host in its scope. `repoguard waiver add` takes `--host`.
 
 - **Maximum 90 days.** An expiry more than 90 days after the scan date makes the waiver invalid.
 - **Always visible.** Every active waiver is listed at the top of the report, right under the summary.

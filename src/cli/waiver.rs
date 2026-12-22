@@ -7,7 +7,9 @@ use repoguard::config::{
 };
 use repoguard::escopo::descobrir_raiz;
 use repoguard::i18n::{Idioma, Msg, msg, t};
-use repoguard::politica::{PRAZO_MAXIMO_WAIVER_DIAS, SituacaoWaiver, situacao_waiver};
+use repoguard::politica::{
+    PRAZO_MAXIMO_WAIVER_DIAS, REGRAS_COM_HOST, SituacaoWaiver, host_do_waiver, situacao_waiver,
+};
 use repoguard::relatorio::uma_linha;
 use repoguard::scan::hoje_utc;
 use sha2::{Digest, Sha256};
@@ -17,7 +19,7 @@ use std::process::ExitCode;
 #[derive(Subcommand)]
 pub enum AcaoWaiver {
     /// Add a waiver (90 days at most).
-    Add(ArgsWaiverAdd),
+    Add(Box<ArgsWaiverAdd>),
     /// List the waivers and the allowed agents.
     List {
         /// Repository folder.
@@ -54,6 +56,10 @@ pub struct ArgsWaiverAdd {
     /// Vulnerability id or alias the waiver covers (only for `dependencies.cve`, where it is required).
     #[arg(long = "vulnerability", value_name = "ID")]
     pub vulnerabilidade: Option<String>,
+    /// Host the waiver covers, as shown in the evidence (required for supply-chain.insecure-source,
+    /// .unknown-source, .unpinned-git and .wrapper-unverified, refused for other rules).
+    #[arg(long = "host", value_name = "HOST")]
+    pub host: Option<String>,
     /// Why the waiver is acceptable.
     #[arg(long = "reason", value_name = "TEXT")]
     pub motivo: String,
@@ -102,6 +108,19 @@ pub fn cmd_waiver_add(a: ArgsWaiverAdd, idioma: Idioma) -> ExitCode {
     } else if a.pacote.is_some() || a.vulnerabilidade.is_some() {
         return erro(idioma, &msg::waiver_package_and_vulnerability_not_allowed());
     }
+    let host = if REGRAS_COM_HOST.contains(&a.regra.as_str()) {
+        if em_branco(&a.host) {
+            return erro(idioma, &msg::waiver_host_flag_required(&a.regra));
+        }
+        let Some(h) = a.host.as_deref().and_then(host_do_waiver) else {
+            return erro(idioma, &msg::waiver_host_flag_malformed());
+        };
+        Some(h)
+    } else if a.host.is_some() {
+        return erro(idioma, &msg::waiver_host_flag_not_allowed());
+    } else {
+        None
+    };
     if a.motivo.trim().is_empty() || a.autor.trim().is_empty() {
         return erro(idioma, &msg::waiver_blank_reason_or_author());
     }
@@ -171,6 +190,7 @@ pub fn cmd_waiver_add(a: ArgsWaiverAdd, idioma: Idioma) -> ExitCode {
         expira_em: Some(a.expira_em),
         pacote: a.pacote,
         vulnerabilidade: a.vulnerabilidade,
+        host,
     });
     if let Err(e) = salvar_config(&raiz, &cfg) {
         return erro(idioma, &msg::waiver_write_failed(e));
@@ -228,6 +248,9 @@ pub fn cmd_waiver_list(caminho: &Path, idioma: Idioma) -> ExitCode {
                 " ({})",
                 t(idioma, &msg::report_waiver_dependency(p, v))
             ));
+        }
+        if let Some(h) = w.host.as_deref().and_then(host_do_waiver) {
+            escopo.push_str(&format!(" ({})", t(idioma, &msg::report_waiver_host(&h))));
         }
         let status = t(idioma, &status_waiver(w, hoje));
         println!(

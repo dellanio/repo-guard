@@ -157,6 +157,7 @@ report.waiver_line: "{id}，范围 {scope}{warning}：{reason}（作者 {author}
 report.waiver_whole_repo_text: "[警告：覆盖整个仓库]"
 report.waiver_whole_repo_md: "**（覆盖整个仓库）**"
 report.waiver_dependency: "软件包 {package}，漏洞 {vulnerability}"
+report.waiver_host: "主机 {host}"
 report.ignored_count:
   other: "已忽略 {count} 个路径"
 report.and_more: "… 另有 {count} 项"
@@ -349,6 +350,12 @@ waiver.dependency_needs_both: "waiver '{id}'：需要同时提供 `package` 和 
 waiver.dependency_fields_only_for_cve: "waiver '{id}'：`package` 和 `vulnerability` 只适用于 dependencies.cve"
 waiver.package_and_vulnerability_required: "{rule} 必须提供 --package 和 --vulnerability"
 waiver.package_and_vulnerability_not_allowed: "--package 和 --vulnerability 只适用于 dependencies.cve"
+waiver.host_required: "waiver '{id}'：需要 `host`（证据中显示的主机名）"
+waiver.host_malformed: "waiver '{id}'：`host` 只能是主机名，不含协议、路径、端口、用户或 `*`"
+waiver.host_not_allowed: "waiver '{id}'：`host` 仅适用于 supply-chain.insecure-source、.unknown-source、.unpinned-git 和 .wrapper-unverified"
+waiver.host_flag_required: "{rule} 必须提供 --host：请填写证据中显示的主机名"
+waiver.host_flag_malformed: "--host 只接受主机名，不含协议、路径、端口、用户或 `*`"
+waiver.host_flag_not_allowed: "--host 仅适用于 supply-chain.insecure-source、.unknown-source、.unpinned-git 和 .wrapper-unverified"
 
 # ---- detect ----
 

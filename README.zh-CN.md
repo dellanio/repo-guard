@@ -253,6 +253,7 @@ repoguard 1.0.0 — 档位 standard，可见性：私有
 - **被关闭的检查：** `id: <连接器>` 加 `scope: repository`。
 - **被忽略的文件：** `id: scope` 加 `folder`、`file` 或 `scope: repository`。每个被隐藏的路径都必须被覆盖。
 - **有漏洞的依赖：** `dependencies.cve` 把每个有漏洞的软件包都列为一条发现。waiver 需要 `package` 和 `vulnerability`，且只对它们有效。在命令行中，`waiver add` 使用 `--package` 和 `--vulnerability`。
+- **依赖来源：** `supply-chain.insecure-source`、`.unknown-source`、`.unpinned-git` 和 `.wrapper-unverified` 的豁免必须给出 `host`，与证据中显示的完全一致（只写主机名：不含协议、路径、端口或 `*`），且只覆盖该主机。命令行中对 `waiver add` 使用 `--host`。豁免会接受该范围内该主机的所有包。没有主机名的发现，以及指向官方注册表中另一个包的地址，不能豁免：请修改文件。
 
 ```yaml
 waivers:
@@ -271,6 +272,12 @@ waivers:
     package: example-package
     vulnerability: GHSA-xxxx-xxxx-xxxx
     reason: No fixed version yet
+    author: your-name
+    expires_on: 2027-03-01
+  - id: supply-chain.unknown-source   # 一个主机
+    file: package-lock.json
+    host: npm.example.com
+    reason: 公司镜像
     author: your-name
     expires_on: 2027-03-01
 ```
@@ -326,7 +333,7 @@ waivers:
 
 局限：不会将版本与清单文件比较；当锁文件本身声明了指向官方注册表中另一个包的别名时，该别名会被接受；对于 Composer，不会将下载地址的路径与包名比较；npm v2 锁文件中的旧版 `dependencies` 部分不会读取；对于 Gradle，不会跟踪以参数接收地址的辅助函数（`addRepo("…")`）。
 
-公司镜像或 JitPack 这类附加仓库是正当的：可以对该文件设置豁免。
+公司镜像或 JitPack 这类附加仓库是正当的：可以用豁免接受该主机（`--host`）。
 
 | 规则 | 严重程度 | 说明 |
 |---|:---:|---|
@@ -718,6 +725,8 @@ repoguard waiver add --rule hygiene.missing-security-md --repository-scope --rea
 
 # 针对某个有漏洞依赖的例外（必须提供 package 和 vulnerability）
 repoguard waiver add --rule dependencies.cve --file package-lock.json --package example-package --vulnerability GHSA-xxxx-xxxx-xxxx --reason "No fixed version yet" --author "your-name" --expires-on 2027-03-01
+# 依赖来源某个主机的例外（必须提供 --host）
+repoguard waiver add --rule supply-chain.unknown-source --file package-lock.json --host npm.example.com --reason "公司镜像" --author "your-name" --expires-on 2027-03-01
 
 # 显示已安装和缺失的工具、黑名单，以及生效的配置档和可见性
 repoguard doctor

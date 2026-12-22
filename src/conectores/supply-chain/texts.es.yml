@@ -3,17 +3,17 @@
 supply-chain.insecure-source:
   title: "Dependencia descargada sin cifrado"
   why: "Por http, ftp, svn o git sin TLS, cualquiera en el camino de la red puede cambiar el código que se instala."
-  how_to_fix: "Cambie la dirección a https o ssh en el manifiesto o la configuración que la declara y genere de nuevo el lockfile. En Gradle, quite también allowInsecureProtocol."
+  how_to_fix: "Cambie la dirección a https o ssh en el manifiesto o la configuración que la declara y genere de nuevo el lockfile. En Gradle, quite también allowInsecureProtocol. Para aceptar un host, use `repoguard waiver add --rule supply-chain.insecure-source --host <host>` con un alcance, un motivo y un plazo; cubre todos los paquetes de ese host en ese alcance, y ningún otro host."
 
 supply-chain.unknown-source:
   title: "Dependencia de un origen que no es el registro oficial"
   why: "El código de otra dirección no tiene las protecciones del registro oficial, y un lockfile alterado puede apuntar allí sin que se note."
-  how_to_fix: "Compruebe que la dirección es la esperada. Un espejo de la empresa o un repositorio adicional conocido es legítimo: acéptelo con `repoguard waiver add` para ese archivo. Si no, vuelva al registro oficial y genere de nuevo el lockfile."
+  how_to_fix: "Compruebe que la dirección es la esperada. Un espejo de la empresa o un repositorio adicional conocido es legítimo: acepte ese host con `repoguard waiver add --rule supply-chain.unknown-source --host <host>` con un alcance, un motivo y un plazo; cubre todos los paquetes de ese host en ese alcance, y ningún otro host. La dirección de otro paquete en el registro oficial no admite waiver: corrija el archivo. Si no, vuelva al registro oficial y genere de nuevo el lockfile."
 
 supply-chain.unpinned-git:
   title: "Dependencia Git sin commit fijo"
   why: "Una rama o una etiqueta pueden moverse, y la próxima instalación puede traer otro código."
-  how_to_fix: "Declare la dependencia con el id completo del commit y genere de nuevo el lockfile."
+  how_to_fix: "Declare la dependencia con el id completo del commit y genere de nuevo el lockfile. Para aceptar un host, use `repoguard waiver add --rule supply-chain.unpinned-git --host <host>` con un alcance, un motivo y un plazo; cubre todos los paquetes de ese host en ese alcance, y ningún otro host."
 
 supply-chain.missing-integrity:
   title: "Dependencia sin hash"
@@ -23,7 +23,7 @@ supply-chain.missing-integrity:
 supply-chain.wrapper-unverified:
   title: "Distribución del Gradle Wrapper sin verificar"
   why: "El wrapper descarga y ejecuta una distribución de Gradle; sin su SHA-256, o desde otro host, un archivo cambiado se ejecuta como parte del build."
-  how_to_fix: "Use una distribución de services.gradle.org y registre su checksum: `./gradlew wrapper --gradle-version <versión> --gradle-distribution-sha256-sum <sha256>`, con el valor publicado en gradle.org/release-checksums."
+  how_to_fix: "Use una distribución de services.gradle.org y registre su checksum: `./gradlew wrapper --gradle-version <versión> --gradle-distribution-sha256-sum <sha256>`, con el valor publicado en gradle.org/release-checksums. Para aceptar un host, use `repoguard waiver add --rule supply-chain.wrapper-unverified --host <host>` con un alcance, un motivo y un plazo; cubre todos los paquetes de ese host en ese alcance, y ningún otro host."
 
 supply-chain.install-script:
   title: "Script que se ejecuta al instalar"

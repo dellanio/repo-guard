@@ -53,6 +53,8 @@ pub struct Waiver {
     pub pacote: Option<String>,
     /// Só em `dependencies.cve`: o id (ou alias) da vulnerabilidade que o waiver cobre.
     pub vulnerabilidade: Option<String>,
+    /// Só nas regras de origem do `supply-chain`: o host que o waiver cobre, como escrito.
+    pub host: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -180,6 +182,8 @@ struct WaiverBruto {
         skip_serializing_if = "Option::is_none"
     )]
     vulnerabilidade: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    host: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -474,6 +478,7 @@ fn waiver_de(w: WaiverBruto) -> Result<Waiver, Msg> {
         expira_em: w.expira_em,
         pacote: w.pacote,
         vulnerabilidade: w.vulnerabilidade,
+        host: w.host,
     })
 }
 
@@ -646,6 +651,7 @@ fn texto_config(cfg: &ConfigProjeto) -> io::Result<String> {
                     expira_em: w.expira_em,
                     pacote: w.pacote.clone(),
                     vulnerabilidade: w.vulnerabilidade.clone(),
+                    host: w.host.clone(),
                 };
                 match &w.alcance {
                     AlcanceWaiver::Arquivo {

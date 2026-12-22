@@ -1077,6 +1077,7 @@ fn waiver_alvo_github_cobre_critica_e_nao_verificado() {
         expira_em: NaiveDate::from_ymd_opt(2027, 1, 31),
         pacote: None,
         vulnerabilidade: None,
+        host: None,
     };
     let cfg = ConfigProjeto {
         waivers: vec![w("github.unprotected-branch"), w("github")],

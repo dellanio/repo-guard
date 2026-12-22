@@ -130,6 +130,15 @@ struct Acumulador {
     inclusoes_avisadas: HashSet<String>,
 }
 
+/// A evidência de um achado de um host; `?` é o host que não se conhece, sem waiver.
+fn de_host(m: Msg, host: &str) -> Evidencia {
+    if host == "?" {
+        Evidencia::msg(m)
+    } else {
+        Evidencia::de_host(m, host)
+    }
+}
+
 /// O que o leitor precisa saber além do próprio arquivo.
 struct Projeto<'a> {
     escopo: &'a Escopo,
@@ -137,7 +146,13 @@ struct Projeto<'a> {
 }
 
 impl Acumulador {
-    fn achado(&mut self, regra: &'static str, onde: &Onde, linha: Option<u32>, evidencia: Msg) {
+    fn achado(
+        &mut self,
+        regra: &'static str,
+        onde: &Onde,
+        linha: Option<u32>,
+        evidencia: Evidencia,
+    ) {
         let n = self.por_regra.entry(regra).or_default();
         if *n >= LIMITE_POR_REGRA {
             *self.excedente.entry(regra).or_default() += 1;
@@ -153,7 +168,7 @@ impl Acumulador {
                 linha,
                 commit: None,
             },
-            evidencia: Evidencia::msg(evidencia),
+            evidencia,
             ferramenta: "repo-guard".to_string(),
         });
     }
@@ -224,7 +239,7 @@ impl Acumulador {
                 INSEGURA,
                 onde,
                 None,
-                msg::supply_chain_evidence_insecure(n, host),
+                de_host(msg::supply_chain_evidence_insecure(n, host), host),
             );
         }
         for (host, n) in desconhecidos {
@@ -232,7 +247,7 @@ impl Acumulador {
                 DESCONHECIDA,
                 onde,
                 None,
-                msg::supply_chain_evidence_unknown(n, host),
+                de_host(msg::supply_chain_evidence_unknown(n, host), host),
             );
         }
         for (host, n) in alheios {
@@ -240,7 +255,7 @@ impl Acumulador {
                 DESCONHECIDA,
                 onde,
                 None,
-                msg::supply_chain_evidence_other_package(n, host),
+                Evidencia::msg(msg::supply_chain_evidence_other_package(n, host)),
             );
         }
         for (host, n) in soltos {
@@ -248,7 +263,7 @@ impl Acumulador {
                 GIT_SOLTO,
                 onde,
                 None,
-                msg::supply_chain_evidence_unpinned(n, host),
+                de_host(msg::supply_chain_evidence_unpinned(n, host), host),
             );
         }
         if sem_hash > 0 {
@@ -256,7 +271,7 @@ impl Acumulador {
                 SEM_HASH,
                 onde,
                 None,
-                msg::supply_chain_evidence_missing(sem_hash),
+                Evidencia::msg(msg::supply_chain_evidence_missing(sem_hash)),
             );
         }
         if !scripts.is_empty() {
@@ -269,7 +284,7 @@ impl Acumulador {
             } else {
                 msg::supply_chain_evidence_scripts_more(total, nomes, resto)
             };
-            self.achado(SCRIPT, onde, None, evidencia);
+            self.achado(SCRIPT, onde, None, Evidencia::msg(evidencia));
         }
         if sem_host > 0 {
             self.nao_verificado(
@@ -313,13 +328,13 @@ impl Acumulador {
                     INSEGURA,
                     onde,
                     linha,
-                    msg::supply_chain_evidence_repo_insecure(h),
+                    de_host(msg::supply_chain_evidence_repo_insecure(h), h),
                 ),
                 Some(h) if !oficial(Ecossistema::Maven, h) => self.achado(
                     DESCONHECIDA,
                     onde,
                     linha,
-                    msg::supply_chain_evidence_repo_unknown(h),
+                    de_host(msg::supply_chain_evidence_repo_unknown(h), h),
                 ),
                 Some(_) => {}
                 None => {
@@ -328,7 +343,7 @@ impl Acumulador {
                             INSEGURA,
                             onde,
                             linha,
-                            msg::supply_chain_evidence_repo_insecure_unnamed(),
+                            Evidencia::msg(msg::supply_chain_evidence_repo_insecure_unnamed()),
                         );
                     }
                     self.nao_verificado(
@@ -356,13 +371,16 @@ impl Acumulador {
                 INSEGURA,
                 onde,
                 None,
-                msg::supply_chain_evidence_wrapper_insecure(host.unwrap_or("?")),
+                de_host(
+                    msg::supply_chain_evidence_wrapper_insecure(host.unwrap_or("?")),
+                    host.unwrap_or("?"),
+                ),
             );
         }
         if !w.tem_sha256 {
             let evidencia = host.map_or_else(
-                msg::supply_chain_evidence_wrapper_no_sha_local,
-                msg::supply_chain_evidence_wrapper_no_sha,
+                || Evidencia::msg(msg::supply_chain_evidence_wrapper_no_sha_local()),
+                |h| de_host(msg::supply_chain_evidence_wrapper_no_sha(h), h),
             );
             self.achado(WRAPPER, onde, None, evidencia);
         } else if let Some(h) = host
@@ -373,7 +391,7 @@ impl Acumulador {
                 WRAPPER,
                 onde,
                 None,
-                msg::supply_chain_evidence_wrapper_host(h),
+                de_host(msg::supply_chain_evidence_wrapper_host(h), h),
             );
         }
         if host.is_none() && !w.local {
@@ -412,7 +430,7 @@ impl Acumulador {
         if !nomes.is_empty() {
             // São os três nomes fixos acima, nunca o comando.
             let evidencia = msg::supply_chain_evidence_own_scripts(nomes.join(", "));
-            self.achado(SCRIPT, onde, None, evidencia);
+            self.achado(SCRIPT, onde, None, Evidencia::msg(evidencia));
         }
     }
 

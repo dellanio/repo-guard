@@ -315,7 +315,7 @@ fn pacote_composer(
     if let Some(s) = source
         && Some(s) != principal
         && !(via == Via::Local && !s.contains("://"))
-        && (inseguro(s) || (oficial && !casa(s)))
+        && (inseguro(s) || (!casa(s) && (oficial || host_de(s) != principal_host)))
     {
         saida.push(endereco(&p.name, s));
     }

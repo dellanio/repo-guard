@@ -1,6 +1,7 @@
 //! Saída JSON (`schema_version` 3). Os nomes das chaves são contrato com agentes e ferramentas.
 
 use super::*;
+use crate::politica::host_do_waiver;
 use serde_json::{Value, json};
 
 /// Um item de `cobertura.fora`: `code` (a chave do motivo) primeiro.
@@ -39,6 +40,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
                     "expires_on": expira_str(w),
                     "package": w.pacote,
                     "vulnerability": w.vulnerabilidade,
+                    "host": w.host.as_deref().and_then(host_do_waiver),
                 })
             });
             json!({
@@ -97,6 +99,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
                 "expires_on": expira_str(w),
                 "package": w.pacote,
                 "vulnerability": w.vulnerabilidade,
+                "host": w.host.as_deref().and_then(host_do_waiver),
             })
         })
         .collect();

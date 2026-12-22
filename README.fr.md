@@ -253,6 +253,7 @@ Lit la configuration de nginx, Apache, HAProxy, Caddy et Traefik, `go.mod`, `go.
 - **Vérification désactivée :** `id: <connecteur>` et `scope: repository`.
 - **Fichiers ignorés :** `id: scope` et `folder`, `file` ou `scope: repository`. Chaque chemin masqué doit être couvert.
 - **Dépendance vulnérable :** `dependencies.cve` présente chaque paquet vulnérable comme un constat. Le waiver exige `package` et `vulnerability` et ne vaut que pour eux. En ligne de commande, utilisez `--package` et `--vulnerability` avec `waiver add`.
+- **Origine d'une dépendance :** les waivers de `supply-chain.insecure-source`, `.unknown-source`, `.unpinned-git` et `.wrapper-unverified` exigent `host`, exactement comme dans la preuve (seulement l'hôte : sans schéma, chemin, port ni `*`), et ne couvrent que cet hôte. En ligne de commande, utilisez `--host` avec `waiver add`. Le waiver accepte tous les paquets de cet hôte dans cette portée. Un résultat sans hôte, ou pour l'adresse d'un autre paquet sur le registre officiel, n'admet pas de waiver : corrigez le fichier.
 
 ```yaml
 waivers:
@@ -272,6 +273,12 @@ waivers:
     vulnerability: GHSA-xxxx-xxxx-xxxx
     reason: No fixed version yet
     author: your-name
+    expires_on: 2027-03-01
+  - id: supply-chain.unknown-source   # un hôte
+    file: package-lock.json
+    host: npm.example.com
+    reason: Miroir de l'entreprise
+    author: votre-nom
     expires_on: 2027-03-01
 ```
 
@@ -326,7 +333,7 @@ Lit, sans réseau et sans rien exécuter, les lockfiles de npm (`package-lock.js
 
 Limites : les versions ne sont pas comparées au manifeste ; un alias vers un autre paquet du registre officiel est accepté quand le lockfile lui-même le déclare ; avec Composer, le chemin de l'adresse de téléchargement n'est pas comparé au nom du paquet ; dans les lockfiles v2 de npm, l'ancienne section `dependencies` n'est pas lue ; avec Gradle, une fonction auxiliaire qui reçoit l'adresse en argument (`addRepo("…")`) n'est pas suivie.
 
-Un miroir de l'entreprise ou un dépôt supplémentaire comme JitPack est légitime : acceptez-le avec un waiver pour ce fichier.
+Un miroir de l'entreprise ou un dépôt supplémentaire comme JitPack est légitime : acceptez cet hôte avec un waiver (`--host`).
 
 | Règle | Sévérité | Objectif |
 |---|:---:|---|
@@ -718,6 +725,8 @@ repoguard waiver add --rule hygiene.missing-security-md --repository-scope --rea
 
 # Exception pour une dépendance vulnérable (package et vulnerability sont obligatoires)
 repoguard waiver add --rule dependencies.cve --file package-lock.json --package example-package --vulnerability GHSA-xxxx-xxxx-xxxx --reason "No fixed version yet" --author "your-name" --expires-on 2027-03-01
+# Exception pour un hôte d'origine de dépendance (--host est obligatoire)
+repoguard waiver add --rule supply-chain.unknown-source --file package-lock.json --host npm.example.com --reason "Miroir de l'entreprise" --author "votre-nom" --expires-on 2027-03-01
 
 # Afficher les outils installés et manquants, la liste de refus, ainsi que le profil et la visibilité effectifs
 repoguard doctor

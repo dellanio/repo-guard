@@ -253,6 +253,7 @@ Reads nginx, Apache, HAProxy, Caddy and Traefik configuration, `go.mod`, `go.wor
 - **Disabled check:** `id: <connector>` and `scope: repository`.
 - **Ignored files:** `id: scope` and `folder`, `file` or `scope: repository`. Every hidden path must be covered.
 - **Vulnerable dependency:** `dependencies.cve` reports each vulnerable package as its own finding. The waiver needs `package` and `vulnerability` and covers only them. On the command line, use `--package` and `--vulnerability` with `waiver add`.
+- **Source of a dependency:** `supply-chain.insecure-source`, `.unknown-source`, `.unpinned-git` and `.wrapper-unverified` waivers need `host`, exactly as shown in the evidence (only the host: no scheme, path, port or `*`), and cover only that host. On the command line, use `--host` with `waiver add`. The waiver accepts every package of that host in that scope. A finding with no host, or for an official-registry address of another package, cannot be waived: fix the file.
 
 ```yaml
 waivers:
@@ -271,6 +272,12 @@ waivers:
     package: example-package
     vulnerability: GHSA-xxxx-xxxx-xxxx
     reason: No fixed version yet
+    author: your-name
+    expires_on: 2027-03-01
+  - id: supply-chain.unknown-source   # one host
+    file: package-lock.json
+    host: npm.example.com
+    reason: Company mirror
     author: your-name
     expires_on: 2027-03-01
 ```
@@ -326,7 +333,7 @@ Reads, without the network and without running anything, the lockfiles of npm (`
 
 Limits: versions are not compared with the manifest; an alias to another package of the official registry is accepted when the lockfile itself declares it; in Composer, the path of the download address is not compared with the package name; in npm v2 lockfiles the legacy `dependencies` section is not read; in Gradle, a helper function that receives the address as an argument (`addRepo("…")`) is not followed.
 
-A company mirror or an extra repository such as JitPack is legitimate: accept it with a waiver for that file.
+A company mirror or an extra repository such as JitPack is legitimate: accept that host with a waiver ([`--host`](#loose-suppressions-and-waivers-exceptions-under-control)).
 
 | Rule | Severity | Objective |
 |---|:---:|---|
@@ -718,6 +725,8 @@ repoguard waiver add --rule hygiene.missing-security-md --repository-scope --rea
 
 # Exception for one vulnerable dependency (package and vulnerability are required)
 repoguard waiver add --rule dependencies.cve --file package-lock.json --package example-package --vulnerability GHSA-xxxx-xxxx-xxxx --reason "No fixed version yet" --author "your-name" --expires-on 2027-03-01
+# Exception for one host of a dependency source (--host is required)
+repoguard waiver add --rule supply-chain.unknown-source --file package-lock.json --host npm.example.com --reason "Company mirror" --author "your-name" --expires-on 2027-03-01
 
 # Show installed and missing tools, the denylist, and the effective profile and visibility
 repoguard doctor

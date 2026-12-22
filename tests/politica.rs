@@ -96,6 +96,7 @@ fn waiver_repo(id: &str, expira: Option<NaiveDate>) -> Waiver {
         expira_em: expira,
         pacote: None,
         vulnerabilidade: None,
+        host: None,
     }
 }
 
@@ -943,6 +944,7 @@ fn waiver_cve(arquivo: &str, pacote: Option<&str>, vuln: Option<&str>) -> Waiver
         },
         pacote: pacote.map(str::to_string),
         vulnerabilidade: vuln.map(str::to_string),
+        host: None,
         ..waiver_repo("dependencies.cve", Some(hoje() + Days::new(5)))
     }
 }
