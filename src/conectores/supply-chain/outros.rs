@@ -297,24 +297,49 @@ fn com_modelo(url: &str) -> bool {
     .any(|m| url.contains(m))
 }
 
-/// `true` se o endereço é o deste commit: o último segmento do caminho (sem a extensão) ou o `sha=`/`ref=`
-/// da consulta.
-fn endereco_do_commit(url: &str, commit: &str) -> bool {
+/// O que o endereço de um arquivo numa casa de Git diz do commit.
+#[derive(Debug, PartialEq, Eq)]
+enum Fixado {
+    Sim,
+    Nao,
+    /// Uma consulta que não se sabe o que muda.
+    NaoLido,
+}
+
+/// Na API de arquivos do GitLab o commit vai em `sha=`/`ref=`; no resto, é o último segmento do caminho
+/// (sem a extensão): com uma consulta junto, não se sabe o que ela muda. `refs/heads/…` é sempre um ramo, mesmo com nome de commit.
+fn endereco_do_commit(url: &str, commit: &str) -> Fixado {
     let url = url.split('#').next().unwrap_or(url);
     let (caminho, consulta) = url.split_once('?').unwrap_or((url, ""));
-    let fixados: Vec<&str> = consulta
-        .split('&')
-        .filter_map(|p| p.strip_prefix("sha=").or_else(|| p.strip_prefix("ref=")))
-        .collect();
-    if !fixados.is_empty() {
-        return fixados.iter().all(|v| v.eq_ignore_ascii_case(commit));
+    let igual = |v: &str| v.eq_ignore_ascii_case(commit);
+    let arquivo_do_gitlab =
+        host_de(url).as_deref() == Some("gitlab.com") && caminho.contains("/repository/archive.");
+    if arquivo_do_gitlab {
+        let mut fixados = consulta
+            .split('&')
+            .filter_map(|p| p.strip_prefix("sha=").or_else(|| p.strip_prefix("ref=")))
+            .peekable();
+        return if fixados.peek().is_some() && fixados.all(igual) {
+            Fixado::Sim
+        } else {
+            Fixado::Nao
+        };
+    }
+    if caminho.contains("/refs/heads/") {
+        return Fixado::Nao;
     }
     let ultimo = caminho.rsplit('/').next().unwrap_or(caminho);
     let ultimo = [".tar.gz", ".tar.bz2", ".zip", ".tar"]
         .iter()
         .find_map(|e| ultimo.strip_suffix(e))
         .unwrap_or(ultimo);
-    ultimo.eq_ignore_ascii_case(commit)
+    if !igual(ultimo) {
+        Fixado::Nao
+    } else if consulta.is_empty() {
+        Fixado::Sim
+    } else {
+        Fixado::NaoLido
+    }
 }
 
 /// Numa casa de Git, o `dist` é o arquivo do commit em `dist.reference`: um ramo, uma tag ou outro commit
@@ -337,9 +362,17 @@ fn conferir_dist(p: &PacoteComposer, lido: &mut Lido) {
         lido.duvida(msg::supply_chain_dist_without_reference());
         return;
     };
-    let solto = enderecos
-        .iter()
-        .find(|u| !com_modelo(u) && !(e_commit(commit) && endereco_do_commit(u, commit)));
+    let mut solto = None;
+    for u in enderecos.iter().filter(|u| !com_modelo(u)) {
+        match endereco_do_commit(u, commit) {
+            Fixado::Sim if e_commit(commit) => {}
+            Fixado::NaoLido => lido.duvida(msg::supply_chain_dist_with_query()),
+            _ => {
+                solto = Some(u);
+                break;
+            }
+        }
+    }
     if let Some(u) = solto.or_else(|| (!e_commit(commit)).then_some(primeiro)) {
         lido.pacotes.push(Pacote {
             via: Via::Git { fixo: false },

@@ -71,9 +71,11 @@ messages:
   supply-chain.dist_and_source_differ:
     other: "{count} 个包的下载仓库与其声明的源码仓库位于不同主机：{names}"
   supply-chain.aliases_to_check:
-    other: "{count} 个别名只在锁文件内部声明：{names}"
+    other: "{count} 个依赖名称安装了名称不同的包，而本项目的任何 package.json 都没有这样要求：{names}。请确认右侧的每个包都是你期望的包。"
   supply-chain.aliases_to_check_more:
-    other: "{count} 个别名只在锁文件内部声明：{names}，另有 {rest} 个"
+    other: "{count} 个依赖名称安装了名称不同的包，而本项目的任何 package.json 都没有这样要求：{names}，另有 {rest} 个。请确认右侧的每个包都是你期望的包。"
+  supply-chain.gradle_address_not_read: "此处写有一个地址，但本检查不读取这个位置"
+  supply-chain.dist_with_query: "某个包的下载地址带有本检查不读取的查询参数"
   supply-chain.folder_without_manifest: "锁文件中列出的某个项目目录在此源码树中没有 package.json"
   supply-chain.dist_without_reference: "某个包的下载地址没有可比较的引用"
   supply-chain.evidence_script_insecure: "通过未加密连接从 {host} 获取的脚本"

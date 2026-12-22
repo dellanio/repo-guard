@@ -5,11 +5,11 @@
 //! fora; o que não é literal volta sem host, para sair como não verificado.
 
 use super::gradle_mascara::mascarar;
-use super::pacote::{arquivo_de_rede, esquema, host_de, inseguro};
+use super::pacote::{PASSO_DO_PRAZO, Prazo, arquivo_de_rede, esquema, host_de, inseguro};
 use crate::conectores::android_build::gradle::Arquivo;
 use crate::i18n::{Msg, msg};
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Um repositório remoto. `host: None`: não é literal.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,6 +19,8 @@ pub struct Repositorio {
     pub linha: u32,
     /// É o endereço de um script (`apply from`), não de um repositório.
     pub script: bool,
+    /// Há um endereço escrito, num lugar que este leitor não lê.
+    pub fora_de_alcance: bool,
 }
 
 /// Blocos de metadados, em que um `url` é a página de alguma coisa.
@@ -41,7 +43,7 @@ const METADADOS: &[&str] = &[
 
 /// `publishing { }` e o `uploadArchives { }` antigo.
 fn bloco_de_envio(n: &str) -> bool {
-    matches!(n, "publishing" | "uploadArchives")
+    matches!(n, "publishing" | "uploadArchives" | "nexusPublishing")
 }
 
 /// Blocos aninhados, no máximo: perguntar em que bloco um ponto está custa a profundidade.
@@ -53,7 +55,7 @@ const MAX_EXPRESSAO: usize = 4096;
 
 /// Os repositórios do script. Vazio também quando ele é complexo demais; ver [`analisar`].
 pub fn repositorios(texto: &str) -> Vec<Repositorio> {
-    analisar(texto, false).unwrap_or_default()
+    analisar(texto, false, &|| false).map_or_else(Vec::new, |l| l.repositorios)
 }
 
 /// Sem `://`: um `:` só vale em `file:` e na letra de um disco, e uma interpolação sem pasta antes dela
@@ -244,6 +246,8 @@ struct Leitor<'a> {
     b: &'a [u8],
     /// As expressões que um leitor de endereço consumiu.
     consumidas: RefCell<Vec<(usize, usize)>>,
+    /// As variáveis já procuradas no arquivo.
+    variaveis: RefCell<HashMap<&'a str, bool>>,
 }
 
 impl<'a> Leitor<'a> {
@@ -485,6 +489,27 @@ impl<'a> Leitor<'a> {
         receptor || por_tipo
     }
 
+    /// `repositories.maven.url`, `repositories["x"].url`: a declaração começa em `repositories`.
+    fn sobre_repositories(&self, ini: usize) -> bool {
+        let mut i = ini;
+        while i > 0
+            && ini - i < MAX_EXPRESSAO
+            && !matches!(self.b[i - 1], b'\n' | b';' | b'{' | b'}')
+        {
+            i -= 1;
+        }
+        let mut linha = self
+            .texto(i, ini)
+            .trim_start_matches([' ', '\t', '\r', '(']);
+        for p in ["project.", "rootProject."] {
+            linha = linha.strip_prefix(p).unwrap_or(linha);
+        }
+        linha
+            .strip_prefix("repositories")
+            .is_some_and(|r| r.starts_with(['.', '[', '?']))
+            && !self.de_publicacao(ini)
+    }
+
     /// Dentro de um `maven { }` ou `ivy { }` fora de `repositories` e de publicação.
     fn de_repositorio_solto(&self, pos: usize) -> bool {
         matches!(self.a.ancestrais(pos).last(), Some(&("maven" | "ivy")))
@@ -525,9 +550,18 @@ impl<'a> Leitor<'a> {
     }
 }
 
-impl Leitor<'_> {
+impl<'a> Leitor<'a> {
     /// `true` para uma variável que o arquivo liga uma vez só, a um arquivo (`val x = file(…)`).
-    fn variavel_de_arquivo(&self, nome: &str) -> bool {
+    fn variavel_de_arquivo(&self, nome: &'a str) -> bool {
+        if let Some(&sabido) = self.variaveis.borrow().get(nome) {
+            return sabido;
+        }
+        let de_arquivo = self.ligada_a_arquivo(nome);
+        self.variaveis.borrow_mut().insert(nome, de_arquivo);
+        de_arquivo
+    }
+
+    fn ligada_a_arquivo(&self, nome: &str) -> bool {
         if nome.is_empty() || !nome.bytes().all(eh_ident) {
             return false;
         }
@@ -565,40 +599,210 @@ impl Leitor<'_> {
         }
         ligacoes == 1
     }
+}
 
-    /// Onde começam os valores de `from` de um `apply`: `apply from: x`, `apply(from = x)`,
-    /// `apply plugin: p, from: x` e `apply { from(x) }` (`true`, que só conta com um endereço).
-    /// `i` é o fim de `apply`.
-    fn depois_de_from(&self, i: usize) -> Vec<(usize, bool)> {
-        let mut k = self.pular(i, false);
-        let bloco = self.b.get(k) == Some(&b'{');
-        while matches!(self.b.get(k), Some(b'(' | b'[' | b'{')) {
-            k = self.pular(k + 1, true);
+/// Trechos do arquivo, pelo começo, para perguntar se um ponto está em algum.
+#[derive(Default)]
+struct Trechos(Vec<(usize, usize)>);
+
+impl Trechos {
+    /// Os começos chegam em ordem; guarda o fim mais distante até cada um.
+    fn juntar(&mut self, ini: usize, fim: usize) {
+        let fim = self.0.last().map_or(fim, |&(_, f)| f.max(fim));
+        self.0.push((ini, fim));
+    }
+
+    fn contem(&self, pos: usize) -> bool {
+        let n = self.0.partition_point(|&(ini, _)| ini <= pos);
+        n > 0 && self.0[n - 1].1 > pos
+    }
+}
+
+/// Onde fecha cada `(`, `[` e `{`.
+fn pares_de_chaves(a: &Arquivo) -> HashMap<usize, usize> {
+    let mut abertos = Vec::new();
+    let mut pares = HashMap::new();
+    for (i, c) in a.limpo().bytes().enumerate() {
+        if !a.em_codigo(i) {
+            continue;
         }
-        let mut fim = self.fim_da_linha(k);
-        while bloco && fim < self.b.len() && fim - k < MAX_EXPRESSAO {
-            if self.b.get(self.pular(fim, true)) == Some(&b'}') {
-                break;
+        match c {
+            b'(' | b'[' | b'{' => abertos.push(i),
+            b')' | b']' | b'}' => {
+                if let Some(abre) = abertos.pop() {
+                    pares.insert(abre, i);
+                }
             }
-            fim = self.fim_da_linha(fim + 1);
+            _ => {}
         }
+    }
+    pares
+}
+
+/// O que um `apply` abrange.
+#[derive(Default)]
+struct Aplicados {
+    /// Chamadas e blocos do `apply` do Gradle: todo endereço escrito ali tem de ser lido.
+    do_gradle: Trechos,
+    /// Blocos `x.apply { }` e os de publicação, que são do Kotlin: só um `from` com endereço conta.
+    de_escopo: Trechos,
+}
+
+impl Aplicados {
+    fn contem(&self, pos: usize) -> bool {
+        self.do_gradle.contem(pos)
+    }
+}
+
+impl Leitor<'_> {
+    /// Sem espaços nem fins de linha.
+    fn adiante(&self, mut i: usize) -> usize {
+        while self.b.get(i).is_some_and(u8::is_ascii_whitespace) {
+            i += 1;
+        }
+        i
+    }
+
+    /// `x.apply { }` é a função de escopo do Kotlin; `project.apply { }` é a do Gradle.
+    fn apply_de_outro(&self, ini: usize) -> bool {
+        let Some(ponto) = self.b[..ini].iter().rposition(|c| !c.is_ascii_whitespace()) else {
+            return false;
+        };
+        if self.b[ponto] != b'.' {
+            return false;
+        }
+        let nome = self.b[..ponto]
+            .iter()
+            .rposition(|&c| !eh_ident(c))
+            .map_or(0, |i| i + 1);
+        !matches!(
+            &self.b[nome..ponto],
+            b"project" | b"rootProject" | b"this" | b"it"
+        )
+    }
+
+    /// `fun apply(…)` declara um método; não aplica nada.
+    fn declara_apply(&self, ini: usize) -> bool {
+        let fim = self.b[..ini]
+            .iter()
+            .rposition(|c| !c.is_ascii_whitespace())
+            .map_or(0, |i| i + 1);
+        [&b"fun"[..], b"void", b"def"].iter().any(|p| {
+            self.b[..fim].ends_with(p) && (fim == p.len() || !eh_ident(self.b[fim - p.len() - 1]))
+        })
+    }
+
+    /// Onde acaba um `apply a: x, b: y` sem parênteses: no fim de uma linha que não continua.
+    fn fim_do_comando(&self, ini: usize, pares: &HashMap<usize, usize>) -> usize {
+        let mut i = ini;
+        let mut ultimo = b' ';
+        while let Some(&c) = self.b.get(i) {
+            if self.a.em_codigo(i) {
+                match c {
+                    b'(' | b'[' | b'{' => {
+                        let Some(&fecha) = pares.get(&i) else {
+                            return self.b.len();
+                        };
+                        i = fecha;
+                        ultimo = self.b[i];
+                        i += 1;
+                        continue;
+                    }
+                    b')' | b']' | b'}' | b';' => return i,
+                    b'\n' => {
+                        let n = self.adiante(i);
+                        if !matches!(ultimo, b',' | b':' | b'=') && self.b.get(n) != Some(&b',') {
+                            return i;
+                        }
+                        i = n;
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            if !c.is_ascii_whitespace() {
+                ultimo = c;
+            }
+            i += 1;
+        }
+        i
+    }
+
+    /// Junta o que o `apply` que vai de `ini` a `i` abrange.
+    fn abranger(
+        &self,
+        ini: usize,
+        i: usize,
+        pares: &HashMap<usize, usize>,
+        aplicados: &mut Aplicados,
+        comando: &mut usize,
+    ) {
+        if self.declara_apply(ini) {
+            return;
+        }
+        let mut k = self.adiante(i);
+        // `apply<JavaPlugin>()`.
+        if self.b.get(k) == Some(&b'<') {
+            let fim = self.fim_da_linha(k);
+            k = (k..fim).find(|&p| self.b[p] == b'(').unwrap_or(fim);
+        }
+        let ate_fechar = |k: usize| pares.get(&k).copied().unwrap_or(self.b.len());
+        match self.b.get(k) {
+            Some(b'{') => {
+                if self.apply_de_outro(ini) || self.de_publicacao(ini) {
+                    aplicados.de_escopo.juntar(k, ate_fechar(k));
+                } else {
+                    aplicados.do_gradle.juntar(k, ate_fechar(k));
+                }
+            }
+            Some(b'(') => aplicados.do_gradle.juntar(k, ate_fechar(k)),
+            Some(_) => {
+                // Um `apply` dentro de um comando anterior acaba onde ele acaba.
+                if k >= *comando {
+                    *comando = self.fim_do_comando(k, pares);
+                }
+                aplicados.do_gradle.juntar(k, *comando);
+            }
+            None => {}
+        }
+    }
+
+    /// Onde começa o valor de cada `from` de um `apply`, e se ele está só num bloco de escopo:
+    /// `from: x`, `from = x`, `'from': x`, `"from" to x`, `from(x)` e `from 'x'`.
+    fn valores_de_from(&self, aplicados: &Aplicados) -> Vec<(usize, bool)> {
         let mut valores = Vec::new();
-        for (p, _) in self.texto(k, fim).match_indices("from") {
-            let p = k + p;
-            let palavra =
-                |c: Option<&u8>| c.is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_');
-            if palavra(self.b.get(p + 4))
-                || p > 0 && palavra(self.b.get(p - 1))
-                || !self.a.em_codigo(p)
-            {
+        for (p, _) in self.a.limpo().match_indices("from") {
+            let gradle = aplicados.do_gradle.contem(p);
+            if !gradle && !aplicados.de_escopo.contem(p) {
                 continue;
             }
-            let s = self.pular(p + 4, false);
-            match self.b.get(s) {
-                Some(b':' | b'=') => valores.push((self.pular(s + 1, true), false)),
-                Some(b'(') if bloco => valores.push((self.pular(s + 1, true), true)),
-                _ => {}
+            let mut fim = p + 4;
+            let antes = p.checked_sub(1).map(|k| self.b[k]);
+            if self.b.get(fim).is_some_and(|&c| eh_ident(c)) || antes.is_some_and(eh_ident) {
+                continue;
             }
+            if !self.a.em_codigo(p) {
+                // Só a cadeia que é o nome `from`, inteira.
+                if !matches!(antes, Some(q @ (b'\'' | b'"')) if self.b.get(fim) == Some(&q)) {
+                    continue;
+                }
+                fim += 1;
+            }
+            let s = self.adiante(fim);
+            let comeco = match self.b.get(s) {
+                Some(b':') => s + 1,
+                Some(b'=') if self.b.get(s + 1) != Some(&b'=') => s + 1,
+                Some(b'(') => s + 1,
+                Some(b't')
+                    if self.b[s..].starts_with(b"to")
+                        && !self.b.get(s + 2).is_some_and(|&c| eh_ident(c)) =>
+                {
+                    s + 2
+                }
+                Some(&c) if s > fim && (eh_ident(c) || c == b'"' || c == b'\'') => s,
+                _ => continue,
+            };
+            valores.push((self.adiante(comeco), !gradle));
         }
         valores
     }
@@ -627,8 +831,17 @@ fn ler_padrao(
             inseguro,
             linha: l.a.linha(ini),
             script: false,
+            fora_de_alcance: false,
         };
         achados.push((repositorio, l.a.abertura_interna(ini)));
+    }
+}
+
+/// Um endereço escrito onde não se lê.
+fn nao_lido(linha: u32) -> Repositorio {
+    Repositorio {
+        fora_de_alcance: true,
+        ..sem_host(linha)
     }
 }
 
@@ -639,6 +852,7 @@ fn sem_host(linha: u32) -> Repositorio {
         inseguro: false,
         linha,
         script: false,
+        fora_de_alcance: false,
     }
 }
 
@@ -690,7 +904,15 @@ fn ler_url(
         // Só dentro de um `maven`/`ivy` solto (numa função auxiliar) é um repositório; `pom` e
         // publicação não são.
         let linha_do_valor = || l.texto(comeco, l.fim_da_linha(comeco));
-        if l.de_repositorio_solto(ini) || l.url_de_fora(ini) && linha_do_valor().contains("://") {
+        let escrito = || linha_do_valor().contains("://");
+        if l.de_repositorio_solto(ini) || l.url_de_fora(ini) && escrito() {
+            let r = if escrito() {
+                nao_lido(linha)
+            } else {
+                sem_host(linha)
+            };
+            achados.push((r, None));
+        } else if l.sobre_repositories(ini) {
             achados.push((sem_host(linha), None));
         }
         return Some(true);
@@ -713,6 +935,7 @@ fn ler_url(
                 inseguro,
                 linha,
                 script: false,
+                fora_de_alcance: false,
             },
             bloco,
         )),
@@ -720,14 +943,21 @@ fn ler_url(
     Some(true)
 }
 
+/// O que se leu de um script. `parou`: o prazo acabou no meio dele.
+pub(super) struct Leitura {
+    pub repositorios: Vec<Repositorio>,
+    pub parou: bool,
+}
+
 /// Como [`repositorios`], mas `None` quando o script é complexo demais para dizer que foi lido.
-pub(super) fn analisar(texto: &str, kotlin: bool) -> Option<Vec<Repositorio>> {
+pub(super) fn analisar(texto: &str, kotlin: bool, prazo: Prazo) -> Option<Leitura> {
     let mascarado = mascarar(texto, kotlin)?;
     let a = Arquivo::novo(&mascarado);
     let l = Leitor {
         a: &a,
         b: a.limpo().as_bytes(),
         consumidas: RefCell::new(Vec::new()),
+        variaveis: RefCell::default(),
     };
     let b = l.b;
 
@@ -811,6 +1041,12 @@ pub(super) fn analisar(texto: &str, kotlin: bool) -> Option<Vec<Repositorio>> {
         }
     }
 
+    let pares = pares_de_chaves(&a);
+    let mut aplicados = Aplicados::default();
+    let mut comando = 0;
+    let mut palavras = 0usize;
+    let mut parou = false;
+
     let mut i = 0;
     while i < b.len() {
         if !(b[i].is_ascii_alphabetic() || b[i] == b'_') || (i > 0 && eh_ident(b[i - 1])) {
@@ -823,6 +1059,11 @@ pub(super) fn analisar(texto: &str, kotlin: bool) -> Option<Vec<Repositorio>> {
         }
         if !a.em_codigo(ini) || lidas.contains(&ini) {
             continue;
+        }
+        palavras += 1;
+        if palavras.is_multiple_of(PASSO_DO_PRAZO) && prazo() {
+            parou = true;
+            break;
         }
         let palavra = &a.limpo()[ini..i];
         let j = l.pular(i, false);
@@ -869,28 +1110,7 @@ pub(super) fn analisar(texto: &str, kotlin: bool) -> Option<Vec<Repositorio>> {
                 }
                 ler_padrao(&l, ini, i, &mut achados);
             }
-            "apply" => {
-                for (comeco, so_endereco) in l.depois_de_from(i) {
-                    candidatos += 1;
-                    if candidatos > MAX_CANDIDATOS {
-                        return None;
-                    }
-                    let (fim, _) = l.fim_da_expressao(comeco);
-                    let expr = l.texto(comeco, fim).trim().trim_end_matches([')', ']']);
-                    if so_endereco && !expr.contains("://") || l.variavel_de_arquivo(expr) {
-                        continue;
-                    }
-                    if let Destino::Remoto { host, inseguro } = l.destino(comeco, fim) {
-                        let repositorio = Repositorio {
-                            host,
-                            inseguro,
-                            linha: a.linha(ini),
-                            script: true,
-                        };
-                        achados.push((repositorio, None));
-                    }
-                }
-            }
+            "apply" => l.abranger(ini, i, &pares, &mut aplicados, &mut comando),
             "maven" | "ivy"
                 if b.get(j) != Some(&b'(')
                     && b.get(l.pular(i, true)) != Some(&b'{')
@@ -928,7 +1148,7 @@ pub(super) fn analisar(texto: &str, kotlin: bool) -> Option<Vec<Repositorio>> {
                 if !l.de_repositorio(ini) {
                     // Numa função auxiliar: o endereço vale, mas não se sabe onde entra.
                     if !l.de_publicacao(ini) && l.texto(comeco, fim).contains("://") {
-                        achados.push((sem_host(a.linha(ini)), None));
+                        achados.push((nao_lido(a.linha(ini)), None));
                     }
                     continue;
                 }
@@ -951,12 +1171,39 @@ pub(super) fn analisar(texto: &str, kotlin: bool) -> Option<Vec<Repositorio>> {
                             inseguro,
                             linha: a.linha(ini),
                             script: false,
+                            fora_de_alcance: false,
                         },
                         bloco,
                     )),
                 }
             }
             _ => {}
+        }
+    }
+
+    for (n, (comeco, escopo)) in l.valores_de_from(&aplicados).into_iter().enumerate() {
+        if n % PASSO_DO_PRAZO == PASSO_DO_PRAZO - 1 && prazo() {
+            parou = true;
+            break;
+        }
+        let (fim, _) = l.fim_da_expressao(comeco);
+        let expr = l.texto(comeco, fim).trim();
+        if escopo && !expr.contains("://") || l.variavel_de_arquivo(expr) {
+            continue;
+        }
+        if let Destino::Remoto { host, inseguro } = l.destino(comeco, fim) {
+            candidatos += 1;
+            if candidatos > MAX_CANDIDATOS {
+                return None;
+            }
+            let repositorio = Repositorio {
+                host,
+                inseguro,
+                linha: a.linha(comeco),
+                script: true,
+                fora_de_alcance: false,
+            };
+            achados.push((repositorio, None));
         }
     }
 
@@ -980,7 +1227,24 @@ pub(super) fn analisar(texto: &str, kotlin: bool) -> Option<Vec<Repositorio>> {
         if candidatos > MAX_CANDIDATOS {
             return None;
         }
-        achados.push((sem_host(a.linha(k)), None));
+        achados.push((nao_lido(a.linha(k)), None));
+    }
+    // O mesmo num `apply`: a chamada ou o bloco inteiro.
+    for (k, _) in a.limpo().match_indices("://") {
+        if lidos[k] || a.em_codigo(k) || !aplicados.contem(k) || !sem_leitura.insert(a.linha(k)) {
+            continue;
+        }
+        candidatos += 1;
+        if candidatos > MAX_CANDIDATOS {
+            return None;
+        }
+        achados.push((
+            Repositorio {
+                script: true,
+                ..nao_lido(a.linha(k))
+            },
+            None,
+        ));
     }
 
     let com_repositorio: HashSet<usize> = achados.iter().filter_map(|(_, b)| *b).collect();
@@ -997,11 +1261,15 @@ pub(super) fn analisar(texto: &str, kotlin: bool) -> Option<Vec<Repositorio>> {
                 inseguro: true,
                 linha: a.linha(pos),
                 script: false,
+                fora_de_alcance: false,
             });
         }
     }
     saida.sort_by_key(|r| r.linha);
-    Some(saida)
+    Some(Leitura {
+        repositorios: saida,
+        parou,
+    })
 }
 
 // ---- wrapper ---------------------------------------------------------------------------------

@@ -1324,3 +1324,206 @@ fn composer_dist_e_o_commit_registrado() {
         ),
     ]);
 }
+
+// ---- `apply` inteiro -------------------------------------------------------------------------
+
+#[test]
+fn apply_le_a_chamada_ou_o_bloco_inteiro() {
+    let u = "https://mau.exemplo/x.gradle";
+    todos_acusam(&[
+        (
+            "bloco sem parênteses",
+            groovy(format!("apply {{ from '{u}' }}\n")),
+        ),
+        (
+            "bloco em várias linhas",
+            groovy(format!(
+                "apply {{\n\n    plugin 'java'\n\n    from '{u}'\n}}\n"
+            )),
+        ),
+        (
+            "chave entre aspas",
+            groovy(format!("apply 'from': '{u}'\n")),
+        ),
+        ("mapa", groovy(format!("apply(['from': '{u}'])\n"))),
+        (
+            "vírgula e linha",
+            groovy(format!("apply plugin: 'java',\n      from: '{u}'\n")),
+        ),
+        (
+            "dois pontos e linha",
+            groovy(format!("apply from:\n    '{u}'\n")),
+        ),
+        ("to antes", groovy(format!("apply to: x,\n from: '{u}'\n"))),
+        (
+            "kotlin em linhas",
+            kts(format!(
+                "apply(\n    plugin = \"java\",\n    from = \"{u}\"\n)\n"
+            )),
+        ),
+        ("mapOf", kts(format!("apply(mapOf(\"from\" to \"{u}\"))\n"))),
+        (
+            "com receptor",
+            kts(format!(
+                "subprojects.forEach {{ p -> p.apply(from = \"{u}\") }}\n"
+            )),
+        ),
+        (
+            "bloco de outro receptor",
+            kts(format!("p.apply {{ from(\"{u}\") }}\n")),
+        ),
+        (
+            "endereço que ninguém lê",
+            groovy(format!("apply {{\n    outro '{u}'\n}}\n")),
+        ),
+        ("endereço no mapa", groovy(format!("apply([frm: '{u}'])\n"))),
+        (
+            "from que não é literal",
+            kts("apply {\n    from(endereco)\n}\n".into()),
+        ),
+        (
+            "from sem parênteses e sem literal",
+            groovy("apply {\n    from endereco\n}\n".into()),
+        ),
+    ]);
+    todos_limpos(&[
+        ("plugin", groovy("apply plugin: 'java'\napply plugin: 'a',\n  to: b\n".into())),
+        ("plugin em kts", kts("apply(plugin = \"java\")\napply { plugin(\"java\") }\napply<JavaPlugin>()\n".into())),
+        ("from local em bloco", groovy("apply { from 'x.gradle' }\napply {\n  from \"$rootDir/y.gradle\"\n}\n".into())),
+        ("função de escopo", kts("publications {\n create<MavenPublication>(\"m\").apply {\n  from(components[\"release\"])\n  pom.url.set(\"https://pagina.exemplo/p\")\n }\n}\n".into())),
+        ("escopo sem receptor na publicação", kts("publishing { publications { create<MavenPublication>(\"m\") { apply { from(components[\"java\"]) } } } }\n".into())),
+        ("método apply de um plugin", kts("class P { fun apply(target: Project) { target.from(x) } }\n".into())),
+    ]);
+}
+
+#[test]
+fn endereco_escrito_onde_nao_se_le_tem_motivo_proprio() {
+    let t = repos("maven { metadataSources { x(\"https://mau.exemplo/m\") } }");
+    let s = rodar(&[("build.gradle", &t)]);
+    assert_eq!(s.nao_verificados.len(), 1);
+    assert_eq!(
+        s.nao_verificados[0].motivo.chave(),
+        "supply-chain.gradle_address_not_read"
+    );
+}
+
+#[test]
+fn publicacao_do_nexus_e_url_de_repositories() {
+    todos_limpos(&[
+        ("nexusPublishing", kts("nexusPublishing {\n repositories {\n  sonatype {\n   nexusUrl.set(uri(\"https://s01.exemplo/s\"))\n   snapshotRepositoryUrl.set(uri(\"https://s01.exemplo/t\"))\n  }\n  create(\"x\") { url = uri(alvo) }\n }\n}\n".into())),
+    ]);
+    todos_acusam(&[
+        (
+            "repositories.maven.url",
+            groovy("repositories.maven.url = endereco\n".into()),
+        ),
+        (
+            "repositories[...]",
+            kts("repositories[\"x\"].url = uri(endereco)\n".into()),
+        ),
+        (
+            "setUrl",
+            groovy("project.repositories.getByName('x').setUrl(endereco)\n".into()),
+        ),
+    ]);
+}
+
+#[test]
+fn pasta_do_pnpm_com_outro_manifesto() {
+    for nome in ["apps/w/package.yaml", "apps/w/package.json5"] {
+        let mut v = pl("", &[("a", "^1", "1.0.0")], &[("a@1.0.0", r(""))]);
+        v[0].1 = v[0].1.replace(
+            "packages:",
+            "  apps/w:\n    dependencies:\n      l:\n        specifier: workspace:*\n        version: link:../l\npackages:",
+        );
+        v.push((nome, "{}".to_string()));
+        todos_limpos(&[("pnpm", v)]);
+    }
+}
+
+#[test]
+fn apelidos_de_largura_nao_sao_listados() {
+    let lock = |pares: &str| {
+        let mut v = pl("", &[("a", "^1", "1.0.0")], &[("a@1.0.0", r(""))]);
+        v[0].1.push_str(&format!(
+            "snapshots:\n  a@1.0.0:\n    dependencies:\n{pares}"
+        ));
+        v
+    };
+    let iguais = lock(
+        "      string-width-cjs: string-width@1.0.0\n      strip-ansi-cjs: strip-ansi@1.0.0\n      wrap-ansi-cjs: wrap-ansi@1.0.0\n",
+    );
+    let a: Vec<(&str, &str)> = iguais.iter().map(|(n, c)| (*n, c.as_str())).collect();
+    let s = rodar(&a);
+    assert!(
+        s.conferir_a_mao
+            .iter()
+            .all(|c| !c.motivo.chave().starts_with("supply-chain.aliases"))
+    );
+    so_para_conferir(
+        &lock("      string-width-cjs: mau@1.0.0\n"),
+        "1 dependency name installs a package",
+    );
+    so_para_conferir(
+        &lock("      strip-ansi-cjs: string-width@1.0.0\n      b: mau@1.0.0\n"),
+        "2 dependency names install",
+    );
+}
+
+#[test]
+fn composer_commit_so_no_caminho_fora_do_gitlab() {
+    let com = |url: &str| {
+        composer(&format!(
+            "\"dist\":{{\"type\":\"zip\",\"url\":\"{url}\",\"reference\":\"{SHA}\"}},\"notification-url\":\"https://packagist.org/downloads/\""
+        ))
+    };
+    let outro = "fedcba9876543210fedcba9876543210fedcba98";
+    for url in [
+        format!("https://codeload.github.com/a/b/zip/main?sha={SHA}"),
+        format!("https://api.github.com/repos/a/b/zipball/main?ref={SHA}"),
+        format!("https://api.github.com/repos/a/b/zipball/{SHA}?token=x"),
+    ] {
+        let s = rodar(&[("composer.lock", &com(&url)[0].1)]);
+        assert!(
+            !s.nao_verificados.is_empty() || tem(&s, "unpinned-git", ""),
+            "{url}: {:?}",
+            achados(&s)
+        );
+    }
+    for url in [
+        format!("https://codeload.github.com/a/b/zip/refs/heads/{SHA}"),
+        format!("https://github.com/a/b/archive/refs/heads/{SHA}.zip"),
+        format!("https://gitlab.com/api/v4/projects/a%2Fb/repository/archive.zip?sha={outro}"),
+        "https://gitlab.com/api/v4/projects/a%2Fb/repository/archive.zip".to_string(),
+    ] {
+        let s = rodar(&[("composer.lock", &com(&url)[0].1)]);
+        assert!(
+            tem(&s, "unpinned-git", ""),
+            "{url}: {:?} {:?}",
+            achados(&s),
+            nvs(&s)
+        );
+    }
+    todos_limpos(&[(
+        "gitlab",
+        com(&format!(
+            "https://gitlab.com/api/v4/projects/a%2Fb/repository/archive.zip?sha={SHA}"
+        )),
+    )]);
+}
+
+#[test]
+fn prazo_dentro_do_leitor_do_gradle() {
+    let r = RepoTeste::novo();
+    r.escrever("build.gradle", "apply plugin: 'java'\n".repeat(5000));
+    let vistos = std::cell::Cell::new(0);
+    let s = repoguard::conectores::cadeia::varrer_com_prazo(&contexto(&r), &|| {
+        vistos.set(vistos.get() + 1);
+        vistos.get() > 1
+    });
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", nvs(&s));
+    assert_eq!(
+        s.nao_verificados[0].motivo.chave(),
+        "supply-chain.stopped_in_file"
+    );
+}

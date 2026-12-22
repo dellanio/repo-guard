@@ -123,11 +123,13 @@ messages:
     one: "{count} package downloads from one repository and declares its source on another host: {names}"
     other: "{count} packages download from one repository and declare their source on another host: {names}"
   supply-chain.aliases_to_check:
-    one: "{count} alias is declared only inside the lockfile: {names}"
-    other: "{count} aliases are declared only inside the lockfile: {names}"
+    one: "{count} dependency name installs a package with a different name, and no package.json of this project asks for it: {names}. Check that the package on the right is the one you expect."
+    other: "{count} dependency names install a package with a different name, and no package.json of this project asks for it: {names}. Check that each package on the right is the one you expect."
   supply-chain.aliases_to_check_more:
-    one: "{count} aliases are declared only inside the lockfile: {names} and {rest} more"
-    other: "{count} aliases are declared only inside the lockfile: {names} and {rest} more"
+    one: "{count} dependency names install a package with a different name, and no package.json of this project asks for it: {names} and {rest} more. Check that each package on the right is the one you expect."
+    other: "{count} dependency names install a package with a different name, and no package.json of this project asks for it: {names} and {rest} more. Check that each package on the right is the one you expect."
+  supply-chain.gradle_address_not_read: "an address written here is in a place that this check does not read"
+  supply-chain.dist_with_query: "the download address of a package has a query that this check does not read"
   supply-chain.folder_without_manifest: "a project folder listed in the lockfile has no package.json in this tree"
   supply-chain.dist_without_reference: "the download address of a package has no reference to compare with"
   supply-chain.evidence_script_insecure: "script from {host} over a connection without encryption"

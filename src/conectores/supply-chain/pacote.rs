@@ -62,6 +62,15 @@ pub struct Lido {
 impl Lido {
     /// Um apelido para conferir à mão.
     pub(super) fn apelido(&mut self, dependencia: &str, pacote: &str) {
+        // Os três do `@isaacs/cliui`, que aparecem em quase toda árvore do npm.
+        const DE_LARGURA: [(&str, &str); 3] = [
+            ("string-width-cjs", "string-width"),
+            ("strip-ansi-cjs", "strip-ansi"),
+            ("wrap-ansi-cjs", "wrap-ansi"),
+        ];
+        if DE_LARGURA.contains(&(dependencia, pacote)) {
+            return;
+        }
         let (d, p) = (nome_seguro(dependencia), nome_seguro(pacote));
         self.apelidos.insert(format!("{d} -> {p}"));
     }
@@ -269,7 +278,7 @@ pub type Pastas<'a> = &'a dyn Fn(&str) -> bool;
 pub type Prazo<'a> = &'a dyn Fn() -> bool;
 
 /// Entradas lidas entre uma pergunta e outra pelo prazo.
-const PASSO_DO_PRAZO: usize = 1024;
+pub(super) const PASSO_DO_PRAZO: usize = 1024;
 
 /// Vazio ou `:` seguido só de dígitos.
 fn porta_valida(p: &str) -> bool {

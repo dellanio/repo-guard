@@ -149,10 +149,12 @@ struct Projeto<'a> {
 }
 
 impl Projeto<'_> {
-    /// `true` se a pasta, relativa à do lockfile, tem um `package.json` na árvore lida.
-    fn tem_manifesto(&self, lockfile: &str, pasta: &str) -> bool {
-        resolver_inclusao(lockfile, &format!("{pasta}/package.json"))
-            .is_some_and(|c| self.existentes.contains(c.as_str()))
+    /// `true` se a pasta, relativa à do lockfile, tem um destes manifestos na árvore lida.
+    fn tem_manifesto(&self, lockfile: &str, pasta: &str, nomes: &[&str]) -> bool {
+        nomes.iter().any(|nome| {
+            resolver_inclusao(lockfile, &format!("{pasta}/{nome}"))
+                .is_some_and(|c| self.existentes.contains(c.as_str()))
+        })
     }
 }
 
@@ -376,8 +378,8 @@ impl Acumulador {
         }
     }
 
-    fn gradle(&mut self, onde: &Onde, texto: &str) {
-        let Some(repositorios) = gradle::analisar(texto, onde.caminho.ends_with(".kts")) else {
+    fn gradle(&mut self, onde: &Onde, texto: &str, prazo: Prazo) {
+        let Some(lido) = gradle::analisar(texto, onde.caminho.ends_with(".kts"), prazo) else {
             self.fora(
                 onde.caminho,
                 msg::supply_chain_gradle_too_complex(),
@@ -385,8 +387,16 @@ impl Acumulador {
             );
             return;
         };
-        self.itens_varridos += 1;
-        for r in repositorios {
+        if lido.parou {
+            self.fora(
+                onde.caminho,
+                msg::supply_chain_stopped_in_file(),
+                msg::supply_chain_fix_time_up(),
+            );
+        } else {
+            self.itens_varridos += 1;
+        }
+        for r in lido.repositorios {
             let linha = Some(r.linha);
             match &r.host {
                 Some(h) if r.inseguro => {
@@ -415,7 +425,9 @@ impl Acumulador {
                             Evidencia::msg(msg::supply_chain_evidence_repo_insecure_unnamed()),
                         );
                     }
-                    let motivo = if r.script {
+                    let motivo = if r.fora_de_alcance {
+                        msg::supply_chain_gradle_address_not_read()
+                    } else if r.script {
                         msg::supply_chain_gradle_script_unknown()
                     } else {
                         msg::supply_chain_gradle_url_unknown()
@@ -575,12 +587,16 @@ impl Acumulador {
                 } else {
                     HashSet::new()
                 };
-                let existe = |pasta: &str| projeto.tem_manifesto(onde.caminho, pasta);
+                let existe =
+                    |pasta: &str| projeto.tem_manifesto(onde.caminho, pasta, &["package.json"]);
                 let lido = npm::ler(&bytes, &apelidos, &existe, prazo);
                 self.lockfile(onde, Ecossistema::Npm, lido);
             }
             Tipo::Pnpm => {
-                let existe = |pasta: &str| projeto.tem_manifesto(onde.caminho, pasta);
+                let existe = |pasta: &str| {
+                    let manifestos = ["package.json", "package.yaml", "package.json5"];
+                    projeto.tem_manifesto(onde.caminho, pasta, &manifestos)
+                };
                 let lido = pnpm::ler(&bytes, &existe, prazo);
                 if lido
                     .as_ref()
@@ -627,7 +643,10 @@ impl Acumulador {
                     self.fora(onde.caminho, motivo, msg::supply_chain_fix_read_by_hand())
                 }
             },
-            Tipo::Gradle => self.gradle(onde, &String::from_utf8_lossy(&decodificar(&bytes))),
+            Tipo::Gradle => {
+                let texto = String::from_utf8_lossy(&decodificar(&bytes)).into_owned();
+                self.gradle(onde, &texto, prazo)
+            }
             Tipo::Wrapper => self.wrapper(onde, &String::from_utf8_lossy(&decodificar(&bytes))),
             Tipo::PackageJson => self.package_json(onde, &bytes),
             Tipo::SemLeitor => {}
