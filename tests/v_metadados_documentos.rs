@@ -1363,3 +1363,33 @@ fn notebook_imagens_dividem_o_orcamento_do_arquivo() {
     let muitos = notebook(&vec![pacote.as_str(); 1_100].join(","));
     assert_eq!(lido("a.ipynb", &muitos), Err(Falha::NaoSuportado));
 }
+
+#[test]
+fn muitas_relacoes_principais_nao_custam_tempo_quadratico() {
+    let c = so_core();
+    let com = |rels: &str, extras: &[String]| {
+        let mut partes: Vec<(&str, &[u8])> = vec![
+            ("[Content_Types].xml", b"<Types/>"),
+            ("word/document.xml", b"<a/>"),
+            ("_rels/.rels", rels.as_bytes()),
+            ("docProps/core.xml", c.as_bytes()),
+        ];
+        partes.extend(extras.iter().map(|n| (n.as_str(), &b""[..])));
+        pacote_com(&partes, true)
+    };
+    let recusado = (autores(&["Ana Exemplo"]), Some(Falha::NaoSuportado));
+    // Duas relações contam como duas, mesmo com o mesmo alvo, e a sem alvo também conta.
+    let uma = rel_principal("word/document.xml");
+    let sem_alvo = format!("<Relationship Type=\"{REL_DOCUMENTO}\"/>");
+    for rels in [uma.repeat(2), format!("{uma}{sem_alvo}"), sem_alvo] {
+        let v = com(&relacoes(&rels), &[]);
+        assert_eq!(parcial("a.docx", &v), recusado, "{rels}");
+    }
+    // Cada entrada do ZIP não pode percorrer todas as relações.
+    let nomes: Vec<String> = (0..9_990).map(|i| format!("x/{i}")).collect();
+    let muitas = "<Relationship Type=\"".to_string() + REL_DOCUMENTO + "\" Target=\"y\"/>";
+    let v = com(&relacoes(&muitas.repeat(230_000)), &nomes);
+    let inicio = std::time::Instant::now();
+    assert_eq!(parcial("a.docx", &v), recusado);
+    assert!(inicio.elapsed().as_secs() < 20, "{:?}", inicio.elapsed());
+}

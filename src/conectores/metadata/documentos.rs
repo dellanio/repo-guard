@@ -448,8 +448,10 @@ fn resolver_alvo(alvo: &str) -> String {
 /// O que o `_rels/.rels` declara.
 #[derive(Default)]
 struct Raiz {
-    /// Os alvos de todas as relações `officeDocument`: um documento tem exatamente um.
-    principais: Vec<String>,
+    /// Quantas relações `officeDocument` há, com ou sem alvo: um documento tem exatamente uma.
+    relacoes_principais: usize,
+    /// Os alvos delas, num conjunto: cada entrada do ZIP é procurada aqui.
+    principais: HashSet<String>,
     /// Partes de propriedades, qualquer que seja o nome delas.
     propriedades: HashSet<String>,
 }
@@ -465,8 +467,9 @@ fn ler_raiz<R: Read + Seek>(l: &mut Leitor<R>, rels: &Entrada) -> Raiz {
             let alvo = n.attribute("Target");
             if REL_PRINCIPAL.contains(&tipo) {
                 // Sem alvo também conta: é uma relação que não se sabe aonde leva.
+                raiz.relacoes_principais += 1;
                 raiz.principais
-                    .push(resolver_alvo(alvo.unwrap_or_default()));
+                    .insert(resolver_alvo(alvo.unwrap_or_default()));
                 continue;
             }
             let Some(alvo) = alvo else {
@@ -547,7 +550,7 @@ impl Papel {
     fn de(nome: &str, ooxml: bool, raiz: &Raiz) -> Papel {
         if nome.ends_with('/') {
             Papel::Nada
-        } else if raiz.principais.iter().any(|p| p == nome) {
+        } else if raiz.principais.contains(nome) {
             // A parte principal é lida como XML, com qualquer nome ou extensão.
             Papel::Autores
         } else if ooxml && nome.ends_with(".rels") {
@@ -653,7 +656,8 @@ pub(super) fn ler_documento<R: Read + Seek>(
                 .iter()
                 .any(|pasta| p.starts_with(pasta))
         };
-        if !matches!(raiz.principais.as_slice(), [p] if conhecida(p) && tem(p)) {
+        let uma_so = raiz.relacoes_principais == 1;
+        if !(uma_so && raiz.principais.iter().all(|p| conhecida(p) && tem(p))) {
             l.anotar(Falha::NaoSuportado);
         }
         // Parte de propriedades declarada e ausente: o que ela diria não foi lido.
