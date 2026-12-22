@@ -1359,6 +1359,7 @@ mod osv {
                 linha: None,
                 commit: None,
             },
+            parte: None,
         }
     }
 

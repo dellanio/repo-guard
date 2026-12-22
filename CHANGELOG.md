@@ -37,6 +37,10 @@ Changes that matter to people who use repo-guard. The format follows
 ### Fixed
 
 - A line crafted with very many user paths no longer makes the scan take minutes.
+- `secrets` could miss a secret that sat on the edge between two of Gitleaks' read blocks, and report no
+  finding for it, in files, past versions and Git Notes larger than about 100,000 bytes. It is not known
+  since which version. Such content is now handed to Gitleaks in overlapping parts, so `scan` may report
+  more than before.
 
 ## [1.1.1] - 2026-12-22
 

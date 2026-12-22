@@ -16,6 +16,11 @@
 //! - A raiz da pasta só tem `arvore/`, `historico/` e `notes/`. Assim um `.gitleaks.toml` ou
 //!   `.gitleaksignore` do alvo nunca fica onde o Gitleaks o procuraria (a raiz do caminho varrido): ele
 //!   é materializado em `arvore/…` como qualquer arquivo, e varrido.
+//! - O Gitleaks 8.30.1 lê em blocos de 100.000 bytes, estendidos até uma linha em branco ou 25.000 bytes
+//!   a mais, sem sobreposição: um segredo na emenda se perde. Por isso, em `materializar_ate`, o
+//!   conteúdo maior que um bloco vai em partes menores que ele, com `SOBREPOSICAO_BYTES` repetidos,
+//!   cada uma na sua pasta numerada, e `Origem.parte` diz onde a parte começa no original. Conteúdo
+//!   binário (NUL nos primeiros 8 KiB) vai inteiro: partido, o Gitleaks passaria a varrer o que pula.
 //! - A tabela `origens` leva cada arquivo materializado de volta ao grupo, caminho e commit originais.
 //! - O blob do histórico idêntico (SHA-256) ao arquivo atual no mesmo caminho não é materializado: a
 //!   crítica do arquivo atual já cobre, e a correção dela manda limpar o histórico.
@@ -47,6 +52,22 @@ pub const LIMITE_MATERIALIZACAO_BYTES: u64 = 1 << 30;
 /// vira `ItemFora` aqui, com o motivo, em vez de sumir calado.
 pub const LIMITE_ARQUIVO_BYTES: u64 = 5_000_000;
 
+/// Bloco de leitura do Gitleaks 8.30.1 (`defaultBufferSize` de `sources/file.go`): até este tamanho o
+/// conteúdo cabe num bloco só e vai inteiro; acima dele, vai em partes menores que isto.
+pub const BLOCO_GITLEAKS_BYTES: usize = 100_000;
+/// Bytes que uma parte repete do fim da anterior: o que for menor que isto aparece inteiro numa delas.
+pub const SOBREPOSICAO_BYTES: usize = 16 * 1024;
+/// Primeira linha das partes depois da primeira, para o Gitleaks não tomar a parte por binário pelos
+/// primeiros bytes (ele olha assinaturas no início, algumas a até 257 bytes dele).
+pub const CABECALHO_DA_PARTE: &[u8] = &{
+    let mut c = [b'#'; 301];
+    c[300] = b'\n';
+    c
+};
+/// Quanto se volta atrás para cortar uma parte numa quebra de linha.
+const FOLGA_DO_CORTE: usize = 4 * 1024;
+/// Bytes iniciais em que um NUL marca conteúdo binário (a regra do Git).
+const AMOSTRA_BINARIO: usize = 8 * 1024;
 /// Tamanho máximo do nome-base materializado, em bytes.
 const MAX_NOME: usize = 120;
 /// Extensão preservada ao encurtar um nome, se não passar disto (em bytes, com o ponto).
@@ -67,6 +88,43 @@ pub struct Origem {
     pub relativo_na_pasta: String,
     /// Grupo, caminho original e commit (histórico) ou objeto anotado (notes). `linha` sai `None`.
     pub local: Local,
+    /// `Some` quando o arquivo é uma parte de um conteúdo maior que um bloco do Gitleaks.
+    pub parte: Option<Parte>,
+}
+
+/// Onde uma parte começa no conteúdo de que ela saiu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Parte {
+    /// Número do conteúdo partido: o mesmo nas partes dele e em nenhuma outra.
+    pub conteudo: u64,
+    /// Linhas inteiras do original antes da parte.
+    pub linhas_antes: u32,
+    /// Bytes da primeira linha da parte que ficaram antes dela (corte no meio de uma linha longa).
+    pub bytes_antes_na_linha: u64,
+    /// A parte começa por `CABECALHO_DA_PARTE`, uma linha que não é do original.
+    pub com_cabecalho: bool,
+}
+
+/// Os trechos `(início, fim)` em que um conteúdo maior que um bloco é partido: cada um cabe num bloco
+/// com o cabeçalho, repete ao menos `SOBREPOSICAO_BYTES` do anterior e começa e termina numa quebra de
+/// linha quando há uma a menos de `FOLGA_DO_CORTE` do corte.
+fn trechos(conteudo: &[u8]) -> Vec<(usize, usize)> {
+    let maximo = BLOCO_GITLEAKS_BYTES - 1 - CABECALHO_DA_PARTE.len();
+    let na_linha = |corte: usize| {
+        conteudo[corte - FOLGA_DO_CORTE..corte]
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(corte, |i| corte - FOLGA_DO_CORTE + i + 1)
+    };
+    let mut trechos = Vec::new();
+    let mut inicio = 0;
+    while conteudo.len() - inicio > maximo {
+        let fim = na_linha(inicio + maximo);
+        trechos.push((inicio, fim));
+        inicio = na_linha(fim - SOBREPOSICAO_BYTES);
+    }
+    trechos.push((inicio, conteudo.len()));
+    trechos
 }
 
 /// A pasta materializada e o que se sabe sobre ela. A pasta é apagada quando o valor sai de escopo.
@@ -103,8 +161,8 @@ struct Montagem {
     total: u64,
     limite: u64,
     contador: u64,
-    /// Cópias em UTF-8 de arquivos UTF-16: não contam como itens varridos.
-    convertidos: u64,
+    /// Arquivos, blobs e notas materializados (cópias em UTF-8 e partes não contam).
+    itens: u64,
     estourou: bool,
     prazo: Option<Instant>,
     esgotado: bool,
@@ -143,11 +201,59 @@ impl Montagem {
                 let o_que = local.arquivo.clone().unwrap_or_default();
                 self.fora(&o_que, msg::coverage_too_large());
             } else {
-                self.gravar_um(pasta, nome, &texto, local.clone())?;
-                self.convertidos += 1;
+                self.gravar_em_partes(pasta, nome, &texto, local.clone())?;
             }
         }
-        self.gravar_um(pasta, nome, conteudo, local)
+        self.gravar_em_partes(pasta, nome, conteudo, local)?;
+        self.itens += 1;
+        Ok(())
+    }
+
+    /// Grava o conteúdo inteiro ou, se não cabe num bloco do Gitleaks e não é binário, em partes
+    /// (conferindo o prazo entre elas). O limite total conta os bytes do original, sem a repetição.
+    fn gravar_em_partes(
+        &mut self,
+        pasta: &str,
+        nome: Option<&str>,
+        conteudo: &[u8],
+        local: Local,
+    ) -> Result<(), Msg> {
+        self.total += conteudo.len() as u64;
+        let binario = conteudo.iter().take(AMOSTRA_BINARIO).any(|&b| b == 0);
+        if conteudo.len() <= BLOCO_GITLEAKS_BYTES || binario {
+            return self.gravar_um(pasta, nome, conteudo, local, None);
+        }
+        let id = self.contador + 1;
+        // `lido` é até onde as quebras de linha já foram contadas; `linha`, onde começa a linha ali.
+        let (mut lido, mut linha, mut linhas_antes) = (0, 0, 0);
+        let mut bytes = Vec::with_capacity(BLOCO_GITLEAKS_BYTES);
+        for (inicio, fim) in trechos(conteudo) {
+            if self.venceu() {
+                break;
+            }
+            for (i, _) in conteudo[lido..inicio]
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| **b == b'\n')
+            {
+                linhas_antes += 1;
+                linha = lido + i + 1;
+            }
+            lido = inicio;
+            let parte = Parte {
+                conteudo: id,
+                linhas_antes,
+                bytes_antes_na_linha: (inicio - linha) as u64,
+                com_cabecalho: inicio > 0,
+            };
+            bytes.clear();
+            if parte.com_cabecalho {
+                bytes.extend_from_slice(CABECALHO_DA_PARTE);
+            }
+            bytes.extend_from_slice(&conteudo[inicio..fim]);
+            self.gravar_um(pasta, nome, &bytes, local.clone(), Some(parte))?;
+        }
+        Ok(())
     }
 
     /// Grava `conteudo` em `<pasta>/<nnnnnn>/<nome>` (ou `<pasta>/<nnnnnn>.txt` sem nome) e registra a
@@ -158,6 +264,7 @@ impl Montagem {
         nome: Option<&str>,
         conteudo: &[u8],
         local: Local,
+        parte: Option<Parte>,
     ) -> Result<(), Msg> {
         self.contador += 1;
         let numero = format!("{:06}", self.contador);
@@ -172,10 +279,10 @@ impl Montagem {
             fs::create_dir_all(pai).map_err(msg::scan_materialization_folder_failed)?;
         }
         fs::write(&destino, conteudo).map_err(msg::scan_materialization_write_failed)?;
-        self.total += conteudo.len() as u64;
         self.origens.push(Origem {
             relativo_na_pasta: relativo,
             local,
+            parte,
         });
         Ok(())
     }
@@ -236,7 +343,7 @@ pub fn materializar_ate(
         total: 0,
         limite: limite_bytes,
         contador: 0,
-        convertidos: 0,
+        itens: 0,
         estourou: false,
         prazo,
         esgotado: false,
@@ -389,7 +496,7 @@ pub fn materializar_ate(
         ));
     }
     let cobertura = Cobertura {
-        itens_varridos: m.origens.len() as u64 - m.convertidos,
+        itens_varridos: m.itens,
         fora: m.fora,
     };
     Ok(Materializado {
@@ -494,7 +601,7 @@ pub fn materializar_arvore(
         total: 0,
         limite: limite_bytes,
         contador: 0,
-        convertidos: 0,
+        itens: 0,
         estourou: false,
         prazo,
         esgotado: false,
@@ -549,6 +656,7 @@ pub fn materializar_arvore(
         m.origens.push(Origem {
             relativo_na_pasta: rel.clone(),
             local: local(grupo, rel, None),
+            parte: None,
         });
     }
     if m.esgotado {

@@ -23,7 +23,7 @@ use crate::ferramentas::executar::{
 use crate::ferramentas::{self, Ferramenta};
 use crate::i18n::{Idioma, Msg, msg, t};
 use crate::materializar::{
-    LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, Origem, limpar_pastas_velhas,
+    LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, Origem, Parte, limpar_pastas_velhas,
     materializar_ate,
 };
 use crate::modelo::{Critica, Evidencia, Grupo, NaoVerificado, Texto};
@@ -205,6 +205,8 @@ pub struct AchadoGitleaks {
     pub file: String,
     #[serde(rename = "StartLine", default)]
     pub start_line: Option<u32>,
+    #[serde(rename = "StartColumn", default)]
+    pub start_column: Option<u32>,
 }
 
 /// Confere o código de saída contra o relatório e devolve os achados.
@@ -295,12 +297,34 @@ fn achar_origem<'a>(
         .find_map(|(i, _)| tabela.get(&normal[i + 1..]).copied())
 }
 
+/// Linha e coluna de um achado no conteúdo de onde a parte saiu. A coluna é o byte na linha original,
+/// a partir de 0 (o Gitleaks 8.30.1 conta de 1 na primeira linha do arquivo e de 2 nas demais).
+fn no_original(a: &AchadoGitleaks, parte: &Parte) -> (u32, u64) {
+    let Some(linha) = a.start_line else {
+        return (0, 0);
+    };
+    let coluna = a
+        .start_column
+        .map_or(0, u64::from)
+        .saturating_sub(if linha == 1 { 1 } else { 2 });
+    let da_parte = linha.saturating_sub(u32::from(parte.com_cabecalho));
+    let antes = if da_parte == 1 {
+        parte.bytes_antes_na_linha
+    } else {
+        0
+    };
+    (parte.linhas_antes + da_parte, coluna + antes)
+}
+
 /// Leva os achados às origens. Achado sem origem conhecida nunca some: vira `nao_verificado`, um por
 /// regra. No histórico, achados com o mesmo `(arquivo, regra, linha)` **e a mesma linha, byte a byte,**
 /// em várias versões viram uma crítica só, no commit mais antigo (a materialização vai dos pais para os
 /// filhos). Um segredo trocado na mesma linha (girado e commitado de novo) tem outra linha e aparece.
 /// Se a linha não puder ser lida em `pasta` (a pasta materializada), o achado não é agrupado. O
 /// resultado sai na ordem das origens, depois por linha e regra.
+///
+/// Nas partes de um conteúdo grande a linha é a do original, e um achado da sobreposição sai uma vez
+/// só: para o mesmo conteúdo, regra, linha e coluna, vale a maior quantidade achada numa parte.
 pub fn mapear(
     achados: &[AchadoGitleaks],
     origens: &[Origem],
@@ -323,44 +347,68 @@ pub fn mapear_ate(
         .enumerate()
         .map(|(i, o)| (o.relativo_na_pasta.as_str(), (i, o)))
         .collect();
-    let mut mapeados: Vec<(usize, u32, String, &Origem)> = Vec::new();
+    // (origem, linha no arquivo da pasta, coluna no original, regra, origem, linha no original)
+    let mut mapeados: Vec<(usize, u32, u64, String, &Origem, u32)> = Vec::new();
     let mut sem_origem: Vec<(String, u64)> = Vec::new();
     for a in achados {
         let regra = regra_segura(&a.rule_id);
         match achar_origem(&a.file, &tabela) {
-            Some((i, o)) => mapeados.push((i, a.start_line.unwrap_or(0), regra, o)),
+            Some((i, o)) => {
+                let na_pasta = a.start_line.unwrap_or(0);
+                let (linha, coluna) = o
+                    .parte
+                    .map_or((na_pasta, 0), |parte| no_original(a, &parte));
+                mapeados.push((i, na_pasta, coluna, regra, o, linha));
+            }
             None => match sem_origem.iter_mut().find(|(r, _)| *r == regra) {
                 Some((_, n)) => *n += 1,
                 None => sem_origem.push((regra, 1)),
             },
         }
     }
-    mapeados.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
+    mapeados.sort_by(|a, b| (a.0, a.1, &a.3, a.2).cmp(&(b.0, b.1, &b.3, b.2)));
 
     // Linhas pedidas por arquivo do histórico: cada arquivo é lido uma vez, na primeira vez em que
     // aparece (os achados estão ordenados por origem).
     let mut pedidas: HashMap<usize, BTreeSet<u32>> = HashMap::new();
-    for (i, linha, _, o) in &mapeados {
-        if o.local.grupo == Grupo::Historico && *linha > 0 {
-            pedidas.entry(*i).or_default().insert(*linha);
+    for (i, na_pasta, _, _, o, _) in &mapeados {
+        if o.local.grupo == Grupo::Historico && *na_pasta > 0 {
+            pedidas.entry(*i).or_default().insert(*na_pasta);
         }
     }
     let mut cache: HashMap<usize, HashMap<u32, [u8; 32]>> = HashMap::new();
 
     let mut vistos_historico: HashSet<(String, String, u32, [u8; 32])> = HashSet::new();
+    // Sobreposição das partes: quantos de cada (conteúdo, regra, linha, coluna) já saíram e quantos cada
+    // parte trouxe.
+    let mut saidos: HashMap<(u64, String, u32, u64), u32> = HashMap::new();
+    let mut na_parte: HashMap<(usize, String, u32, u64), u32> = HashMap::new();
     let mut criticas = Vec::new();
-    for (i, linha, regra, o) in mapeados {
+    for (i, na_pasta, coluna, regra, o, linha) in mapeados {
+        if let Some(parte) = o.parte.filter(|_| linha > 0) {
+            let n = na_parte
+                .entry((i, regra.clone(), linha, coluna))
+                .or_default();
+            *n += 1;
+            let ja = saidos
+                .entry((parte.conteudo, regra.clone(), linha, coluna))
+                .or_default();
+            if *n <= *ja {
+                continue;
+            }
+            *ja = *n;
+        }
         let grupo = o.local.grupo;
-        let hash = if grupo != Grupo::Historico || linha == 0 {
+        let hash = if grupo != Grupo::Historico || na_pasta == 0 {
             None
         } else if let Some(h) = cache.get(&i) {
-            h.get(&linha).copied()
+            h.get(&na_pasta).copied()
         } else if prazo.is_some_and(|p| Instant::now() >= p) {
             None
         } else {
             let linhas = pedidas.remove(&i).unwrap_or_default();
             let h = hashes_das_linhas(pasta, &o.relativo_na_pasta, &linhas);
-            let r = h.get(&linha).copied();
+            let r = h.get(&na_pasta).copied();
             cache.insert(i, h);
             r
         };

@@ -9,9 +9,10 @@ use comum::RepoTeste;
 use repoguard::escopo::{Escopo, montar_escopo};
 use repoguard::i18n::msg;
 use repoguard::materializar::{
-    CONFIGS_DE_FERRAMENTA, LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, Materializado,
-    caminho_da_ferramenta, e_config_de_ferramenta, limpar_pastas_velhas, materializar,
-    materializar_arvore, materializar_ate, nome_portavel,
+    BLOCO_GITLEAKS_BYTES, CABECALHO_DA_PARTE, CONFIGS_DE_FERRAMENTA, LIMITE_ARQUIVO_BYTES,
+    LIMITE_MATERIALIZACAO_BYTES, Materializado, SOBREPOSICAO_BYTES, caminho_da_ferramenta,
+    e_config_de_ferramenta, limpar_pastas_velhas, materializar, materializar_arvore,
+    materializar_ate, nome_portavel,
 };
 use repoguard::modelo::{Grupo, Texto};
 use std::collections::BTreeSet;
@@ -325,7 +326,8 @@ fn arquivo_acima_do_limite_do_gitleaks_vira_item_fora() {
         vec!["sumiu.txt".into()],
     );
     let m = materializar(&escopo, LIMITE_MATERIALIZACAO_BYTES).unwrap();
-    assert_eq!(m.origens.len(), 2);
+    // `cabe.txt` vai em várias partes; continua um item só.
+    assert_eq!(m.cobertura.itens_varridos, 2);
     assert!(origem(&m, Grupo::Rastreado, "grande.txt").is_empty());
     let fora: Vec<(Texto, &str)> = m
         .cobertura
@@ -867,4 +869,175 @@ fn conteudo_preparado_no_indice_e_materializado() {
         conteudo(&m, &origem.relativo_na_pasta),
         b"SEGREDO preparado"
     );
+}
+
+// Conteúdo maior que um bloco do Gitleaks (100.000 bytes): vai em partes com sobreposição.
+
+/// `n` bytes de linhas numeradas de 39 bytes (todas diferentes).
+fn linhas_numeradas(n: usize) -> Vec<u8> {
+    let mut s: String = (0..n / 39 + 1)
+        .map(|i| format!("linha {i:032}\n"))
+        .collect();
+    s.truncate(n);
+    assert_eq!(s.len(), n);
+    s.into_bytes()
+}
+
+/// Confere as partes de `original`: cada uma menor que um bloco, o mesmo nome em pastas diferentes, a
+/// sobreposição, o começo (linhas e bytes da linha que ficaram antes) e o fim no fim do original.
+fn conferir_partes(
+    m: &Materializado,
+    origens: &[&repoguard::materializar::Origem],
+    original: &[u8],
+) {
+    assert!(origens.len() > 1, "{origens:?}");
+    let (mut fim, mut inicio_anterior) = (0, 0);
+    let mut pastas = BTreeSet::new();
+    let ids: BTreeSet<u64> = origens.iter().map(|o| o.parte.unwrap().conteudo).collect();
+    assert_eq!(ids.len(), 1);
+    for (n, o) in origens.iter().enumerate() {
+        let parte = o.parte.unwrap();
+        let bytes = conteudo(m, &o.relativo_na_pasta);
+        assert!(bytes.len() < BLOCO_GITLEAKS_BYTES, "{}", bytes.len());
+        assert_eq!(parte.com_cabecalho, n > 0);
+        let corpo = if n > 0 {
+            bytes.strip_prefix(CABECALHO_DA_PARTE).unwrap()
+        } else {
+            &bytes
+        };
+        // O começo sai das linhas e dos bytes que a parte diz ter antes dela.
+        let linha: usize = original
+            .split_inclusive(|&b| b == b'\n')
+            .take(parte.linhas_antes as usize)
+            .map(<[u8]>::len)
+            .sum();
+        let inicio = linha + parte.bytes_antes_na_linha as usize;
+        assert_eq!(corpo, &original[inicio..inicio + corpo.len()], "parte {n}");
+        assert!(!original[linha..inicio].contains(&b'\n'));
+        if n == 0 {
+            assert_eq!(inicio, 0);
+        } else {
+            assert!(inicio > inicio_anterior);
+            assert!(
+                fim - inicio >= SOBREPOSICAO_BYTES,
+                "parte {n}: {}",
+                fim - inicio
+            );
+        }
+        inicio_anterior = inicio;
+        fim = inicio + corpo.len();
+        let (pasta, nome) = o.relativo_na_pasta.rsplit_once('/').unwrap();
+        assert!(pastas.insert(pasta.to_string()), "{pasta} repetida");
+        assert_eq!(
+            nome,
+            origens[0].relativo_na_pasta.rsplit_once('/').unwrap().1
+        );
+    }
+    assert_eq!(fim, original.len());
+}
+
+#[test]
+fn conteudo_maior_que_um_bloco_vai_em_partes_com_sobreposicao() {
+    let linhas = linhas_numeradas(300_000);
+    let uma_linha: Vec<u8> = (0..1_000_000u32).map(|i| b'a' + (i % 23) as u8).collect();
+    let r = RepoTeste::novo();
+    r.escrever("linhas.log", &linhas);
+    r.escrever("uma.txt", &uma_linha);
+    let commit = r.commit("um");
+    r.remover("linhas.log");
+    r.commit("dois");
+    r.escrever("linhas.log", &linhas[1..]);
+
+    let m = materializar(&escopo_de(&r), LIMITE_MATERIALIZACAO_BYTES).unwrap();
+    let solto = origem(&m, Grupo::NaoRastreado, "linhas.log");
+    conferir_partes(&m, &solto, &linhas[1..]);
+    // Com linhas curtas, todo corte é numa quebra de linha.
+    assert!(
+        solto
+            .iter()
+            .all(|o| o.parte.unwrap().bytes_antes_na_linha == 0)
+    );
+    for o in &solto[..solto.len() - 1] {
+        assert!(conteudo(&m, &o.relativo_na_pasta).ends_with(b"\n"));
+    }
+    conferir_partes(&m, &origem(&m, Grupo::Rastreado, "uma.txt"), &uma_linha);
+    let antigo = origem(&m, Grupo::Historico, "linhas.log");
+    conferir_partes(&m, &antigo, &linhas);
+    assert!(
+        antigo
+            .iter()
+            .all(|o| o.local.commit.as_deref() == Some(commit.as_str()))
+    );
+    // A cobertura conta arquivos, não partes.
+    assert_eq!(m.cobertura.itens_varridos, 3);
+}
+
+#[test]
+fn so_passa_do_bloco_e_nao_binario_e_partido() {
+    let mut nul_na_amostra = linhas_numeradas(200_000);
+    nul_na_amostra[8 * 1024 - 1] = 0;
+    let mut nul_depois = linhas_numeradas(200_000);
+    nul_depois[8 * 1024] = 0;
+    let r = RepoTeste::novo();
+    r.escrever("cheio.txt", linhas_numeradas(BLOCO_GITLEAKS_BYTES));
+    r.escrever("um-a-mais.txt", linhas_numeradas(BLOCO_GITLEAKS_BYTES + 1));
+    r.escrever("binario.bin", &nul_na_amostra);
+    r.escrever("texto.bin", &nul_depois);
+    r.commit("um");
+    let m = materializar(&escopo_de(&r), LIMITE_MATERIALIZACAO_BYTES).unwrap();
+    for (nome, original) in [
+        ("cheio.txt", linhas_numeradas(BLOCO_GITLEAKS_BYTES)),
+        ("binario.bin", nul_na_amostra),
+    ] {
+        let o = origem(&m, Grupo::Rastreado, nome);
+        assert_eq!(o.len(), 1, "{nome}");
+        assert_eq!(o[0].parte, None);
+        assert_eq!(conteudo(&m, &o[0].relativo_na_pasta), original, "{nome}");
+    }
+    assert_eq!(origem(&m, Grupo::Rastreado, "um-a-mais.txt").len(), 2);
+    assert_eq!(origem(&m, Grupo::Rastreado, "texto.bin").len(), 3);
+    assert_eq!(m.cobertura.itens_varridos, 4);
+}
+
+/// A cópia em UTF-8 de um UTF-16 grande e a nota grande também vão em partes; o UTF-16 original (tem
+/// NUL) vai inteiro.
+#[test]
+fn utf16_e_note_grandes_vao_em_partes() {
+    let texto = linhas_numeradas(150_000);
+    let mut utf16 = vec![0xFF, 0xFE];
+    utf16.extend(texto.iter().flat_map(|&b| [b, 0]));
+    let r = RepoTeste::novo();
+    r.escrever("saida.txt", &utf16);
+    r.commit("a");
+    r.git_entrada(&["notes", "add", "-f", "-F", "-"], &texto);
+    let m = materializar(&escopo_de(&r), LIMITE_MATERIALIZACAO_BYTES).unwrap();
+    let origens = origem(&m, Grupo::Rastreado, "saida.txt");
+    let (inteiro, copia): (Vec<_>, Vec<_>) = origens.into_iter().partition(|o| o.parte.is_none());
+    assert_eq!(inteiro.len(), 1);
+    assert_eq!(conteudo(&m, &inteiro[0].relativo_na_pasta), utf16);
+    conferir_partes(&m, &copia, &texto);
+    let notas: Vec<_> = m
+        .origens
+        .iter()
+        .filter(|o| o.local.grupo == Grupo::Notes)
+        .collect();
+    assert_eq!(notas.len(), 2);
+    assert!(notas[0].parte.unwrap().conteudo != copia[0].parte.unwrap().conteudo);
+    assert_eq!(m.cobertura.itens_varridos, 2);
+}
+
+/// O limite total conta os bytes do original, não a sobreposição nem o cabeçalho.
+#[test]
+fn limite_total_nao_conta_a_sobreposicao() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", linhas_numeradas(300_000));
+    r.escrever("b.txt", "0123456789");
+    let m = materializar(&escopo_de(&r), 300_010).unwrap();
+    assert!(
+        m.nao_verificados
+            .iter()
+            .all(|n| n.motivo.chave() != "scan.materialization_limit_tree")
+    );
+    assert_eq!(origem(&m, Grupo::NaoRastreado, "b.txt").len(), 1);
+    assert_eq!(m.cobertura.itens_varridos, 2);
 }
