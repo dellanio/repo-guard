@@ -937,3 +937,22 @@ fn cargo_manifesto_invalido_segue_todas_as_arestas() {
     let r = licencas_cargo(&lock, &[homonimo, quebrado], &caches(&t)).unwrap();
     assert_eq!(nomes(&r), vec!["a", "b"]);
 }
+
+/// Um lock hostil (milhares de pacotes homônimos e muitas arestas iguais) não pode custar o produto das
+/// duas contagens.
+#[test]
+fn cargo_lock_com_milhares_de_homonimos_e_rapido() {
+    let t = TempDir::new().unwrap();
+    let arestas = vec!["a"; 100_000];
+    let mut entradas = vec![entrada_lock("app", "0.1.0", None, &arestas)];
+    entradas.extend((0..20_000).map(|_| entrada_lock("a", "1.0.0", Some(REGISTRO), &[])));
+    let lock = lock_de(&entradas);
+    let inicio = std::time::Instant::now();
+    let r = licencas_cargo(&lock, &[], &caches(&t)).unwrap();
+    assert_eq!(r.fora_do_cache, 1);
+    assert!(
+        inicio.elapsed() < std::time::Duration::from_secs(8),
+        "{:?}",
+        inicio.elapsed()
+    );
+}

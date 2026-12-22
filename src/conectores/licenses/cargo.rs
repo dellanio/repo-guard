@@ -7,7 +7,7 @@
 use super::caches::{Caches, cargo_toml_no_cache};
 use super::java::LidasDoCache;
 use crate::i18n::{Msg, msg};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use toml::{Table, Value};
 
 /// Um pacote do `Cargo.lock`.
@@ -150,19 +150,19 @@ fn dependencias_de_producao(manifestos: &[Vec<u8>]) -> BTreeMap<String, BTreeSet
     mapa
 }
 
-/// Os pacotes do lock a que uma aresta se refere (`"nome"`, `"nome versão"`, `"nome versão (fonte)"`).
-fn alvos_da_aresta(aresta: &str, pacotes: &[Pacote]) -> Vec<usize> {
-    let mut partes = aresta.split_whitespace();
-    let Some(nome) = partes.next() else {
-        return Vec::new();
-    };
-    let versao = partes.next();
-    pacotes
-        .iter()
-        .enumerate()
-        .filter(|(_, p)| p.nome == nome && versao.is_none_or(|v| p.versao == v))
-        .map(|(i, _)| i)
-        .collect()
+/// Os pacotes do lock por `(nome, None)` e por `(nome, Some(versão))`, as duas formas de uma aresta
+/// (`"nome"`, `"nome versão"`, `"nome versão (fonte)"`) apontar para eles.
+type Indice<'a> = HashMap<(&'a str, Option<&'a str>), Vec<usize>>;
+
+fn indice(pacotes: &[Pacote]) -> Indice<'_> {
+    let mut m = Indice::new();
+    for (i, p) in pacotes.iter().enumerate() {
+        m.entry((p.nome.as_str(), None)).or_default().push(i);
+        m.entry((p.nome.as_str(), Some(p.versao.as_str())))
+            .or_default()
+            .push(i);
+    }
+    m
 }
 
 fn nome_da_aresta(aresta: &str) -> &str {
@@ -218,6 +218,10 @@ pub fn licencas_cargo(
     for i in &pilha {
         visitados[*i] = true;
     }
+    let por_alvo = indice(&pacotes);
+    // Cada `(nome, versão)` de aresta é seguido uma vez só: um lock hostil não custa o produto das
+    // arestas pelos pacotes.
+    let mut seguidas: HashSet<(&str, Option<&str>)> = HashSet::new();
     let mut saida = LidasDoCache::default();
     let mut vistos: BTreeSet<(String, String)> = BTreeSet::new();
     while let Some(i) = pilha.pop() {
@@ -232,7 +236,15 @@ pub fn licencas_cargo(
             if filtro.is_some_and(|f| !f.contains(nome_da_aresta(aresta))) {
                 continue;
             }
-            for j in alvos_da_aresta(aresta, &pacotes) {
+            let mut partes = aresta.split_whitespace();
+            let Some(nome) = partes.next() else {
+                continue;
+            };
+            let alvo = (nome, partes.next());
+            if !seguidas.insert(alvo) {
+                continue;
+            }
+            for &j in por_alvo.get(&alvo).into_iter().flatten() {
                 if !visitados[j] {
                     visitados[j] = true;
                     pilha.push(j);
