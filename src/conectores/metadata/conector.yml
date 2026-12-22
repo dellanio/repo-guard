@@ -12,7 +12,7 @@ rules:
     public_only: false
     title: "GPS coordinates in metadata"
     why: "Photos and files with GPS reveal where you live or work."
-    how_to_fix: "Remove the metadata (`exiftool -all=` for images and videos; the document inspector of the program, or a new copy of the image, for documents; clear the cell output in notebooks) and clean the history."
+    how_to_fix: "Remove the metadata (`exiftool -all=` for images and videos; in documents, replace the image with a copy without metadata; clear the cell output in notebooks) and clean the history."
     how_to_verify: "repoguard scan --format json (filter rule `metadata.gps`)"
     sources: []
   - id: metadata.author-serial-or-path

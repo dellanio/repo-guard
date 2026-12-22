@@ -838,6 +838,7 @@ cargo test --locked
   - 在 PDF 中，以独立对象存放的值最多跟踪 16 次；无法跟踪时，该文件视为未验证。
   - 在文档和 notebook 中，忽略程序自行写入的作者名：`python-docx`、`openpyxl`、`Apache POI`、`Microsoft Office User` 和 `Unknown Author`。
   - `personal-data`、`ai-traces` 和 `hidden-text` 仍不读取超过 5 MiB 的文件，因此即使 `metadata` 读过该文件，扫描仍为 `not_verified`。
+  - `metadata` 运行 100 秒后停止，保留已发现的内容，并将其余部分报告为未验证。
 - `hidden-text` 只读取工作树、暂存内容以及提交信息和附注标签信息：不读取历史提交中的文件，也不读取 Git Notes，因此在后续提交中删除的字符不会被报告。二进制文件（前 8 KB 中含空字节，或不是有效 UTF-8 的文件中任意位置含空字节；带 BOM 的 UTF-16 会被读取）不做检查，超过 5 MiB 的文件报告为未验证。较短的变体选择符序列（不超过 7 个）以及不在拉丁字母之间的连接符不会被报告，因此仍可能用这种方式隐藏数据。
 - `ai-traces` 只在同时包含对话双方的数据文件（`.json`、`.jsonl`、`.log`、`.txt`、`.md` 以及无扩展名的文件）中报告 JSON 对话记录，因此调用 AI API 的代码不会被标记。`privacy` 只根据标题识别 README 章节，不看其内容。
 - 用于配置工具的文件不会交给这些工具：`.gitignore`、`.semgrepignore`、`.safe-anything-ignore`、`osv-scanner.toml`、`zizmor.yml`/`zizmor.yaml` 和 `actionlint.yml`/`actionlint.yaml`，任何文件夹中的都一样。`.github/workflows/` 下的工作流是例外：即使名为 `zizmor.yml` 或 `actionlint.yml` 也从不扣留，因为 zizmor 和 actionlint 运行时已关闭自身配置，仍会审计这个文件。每个被扣留的文件都会列在覆盖范围中（`coverage.tool_config_withheld`），因此仓库无法靠附带其中之一来隐藏发现。

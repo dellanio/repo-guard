@@ -1590,7 +1590,7 @@ fn prazo_em_qualquer_ponto_nao_inventa_nada() {
     r.escrever("foto.jpg", &foto);
     let inteiro = com_prazo(&r, usize::MAX);
     assert!(lacunas(&inteiro).is_empty(), "{:?}", lacunas(&inteiro));
-    for n in 0..6 {
+    for n in 0..7 {
         let s = com_prazo(&r, n);
         let l = lacunas(&s);
         assert!(!l.iter().any(|x| x.contains("LFS")), "{n}: {l:?}");
@@ -1600,7 +1600,68 @@ fn prazo_em_qualquer_ponto_nao_inventa_nada() {
             assert_eq!(l.len(), 1, "{n}: {l:?}");
         }
     }
-    // Uma conferência antes da árvore, uma antes do histórico, uma antes do blob e uma antes do SHA-256.
-    assert_eq!(lacunas(&com_prazo(&r, 3)).len(), 1);
-    assert!(lacunas(&com_prazo(&r, 4)).is_empty());
+    // Uma conferência antes da árvore, uma antes do histórico, uma antes do preparado, uma antes do
+    // blob e uma antes do SHA-256.
+    assert_eq!(lacunas(&com_prazo(&r, 4)).len(), 1);
+    assert!(lacunas(&com_prazo(&r, 5)).is_empty());
+}
+
+#[test]
+fn preparado_no_indice_e_lido_antes_do_historico() {
+    let r = RepoTeste::novo();
+    r.escrever("a.docx", ooxml(&[("docProps/core.xml", &so_core())]));
+    r.commit("um");
+    r.remover("a.docx");
+    r.escrever("foto.jpg", [0xFF, 0xD8, 0xFF, 0xDA, 0, 2, 0xFF, 0xD9]);
+    r.commit("dois");
+    // Preparado com GPS e limpo no disco.
+    r.escrever("foto.jpg", jpeg_gps());
+    r.git(&["add", "foto.jpg"]);
+    r.escrever("foto.jpg", [0xFF, 0xD8, 0xFF, 0xDA, 0, 2, 0xFF, 0xD9]);
+    // A árvore, a entrada no histórico e o preparado passam; o primeiro blob do histórico já não.
+    let s = com_prazo(&r, 3);
+    assert_eq!(
+        achados_de(&s),
+        [("metadata.gps".to_string(), "foto.jpg".to_string())]
+    );
+    assert_eq!(s.criticas[0].local.commit.as_deref(), Some("index"));
+    assert_eq!(
+        lacunas(&s),
+        ["history check not finished (timed out) | timed out"]
+    );
+    let inteiro = com_prazo(&r, usize::MAX);
+    assert_eq!(achados_de(&inteiro).len(), 2);
+}
+
+#[test]
+fn preparado_que_ja_esta_no_historico_sai_uma_vez_com_o_commit() {
+    let r = RepoTeste::novo();
+    r.escrever("foto.jpg", jpeg_gps());
+    r.escrever("quebrado.jpg", "nada");
+    r.commit("um");
+    // O índice guarda o mesmo que o commit, e o disco não.
+    r.escrever("foto.jpg", png_sem_metadados());
+    r.escrever("quebrado.jpg", png_sem_metadados());
+    let s = com_prazo(&r, usize::MAX);
+    let gps: Vec<_> = s
+        .criticas
+        .iter()
+        .filter(|c| c.regra == "metadata.gps")
+        .collect();
+    assert_eq!(gps.len(), 1, "{:?}", s.criticas);
+    assert_ne!(gps[0].local.commit.as_deref(), Some("index"));
+    assert!(gps[0].local.commit.is_some());
+    let fora: Vec<String> = s
+        .cobertura
+        .fora
+        .iter()
+        .map(|f| f.o_que.em(Idioma::En))
+        .collect();
+    // Os dois da pasta (PNG com extensão .jpg é malformado) e o do commit; nada repetido do índice.
+    assert_eq!(
+        fora.iter().filter(|f| f.contains("index")).count(),
+        0,
+        "{fora:?}"
+    );
+    assert_eq!(s.cobertura.itens_varridos, 4, "{fora:?}");
 }

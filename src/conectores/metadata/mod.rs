@@ -16,7 +16,7 @@ mod documentos;
 pub mod formatos;
 mod notebook;
 
-use crate::escopo::{Escopo, EstadoHistorico, LIMITE_BLOB_BYTES};
+use crate::escopo::{Escopo, EstadoHistorico, LIMITE_BLOB_BYTES, ROTULO_INDICE};
 use crate::i18n::{Msg, msg};
 use crate::modelo::{
     Cobertura, ConferirAMao, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Texto,
@@ -73,6 +73,28 @@ struct Acumulador {
     /// Ponteiros do LFS cujo conteúdo não foi lido.
     ponteiros: Vec<ItemFora>,
     lfs: ConteudoLfs,
+}
+
+/// Um blob do Git, lido mas ainda sem dono: quem o registra diz de que commit ele é.
+enum Blob {
+    /// Extensão sem leitor.
+    SemLeitor,
+    /// Ponteiro do Git LFS: conferido só ao registrar, contra o que a pasta leu.
+    Ponteiro(Formato, Ponteiro),
+    Lido(Leitura),
+}
+
+/// Lê um blob, se a extensão for de um formato conhecido.
+fn ler_blob(caminho: &str, bytes: &[u8]) -> Blob {
+    let Some(f) = formato(caminho) else {
+        return Blob::SemLeitor;
+    };
+    match ponteiro_lfs(bytes) {
+        Some(p) => Blob::Ponteiro(f, p),
+        None => Blob::Lido(protegido(|| {
+            ler_parcial(f, Cursor::new(bytes), bytes.len() as u64)
+        })),
+    }
 }
 
 /// O que um ponteiro do Git LFS descreve.
@@ -169,31 +191,28 @@ impl Acumulador {
         });
     }
 
-    /// Lê um blob do histórico, se a extensão for de um formato conhecido. `Break` se o prazo venceu
-    /// no meio.
+    /// Registra um blob já lido por `ler_blob`. `Break` se o prazo venceu no meio.
     fn blob(
         &mut self,
         escopo: &Escopo,
-        caminho: &str,
-        bytes: &[u8],
+        lido: Blob,
         local: Local,
         o_que: String,
         vencido: &dyn Fn() -> bool,
     ) -> ControlFlow<()> {
-        self.itens_varridos += 1;
-        let Some(f) = formato(caminho) else {
-            return ControlFlow::Continue(());
-        };
-        if let Some(p) = ponteiro_lfs(bytes) {
-            match self.lfs.cobre(escopo, f, &p, vencido) {
+        match lido {
+            Blob::SemLeitor => {}
+            Blob::Ponteiro(f, p) => match self.lfs.cobre(escopo, f, &p, vencido) {
                 Some(true) => {}
                 Some(false) => self.ponteiro_sem_conteudo(o_que),
                 None => return ControlFlow::Break(()),
+            },
+            Blob::Lido(lido) => {
+                let caminho = local.arquivo.clone().unwrap_or_default();
+                self.registrar(&caminho, lido, local, o_que);
             }
-            return ControlFlow::Continue(());
         }
-        let lido = protegido(|| ler_parcial(f, Cursor::new(bytes), bytes.len() as u64));
-        self.registrar(caminho, lido, local, o_que);
+        self.itens_varridos += 1;
         ControlFlow::Continue(())
     }
 
@@ -366,34 +385,78 @@ fn varrer_historico(
     if vencido() {
         return true;
     }
-    let mut parado = false;
     let limite = |c: &str| formato(c).map_or(LIMITE_BLOB_BYTES, Formato::limite);
+    let local = |commit: String, caminho: String| Local {
+        grupo: Grupo::Historico,
+        arquivo: Some(caminho),
+        linha: None,
+        commit: Some(commit),
+    };
+    let mut parado = false;
+
+    // O preparado no índice é o que o próximo commit publica, e o histórico o entrega por último: é
+    // lido antes, para um histórico lento não o perder. Só é registrado depois, porque o que também
+    // está num commit sai com esse commit.
+    let mut preparados: Vec<Option<(String, Blob)>> = Vec::new();
+    let mut por_conteudo: HashMap<(String, [u8; 32]), usize> = HashMap::new();
+    let mut caminhos: HashSet<String> = HashSet::new();
+    let dos_preparados = h.blobs_preparados_ate(&limite, &mut |b| {
+        if vencido() {
+            parado = true;
+            return ControlFlow::Break(());
+        }
+        let chave = (b.caminho.clone(), Sha256::digest(&b.conteudo).into());
+        por_conteudo.insert(chave, preparados.len());
+        caminhos.insert(b.caminho.clone());
+        let lido = ler_blob(&b.caminho, &b.conteudo);
+        preparados.push(Some((b.caminho, lido)));
+        ControlFlow::Continue(())
+    });
+
     let blobs = h.blobs_introduzidos_ate(&limite, &mut |b| {
         if vencido() {
             parado = true;
             return ControlFlow::Break(());
         }
-        let o_que = format!("{}:{}", b.commit, b.caminho);
-        let local = Local {
-            grupo: Grupo::Historico,
-            arquivo: Some(b.caminho.clone()),
-            linha: None,
-            commit: Some(b.commit),
+        let ja_lido = caminhos
+            .contains(&b.caminho)
+            .then(|| (b.caminho.clone(), Sha256::digest(&b.conteudo).into()))
+            .and_then(|chave| por_conteudo.get(&chave))
+            .and_then(|&i| preparados[i].take());
+        let lido = match ja_lido {
+            Some((_, lido)) => lido,
+            None => ler_blob(&b.caminho, &b.conteudo),
         };
-        let fluxo = acc.blob(escopo, &b.caminho, &b.conteudo, local, o_que, vencido);
+        let o_que = format!("{}:{}", b.commit, b.caminho);
+        let fluxo = acc.blob(escopo, lido, local(b.commit, b.caminho), o_que, vencido);
         parado |= fluxo.is_break();
         fluxo
     });
-    match blobs {
-        // Blobs grandes demais só importam se forem de um formato lido aqui.
-        Ok(fora) => acc.fora.extend(fora.into_iter().filter(|f| match &f.o_que {
-            Texto::Literal(c) => formato(c).is_some(),
-            _ => true,
-        })),
-        Err(e) => saida
-            .nao_verificados
-            .push(nv_historico(e, msg::history_fix_cause())),
+    // O que sobrou não está em nenhum commit, ou o prazo venceu antes de o percurso chegar lá.
+    for (caminho, lido) in preparados.into_iter().flatten() {
+        let o_que = format!("{ROTULO_INDICE}:{caminho}");
+        let onde = local(ROTULO_INDICE.to_string(), caminho);
+        parado |= acc.blob(escopo, lido, onde, o_que, vencido).is_break();
     }
+    // Um blob grande demais preparado e num commit é o mesmo nos dois percursos.
+    let mut falhas = Vec::new();
+    let mut vistos = HashSet::new();
+    for percurso in [blobs, dos_preparados] {
+        match percurso {
+            Ok(fora) => acc.fora.extend(fora.into_iter().filter(|f| match &f.o_que {
+                // Só os blobs de formato lido aqui.
+                Texto::Literal(c) => formato(c).is_some() && vistos.insert(c.clone()),
+                _ => true,
+            })),
+            Err(e) => falhas.push(e),
+        }
+    }
+    falhas.dedup();
+    saida.nao_verificados.extend(
+        falhas
+            .into_iter()
+            .map(|e| nv_historico(e, msg::history_fix_cause())),
+    );
     parado
 }
 

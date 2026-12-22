@@ -568,11 +568,20 @@ impl Historico {
         &self,
         f: &mut dyn FnMut(BlobIntroduzido) -> ControlFlow<()>,
     ) -> Result<Vec<ItemFora>, Msg> {
+        self.blobs_preparados_ate(&|_| LIMITE_BLOB_BYTES, f)
+    }
+
+    /// Como `blobs_preparados`, com o limite de tamanho escolhido por caminho.
+    pub fn blobs_preparados_ate(
+        &self,
+        limite: &dyn Fn(&str) -> u64,
+        f: &mut dyn FnMut(BlobIntroduzido) -> ControlFlow<()>,
+    ) -> Result<Vec<ItemFora>, Msg> {
         let repo = self.repo.to_thread_local();
         let mut fora = Vec::new();
         self.entregar_preparados(
             &repo,
-            &|_| LIMITE_BLOB_BYTES,
+            limite,
             &mut HashSet::new(),
             &mut fora,
             &mut HashSet::new(),

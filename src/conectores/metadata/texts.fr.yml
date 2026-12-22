@@ -4,7 +4,7 @@
 metadata.gps:
   title: "Coordonnées GPS dans les métadonnées"
   why: "Des photos et fichiers avec GPS révèlent où vous habitez ou travaillez."
-  how_to_fix: "Retirez les métadonnées (`exiftool -all=` pour les images et les vidéos ; l'inspecteur de document du programme, ou le remplacement de l'image, pour les documents ; l'effacement de la sortie de cellule pour les notebooks) et nettoyez l'historique."
+  how_to_fix: "Retirez les métadonnées (`exiftool -all=` pour les images et les vidéos ; dans les documents, remplacez l'image par une copie sans métadonnées ; l'effacement de la sortie de cellule pour les notebooks) et nettoyez l'historique."
 
 metadata.author-serial-or-path:
   title: "Métadonnées avec un auteur, un numéro de série ou un chemin"

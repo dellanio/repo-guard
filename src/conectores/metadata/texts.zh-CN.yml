@@ -3,7 +3,7 @@
 metadata.gps:
   title: "元数据中的 GPS 坐标"
   why: "带有 GPS 的照片和文件会泄露你居住或工作的地点。"
-  how_to_fix: "移除元数据（图片和视频用 `exiftool -all=`；文档用相应程序的文档检查器，或替换其中的图片；notebook 清除单元格输出），并清理历史记录。"
+  how_to_fix: "移除元数据（图片和视频用 `exiftool -all=`；文档中的图片请替换为不含元数据的副本；notebook 清除单元格输出），并清理历史记录。"
 
 metadata.author-serial-or-path:
   title: "带有作者、序列号或路径的元数据"
