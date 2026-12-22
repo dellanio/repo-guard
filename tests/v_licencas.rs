@@ -1440,3 +1440,25 @@ fn saida_das_dependencias_java_e_deterministica() {
         assert_eq!(texto(&rodar(&arquivos)), primeira);
     }
 }
+
+/// `Cargo.toml` grande demais para ler: nenhuma aresta do lock é filtrada (a dependência de
+/// desenvolvimento é procurada no cache como as outras).
+#[test]
+fn cargo_toml_ilegivel_nao_deixa_filtrar_as_dependencias() {
+    let grande = format!("# {}\n", "a".repeat(6_000_000));
+    let lock = "version = 3\n\n[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"zz-inexistente-rg\"]\n\n[[package]]\nname = \"zz-inexistente-rg\"\nversion = \"9.9.9\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n";
+    let manifesto = "[package]\nname = \"app\"\n\n[dev-dependencies]\nzz-inexistente-rg = \"9\"\n";
+    let s = rodar(&[
+        ("LICENSE", MIT),
+        ("Cargo.lock", lock),
+        ("Cargo.toml", manifesto),
+        ("sub/Cargo.toml", &grande),
+    ]);
+    assert!(
+        s.nao_verificados
+            .iter()
+            .any(|n| n.motivo.chave() == "licenses.dependency_not_in_cache"),
+        "{:?}",
+        s.nao_verificados
+    );
+}

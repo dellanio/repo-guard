@@ -59,30 +59,68 @@ fn pacotes_do_lock(lock: &[u8]) -> Result<Vec<Pacote>, Msg> {
     Ok(pacotes)
 }
 
+/// Os nomes reais (`package`, senão a chave) que os `[workspace.dependencies]` dão a cada chave.
+type DoWorkspace = BTreeMap<String, BTreeSet<String>>;
+
+fn nome_real<'a>(chave: &'a str, v: &'a Value) -> &'a str {
+    v.as_table()
+        .and_then(|t| t.get("package"))
+        .and_then(Value::as_str)
+        .unwrap_or(chave)
+}
+
 /// Nomes das dependências de produção de uma tabela `[dependencies]` (com `package = "..."` quando
-/// renomeada).
-fn nomes_de(deps: &Table, saida: &mut BTreeSet<String>) {
+/// renomeada; `workspace = true` toma o nome do `[workspace.dependencies]`). `false` se alguma herdada do
+/// workspace não tem nome certo: chave que não está lá, ou manifestos que discordam.
+fn nomes_de(deps: &Table, ws: &DoWorkspace, saida: &mut BTreeSet<String>) -> bool {
     for (chave, v) in deps {
-        let real = v
+        let herdada = v
             .as_table()
-            .and_then(|t| t.get("package"))
-            .and_then(Value::as_str)
-            .unwrap_or(chave);
-        saida.insert(real.to_string());
+            .and_then(|t| t.get("workspace"))
+            .and_then(Value::as_bool)
+            == Some(true);
+        if !herdada {
+            saida.insert(nome_real(chave, v).to_string());
+            continue;
+        }
+        match ws.get(chave) {
+            Some(nomes) if nomes.len() == 1 => saida.extend(nomes.iter().cloned()),
+            _ => return false,
+        }
     }
+    true
 }
 
 /// Por nome de pacote, as dependências de produção declaradas nos `Cargo.toml` do repositório:
-/// `[dependencies]` e `[target.*.dependencies]`.
+/// `[dependencies]` e `[target.*.dependencies]`. Pacote fora do mapa não é filtrado. Um `Cargo.toml` que
+/// não se lê deixa o mapa vazio: ele pode ser o do membro, ou o do workspace.
 fn dependencias_de_producao(manifestos: &[Vec<u8>]) -> BTreeMap<String, BTreeSet<String>> {
-    let mut mapa: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut tabelas: Vec<Table> = Vec::new();
     for bytes in manifestos {
-        let Ok(s) = std::str::from_utf8(bytes) else {
-            continue;
+        let Some(t) = std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|s| s.parse::<Table>().ok())
+        else {
+            return BTreeMap::new();
         };
-        let Ok(t) = s.parse::<Table>() else {
-            continue;
-        };
+        tabelas.push(t);
+    }
+    let mut ws = DoWorkspace::new();
+    for deps in tabelas.iter().filter_map(|t| {
+        t.get("workspace")?
+            .as_table()?
+            .get("dependencies")?
+            .as_table()
+    }) {
+        for (chave, v) in deps {
+            ws.entry(chave.clone())
+                .or_default()
+                .insert(nome_real(chave, v).to_string());
+        }
+    }
+    let mut mapa: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut sem_filtro: BTreeSet<String> = BTreeSet::new();
+    for t in &tabelas {
         let Some(nome) = t
             .get("package")
             .and_then(Value::as_table)
@@ -90,22 +128,25 @@ fn dependencias_de_producao(manifestos: &[Vec<u8>]) -> BTreeMap<String, BTreeSet
         else {
             continue;
         };
-        let nomes = mapa.entry(nome).or_default();
-        if let Some(d) = t.get("dependencies").and_then(Value::as_table) {
-            nomes_de(d, nomes);
+        let alvos = t
+            .get("target")
+            .and_then(Value::as_table)
+            .into_iter()
+            .flat_map(|a| a.values())
+            .filter_map(Value::as_table);
+        let mut certos = true;
+        let nomes = mapa.entry(nome.clone()).or_default();
+        for d in std::iter::once(t)
+            .chain(alvos)
+            .filter_map(|x| x.get("dependencies").and_then(Value::as_table))
+        {
+            certos &= nomes_de(d, &ws, nomes);
         }
-        if let Some(alvos) = t.get("target").and_then(Value::as_table) {
-            for alvo in alvos.values() {
-                if let Some(d) = alvo
-                    .as_table()
-                    .and_then(|a| a.get("dependencies"))
-                    .and_then(Value::as_table)
-                {
-                    nomes_de(d, nomes);
-                }
-            }
+        if !certos {
+            sem_filtro.insert(nome);
         }
     }
+    mapa.retain(|nome, _| !sem_filtro.contains(nome));
     mapa
 }
 
@@ -159,7 +200,7 @@ fn licenca_do_cargo_toml(bytes: &[u8]) -> String {
 
 /// As crates de produção de um `Cargo.lock` com a licença de cada uma lida do cache do Cargo.
 /// `manifestos`: conteúdo dos `Cargo.toml` do repositório (dizem o que é dev/build de cada membro; membro
-/// sem `Cargo.toml` achado segue todas as arestas). `Err` se o lock não é um TOML de lockfile.
+/// sem `Cargo.toml` achado segue todas as arestas, e um `Cargo.toml` inválido faz todos seguirem). `Err` se o lock não é um TOML de lockfile.
 pub fn licencas_cargo(
     lock: &[u8],
     manifestos: &[Vec<u8>],

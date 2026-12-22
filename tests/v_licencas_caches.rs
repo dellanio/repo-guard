@@ -888,3 +888,52 @@ fn cargo_lock_invalido_e_erro() {
     assert!(vazio.pacotes.is_empty());
     assert_eq!(vazio.fora_do_cache, 0);
 }
+
+/// Dependência renomeada no `[workspace.dependencies]` e usada com `workspace = true`: o nome no lock é o
+/// do `package`, e a crate (com a subárvore) não pode sumir.
+#[test]
+fn cargo_dependencia_renomeada_no_workspace_e_seguida() {
+    let t = TempDir::new().unwrap();
+    for (n, l) in [
+        ("gpl-crate", "GPL-3.0"),
+        ("trans", "MIT"),
+        ("dev-gpl", "GPL-3.0"),
+    ] {
+        no_cargo(&t, n, "1.0.0", Some(l));
+    }
+    let lock = lock_de(&[
+        entrada_lock("app", "0.1.0", None, &["gpl-crate", "dev-gpl"]),
+        entrada_lock("gpl-crate", "1.0.0", Some(REGISTRO), &["trans"]),
+        entrada_lock("trans", "1.0.0", Some(REGISTRO), &[]),
+        entrada_lock("dev-gpl", "1.0.0", Some(REGISTRO), &[]),
+    ]);
+    let raiz = b"[workspace]\nmembers = [\"app\"]\n\n[workspace.dependencies]\nx = { package = \"gpl-crate\", version = \"1\" }\n".to_vec();
+    let membro = b"[package]\nname = \"app\"\n\n[dependencies]\nx = { workspace = true }\n\n[dev-dependencies]\ndev-gpl = \"1\"\n".to_vec();
+    let r = licencas_cargo(&lock, &[raiz.clone(), membro.clone()], &caches(&t)).unwrap();
+    assert_eq!(nomes(&r), vec!["gpl-crate", "trans"]);
+    // Chave que nenhum `[workspace.dependencies]` tem: segue todas as arestas do membro.
+    let r = licencas_cargo(&lock, std::slice::from_ref(&membro), &caches(&t)).unwrap();
+    assert_eq!(nomes(&r), vec!["dev-gpl", "gpl-crate", "trans"]);
+    // Manifestos que discordam sobre a chave: idem.
+    let outra = b"[workspace.dependencies]\nx = \"1\"\n".to_vec();
+    let r = licencas_cargo(&lock, &[raiz, outra, membro], &caches(&t)).unwrap();
+    assert_eq!(nomes(&r), vec!["dev-gpl", "gpl-crate", "trans"]);
+}
+
+/// Um `Cargo.toml` que não se lê pode ser o que manda: nenhuma aresta é filtrada.
+#[test]
+fn cargo_manifesto_invalido_segue_todas_as_arestas() {
+    let t = TempDir::new().unwrap();
+    no_cargo(&t, "a", "1.0.0", Some("MIT"));
+    no_cargo(&t, "b", "1.0.0", Some("GPL-3.0"));
+    let lock = lock_de(&[
+        entrada_lock("app", "0.1.0", None, &["a", "b"]),
+        entrada_lock("a", "1.0.0", Some(REGISTRO), &[]),
+        entrada_lock("b", "1.0.0", Some(REGISTRO), &[]),
+    ]);
+    // Um homônimo legível não pode esconder a dependência do membro cujo manifesto está quebrado.
+    let homonimo = b"[package]\nname = \"app\"\n\n[dependencies]\na = \"1\"\n".to_vec();
+    let quebrado = b"[package\nname = \"app\"\n".to_vec();
+    let r = licencas_cargo(&lock, &[homonimo, quebrado], &caches(&t)).unwrap();
+    assert_eq!(nomes(&r), vec!["a", "b"]);
+}
