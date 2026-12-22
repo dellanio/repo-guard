@@ -4,7 +4,7 @@
 metadata.gps:
   title: "Coordonnées GPS dans les métadonnées"
   why: "Des photos et fichiers avec GPS révèlent où vous habitez ou travaillez."
-  how_to_fix: "Retirez les métadonnées (par exemple avec `exiftool -all=`) et nettoyez l'historique."
+  how_to_fix: "Retirez les métadonnées (`exiftool -all=` pour les images et les vidéos ; l'inspecteur de document du programme, ou le remplacement de l'image, pour les documents ; l'effacement de la sortie de cellule pour les notebooks) et nettoyez l'historique."
 
 metadata.author-serial-or-path:
   title: "Métadonnées avec un auteur, un numéro de série ou un chemin"
@@ -21,7 +21,7 @@ messages:
   metadata.time_up:
     one: "{count} fichier de l'arbre de travail, et l'historique, non lu dans le délai"
     other: "{count} fichiers de l'arbre de travail, et l'historique, non lus dans le délai"
-  metadata.fix_unread_items: "vérifiez les fichiers listés comme hors analyse et examinez leurs métadonnées à la main (par exemple avec `exiftool`)"
+  metadata.fix_unread_items: "vérifiez les fichiers listés comme hors analyse et examinez leurs métadonnées à la main : `exiftool` pour les images et les vidéos, l'inspecteur de document du programme pour les documents, les sorties des cellules pour les notebooks"
   metadata.malformed: "le fichier ne suit pas son format, ses métadonnées n'ont donc pas pu être lues"
   metadata.unsupported: "PDF ou document chiffré, notebook dans un ancien format, compression ou méthode inconnue, piste de télémétrie ou boîte inconnue dans une vidéo ou une photo, ou fichier trop gros ou trop complexe pour être lu"
   metadata.lfs_pointer: "pointeur Git LFS sans son contenu : lancez `git lfs pull` et relancez l'analyse ; les objets d'anciennes versions absents du dossier restent non vérifiés"

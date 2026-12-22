@@ -40,8 +40,10 @@ fn achados(nome: &str, bytes: &[u8]) -> Vec<(Tipo, String)> {
     pares(&lido(nome, bytes).unwrap())
 }
 
+type Parcial = (Vec<(Tipo, String)>, Option<Falha>);
+
 /// Achados e falha, sem descartar nenhum dos dois.
-fn parcial(nome: &str, bytes: &[u8]) -> (Vec<(Tipo, String)>, Option<Falha>) {
+fn parcial(nome: &str, bytes: &[u8]) -> Parcial {
     let f = formato(nome).expect("formato conhecido");
     let (a, falha) = ler_parcial(f, std::io::Cursor::new(bytes), bytes.len() as u64);
     (pares(&a), falha)
@@ -419,7 +421,11 @@ fn valor_com_elementos_dentro_nao_passa_em_silencio() {
 fn docx_com_senha_sai_nao_lido() {
     let mut ole = vec![0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
     ole.resize(4096, 0);
-    assert_eq!(lido("a.docx", &ole), Err(Falha::Malformado));
+    // Um OOXML com senha é um arquivo OLE: válido, mas não há como abrir.
+    assert_eq!(lido("a.docx", &ole), Err(Falha::NaoSuportado));
+    // Menos que a assinatura inteira, ou OLE com extensão de OpenDocument, é só um arquivo errado.
+    assert_eq!(lido("a.docx", &ole[..7]), Err(Falha::Malformado));
+    assert_eq!(lido("a.odt", &ole), Err(Falha::Malformado));
     assert_eq!(lido("a.odt", b"texto"), Err(Falha::Malformado));
 }
 
@@ -1148,13 +1154,20 @@ fn notebook_imagem_com_gps() {
 #[test]
 fn notebook_tipos_mime() {
     let gps = jpeg_gps();
-    for mime in ["image/jpg", "IMAGE/JPEG", "Image/Jpeg; charset=x "] {
+    for mime in [
+        "image/jpg",
+        "IMAGE/JPEG",
+        "Image/Jpeg; charset=x ",
+        "image/pjpeg",
+    ] {
         let v = notebook(&imagem(mime, &gps));
         assert_eq!(tipos_de(&v), (vec![Tipo::Gps], None), "{mime}");
     }
     let autor = autores(&["Bruno Exemplo"]);
-    let v = notebook(&imagem("image/png", &png("Bruno Exemplo")));
-    assert_eq!(achados("a.ipynb", &v), autor);
+    for mime in ["image/png", "image/x-png"] {
+        let v = notebook(&imagem(mime, &png("Bruno Exemplo")));
+        assert_eq!(achados("a.ipynb", &v), autor, "{mime}");
+    }
     let pdf = b"%PDF-1.4\n1 0 obj\n<< /Author (Bruno Exemplo) >>\nendobj\n%%EOF\n";
     let v = notebook(&imagem("application/pdf", pdf));
     assert_eq!(achados("a.ipynb", &v), autor);
@@ -1304,6 +1317,40 @@ fn notebook_autores() {
 }
 
 #[test]
+fn notebook_do_colab_guarda_quem_rodou_a_celula() {
+    let celula = |execucao: &str| {
+        notebook(&format!(
+            "{{\"cell_type\":\"code\",\"source\":[],\"outputs\":[],\"metadata\":{{\"id\":\"a\",\"executionInfo\":{execucao}}}}}"
+        ))
+    };
+    let v = celula(
+        "{\"status\":\"ok\",\"timestamp\":1,\"elapsed\":2,\"user_tz\":180,\"user\":{\"displayName\":\"Ana Exemplo\",\"userId\":\"1\"}}",
+    );
+    assert_eq!(parcial("a.ipynb", &v), (autores(&["Ana Exemplo"]), None));
+    for nada in [
+        "null",
+        "{}",
+        "{\"user\":null}",
+        "{\"user\":{\"displayName\":null}}",
+        "{\"user\":{\"displayName\":\"\"}}",
+        "{\"user\":{\"displayName\":\"Unknown Author\"}}",
+    ] {
+        assert_eq!(parcial("a.ipynb", &celula(nada)), (vec![], None), "{nada}");
+    }
+    for torto in [
+        "1",
+        "{\"user\":\"Ana\"}",
+        "{\"user\":{\"displayName\":[\"Ana\"]}}",
+    ] {
+        assert_eq!(
+            lido("a.ipynb", &celula(torto)),
+            Err(Falha::Malformado),
+            "{torto}"
+        );
+    }
+}
+
+#[test]
 fn notebook_imagem_ruim_nao_apaga_as_outras() {
     let gps = imagem("image/jpeg", &jpeg_gps());
     for ruim in [
@@ -1389,10 +1436,58 @@ fn muitas_relacoes_principais_nao_custam_tempo_quadratico() {
     // Cada entrada do ZIP não pode percorrer todas as relações.
     let nomes: Vec<String> = (0..9_990).map(|i| format!("x/{i}")).collect();
     let muitas = "<Relationship Type=\"".to_string() + REL_DOCUMENTO + "\" Target=\"y\"/>";
-    let v = com(&relacoes(&muitas.repeat(230_000)), &nomes);
+    let rels = relacoes(&muitas.repeat(100_000));
+    // A referência é o mesmo documento sem as entradas: assim o limite acompanha a máquina.
+    let (base, _) = medido(&com(&rels, &[]));
+    let (gasto, lido) = medido(&com(&rels, &nomes));
+    assert_eq!(lido, recusado);
+    assert!(gasto < base * 3 + FOLGA, "{gasto:?} contra {base:?}");
+}
+
+/// Sobra, além do triplo da referência, para uma máquina carregada.
+const FOLGA: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn medido(docx: &[u8]) -> (std::time::Duration, Parcial) {
     let inicio = std::time::Instant::now();
-    assert_eq!(parcial("a.docx", &v), recusado);
-    assert!(inicio.elapsed().as_secs() < 20, "{:?}", inicio.elapsed());
+    let lido = parcial("a.docx", docx);
+    (inicio.elapsed(), lido)
+}
+
+#[test]
+fn muitas_partes_de_propriedades_declaradas_nao_custam_tempo_quadratico() {
+    // Cada parte declarada é procurada entre as entradas.
+    let nomes: Vec<String> = (0..9_990).map(|i| format!("x/{i}")).collect();
+    let rels = |tipo: &str| {
+        let declaradas: String = nomes[..]
+            .iter()
+            .map(|n| format!("<Relationship Type=\"{tipo}\" Target=\"{n}\"/>"))
+            .collect();
+        relacoes(&(rel_principal("word/document.xml") + &declaradas))
+    };
+    let documento = |rels: &str| {
+        let mut partes: Vec<(&str, &[u8])> = vec![
+            ("[Content_Types].xml", b"<Types/>"),
+            ("word/document.xml", b"<a/>"),
+            ("_rels/.rels", rels.as_bytes()),
+        ];
+        partes.extend(nomes.iter().map(|n| (n.as_str(), &b"<a/>"[..])));
+        pacote_com(&partes, false)
+    };
+    // A diferença é pequena: vale o melhor de três tempos de cada um.
+    let melhor = |docx: Vec<u8>| {
+        (0..3)
+            .map(|_| medido(&docx))
+            .min_by_key(|(gasto, _)| *gasto)
+            .unwrap()
+    };
+    let (base, lido) = melhor(documento(&rels("a/outra")));
+    assert_eq!(lido, (vec![], None));
+    let (gasto, lido) = melhor(documento(&rels("a/extended-properties")));
+    assert_eq!(lido, (vec![], Some(Falha::NaoSuportado)));
+    assert!(
+        gasto < base * 3 / 2 + std::time::Duration::from_millis(250),
+        "{gasto:?} contra {base:?}"
+    );
 }
 
 // ---- prazo do conector ---------------------------------------------------------------------------

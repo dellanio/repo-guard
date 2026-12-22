@@ -413,7 +413,7 @@ allowed_git_emails:
 | `.pdf` | Info 字典、未压缩的 XMP，以及用 Flate 压缩的元数据流和对象流 |
 | Office（`.docx`、`.xlsx`、`.pptx`、`.docm`、`.xlsm`、`.pptm`、`.ppsx`、`.ppsm`、`.dotx`、`.dotm`、`.xltx`、`.xltm`、`.potx`、`.potm`） | 作者、公司、经理、批注和修订的作者、链接中的路径，以及内部图片 |
 | OpenDocument（`.odt`、`.ods`、`.odp`、`.odg`、`.ott`、`.ots`、`.otp`） | 作者、批注和修订的作者、链接中的路径，以及内部图片 |
-| `.ipynb`（nbformat 4 或更高） | 单元格输出和附件中 Base64 编码的图片和 PDF，以及 `metadata.authors` |
+| `.ipynb`（nbformat 4 或更高） | 单元格输出和附件中 Base64 编码的图片和 PDF、`metadata.authors`，以及 Colab 记录在 `executionInfo` 中的用户名 |
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|

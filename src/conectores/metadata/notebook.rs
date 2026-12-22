@@ -1,6 +1,7 @@
 //! Leitor de notebooks do Jupyter (nbformat 4 ou mais novo): as imagens e os PDFs em Base64 das saídas e
-//! dos anexos das células, e os autores declarados em `metadata.authors`. O texto das células e das
-//! saídas não é lido aqui (é o `personal-data` que o lê).
+//! dos anexos das células, os autores declarados em `metadata.authors` e o nome que o Colab grava em cada
+//! célula que alguém rodou. O texto das células e das saídas não é lido aqui (é o `personal-data` que o
+//! lê).
 //!
 //! O JSON veio de fora e é percorrido em fluxo, sem montar a árvore: só a imagem da vez fica na memória.
 //! Toda ocorrência de uma chave repetida é lida, para uma não esconder a outra. O que não tem a forma do
@@ -57,8 +58,8 @@ impl Estado<'_> {
 fn formato_do_mime(mime: &str) -> Option<Formato> {
     let base = mime.split(';').next().unwrap_or_default().trim();
     match base.to_ascii_lowercase().as_str() {
-        "image/png" => Some(Formato::Png),
-        "image/jpeg" | "image/jpg" => Some(Formato::Jpeg),
+        "image/png" | "image/x-png" => Some(Formato::Png),
+        "image/jpeg" | "image/jpg" | "image/pjpeg" => Some(Formato::Jpeg),
         "image/webp" => Some(Formato::Webp),
         "image/heic" | "image/heif" | "image/avif" => Some(Formato::Heif),
         "application/pdf" => Some(Formato::Pdf),
@@ -77,6 +78,10 @@ enum No {
     Nome,
     Celulas,
     Celula,
+    /// `metadata` de uma célula, onde o Colab grava `executionInfo.user.displayName`.
+    MetaCelula,
+    Execucao,
+    Usuario,
     Saidas,
     Saida,
     Anexos,
@@ -135,7 +140,11 @@ impl<'de> Visitor<'de> for Ver<'_, '_> {
     }
 
     fn visit_unit<E>(self) -> Result<(), E> {
-        self.inesperado()
+        match self.0 {
+            // `null` num objeto ou nome de quem rodou: não há o que ler.
+            No::MetaCelula | No::Execucao | No::Usuario | No::Nome => Ok(()),
+            _ => self.inesperado(),
+        }
     }
 
     fn visit_str<E>(self, v: &str) -> Result<(), E> {
@@ -170,7 +179,16 @@ impl<'de> Visitor<'de> for Ver<'_, '_> {
         let Ver(no, e) = self;
         if !matches!(
             no,
-            No::Raiz | No::Metadados | No::Autor | No::Celula | No::Saida | No::Anexos | No::Pacote
+            No::Raiz
+                | No::Metadados
+                | No::Autor
+                | No::Celula
+                | No::MetaCelula
+                | No::Execucao
+                | No::Usuario
+                | No::Saida
+                | No::Anexos
+                | No::Pacote
         ) {
             while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
             e.anotar(Falha::Malformado);
@@ -183,6 +201,10 @@ impl<'de> Visitor<'de> for Ver<'_, '_> {
                 (No::Raiz, "cells") => Some(No::Celulas),
                 (No::Metadados, "authors") => Some(No::Autores),
                 (No::Autor, "name") => Some(No::Nome),
+                (No::Celula, "metadata") => Some(No::MetaCelula),
+                (No::MetaCelula, "executionInfo") => Some(No::Execucao),
+                (No::Execucao, "user") => Some(No::Usuario),
+                (No::Usuario, "displayName") => Some(No::Nome),
                 (No::Celula, "outputs") => Some(No::Saidas),
                 (No::Celula, "attachments") => Some(No::Anexos),
                 (No::Saida, "data") => Some(No::Pacote),

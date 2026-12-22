@@ -12,7 +12,7 @@ rules:
     public_only: false
     title: "GPS coordinates in metadata"
     why: "Photos and files with GPS reveal where you live or work."
-    how_to_fix: "Remove the metadata (for example with `exiftool -all=`) and clean the history."
+    how_to_fix: "Remove the metadata (`exiftool -all=` for images and videos; the document inspector of the program, or a new copy of the image, for documents; clear the cell output in notebooks) and clean the history."
     how_to_verify: "repoguard scan --format json (filter rule `metadata.gps`)"
     sources: []
   - id: metadata.author-serial-or-path
@@ -34,7 +34,7 @@ messages:
   metadata.time_up:
     one: "{count} file of the working tree, and the history, not read within the time limit"
     other: "{count} files of the working tree, and the history, not read within the time limit"
-  metadata.fix_unread_items: "check the files listed as outside the scan and inspect their metadata by hand (for example with `exiftool`)"
+  metadata.fix_unread_items: "check the files listed as outside the scan and inspect their metadata by hand: `exiftool` for images and videos, the program's document inspector for documents, the cell outputs for notebooks"
   metadata.malformed: "the file does not follow its format, so its metadata could not be read"
   metadata.unsupported: "encrypted PDF or document, notebook in an old format, unknown compression or method, camera telemetry track or unknown box in a video or photo, or a file too large or complex to read"
   metadata.lfs_pointer: "Git LFS pointer without its content: run `git lfs pull` and scan again; objects of old versions that are not in the folder stay not verified"

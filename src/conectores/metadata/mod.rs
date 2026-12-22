@@ -23,7 +23,7 @@ use crate::modelo::{
     Visibilidade,
 };
 use crate::validador::{Contexto, SaidaValidador, Validador};
-use formatos::{Achado, Falha, Formato, Tipo, formato, ler, ler_parcial};
+use formatos::{Achado, Falha, Formato, Tipo, formato, ler_parcial};
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -192,19 +192,7 @@ impl Acumulador {
             }
             return ControlFlow::Continue(());
         }
-        let lido = protegido(|| match f {
-            // Lidos por saltos: o que foi achado antes de uma falha também conta.
-            Formato::Video
-            | Formato::Audio
-            | Formato::Heif
-            | Formato::Ooxml
-            | Formato::OpenDocument
-            | Formato::Notebook => ler_parcial(f, Cursor::new(bytes), bytes.len() as u64),
-            _ => match ler(f, bytes) {
-                Ok(achados) => (achados, None),
-                Err(falha) => (Vec::new(), Some(falha)),
-            },
-        });
+        let lido = protegido(|| ler_parcial(f, Cursor::new(bytes), bytes.len() as u64));
         self.registrar(caminho, lido, local, o_que);
         ControlFlow::Continue(())
     }

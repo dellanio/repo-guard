@@ -413,7 +413,7 @@ Lit uniquement les métadonnées des fichiers ci-dessous, dans l'arbre et dans l
 | `.pdf` | Dictionnaire Info, XMP non compressé et streams de métadonnées et d'objets compressés en Flate |
 | Office (`.docx`, `.xlsx`, `.pptx`, `.docm`, `.xlsm`, `.pptm`, `.ppsx`, `.ppsm`, `.dotx`, `.dotm`, `.xltx`, `.xltm`, `.potx`, `.potm`) | Auteurs, société, responsable, auteurs de commentaires et de modifications suivies, chemins dans les liens et les images contenues |
 | OpenDocument (`.odt`, `.ods`, `.odp`, `.odg`, `.ott`, `.ots`, `.otp`) | Auteurs, auteurs de commentaires et de modifications suivies, chemins dans les liens et les images contenues |
-| `.ipynb` (nbformat 4 ou plus récent) | Images et PDF en Base64 dans les sorties et les pièces jointes des cellules, et `metadata.authors` |
+| `.ipynb` (nbformat 4 ou plus récent) | Images et PDF en Base64 dans les sorties et les pièces jointes des cellules, `metadata.authors` et le nom d'utilisateur que Colab enregistre dans `executionInfo` |
 
 | Règle | Gravité | Objectif |
 |---|:---:|---|

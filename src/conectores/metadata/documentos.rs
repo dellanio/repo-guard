@@ -15,6 +15,8 @@ use std::collections::HashSet;
 use std::io::{Read, Seek, SeekFrom};
 use zip::ZipArchive;
 
+/// Assinatura dos arquivos OLE (Compound File).
+const OLE: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 const LIMITE_ENTRADAS: usize = 10_000;
 const LIMITE_ENTRADA: u64 = 32 << 20;
 /// Soma do que as entradas lidas descomprimem.
@@ -574,12 +576,15 @@ impl Papel {
 fn abrir<R: Read + Seek>(mut r: R, ooxml: bool) -> Result<(ZipArchive<R>, Vec<Entrada>), Falha> {
     let ler = |_| Falha::Malformado;
     let tamanho = r.seek(SeekFrom::End(0)).map_err(ler)?;
-    // Um documento com senha é um arquivo OLE, não um ZIP.
-    let mut inicio = [0u8; 2];
+    let mut inicio = Vec::new();
     r.seek(SeekFrom::Start(0))
-        .and_then(|_| r.read_exact(&mut inicio))
+        .and_then(|_| (&mut r).take(OLE.len() as u64).read_to_end(&mut inicio))
         .map_err(ler)?;
-    if &inicio != b"PK" {
+    // Um OOXML com senha é guardado num arquivo OLE, não num ZIP.
+    if ooxml && inicio == OLE {
+        return Err(Falha::NaoSuportado);
+    }
+    if !inicio.starts_with(b"PK") {
         return Err(Falha::Malformado);
     }
     let diretorio = entradas_do_diretorio(&mut r, tamanho, LIMITE_ENTRADAS).map_err(do_zip)?;
@@ -631,7 +636,9 @@ pub(super) fn ler_documento<R: Read + Seek>(
         gasto: Gasto::default(),
         falha: None,
     };
-    let tem = |nome: &str| entradas.iter().any(|e| e.nome == nome);
+    // Num conjunto: o `_rels/.rels` pode declarar tantas partes quantas são as entradas.
+    let nomes: HashSet<&str> = entradas.iter().map(|e| e.nome.as_str()).collect();
+    let tem = |nome: &str| nomes.contains(nome);
     let principal = if ooxml {
         tem("[content_types].xml")
     } else {

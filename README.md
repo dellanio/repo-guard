@@ -413,7 +413,7 @@ Reads only the metadata of the files below, in the tree and in history, never th
 | `.pdf` | Info dictionary, uncompressed XMP, and Flate-compressed metadata and object streams |
 | Office (`.docx`, `.xlsx`, `.pptx`, `.docm`, `.xlsm`, `.pptm`, `.ppsx`, `.ppsm`, `.dotx`, `.dotm`, `.xltx`, `.xltm`, `.potx`, `.potm`) | Authors, company, manager, authors of comments and tracked changes, paths in links, and the images inside |
 | OpenDocument (`.odt`, `.ods`, `.odp`, `.odg`, `.ott`, `.ots`, `.otp`) | Authors, authors of comments and tracked changes, paths in links, and the images inside |
-| `.ipynb` (nbformat 4 or later) | Base64 images and PDFs in cell outputs and attachments, and `metadata.authors` |
+| `.ipynb` (nbformat 4 or later) | Base64 images and PDFs in cell outputs and attachments, `metadata.authors` and the user name Colab records in `executionInfo` |
 
 | Rule | Severity | Objective |
 |---|:---:|---|

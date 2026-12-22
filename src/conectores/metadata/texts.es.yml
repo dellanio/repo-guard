@@ -4,7 +4,7 @@
 metadata.gps:
   title: "Coordenadas GPS en los metadatos"
   why: "Las fotos y archivos con GPS revelan dónde vive o trabaja."
-  how_to_fix: "Quite los metadatos (por ejemplo con `exiftool -all=`) y limpie el historial."
+  how_to_fix: "Quite los metadatos (`exiftool -all=` en imágenes y videos; el inspector de documentos del propio programa, o cambiar la imagen, en documentos; borrar la salida de la celda en notebooks) y limpie el historial."
 
 metadata.author-serial-or-path:
   title: "Metadatos con autor, número de serie o ruta"
@@ -21,7 +21,7 @@ messages:
   metadata.time_up:
     one: "{count} archivo del árbol de trabajo, y el historial, sin leer dentro del plazo"
     other: "{count} archivos del árbol de trabajo, y el historial, sin leer dentro del plazo"
-  metadata.fix_unread_items: "revise los archivos listados como fuera del análisis y mire sus metadatos a mano (por ejemplo con `exiftool`)"
+  metadata.fix_unread_items: "revise los archivos listados como fuera del análisis y mire sus metadatos a mano: `exiftool` en imágenes y videos, el inspector de documentos del programa en documentos, las salidas de las celdas en notebooks"
   metadata.malformed: "el archivo no sigue su formato, así que sus metadatos no se pudieron leer"
   metadata.unsupported: "PDF o documento cifrado, notebook en un formato antiguo, compresión o método desconocido, pista de telemetría o caja desconocida en un video o foto, o archivo demasiado grande o complejo para leer"
   metadata.lfs_pointer: "puntero de Git LFS sin su contenido: ejecute `git lfs pull` y analice de nuevo; los objetos de versiones antiguas que no están en la carpeta siguen sin verificar"

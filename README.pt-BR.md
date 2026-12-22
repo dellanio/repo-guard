@@ -413,7 +413,7 @@ Lê só os metadados dos arquivos abaixo, na árvore e no histórico, nunca os p
 | `.pdf` | Dicionário Info, XMP sem compressão e streams de metadados e de objetos comprimidos com Flate |
 | Office (`.docx`, `.xlsx`, `.pptx`, `.docm`, `.xlsm`, `.pptm`, `.ppsx`, `.ppsm`, `.dotx`, `.dotm`, `.xltx`, `.xltm`, `.potx`, `.potm`) | Autores, empresa, gerente, autores de comentários e de alterações controladas, caminhos em vínculos e as imagens dentro |
 | OpenDocument (`.odt`, `.ods`, `.odp`, `.odg`, `.ott`, `.ots`, `.otp`) | Autores, autores de comentários e de alterações controladas, caminhos em vínculos e as imagens dentro |
-| `.ipynb` (nbformat 4 ou mais novo) | Imagens e PDFs em Base64 nas saídas e nos anexos das células, e `metadata.authors` |
+| `.ipynb` (nbformat 4 ou mais novo) | Imagens e PDFs em Base64 nas saídas e nos anexos das células, `metadata.authors` e o nome de usuário que o Colab grava em `executionInfo` |
 
 | Regra | Gravidade | Objetivo |
 |---|:---:|---|
