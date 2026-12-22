@@ -14,7 +14,7 @@ use crate::modelo::{
 use crate::texto_utf16::para_utf8;
 use crate::validador::{Contexto, SaidaValidador, Validador};
 use detector::{Regra, detectar};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::ControlFlow;
 
 const ID: &str = "hidden-text";
@@ -143,11 +143,18 @@ fn varrer_indice(h: &Historico, acc: &mut Acumulador, saida: &mut SaidaValidador
         // Um arquivo que a árvore não leu também volta do índice (não há como compará-lo com o disco):
         // cada caminho entra uma vez.
         Ok(fora) => {
-            for item in fora {
-                if !acc.fora.iter().any(|f| f.o_que == item.o_que) {
-                    acc.fora.push(item);
-                }
-            }
+            let vistos: HashSet<String> = acc
+                .fora
+                .iter()
+                .filter_map(|f| match &f.o_que {
+                    Texto::Literal(caminho) => Some(caminho.clone()),
+                    _ => None,
+                })
+                .collect();
+            acc.fora
+                .extend(fora.into_iter().filter(
+                    |item| !matches!(&item.o_que, Texto::Literal(c) if vistos.contains(c)),
+                ));
         }
         Err(e) => saida
             .nao_verificados
