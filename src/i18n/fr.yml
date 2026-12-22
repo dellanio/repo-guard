@@ -6,6 +6,7 @@ scan.missing_tools:
   one: "{count} outil manquant : {tools}"
   other: "{count} outils manquants : {tools}"
 scope.worktree: "arbre de travail"
+scope.worktree_outside: "le core.worktree du dépôt pointe hors du dossier demandé ({path}) ; rien n'a été analysé"
 scope.requested_folder: "dossier demandé"
 scope.history: "historique"
 scope.notes: "notes"

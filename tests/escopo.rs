@@ -3,7 +3,7 @@ mod comum;
 use comum::{Isolamento, RepoTeste, git_em};
 use repoguard::escopo::{
     BlobIntroduzido, Escopo, EstadoHistorico, Historico, LIMITE_BLOB_BYTES, LimiteArvores,
-    montar_escopo, montar_escopo_com_limite,
+    descobrir_raiz, montar_escopo, montar_escopo_com_limite,
 };
 use repoguard::i18n::{Idioma, msg};
 use repoguard::modelo::Texto;
@@ -1237,4 +1237,57 @@ fn bomba_de_arvores_nas_notas_vira_nao_verificado() {
     let e = montar_escopo_com_limite(r.caminho(), &[], limite_de_teste()).unwrap();
     assert_eq!(historico(&e).notas().unwrap_err(), msg::history_tree_limit());
     assert!(e.fora.iter().any(|f| f.motivo == msg::history_tree_limit()));
+}
+
+// ---- configuração do repositório avaliado ----
+
+#[test]
+fn core_worktree_para_outra_pasta_e_erro() {
+    let outra = tempfile::tempdir().unwrap();
+    fs::write(outra.path().join("limpo.txt"), "x").unwrap();
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "a");
+    r.commit("base");
+    let destino = outra.path().to_string_lossy().replace('\\', "/");
+    r.git(&["config", "core.worktree", &destino]);
+    assert!(montar_escopo(r.caminho(), &[]).is_err());
+    assert!(descobrir_raiz(r.caminho()).is_err());
+}
+
+#[test]
+fn core_worktree_para_pasta_acima_e_erro() {
+    // O repositório fica dentro de uma pasta de quem roda, para a pasta de cima também ser dele.
+    let r = RepoTeste::novo();
+    r.git(&["init", "-q", "interno"]);
+    r.git(&["-C", "interno", "config", "core.worktree", "../.."]);
+    let interno = r.caminho().join("interno");
+    assert!(montar_escopo(&interno, &[]).is_err());
+    assert!(descobrir_raiz(&interno).is_err());
+}
+
+#[test]
+fn worktree_ligada_e_submodulo_continuam_valendo() {
+    let r = RepoTeste::novo();
+    r.escrever("sub/a.txt", "a");
+    r.commit("base");
+    let t = tempfile::tempdir().unwrap();
+    let ligada = t.path().join("ligada");
+    r.git(&["worktree", "add", "-q", &ligada.to_string_lossy()]);
+    let e = sem_ignorados(&ligada.join("sub"));
+    assert_eq!(canon(&e.raiz), canon(&ligada));
+
+    let lib = RepoTeste::novo();
+    lib.escrever("x.txt", "x");
+    lib.commit("lib");
+    r.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        &lib.caminho().to_string_lossy(),
+        "mod",
+    ]);
+    let e = sem_ignorados(&r.caminho().join("mod"));
+    assert_eq!(canon(&e.raiz), canon(&r.caminho().join("mod")));
 }

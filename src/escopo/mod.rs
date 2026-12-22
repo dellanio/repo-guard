@@ -343,10 +343,34 @@ fn sem_repositorio(e: &gix::Error) -> bool {
 }
 
 fn abrir_repositorio(pedido: &Path) -> Result<gix::ThreadSafeRepository, Msg> {
+    let repo = descobrir_com_gix(pedido)?;
+    conferir_workdir(&repo.to_thread_local(), pedido)?;
+    Ok(repo)
+}
+
+fn descobrir_com_gix(pedido: &Path) -> Result<gix::ThreadSafeRepository, Msg> {
     gix::ThreadSafeRepository::discover_opts(pedido, Default::default(), |opcoes, _confianca| {
         opcoes_de_abertura(opcoes)
     })
     .map_err(msg::scope_git_open_failed)
+}
+
+/// Recusa um `core.worktree` que leve a varredura para outro lugar: a raiz tem de ser a pasta, da pedida
+/// para cima, onde está o `.git`. Sem isso o repositório avaliado escolheria o que é lido no lugar dele
+/// (outra pasta, com o `.repoguard.yml` dela, ou uma pasta acima, com o resto do disco).
+fn conferir_workdir(repo: &gix::Repository, pedido: &Path) -> Result<(), Msg> {
+    let Some(workdir) = repo.workdir() else {
+        return Ok(());
+    };
+    let workdir = fs::canonicalize(workdir).map_err(msg::scope_root_invalid)?;
+    let pedido = fs::canonicalize(pedido).map_err(msg::scope_path_invalid)?;
+    let com_git = pedido
+        .ancestors()
+        .find(|p| fs::symlink_metadata(p.join(".git")).is_ok());
+    if !pedido.starts_with(&workdir) || com_git.is_some_and(|p| p != workdir) {
+        return Err(msg::scope_worktree_outside(workdir.display()));
+    }
+    Ok(())
 }
 
 /// Ajusta as opções de abertura do `gix` para que nada seja executado e nada fique mascarado.

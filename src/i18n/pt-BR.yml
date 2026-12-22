@@ -10,6 +10,7 @@ scan.missing_tools:
 # ---- Itens do relatório ----
 
 scope.worktree: "árvore de trabalho"
+scope.worktree_outside: "o core.worktree do repositório aponta para fora da pasta pedida ({path}); nada foi varrido"
 scope.requested_folder: "pasta pedida"
 scope.history: "histórico"
 scope.notes: "notes"

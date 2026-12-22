@@ -13,6 +13,7 @@ scan.missing_tools:
 
 # The core's own items (`scope`) and the "what" of whole areas.
 scope.worktree: "working tree"
+scope.worktree_outside: "the repository's core.worktree points outside the requested folder ({path}); nothing was scanned"
 scope.requested_folder: "requested folder"
 scope.history: "history"
 scope.notes: "notes"

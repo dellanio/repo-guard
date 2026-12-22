@@ -10,6 +10,7 @@ scan.missing_tools:
 # ---- Elementos del informe ----
 
 scope.worktree: "árbol de trabajo"
+scope.worktree_outside: "el core.worktree del repositorio apunta fuera de la carpeta pedida ({path}); no se analizó nada"
 scope.requested_folder: "carpeta solicitada"
 scope.history: "historial"
 scope.notes: "notas"
