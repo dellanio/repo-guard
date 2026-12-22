@@ -956,3 +956,38 @@ fn cargo_lock_com_milhares_de_homonimos_e_rapido() {
         inicio.elapsed()
     );
 }
+
+/// Só é de teste a configuração em que `test` é uma palavra inteira do nome em camelCase: variantes como
+/// `testnet`, `latest` e `contest` são de produção.
+#[test]
+fn configuracao_de_teste_so_pela_palavra_inteira() {
+    let t = TempDir::new().unwrap();
+    no_gradle(&t, "org.x", "a", "1", &pom_com_licenca("MIT", ""));
+    let c = caches(&t);
+    let lidas = |conf: &str| {
+        let lock = format!("org.x:a:1={conf}\n");
+        licencas_gradle_lockfile(lock.as_bytes(), None, &c)
+            .pacotes
+            .len()
+    };
+    for conf in [
+        "testnetReleaseRuntimeClasspath",
+        "latestRuntimeClasspath",
+        "contestReleaseCompileClasspath",
+        "attestationRuntimeClasspath",
+        "integrationtestRuntimeClasspath",
+    ] {
+        assert_eq!(lidas(conf), 1, "{conf}");
+    }
+    for conf in [
+        "testRuntimeClasspath",
+        "testCompileClasspath",
+        "debugUnitTestRuntimeClasspath",
+        "debugAndroidTestCompileClasspath",
+        "androidTestRuntimeClasspath",
+        "integrationTestRuntimeClasspath",
+        "testFixturesRuntimeClasspath",
+    ] {
+        assert_eq!(lidas(conf), 0, "{conf}");
+    }
+}
