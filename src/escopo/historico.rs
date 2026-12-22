@@ -5,9 +5,10 @@ use super::{FiltroIgnorados, LIMITE_BLOB_BYTES};
 use crate::i18n::{Msg, msg};
 use crate::modelo::{ItemFora, Texto};
 use gix::ObjectId;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::ops::ControlFlow;
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 const PREFIXO_NOTAS: &str = "refs/notes/";
@@ -103,6 +104,8 @@ impl LimiteArvores {
     };
 }
 
+/// Teto de entradas guardadas em `Orcamento::lidas` (alguns MB); cheio, recomeça vazio.
+const MAX_ENTRADAS_LIDAS: usize = 50_000;
 /// Custo fixo, em bytes, cobrado por caminho guardado, além do texto dele.
 const CUSTO_POR_ITEM: u64 = 64;
 /// Objeto árvore maior que isto (cerca de 400 mil entradas) não é nem descompactado.
@@ -113,6 +116,11 @@ struct Orcamento {
     limite: LimiteArvores,
     entradas: u64,
     bytes: u64,
+    /// Árvores lidas há pouco: numa bomba as mesmas poucas voltam milhões de vezes, e descompactar cada
+    /// uma de novo seria quase todo o tempo do percurso.
+    lidas: HashMap<ObjectId, Rc<Vec<EntradaArvore>>>,
+    /// Entradas somadas em `lidas`.
+    entradas_lidas: usize,
 }
 
 impl Orcamento {
@@ -121,6 +129,8 @@ impl Orcamento {
             limite,
             entradas: 0,
             bytes: 0,
+            lidas: HashMap::new(),
+            entradas_lidas: 0,
         }
     }
 
@@ -156,19 +166,36 @@ impl Orcamento {
         &mut self,
         repo: &gix::Repository,
         id: ObjectId,
-    ) -> Result<Vec<EntradaArvore>, Msg> {
+    ) -> Result<Rc<Vec<EntradaArvore>>, Msg> {
+        if let Some(entradas) = self.lidas.get(&id).cloned() {
+            self.contar(entradas.len())?;
+            return Ok(entradas);
+        }
         // Árvore ausente segue para `find_tree`, que dá o erro de sempre.
         if let Ok(Some(c)) = repo.try_find_header(id)
             && c.size() > TAMANHO_MAXIMO_ARVORE
         {
             return Err(msg::history_tree_limit());
         }
-        let entradas = ler_arvore(repo, id)?;
-        self.entradas = self.entradas.saturating_add(entradas.len() as u64);
+        let entradas = Rc::new(ler_arvore(repo, id)?);
+        self.contar(entradas.len())?;
+        if self.entradas_lidas + entradas.len() > MAX_ENTRADAS_LIDAS {
+            self.lidas.clear();
+            self.entradas_lidas = 0;
+        }
+        if entradas.len() <= MAX_ENTRADAS_LIDAS {
+            self.entradas_lidas += entradas.len();
+            self.lidas.insert(id, Rc::clone(&entradas));
+        }
+        Ok(entradas)
+    }
+
+    fn contar(&mut self, entradas: usize) -> Result<(), Msg> {
+        self.entradas = self.entradas.saturating_add(entradas as u64);
         if self.entradas > self.limite.entradas {
             return Err(msg::history_tree_limit());
         }
-        Ok(entradas)
+        Ok(())
     }
 }
 
@@ -399,7 +426,7 @@ impl Historico {
             let mut pilha = Vec::new();
             orcamento.empilhar(&mut pilha, &mut arvores_vistas, arvore, String::new(), 0)?;
             while let Some((arvore, prefixo, nivel)) = pilha.pop() {
-                for e in orcamento.ler_arvore(&repo, arvore)? {
+                for e in orcamento.ler_arvore(&repo, arvore)?.iter() {
                     let caminho = juntar(&prefixo, &e.nome);
                     if e.modo.is_tree() {
                         let vistas = &mut arvores_vistas;
@@ -462,7 +489,7 @@ impl Historico {
             let mut pilha = Vec::new();
             orcamento.empilhar(&mut pilha, &mut arvores_vistas, arvore, String::new(), 0)?;
             while let Some((arvore, prefixo, nivel)) = pilha.pop() {
-                for e in orcamento.ler_arvore(&repo, arvore)? {
+                for e in orcamento.ler_arvore(&repo, arvore)?.iter() {
                     let caminho = juntar(&prefixo, &e.nome);
                     if e.modo.is_tree() {
                         let vistas = &mut arvores_vistas;
@@ -581,7 +608,7 @@ impl Historico {
                 let mut pilha = Vec::new();
                 orcamento.empilhar(&mut pilha, &mut arvores_vistas, arvore, String::new(), 0)?;
                 while let Some((arvore, prefixo, nivel)) = pilha.pop() {
-                    for e in orcamento.ler_arvore(&repo, arvore)? {
+                    for e in orcamento.ler_arvore(&repo, arvore)?.iter() {
                         // Notas ficam em leques: "ab/cdef…"; o alvo é o caminho sem as barras.
                         let alvo = format!("{prefixo}{}", e.nome);
                         if e.modo.is_tree() {

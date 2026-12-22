@@ -104,7 +104,8 @@ repoguard scan [PATH] [--github OWNER/REPO] [--public|--private] [--profile ...]
   CLI
    |
    v
-  1. scope + index        tracked files, untracked files not ignored, full history (all refs,
+  1. scope + index        tracked files, untracked files not ignored, staged content that
+   |                      differs from the disk, full history (all refs,
    |                      annotated tags, refs/notes/*); shallow clone detected
    v
   2. stack detection      file markers -> list of stacks
