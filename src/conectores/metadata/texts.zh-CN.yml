@@ -14,10 +14,10 @@ messages:
   metadata.too_many_findings:
     other: "还有 {count} 条该规则的发现未列出"
   metadata.unread_items:
-    other: "{count} 个无法读取元数据的图片或 PDF"
+    other: "{count} 个无法读取元数据的图片、视频、文档或 notebook"
   metadata.fix_unread_items: "检查列为扫描范围之外的文件，并手动查看其元数据（例如使用 `exiftool`）"
   metadata.malformed: "文件不符合其格式，因此无法读取其元数据"
-  metadata.unsupported: "PDF 已加密、压缩方式或方法未知、视频或照片含有遥测轨道或未知 box，或文件过大或过于复杂而无法读取"
+  metadata.unsupported: "PDF 或文档已加密、notebook 为旧格式、压缩方式或方法未知、视频或照片含有遥测轨道或未知 box，或文件过大或过于复杂而无法读取"
   metadata.lfs_pointer: "Git LFS 指针缺少实际内容：请运行 `git lfs pull` 后重新扫描；文件夹中没有的旧版本对象仍视为未验证"
   metadata.review_screenshot: "README 或 docs/ 中展示的图片：请查看屏幕上是否出现个人数据"
   metadata.too_many_screenshots:

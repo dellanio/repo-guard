@@ -171,7 +171,7 @@ Each finding has a rule id, a severity, an explanation (`why`), a fix (`how_to_f
 | [`authors`](#authors-commit-authors-no-external-tool) | Personal e-mails of commit authors, committers and taggers | native | public repos only (`--public`) | 1 |
 | [`ai-traces`](#ai-traces-ai-conversations-and-agent-session-traces-no-external-tool) | AI transcripts, prompt envelopes, conversation links, agent trailers | native | always | 9 |
 | [`hidden-text`](#hidden-text-invisible-and-bidirectional-characters-no-external-tool) | Bidirectional controls, text hidden in invisible characters and zero-width characters | native | always | 3 |
-| [`metadata`](#metadata-hidden-metadata-in-images-and-pdfs-no-external-tool) | GPS, author names and local paths hidden in images and PDFs | native | always | 2 |
+| [`metadata`](#metadata-hidden-metadata-in-images-videos-and-documents-no-external-tool) | GPS, author names and local paths hidden in images, videos and documents | native | always | 2 |
 | [`privacy`](#privacy-privacy-policy-no-external-tool) | Missing privacy policy | native | always | 1 |
 | [`android-manifest`](#android-manifest-android-build-android-webview-and-android-pipeline-android-source-no-external-tool) | `debuggable`, cleartext traffic, exported components, backup, dangerous permissions | native | Android stack detected | 6 |
 | [`android-build`](#android-manifest-android-build-android-webview-and-android-pipeline-android-source-no-external-tool) | Signing passwords in Gradle, no minification, old `targetSdk` | native | Android stack detected | 4 |
@@ -400,9 +400,20 @@ Reads the tree (tracked and untracked files), content staged with `git add` that
 | `hidden-text.invisible-payload` | 🟠 | Text hidden in tag characters or in 8 or more variation selectors in a row. |
 | `hidden-text.zero-width` | 🟡 | U+200B, U+2060 or U+FEFF in the middle of a text, and U+200C or U+200D between Latin letters. |
 
-#### `metadata`: hidden metadata in images and PDFs (no external tool)
+#### `metadata`: hidden metadata in images, videos and documents (no external tool)
 
-Reads only the metadata of `.png`, `.jpg`, `.jpeg`, `.webp` and `.pdf` files in the tree and in history (EXIF, XMP, PNG text chunks and the PDF Info dictionary), never the pixels. Values are never printed: the evidence is a masked type such as `[REDACTED:gps]`. A file that does not follow its format, an encrypted PDF or an unknown compression is listed in the coverage and makes the connector partially `not_verified`. In public scans, images under `docs/` or linked from the README go to `manual_review`, as a reminder to look at the screenshots themselves.
+Reads only the metadata of the files below, in the tree and in history, never the pixels, the sound or the text of documents. Values are never printed: the evidence is a masked type such as `[REDACTED:gps]`. A file that does not follow its format, that is encrypted, or that has a part the reader cannot open or is over a reading limit is listed in the coverage and makes the connector partially `not_verified`. In public scans, images under `docs/` or linked from the README go to `manual_review`, as a reminder to look at the screenshots themselves.
+
+| Files | What is read |
+|---|---|
+| `.png`, `.jpg`, `.jpeg`, `.webp` | EXIF, XMP, PNG text chunks and local paths in the other metadata blocks |
+| `.heic`, `.heif`, `.avif` | EXIF, XMP and the video of a motion photo stored in the file |
+| `.mp4`, `.m4v`, `.mov` | Location, author, device make, model and serial number, XMP |
+| `.m4a` | Location and local paths only: the artist belongs to the music |
+| `.pdf` | Info dictionary, uncompressed XMP, and Flate-compressed metadata and object streams |
+| Office (`.docx`, `.xlsx`, `.pptx`, `.docm`, `.xlsm`, `.pptm`, `.ppsx`, `.ppsm`, `.dotx`, `.dotm`, `.xltx`, `.xltm`, `.potx`, `.potm`) | Authors, company, manager, authors of comments and tracked changes, paths in links, and the images inside |
+| OpenDocument (`.odt`, `.ods`, `.odp`, `.odg`, `.ott`, `.ots`, `.otp`) | Authors, authors of comments and tracked changes, paths in links, and the images inside |
+| `.ipynb` (nbformat 4 or later) | Base64 images and PDFs in cell outputs and attachments, and `metadata.authors` |
 
 | Rule | Severity | Objective |
 |---|:---:|---|
@@ -819,7 +830,14 @@ The tests that run the real tools (Gitleaks, Opengrep, Safe Anything, zizmor, ac
 - `android-artifact` reads `.apk` and `.aab` only (not `.apks`, `.xapk` or the v4 signature file), does not run MobSF, and has no rule for exported components yet. An AAB's signature is never verified cryptographically. When the manifest gives `debuggable` or `allowBackup` as a resource reference, the value is not resolved and the item is a partial `not_verified`; an absent `allowBackup` counts as on, as the platform does.
 - Content that exists only in history (large binaries, cloud client config) is not evaluated yet and shows up in `manual_review`.
 - `sast`, `patterns`, `actions` and the code part of `secure-defaults` look only at the working tree (tracked files, and untracked files that Git does not ignore), not at history. `secrets`, `forbidden-files`, `personal-data`, `authors`, `ai-traces` and `metadata` do look at history.
-- `metadata` reads PNG, JPEG, WebP and PDF only. In a PDF it reads the Info dictionary, uncompressed XMP and Flate-compressed metadata and object streams; an `/Author` stored as a separate object and other image formats (HEIC, TIFF, GIF) are not read.
+- `metadata` does not read everything that can carry metadata:
+  - Files over 5 MiB (PNG, JPEG, WebP, PDF), 100 MiB (video, audio, HEIC, AVIF, documents) or 32 MiB (notebooks) are not verified, and neither are Git LFS pointers without their content.
+  - GoPro and `camm` telemetry tracks and Canon maker boxes are reported as not verified. Other timed metadata tracks (some iPhone videos) are not read and not reported. A video appended after the end of a JPEG (motion photo) is not read.
+  - Old binary Office files (`.doc`, `.xls`, `.ppt`), `.xlsb`, documents embedded in documents, SVG, GIF and TIFF are not read.
+  - In notebooks, `metadata.widgets` and `data:` URIs in Markdown or HTML are not read. A notebook older than nbformat 4 is not verified.
+  - In a PDF, a value stored as a separate object is followed up to 16 times; one that cannot be followed leaves the file not verified.
+  - In documents and notebooks, the author names that programs write by themselves are ignored: `python-docx`, `openpyxl`, `Apache POI`, `Microsoft Office User` and `Unknown Author`.
+  - `personal-data`, `ai-traces` and `hidden-text` still do not read files over 5 MiB, so such a file keeps the scan `not_verified` even when `metadata` read it.
 - `hidden-text` reads the working tree, staged content and commit and annotated tag messages only: it does not read the files of past commits or Git Notes, so a character removed in a later commit is not reported. A binary file (a NUL byte in its first 8 KB, or anywhere in a file that is not valid UTF-8; UTF-16 with a byte order mark is read) is not checked, and files over 5 MiB are reported as not verified. Short runs of variation selectors (up to 7) and joiners outside Latin letters are not reported, so data can still be hidden that way.
 - `ai-traces` reports a JSON transcript only in data files (`.json`, `.jsonl`, `.log`, `.txt`, `.md` and files with no extension) that hold both sides of a conversation, so code that calls an AI API is not flagged. `privacy` recognizes a README section by its heading only, not by what it says.
 - The files that configure the tools never reach them: `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `osv-scanner.toml`, `zizmor.yml`/`zizmor.yaml` and `actionlint.yml`/`actionlint.yaml`, in any folder. A workflow under `.github/workflows/` is the exception: it is never withheld, even when it is named `zizmor.yml` or `actionlint.yml`, because zizmor and actionlint run with their own configuration switched off and still audit it. Each withheld file is listed in the coverage (`coverage.tool_config_withheld`), so a repository cannot hide findings by shipping one of them.

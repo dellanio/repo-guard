@@ -1,13 +1,13 @@
 //! Leitores mínimos de metadados de PNG, JPEG, WebP e PDF, e a entrada única de todos os formatos
-//! (vídeo, áudio e HEIF ficam em `bmff`; Office e OpenDocument, em `documentos`). Só os metadados são
-//! lidos: pixels, `IDAT`, dados de varredura do JPEG e streams de conteúdo ou de imagem do PDF nunca são
-//! decodificados.
+//! (vídeo, áudio e HEIF ficam em `bmff`; Office e OpenDocument, em `documentos`; notebooks, em
+//! `notebook`). Só os metadados são lidos: pixels, `IDAT`, dados de varredura do JPEG e streams de
+//! conteúdo ou de imagem do PDF nunca são decodificados.
 //!
 //! Todo acesso a byte passa por `get` com limite; um arquivo que não segue o formato vira
 //! `Falha::Malformado` e o que o leitor não sabe abrir (PDF cifrado, filtro desconhecido, limite de
 //! descompressão) vira `Falha::NaoSuportado`. Nenhum dos dois pode entrar em pânico.
 
-use super::{bmff, documentos};
+use super::{bmff, documentos, notebook};
 use crate::conectores::dados_pessoais::detectores::detectar_binario;
 use crate::escopo::LIMITE_BLOB_BYTES;
 use flate2::read::ZlibDecoder;
@@ -37,6 +37,15 @@ const CUSTO_DA_REFERENCIA: usize = 64 << 10;
 /// Limite de achados diferentes de um mesmo tipo por arquivo: os primeiros já reprovam o arquivo.
 const LIMITE_ACHADOS_POR_TIPO: usize = 64;
 
+/// Nomes que os próprios programas gravam como autor.
+const AUTORES_GENERICOS: [&str; 5] = [
+    "python-docx",
+    "openpyxl",
+    "Apache POI",
+    "Microsoft Office User",
+    "Unknown Author",
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Formato {
     Png,
@@ -52,12 +61,12 @@ pub enum Formato {
     /// Word, Excel e PowerPoint (OOXML).
     Ooxml,
     OpenDocument,
-    /// Sem leitor: nenhuma extensão leva a ele.
+    /// Notebook do Jupyter.
     Notebook,
 }
 
 impl Formato {
-    /// Tamanho máximo do arquivo que o leitor abre. Mídia e documentos vão até 100 MB, o maior
+    /// Tamanho máximo do arquivo que o leitor abre. Mídia e documentos vão até 100 MiB, o maior
     /// arquivo que um push comum aceita.
     pub fn limite(self) -> u64 {
         match self {
@@ -86,6 +95,7 @@ pub fn formato(caminho: &str) -> Option<Formato> {
         "pdf" => Some(Formato::Pdf),
         "mp4" | "m4v" | "mov" => Some(Formato::Video),
         "m4a" => Some(Formato::Audio),
+        "ipynb" => Some(Formato::Notebook),
         "heic" | "heif" | "avif" => Some(Formato::Heif),
         "docx" | "docm" | "dotx" | "dotm" | "xlsx" | "xlsm" | "xltx" | "xltm" | "pptx" | "pptm"
         | "potx" | "potm" | "ppsx" | "ppsm" => Some(Formato::Ooxml),
@@ -155,8 +165,8 @@ pub fn ler_fluxo<R: Read + Seek>(
     }
 }
 
-/// Como `ler_fluxo`, mas um vídeo, áudio, HEIF ou documento lido só em parte devolve o que foi achado
-/// junto com a falha.
+/// Como `ler_fluxo`, mas um vídeo, áudio, HEIF, documento ou notebook lido só em parte devolve o que foi
+/// achado junto com a falha.
 pub fn ler_parcial<R: Read + Seek>(
     formato: Formato,
     r: R,
@@ -166,10 +176,12 @@ pub fn ler_parcial<R: Read + Seek>(
         return (Vec::new(), Some(Falha::NaoSuportado));
     }
     match formato {
-        Formato::Png | Formato::Jpeg | Formato::Webp | Formato::Pdf => match inteiro(formato, r) {
-            Ok(achados) => (achados, None),
-            Err(falha) => (Vec::new(), Some(falha)),
-        },
+        Formato::Png | Formato::Jpeg | Formato::Webp | Formato::Pdf => {
+            match inteiro(formato, r).and_then(|b| ler(formato, &b)) {
+                Ok(achados) => (achados, None),
+                Err(falha) => (Vec::new(), Some(falha)),
+            }
+        }
         Formato::Video | Formato::Audio | Formato::Heif => {
             let mut c = Coletor::default();
             let falha = midia(&mut c, formato, r, tamanho).err();
@@ -180,7 +192,13 @@ pub fn ler_parcial<R: Read + Seek>(
             let falha = documentos::ler_documento(&mut c, formato, r).err();
             (c.achados, falha)
         }
-        Formato::Notebook => (Vec::new(), Some(Falha::NaoSuportado)),
+        Formato::Notebook => {
+            let mut c = Coletor::default();
+            let falha = inteiro(formato, r)
+                .and_then(|b| notebook::ler_notebook(&mut c, &b))
+                .err();
+            (c.achados, falha)
+        }
     }
 }
 
@@ -210,13 +228,13 @@ pub(super) fn embutido(c: &mut Coletor, formato: Formato, bytes: &[u8]) -> Resul
         Formato::Video | Formato::Audio | Formato::Heif => {
             midia(c, formato, Cursor::new(bytes), bytes.len() as u64)
         }
-        // Documento dentro de documento não é aberto.
+        // Documento ou notebook dentro de documento não é aberto.
         Formato::Ooxml | Formato::OpenDocument | Formato::Notebook => Err(Falha::NaoSuportado),
     }
 }
 
-/// Imagem ou PDF: lê o fluxo todo, até o limite, e passa ao leitor do formato.
-fn inteiro<R: Read + Seek>(formato: Formato, mut r: R) -> Result<Vec<Achado>, Falha> {
+/// O arquivo inteiro, até o limite do formato.
+fn inteiro<R: Read + Seek>(formato: Formato, mut r: R) -> Result<Vec<u8>, Falha> {
     let limite = formato.limite();
     let mut bytes = Vec::new();
     r.seek(SeekFrom::Start(0))
@@ -225,7 +243,7 @@ fn inteiro<R: Read + Seek>(formato: Formato, mut r: R) -> Result<Vec<Achado>, Fa
     if bytes.len() as u64 > limite {
         return Err(Falha::NaoSuportado);
     }
-    ler(formato, &bytes)
+    Ok(bytes)
 }
 
 // ---- coletor -------------------------------------------------------------------------------------
@@ -297,6 +315,17 @@ impl Coletor {
             if let Some(v) = texto.get(a.inicio..a.fim) {
                 self.add(Tipo::Caminho, v);
             }
+        }
+    }
+
+    /// Autor de um documento ou notebook: o nome que um programa grava sozinho não é de ninguém, mas
+    /// ainda pode trazer um caminho.
+    pub(super) fn autor(&mut self, valor: &str) {
+        let v = valor.trim();
+        if v.is_empty() || AUTORES_GENERICOS.iter().any(|g| v.eq_ignore_ascii_case(g)) {
+            self.caminhos(valor.as_bytes());
+        } else {
+            self.valor(Tipo::Autor, v.as_bytes());
         }
     }
 

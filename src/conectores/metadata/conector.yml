@@ -29,11 +29,11 @@ messages:
     one: "{count} more finding of this rule was not listed"
     other: "{count} more findings of this rule were not listed"
   metadata.unread_items:
-    one: "{count} image or PDF whose metadata could not be read"
-    other: "{count} images or PDFs whose metadata could not be read"
+    one: "{count} image, video, document or notebook whose metadata could not be read"
+    other: "{count} images, videos, documents or notebooks whose metadata could not be read"
   metadata.fix_unread_items: "check the files listed as outside the scan and inspect their metadata by hand (for example with `exiftool`)"
   metadata.malformed: "the file does not follow its format, so its metadata could not be read"
-  metadata.unsupported: "encrypted PDF, unknown compression or method, camera telemetry track or unknown box in a video or photo, or a file too large or complex to read"
+  metadata.unsupported: "encrypted PDF or document, notebook in an old format, unknown compression or method, camera telemetry track or unknown box in a video or photo, or a file too large or complex to read"
   metadata.lfs_pointer: "Git LFS pointer without its content: run `git lfs pull` and scan again; objects of old versions that are not in the folder stay not verified"
   metadata.review_screenshot: "image shown in the README or in docs/: look at it for personal data visible on screen"
   metadata.too_many_screenshots:

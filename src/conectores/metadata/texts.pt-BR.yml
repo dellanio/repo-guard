@@ -16,11 +16,11 @@ messages:
     one: "{count} ocorrência a mais desta regra não foi listada"
     other: "{count} ocorrências a mais desta regra não foram listadas"
   metadata.unread_items:
-    one: "{count} imagem ou PDF cujos metadados não puderam ser lidos"
-    other: "{count} imagens ou PDFs cujos metadados não puderam ser lidos"
+    one: "{count} imagem, vídeo, documento ou notebook cujos metadados não puderam ser lidos"
+    other: "{count} imagens, vídeos, documentos ou notebooks cujos metadados não puderam ser lidos"
   metadata.fix_unread_items: "confira os arquivos listados como fora da varredura e olhe os metadados à mão (por exemplo com `exiftool`)"
   metadata.malformed: "o arquivo não segue o formato, então os metadados não puderam ser lidos"
-  metadata.unsupported: "PDF cifrado, compressão ou método desconhecido, trilha de telemetria ou caixa desconhecida num vídeo ou foto, ou arquivo grande ou complexo demais para ler"
+  metadata.unsupported: "PDF ou documento cifrado, notebook em formato antigo, compressão ou método desconhecido, trilha de telemetria ou caixa desconhecida num vídeo ou foto, ou arquivo grande ou complexo demais para ler"
   metadata.lfs_pointer: "ponteiro do Git LFS sem o conteúdo: rode `git lfs pull` e escaneie de novo; objetos de versões antigas que não estão na pasta continuam não verificados"
   metadata.review_screenshot: "imagem mostrada no README ou em docs/: olhe se aparece dado pessoal na tela"
   metadata.too_many_screenshots:

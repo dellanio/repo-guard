@@ -7,7 +7,7 @@
 //! conferência que barra o que custaria caro demais ao analisador. Autores são lidos primeiro, para um
 //! teto não os esconder, e uma parte que falha não apaga o que as outras mostraram.
 
-use super::formatos::{Coletor, Falha, Formato, Tipo, embutido, formato};
+use super::formatos::{Coletor, Falha, Formato, embutido, formato};
 use crate::zip_seguro::{ErroZip, entradas_do_diretorio, ler_entrada};
 use roxmltree::{Document, Node, ParsingOptions};
 use std::borrow::Cow;
@@ -36,18 +36,9 @@ const LIMITE_ATRIBUTOS_DOCUMENTO: u64 = 3_000_000;
 /// achar os prefixos, mais atributos² / 2, para achar atributo repetido.
 const LIMITE_CUSTO: u64 = 250_000_000;
 /// Texto em que se procuram caminhos, contando o dos metadados das imagens.
-const LIMITE_BUSCA: usize = 64 << 20;
+pub(super) const LIMITE_BUSCA: usize = 64 << 20;
 /// Trabalho somado dos leitores das imagens e mídias guardadas.
-const LIMITE_TRABALHO_EMBUTIDO: u64 = 64 << 20;
-
-/// Nomes que os próprios programas gravam como autor.
-const AUTORES_GENERICOS: [&str; 5] = [
-    "python-docx",
-    "openpyxl",
-    "Apache POI",
-    "Microsoft Office User",
-    "Unknown Author",
-];
+pub(super) const LIMITE_TRABALHO_EMBUTIDO: u64 = 64 << 20;
 
 const DC: &str = "http://purl.org/dc/elements/1.1/";
 const CP: &str = "http://schemas.openxmlformats.org/package/2006/metadata/core-properties";
@@ -196,15 +187,6 @@ impl<R: Read + Seek> Leitor<'_, R> {
             .collect()
     }
 
-    fn autor(&mut self, valor: &str) {
-        let v = valor.trim();
-        if v.is_empty() || AUTORES_GENERICOS.iter().any(|g| v.eq_ignore_ascii_case(g)) {
-            self.c.caminhos(valor.as_bytes());
-        } else {
-            self.c.valor(Tipo::Autor, v.as_bytes());
-        }
-    }
-
     /// Autores e vínculos, pelo namespace e pelo nome local, em qualquer parte.
     fn metadados(&mut self, d: &Document) {
         for n in d.descendants().filter(Node::is_element) {
@@ -213,21 +195,25 @@ impl<R: Read + Seek> Leitor<'_, R> {
             for a in n.attributes() {
                 let ans = a.namespace().unwrap_or_default();
                 match a.name() {
-                    "author" if WORD.contains(&ans) => self.autor(a.value()),
+                    "author" if WORD.contains(&ans) => self.c.autor(a.value()),
                     "href" if ans == XLINK && resto_de_file(a.value()).is_some() => {
                         endereco(self.c, a.value());
                     }
-                    "displayName" if ns == PESSOAS && nome == "person" => self.autor(a.value()),
-                    "userName" if PLANILHA.contains(&ns) => self.autor(a.value()),
-                    "name" if PLANILHA.contains(&ns) && nome == "userInfo" => self.autor(a.value()),
+                    "displayName" if ns == PESSOAS && nome == "person" => self.c.autor(a.value()),
+                    "userName" if PLANILHA.contains(&ns) => self.c.autor(a.value()),
+                    "name" if PLANILHA.contains(&ns) && nome == "userInfo" => {
+                        self.c.autor(a.value())
+                    }
                     "name" if APRESENTACAO.contains(&ns) && nome == "cmAuthor" => {
-                        self.autor(a.value());
+                        self.c.autor(a.value());
                     }
-                    "name" if ns == APRESENTACAO_2018 && nome == "author" => self.autor(a.value()),
+                    "name" if ns == APRESENTACAO_2018 && nome == "author" => {
+                        self.c.autor(a.value())
+                    }
                     "name" if ns == APRESENTACAO_MUDANCAS && nome == "chgData" => {
-                        self.autor(a.value());
+                        self.c.autor(a.value());
                     }
-                    "refreshedBy" if PLANILHA.contains(&ns) => self.autor(a.value()),
+                    "refreshedBy" if PLANILHA.contains(&ns) => self.c.autor(a.value()),
                     "url" if ns == CAMINHO_ABSOLUTO && nome == "absPath" => {
                         endereco(self.c, a.value());
                     }
@@ -255,7 +241,7 @@ impl<R: Read + Seek> Leitor<'_, R> {
             };
             if e_autor {
                 let v = self.texto(n);
-                self.autor(&v);
+                self.c.autor(&v);
             }
         }
     }

@@ -8,6 +8,7 @@
 
 mod comum;
 
+use base64::Engine as _;
 use comum::android as a;
 use comum::documentos as d;
 use comum::midia as m;
@@ -724,7 +725,20 @@ fn grupo_metadados() -> Vec<Alvo> {
     let conteudo = d::odf_xml(&format!("<text:a xlink:href=\"{casa}\">x</text:a>"));
     let odt = d::odf(&[("meta.xml", &meta), ("content.xml", &conteudo)]);
 
+    // As imagens vão nas saídas e nos anexos, em Base64.
+    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+    let ipynb = format!(
+        "{{\"cells\":[{{\"outputs\":[{{\"data\":{{\"image/png\":\"{}\",\"image/jpeg\":[\"{}\"]}}}}]}},\
+         {{\"attachments\":{{\"a\":{{\"application/pdf\":\"{}\"}}}}}}],\
+         \"metadata\":{{\"authors\":[{{\"name\":\"Teste\"}}]}},\"nbformat\":4}}",
+        b64(&png),
+        b64(&jpeg),
+        b64(&pdf)
+    )
+    .into_bytes();
+
     vec![
+        alvo("ipynb", ipynb, |b| metadado(b, "a.ipynb")),
         alvo("mp4", filme.clone(), |b| metadado(b, "a.mp4")),
         alvo("mov", mov, |b| metadado(b, "a.mov")),
         alvo("m4a", filme, |b| metadado(b, "a.m4a")),

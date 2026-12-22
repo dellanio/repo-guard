@@ -2,6 +2,7 @@
 
 mod comum;
 
+use base64::Engine as _;
 use comum::RepoTeste;
 use comum::documentos::*;
 use repoguard::conectores::Metadados;
@@ -1049,4 +1050,316 @@ fn apresentacao_com_fotos_e_perfis_de_cor_e_lida() {
         .collect();
     let (_, falha) = parcial("a.pptx", &ooxml_bytes(&partes, false));
     assert_eq!(falha, None);
+}
+
+// ---- notebooks do Jupyter ------------------------------------------------------------------------
+
+/// JPEG com um APP1 EXIF que tem só o IFD de GPS (uma latitude diferente de zero).
+fn jpeg_gps() -> Vec<u8> {
+    let mut t = b"II*\0".to_vec();
+    t.extend(8u32.to_le_bytes());
+    // IFD0 em 8: só o ponteiro do IFD de GPS, em 26.
+    t.extend(1u16.to_le_bytes());
+    t.extend([0x25, 0x88, 4, 0]);
+    t.extend(1u32.to_le_bytes());
+    t.extend(26u32.to_le_bytes());
+    t.extend(0u32.to_le_bytes());
+    // IFD de GPS: a latitude, com os três racionais em 44.
+    t.extend(1u16.to_le_bytes());
+    t.extend([2, 0, 5, 0]);
+    t.extend(3u32.to_le_bytes());
+    t.extend(44u32.to_le_bytes());
+    t.extend(0u32.to_le_bytes());
+    for n in [23u32, 1, 33, 1, 7, 1] {
+        t.extend(n.to_le_bytes());
+    }
+    let app1 = [b"Exif\0\0".as_slice(), &t].concat();
+    let mut v = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    v.extend(((app1.len() + 2) as u16).to_be_bytes());
+    v.extend(app1);
+    v.extend([0xFF, 0xDA, 0, 2, 0xFF, 0xD9]);
+    v
+}
+
+fn b64(b: &[u8]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(b)
+}
+
+/// PNG só com a assinatura e o fim.
+fn png_sem_metadados() -> Vec<u8> {
+    let mut v = b"\x89PNG\r\n\x1a\n\0\0\0\0IEND".to_vec();
+    v.extend([0; 4]);
+    v
+}
+
+/// Notebook nbformat 4 com as células dadas (o corpo da lista, em JSON).
+fn notebook(celulas: &str) -> Vec<u8> {
+    format!("{{\"cells\":[{celulas}],\"metadata\":{{}},\"nbformat\":4,\"nbformat_minor\":5}}")
+        .into_bytes()
+}
+
+/// Célula de código cuja saída tem o pacote MIME dado.
+fn saida(pacote: &str) -> String {
+    format!(
+        "{{\"cell_type\":\"code\",\"source\":[],\"outputs\":[{{\"output_type\":\"display_data\",\"data\":{{{pacote}}},\"metadata\":{{}}}}]}}"
+    )
+}
+
+fn imagem(mime: &str, bytes: &[u8]) -> String {
+    saida(&format!("\"{mime}\":\"{}\"", b64(bytes)))
+}
+
+fn tipos_de(v: &[u8]) -> (Vec<Tipo>, Option<Falha>) {
+    let (a, falha) = parcial("a.ipynb", v);
+    (a.into_iter().map(|(t, _)| t).collect(), falha)
+}
+
+#[test]
+fn notebook_extensao() {
+    assert_eq!(formato("a.ipynb"), Some(Formato::Notebook));
+    assert_eq!(formato("dir/B.IPYNB"), Some(Formato::Notebook));
+    assert_eq!(Formato::Notebook.limite(), 32 * 1024 * 1024);
+}
+
+#[test]
+fn notebook_imagem_com_gps() {
+    let texto = b64(&jpeg_gps());
+    let so_gps = (vec![Tipo::Gps], None);
+    // Numa string só.
+    let v = notebook(&saida(&format!("\"image/jpeg\":\"{texto}\\n\"")));
+    assert_eq!(tipos_de(&v), so_gps);
+    // Numa lista de linhas, sem o preenchimento do fim e com espaços.
+    let linhas: Vec<String> = texto
+        .trim_end_matches('=')
+        .as_bytes()
+        .chunks(7)
+        .map(|c| format!("\" {}\\r\\n\\t\"", std::str::from_utf8(c).unwrap()))
+        .collect();
+    let v = notebook(&saida(&format!("\"image/jpeg\":[{}]", linhas.join(","))));
+    assert_eq!(tipos_de(&v), so_gps);
+    // Num anexo de célula Markdown.
+    let v = notebook(&format!(
+        "{{\"cell_type\":\"markdown\",\"source\":\"\",\"attachments\":{{\"foto.jpg\":{{\"image/jpeg\":\"{texto}\"}}}}}}"
+    ));
+    assert_eq!(tipos_de(&v), so_gps);
+}
+
+#[test]
+fn notebook_tipos_mime() {
+    let gps = jpeg_gps();
+    for mime in ["image/jpg", "IMAGE/JPEG", "Image/Jpeg; charset=x "] {
+        let v = notebook(&imagem(mime, &gps));
+        assert_eq!(tipos_de(&v), (vec![Tipo::Gps], None), "{mime}");
+    }
+    let autor = autores(&["Bruno Exemplo"]);
+    let v = notebook(&imagem("image/png", &png("Bruno Exemplo")));
+    assert_eq!(achados("a.ipynb", &v), autor);
+    let pdf = b"%PDF-1.4\n1 0 obj\n<< /Author (Bruno Exemplo) >>\nendobj\n%%EOF\n";
+    let v = notebook(&imagem("application/pdf", pdf));
+    assert_eq!(achados("a.ipynb", &v), autor);
+    let xmp = "<dc:creator>Bruno Exemplo</dc:creator>";
+    let mut webp = b"RIFF\0\0\0\0WEBPXMP ".to_vec();
+    webp.extend((xmp.len() as u32).to_le_bytes());
+    webp.extend(xmp.as_bytes());
+    if xmp.len() % 2 == 1 {
+        webp.push(0);
+    }
+    let riff = (webp.len() as u32 - 8).to_le_bytes();
+    webp[4..8].copy_from_slice(&riff);
+    let v = notebook(&imagem("image/webp", &webp));
+    assert_eq!(achados("a.ipynb", &v), autor);
+    let itens = [comum::midia::item_xmp(xmp)];
+    for (mime, marca) in [
+        ("image/heic", b"heic"),
+        ("image/heif", b"mif1"),
+        ("image/avif", b"avif"),
+    ] {
+        let v = notebook(&imagem(mime, &comum::midia::heif(marca, &itens, 0)));
+        assert_eq!(achados("a.ipynb", &v), autor, "{mime}");
+    }
+    // Os outros tipos são texto, que o `personal-data` já lê: não são abertos.
+    let v = notebook(&saida(
+        "\"image/svg+xml\":\"<svg/>\",\"text/html\":[\"<b>\"],\"image/gif\":\"!!\",\"application/x\":{\"a\":[1]}",
+    ));
+    assert_eq!(parcial("a.ipynb", &v), (vec![], None));
+}
+
+#[test]
+fn notebook_limpo() {
+    let v = notebook(&format!(
+        "{},{{\"cell_type\":\"markdown\",\"source\":[\"# a\"],\"metadata\":{{}}}}",
+        imagem("image/png", &png_sem_metadados())
+    ));
+    assert_eq!(lido("a.ipynb", &v), Ok(vec![]));
+    assert_eq!(lido("a.ipynb", &notebook("")), Ok(vec![]));
+}
+
+#[test]
+fn notebook_invalido() {
+    let bom = notebook(&imagem("image/jpeg", &jpeg_gps()));
+    assert_eq!(
+        lido("a.ipynb", &bom[..bom.len() - 3]),
+        Err(Falha::Malformado)
+    );
+    assert_eq!(lido("a.ipynb", b""), Err(Falha::Malformado));
+    let com_lixo = [bom.as_slice(), b"{}"].concat();
+    assert_eq!(lido("a.ipynb", &com_lixo), Err(Falha::Malformado));
+    for valor in [
+        "\"@@@@\"",
+        "\"QUJD====\"",
+        "\"Q\"",
+        "5",
+        "null",
+        "{\"a\":1}",
+        "[\"QUJD\",1]",
+        "[[\"QUJD\"]]",
+    ] {
+        let v = notebook(&saida(&format!("\"image/png\":{valor}")));
+        assert_eq!(lido("a.ipynb", &v), Err(Falha::Malformado), "{valor}");
+    }
+    // Forma que não é a do nbformat: o que estaria ali não foi lido.
+    for celulas in [
+        "1",
+        "{\"outputs\":{}}",
+        "{\"outputs\":[1]}",
+        "{\"outputs\":[{\"data\":[]}]}",
+        "{\"attachments\":[]}",
+        "{\"attachments\":{\"a\":\"b\"}}",
+    ] {
+        let v = notebook(celulas);
+        assert_eq!(lido("a.ipynb", &v), Err(Falha::Malformado), "{celulas}");
+    }
+}
+
+#[test]
+fn notebook_de_formato_antigo_ou_sem_versao() {
+    let antigo = b"{\"metadata\":{},\"nbformat\":3,\"worksheets\":[{\"cells\":[]}]}";
+    assert_eq!(lido("a.ipynb", antigo), Err(Falha::NaoSuportado));
+    for v in [
+        "{}",
+        "[]",
+        "{\"cells\":[]}",
+        "{\"nbformat\":4}",
+        "{\"cells\":{},\"nbformat\":4}",
+        "{\"cells\":[],\"nbformat\":\"4\"}",
+        "{\"cells\":[],\"nbformat\":4,\"nbformat\":4}",
+    ] {
+        assert_eq!(lido("a.ipynb", v.as_bytes()), Err(Falha::Malformado), "{v}");
+    }
+    assert_eq!(
+        lido("a.ipynb", b"{\"nbformat\":5,\"cells\":[]}"),
+        Ok(vec![])
+    );
+}
+
+#[test]
+fn notebook_chaves_repetidas_nao_escondem_imagem() {
+    let gps = b64(&jpeg_gps());
+    let limpo = b64(&png_sem_metadados());
+    let so_gps = (vec![Tipo::Gps], None);
+    for pacote in [
+        format!("\"image/jpeg\":\"{gps}\",\"image/jpeg\":\"{limpo}\""),
+        format!("\"image/jpeg\":\"{limpo}\",\"image/jpeg\":\"{gps}\""),
+    ] {
+        let (tipos, _) = tipos_de(&notebook(&saida(&pacote)));
+        assert_eq!(tipos, vec![Tipo::Gps], "{pacote}");
+    }
+    let celula = saida(&format!("\"image\\u002fjpeg\":\"{gps}\""));
+    assert_eq!(tipos_de(&notebook(&celula)), so_gps);
+    for v in [
+        format!("{{\"cells\":[{celula}],\"cells\":[],\"nbformat\":4}}"),
+        format!("{{\"cells\":[],\"cells\":[{celula}],\"nbformat\":4}}"),
+        format!(
+            "{{\"cells\":[{{\"outputs\":[],\"outputs\":[{{\"data\":{{}},\"data\":{{\"image/jpeg\":\"{gps}\"}}}}]}}],\"nbformat\":4}}"
+        ),
+    ] {
+        assert_eq!(tipos_de(v.as_bytes()).0, vec![Tipo::Gps], "{v}");
+    }
+}
+
+#[test]
+fn notebook_autores() {
+    let com = |autores: &str| {
+        format!("{{\"cells\":[],\"metadata\":{{\"kernelspec\":{{\"name\":\"python3\"}},\"authors\":{autores}}},\"nbformat\":4}}")
+            .into_bytes()
+    };
+    let v = com(
+        "[{\"name\":\"Ana Exemplo\",\"x\":1},{\"name\":\"openpyxl\"},\"Bruno Exemplo\",{\"name\":\" \"}]",
+    );
+    assert_eq!(
+        parcial("a.ipynb", &v),
+        (autores(&["Ana Exemplo", "Bruno Exemplo"]), None)
+    );
+    let casa = caminho_unix();
+    let v = com(&format!("[{{\"name\":\"python-docx {casa}/x\"}}]"));
+    assert!(achados("a.ipynb", &v).contains(&(Tipo::Caminho, casa)));
+    for torto in ["\"Ana\"", "[1]", "[{\"name\":[\"Ana\"]}]"] {
+        assert_eq!(
+            lido("a.ipynb", &com(torto)),
+            Err(Falha::Malformado),
+            "{torto}"
+        );
+    }
+}
+
+#[test]
+fn notebook_imagem_ruim_nao_apaga_as_outras() {
+    let gps = imagem("image/jpeg", &jpeg_gps());
+    for ruim in [
+        saida("\"image/png\":\"@@\""),
+        imagem("image/png", b"nao e png"),
+    ] {
+        let v = notebook(&format!("{ruim},{gps}"));
+        assert_eq!(tipos_de(&v), (vec![Tipo::Gps], Some(Falha::Malformado)));
+    }
+    // Imagem acima do limite de uma imagem solta.
+    let mut grande = png_sem_metadados();
+    grande.resize(5 * 1024 * 1024 + 1, 0);
+    let v = notebook(&format!("{},{gps}", imagem("image/png", &grande)));
+    assert_eq!(tipos_de(&v), (vec![Tipo::Gps], Some(Falha::NaoSuportado)));
+}
+
+#[test]
+fn notebook_aninhamento_fundo_nao_derruba() {
+    let fundo = format!("{}{}", "[".repeat(1_000_000), "]".repeat(1_000_000));
+    let gps = imagem("image/jpeg", &jpeg_gps());
+    let v = notebook(&format!("{gps},{{\"source\":{fundo}}}"));
+    assert_eq!(tipos_de(&v), (vec![Tipo::Gps], None));
+    let v = notebook(&saida(&format!("\"image/png\":{fundo}")));
+    assert_eq!(lido("a.ipynb", &v), Err(Falha::Malformado));
+}
+
+#[test]
+fn notebook_na_arvore_e_no_historico() {
+    let r = RepoTeste::novo();
+    r.escrever("a.ipynb", notebook(&imagem("image/jpeg", &jpeg_gps())));
+    r.commit("com foto");
+    r.remover("a.ipynb");
+    r.escrever("b.ipynb", "{");
+    r.commit("sem foto");
+    let escopo = montar_escopo(r.caminho(), &[]).unwrap();
+    let ctx = Contexto {
+        stacks: stack::detectar(&escopo),
+        escopo,
+        perfil: Perfil::Padrao,
+        visibilidade: Visibilidade::Privada,
+        config: ConfigProjeto::default(),
+        denylist: None,
+    };
+    let s: SaidaValidador = Metadados.executar(&ctx).unwrap();
+    assert_eq!(s.criticas.len(), 1, "{:?}", s.criticas);
+    assert_eq!(s.criticas[0].regra, "metadata.gps");
+    assert!(s.criticas[0].local.commit.is_some());
+    assert!(!s.nao_verificados.is_empty());
+}
+
+#[test]
+fn notebook_imagens_dividem_o_orcamento_do_arquivo() {
+    // Cada referência indireta de um PDF custa 64 KiB de trabalho: mil PDFs passam dos 64 MiB.
+    let pdf = b"%PDF-1.4\n1 0 obj\n<< /Author 2 0 R >>\nendobj\n2 0 obj\n(Ana)\nendobj\n%%EOF\n";
+    let pacote = imagem("application/pdf", pdf);
+    let poucos = notebook(&vec![pacote.as_str(); 100].join(","));
+    assert_eq!(lido("a.ipynb", &poucos).unwrap().len(), 1);
+    let muitos = notebook(&vec![pacote.as_str(); 1_100].join(","));
+    assert_eq!(lido("a.ipynb", &muitos), Err(Falha::NaoSuportado));
 }

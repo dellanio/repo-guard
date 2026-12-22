@@ -1,8 +1,8 @@
 //! Validador `metadata` (§4.4, `metadados`): GPS, autor, serial de aparelho e caminho local nos metadados
 //! de imagens (`.png`, `.jpg`, `.jpeg`, `.webp`, `.heic`, `.heif`, `.avif`), vídeos e áudios (`.mp4`,
-//! `.m4v`, `.mov`, `.m4a`), PDF, Office (`.docx`, `.xlsx`, `.pptx` e variantes) e OpenDocument, na árvore
-//! e nos blobs do histórico. Ponteiro do Git LFS vale como lido quando o conteúdo que ele descreve está
-//! na pasta e foi lido.
+//! `.m4v`, `.mov`, `.m4a`), PDF, Office (`.docx`, `.xlsx`, `.pptx` e variantes), OpenDocument e notebooks
+//! do Jupyter (`.ipynb`), na árvore e nos blobs do histórico. Ponteiro do Git LFS vale como lido quando o
+//! conteúdo que ele descreve está na pasta e foi lido.
 //!
 //! Só os metadados são lidos (`formatos`); nenhum valor sai daqui: a evidência é mascarada pelo tipo e
 //! o SHA-256 do valor serve só para deduplicar em memória. Em público, imagens em `docs/` ou ligadas
@@ -11,6 +11,7 @@
 mod bmff;
 mod documentos;
 pub mod formatos;
+mod notebook;
 
 use crate::escopo::{Escopo, EstadoHistorico, LIMITE_BLOB_BYTES};
 use crate::i18n::{Msg, msg};
@@ -169,7 +170,8 @@ impl Acumulador {
             | Formato::Audio
             | Formato::Heif
             | Formato::Ooxml
-            | Formato::OpenDocument => ler_parcial(f, Cursor::new(bytes), bytes.len() as u64),
+            | Formato::OpenDocument
+            | Formato::Notebook => ler_parcial(f, Cursor::new(bytes), bytes.len() as u64),
             _ => match ler(f, bytes) {
                 Ok(achados) => (achados, None),
                 Err(falha) => (Vec::new(), Some(falha)),
