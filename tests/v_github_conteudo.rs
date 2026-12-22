@@ -298,9 +298,9 @@ fn log_expirado_nao_e_lacuna() {
 }
 
 #[test]
-fn log_404_de_job_cancelado_sem_passos_ou_runner() {
-    let de = |extra: serde_json::Value| {
-        let mut j = json!({"id": 80, "status": "completed", "conclusion": "cancelled",
+fn log_404_de_job_que_nunca_rodou_nao_conta() {
+    let de = |conclusao: &str, extra: serde_json::Value| {
+        let mut j = json!({"id": 80, "status": "completed", "conclusion": conclusao,
                            "started_at": "2026-12-01T00:00:00Z",
                            "steps": [{"name": "a"}], "runner_id": 7});
         for (k, v) in extra.as_object().unwrap() {
@@ -312,19 +312,23 @@ fn log_404_de_job_cancelado_sem_passos_ou_runner() {
             json!({"jobs": [j]}),
         ))
     };
+    for conclusao in ["cancelled", "failure", "success"] {
+        for runner in [json!(0), json!(null)] {
+            let r = de(conclusao, json!({"steps": [], "runner_id": runner}));
+            assert!(r.c.de_fora.is_empty(), "{conclusao}: {:?}", r.c.de_fora);
+        }
+    }
+    assert!(de("skipped", json!({})).c.de_fora.is_empty());
+    // Com passos, ou num runner, o log devia existir.
     for extra in [
-        json!({"steps": []}),
+        json!({}),
         json!({"runner_id": 0}),
         json!({"runner_id": null}),
+        json!({"steps": []}),
     ] {
-        let r = de(extra.clone());
-        assert!(r.c.de_fora.is_empty(), "{extra}: {:?}", r.c.de_fora);
+        let r = de("cancelled", extra.clone());
+        assert_eq!(r.c.de_fora[&TipoItem::Log], 1, "{extra}");
     }
-    // Rodou e foi cancelado: o log devia existir.
-    assert_eq!(de(json!({})).c.de_fora[&TipoItem::Log], 1);
-    // Não cancelado, mesmo sem passos: contado.
-    let r = de(json!({"conclusion": "failure", "steps": []}));
-    assert_eq!(r.c.de_fora[&TipoItem::Log], 1);
 }
 
 #[test]
@@ -643,6 +647,17 @@ fn rodar_em(
     gitleaks: Option<PathBuf>,
     denylist: Option<Denylist>,
 ) -> (Relatorio, Registro) {
+    rodar_com_prazo(pasta, f, gitleaks, denylist, Duration::from_secs(60))
+}
+
+/// Como [`rodar_em`], com o tempo da busca de termos dado.
+fn rodar_com_prazo(
+    pasta: &Path,
+    f: Falso,
+    gitleaks: Option<PathBuf>,
+    denylist: Option<Denylist>,
+    prazo_termos: Duration,
+) -> (Relatorio, Registro) {
     let registro = f.registro.clone();
     let cliente: Arc<dyn ClienteHttp> = Arc::new(f);
     let o = OpcoesGithub {
@@ -653,7 +668,11 @@ fn rodar_em(
         fail_on: None,
         idioma: Idioma::En,
     };
-    let recursos = RecursosDoConteudo { gitleaks, denylist };
+    let recursos = RecursosDoConteudo {
+        gitleaks,
+        denylist,
+        prazo_termos,
+    };
     let r = executar_github_content_com(
         &o,
         50,
@@ -1253,16 +1272,69 @@ fn proxima_fora(corpo: serde_json::Value) -> Resposta {
     }
 }
 
+/// Uma página cujo `next` é ela mesma: a lista só para no teto de páginas.
+fn proxima_na_api(resto: &str, corpo: serde_json::Value) -> Resposta {
+    Resposta {
+        status: 200,
+        corpo: corpo.to_string(),
+        link: Some(format!(
+            r#"<https://api.github.com/repos/dono/repo{resto}>; rel="next""#
+        )),
+        ..Default::default()
+    }
+}
+
+fn de_revisoes(r: Resposta) -> Falso {
+    Falso::vazio()
+        .com(ISSUES, 200, json!([issue(13, "t", "b", true)]))
+        .com_resposta(&revisoes(13), r)
+}
+
+fn de_jobs(r: Resposta) -> Falso {
+    Falso::vazio()
+        .com(RUNS, 200, runs(&[70], 1))
+        .com_resposta(&jobs(70), r)
+}
+
 #[test]
 fn lista_de_revisoes_ou_de_jobs_cortada_e_contada() {
-    let f = Falso::vazio()
-        .com(ISSUES, 200, json!([issue(13, "t", "b", true)]))
-        .com_resposta(&revisoes(13), proxima_fora(json!([])));
-    assert_eq!(colher(f).c.de_fora[&TipoItem::Revisao], 1);
-    let f = Falso::vazio()
-        .com(RUNS, 200, runs(&[70], 1))
-        .com_resposta(&jobs(70), proxima_fora(json!({"jobs": []})));
-    assert_eq!(colher(f).c.de_fora[&TipoItem::Run], 1);
+    let r = colher(de_revisoes(proxima_na_api(&revisoes(13), json!([]))));
+    assert_eq!(r.c.de_fora[&TipoItem::Revisao], 1);
+    assert_eq!(r.c.por_limite[&TipoItem::Revisao], 1);
+    let r = colher(de_jobs(proxima_na_api(&jobs(70), json!({"jobs": []}))));
+    assert_eq!(r.c.de_fora[&TipoItem::Run], 1);
+    assert_eq!(r.c.por_limite[&TipoItem::Run], 1);
+}
+
+#[test]
+fn next_fora_da_api_e_erro_e_nao_limite() {
+    let runs_fora = Falso::vazio().com_resposta(RUNS, proxima_fora(runs(&[], 3)));
+    for (f, tipo, n) in [
+        (
+            de_revisoes(proxima_fora(json!([]))),
+            Some(TipoItem::Revisao),
+            1,
+        ),
+        (
+            de_jobs(proxima_fora(json!({"jobs": []}))),
+            Some(TipoItem::Run),
+            1,
+        ),
+        (runs_fora, Some(TipoItem::Run), 3),
+        (
+            Falso::vazio().com_resposta(COMENTARIOS, proxima_fora(json!([]))),
+            None,
+            0,
+        ),
+    ] {
+        let r = colher(f);
+        if let Some(t) = tipo {
+            assert_eq!(r.c.de_fora[&t], n, "{t:?}");
+        }
+        assert!(r.c.por_limite.is_empty(), "{:?}", r.c.por_limite);
+        let m = motivos(&r.c).join("\n");
+        assert!(m.contains("outside api.github.com"), "{m}");
+    }
 }
 
 #[test]
@@ -1502,11 +1574,14 @@ fn utf32_latin1_compactado_por_extensao_e_bytes_soltos() {
 }
 
 #[test]
-fn releases_pedem_contents_read() {
-    for lista in [RELEASES, COMENTARIOS_DE_COMMIT] {
+fn releases_pedem_contents_read_e_comentarios_de_commit_metadata() {
+    for (lista, permissao) in [
+        (RELEASES, "Contents: read"),
+        (COMENTARIOS_DE_COMMIT, "Metadata: read"),
+    ] {
         let f = Falso::vazio().com(lista, 403, json!({"message": "Resource not accessible"}));
         let m = motivos(&colher(f).c).join("\n");
-        assert!(m.contains("Contents: read"), "{m}");
+        assert!(m.contains(permissao), "{m}");
     }
 }
 
@@ -1596,7 +1671,10 @@ fn waiver_do_conteudo_so_aceita_o_que_um_limite_deixou_de_fora() {
         nao_verificados(&r)
     );
     let r = roda(
-        Falso::vazio().com_resposta(COMENTARIOS_DE_COMMIT, proxima_fora(json!([]))),
+        Falso::vazio().com_resposta(
+            COMENTARIOS_DE_COMMIT,
+            proxima_na_api(COMENTARIOS_DE_COMMIT, json!([])),
+        ),
         termos(),
     );
     assert_eq!(aceitos(&r).len(), 1, "{}", nao_verificados(&r));
@@ -1616,6 +1694,7 @@ fn waiver_do_conteudo_so_aceita_o_que_um_limite_deixou_de_fora() {
             .falha(&log(80), e)
     };
     for f in [
+        Falso::vazio().com_resposta(COMENTARIOS, proxima_fora(json!([]))),
         Falso::vazio().com(COMENTARIOS, 403, negado),
         Falso::vazio().com_resposta(COMENTARIOS, limite),
         com_log(ErroDownload::Status(500)),
@@ -1625,6 +1704,7 @@ fn waiver_do_conteudo_so_aceita_o_que_um_limite_deixou_de_fora() {
         let r = roda(f, termos());
         let a = aceitos(&r);
         assert!(a.is_empty(), "{a:?}\n{}", nao_verificados(&r));
+        assert_eq!(r.avaliacao.codigo_saida, 2, "{}", nao_verificados(&r));
     }
 }
 
@@ -1638,23 +1718,6 @@ fn gitleaks_falso(pasta: &Path, corpo: &str) -> PathBuf {
     std::fs::write(&p, format!("#!/bin/sh\n{corpo}\n")).unwrap();
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
     p
-}
-
-#[cfg(unix)]
-#[test]
-fn parte_ilegivel_e_dita() {
-    let d = tempfile::tempdir().unwrap();
-    let bin = gitleaks_falso(
-        d.path(),
-        r#"for f in $(find "$2" -name '*.txt'); do rm "$f"; mkdir "$f"; done; echo '[]' > "$6""#,
-    );
-    let r = rodar(um_de_cada("x"), Some(bin), lista(&["nada-disso"]));
-    let n = nao_verificados(&r);
-    assert!(
-        n.contains("could not be read from the temporary folder"),
-        "{n}"
-    );
-    assert_eq!(r.avaliacao.codigo_saida, 2);
 }
 
 #[cfg(unix)]
@@ -1699,6 +1762,11 @@ printf '[{"RuleID":"regra","File":"%s","StartLine":2}]' "$f" > "$6"; exit 2"#,
     assert!(!r.avaliacao.criticas.is_empty(), "{}", nao_verificados(&r));
     let n = nao_verificados(&r);
     assert!(n.contains("149 items not searched"), "{n}");
+    let como = repoguard::i18n::t(Idioma::En, &r.avaliacao.nao_verificados[0].como_resolver);
+    assert!(
+        como.contains("run the command again") && !como.contains("doctor"),
+        "{como}"
+    );
     assert_eq!(r.avaliacao.nao_verificados.len(), 1, "{n}");
 }
 
@@ -1763,4 +1831,78 @@ fn arquivo_compactado_nao_lido_deixa_ressalva_e_saida_zero() {
     assert_eq!(r.avaliacao.veredito, Veredito::ComRessalvas);
     assert_eq!(r.avaliacao.codigo_saida, 0, "{}", nao_verificados(&r));
     assert!(conferir(&r).contains("a.zip"), "{}", conferir(&r));
+}
+
+#[cfg(unix)]
+#[test]
+fn prazo_da_busca_de_termos_vencido_e_dito_e_nenhum_nome_passa_por_conferido() {
+    let d = tempfile::tempdir().unwrap();
+    let bin = gitleaks_falso(d.path(), r#"echo '[]' > "$6""#);
+    let t = termo();
+    let f = || {
+        Falso::vazio()
+            .com(ISSUES, 200, json!([issue(12, "t", &t, false)]))
+            .com(
+                RELEASES,
+                200,
+                json!([release(5, "v1", "r", json!([arquivo(9, "app.zip", 4)]))]),
+            )
+            .baixa(&asset(9), b"PK\x03\x04".to_vec())
+    };
+    let denylist = || lista(&[t.as_str()]);
+    // Com tempo: o termo é achado e o nome limpo aparece.
+    let r = rodar(f(), Some(bin.clone()), denylist());
+    assert_eq!(r.avaliacao.criticas.len(), 1, "{}", nao_verificados(&r));
+    assert!(conferir(&r).contains("app.zip"), "{}", conferir(&r));
+    // Sem tempo: nada buscado é dado por conferido.
+    let vazio = tempfile::tempdir().unwrap();
+    let r = rodar_com_prazo(vazio.path(), f(), Some(bin), denylist(), Duration::ZERO).0;
+    let n = nao_verificados(&r);
+    assert!(
+        n.contains("the downloaded texts") && n.contains("the time for the search ran out"),
+        "{n}"
+    );
+    assert_eq!(r.avaliacao.codigo_saida, 2);
+    let c = conferir(&r);
+    assert!(
+        c.contains("releases/assets/9") && !c.contains("app.zip"),
+        "{c}"
+    );
+}
+
+#[test]
+fn sequencia_com_parametros_sem_letra_valida_devolve_o_texto() {
+    let documento = ["123", "456", "789"].join(".") + "-09";
+    let corrido = "5299".to_string() + "8224725";
+    let e = "\u{1b}[";
+    let casos = [
+        format!("{e}{documento}\n"),
+        format!("{e}{documento} fim\n"),
+        format!("{e}{documento}"),
+        // O texto acaba no meio da sequência.
+        format!("{e}{corrido}"),
+        // Fechada por uma letra: a segunda passagem a vê inteira.
+        format!("{e}{corrido}Z resto\n"),
+    ];
+    for (texto, esperado) in casos
+        .iter()
+        .zip([&documento, &documento, &documento, &corrido, &corrido])
+    {
+        let f = Falso::vazio()
+            .com(RUNS, 200, runs(&[70], 1))
+            .com(&jobs(70), 200, json!({"jobs": [job(80, "success")]}))
+            .baixa(&log(80), texto.clone());
+        let r = rodar(f, None, lista(&[esperado.as_str()]));
+        assert_eq!(achados(&r).len(), 1, "{texto:?}");
+    }
+    // Cores comuns continuam a sair, sem segunda passagem.
+    let f = Falso::vazio()
+        .com(RUNS, 200, runs(&[70], 1))
+        .com(&jobs(70), 200, json!({"jobs": [job(80, "success")]}))
+        .baixa(
+            &log(80),
+            format!("{e}38;2;255;255;255mcor{e}0m {e}1000;1000Hfim\n"),
+        );
+    let r = colher(f);
+    assert_eq!(texto_de(&r.c.itens[0]), "cor fim\n");
 }

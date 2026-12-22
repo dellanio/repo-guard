@@ -36,6 +36,9 @@ const TOTAL: u64 = 1 << 30;
 const PRAZO_DOWNLOADS: Duration = Duration::from_secs(480);
 /// As buscas terminam antes do tempo-limite do validador, para a pasta ser apagada em ordem.
 const PRAZO_BUSCAS: Duration = Duration::from_secs(570);
+/// Quanto a busca de termos pode durar: 1 GiB com 100 termos leva ~140 s. Ela vem antes do Gitleaks e fica
+/// com no máximo metade do que resta até [`PRAZO_BUSCAS`].
+pub const PRAZO_TERMOS: Duration = Duration::from_secs(180);
 /// Quantos nomes de arquivo a linha de `conferir_a_mao` mostra.
 const MAX_NOMES: usize = 20;
 /// Maior nome de arquivo mostrado.
@@ -56,6 +59,8 @@ pub struct Conteudo {
     /// A pasta dos downloads, do orquestrador (fora da thread do validador).
     pub area: Result<AreaDeDownload, Msg>,
     pub gitleaks: Option<PathBuf>,
+    /// Quanto a busca de termos pode durar ([`PRAZO_TERMOS`]).
+    pub prazo_termos: Duration,
 }
 
 /// Um achado agrupado: o item e a regra (do Gitleaks, ou [`TERMO`]), com as linhas onde aparece.
@@ -106,9 +111,15 @@ fn termos_na_linha(linha: &[u8], log: bool, denylist: &DenylistCompilada) -> boo
 }
 
 /// Procura os termos privados linha a linha, remontando o texto a partir das partes: uma linha cortada
-/// entre duas é buscada inteira, uma vez.
-fn buscar_termos(c: &Coleta, denylist: &DenylistCompilada, achados: &mut Achados) -> bool {
-    let mut leu_tudo = true;
+/// entre duas é buscada inteira, uma vez. `Some`: o motivo de nem tudo ter sido buscado; depois de `prazo`
+/// nenhuma parte é mais lida.
+fn buscar_termos(
+    c: &Coleta,
+    denylist: &DenylistCompilada,
+    prazo: Instant,
+    achados: &mut Achados,
+) -> Option<Msg> {
+    let mut faltou = None;
     for (i, item) in c.itens.iter().enumerate() {
         let log = item.tipo == TipoItem::Log;
         let mut linha: Vec<u8> = Vec::new();
@@ -122,13 +133,17 @@ fn buscar_termos(c: &Coleta, denylist: &DenylistCompilada, achados: &mut Achados
             }
         };
         for parte in &item.partes {
+            if Instant::now() >= prazo {
+                faltou = Some(msg::github_content_search_deadline());
+                break;
+            }
             if parte.inicio == 0 {
                 buscar(&linha, numero, nome);
                 linha.clear();
                 (numero, visto, nome) = (1, 0, parte.nome);
             }
             let Ok(conteudo) = std::fs::read(&parte.arquivo) else {
-                leu_tudo = false;
+                faltou = Some(msg::github_content_unread_text());
                 continue;
             };
             let texto = sem_a_neutra(&conteudo);
@@ -153,7 +168,7 @@ fn buscar_termos(c: &Coleta, denylist: &DenylistCompilada, achados: &mut Achados
         }
         buscar(&linha, numero, nome);
     }
-    leu_tudo
+    faltou
 }
 
 /// As partes por lote (a subpasta) e pelo nome do arquivo: o item, a linha base e o nome livre.
@@ -193,7 +208,7 @@ fn buscar_segredos(
     for (lote, partes) in &lotes {
         let resta = prazo.saturating_duration_since(Instant::now());
         let lidos = if resta < Duration::from_secs(5) {
-            Err(msg::github_content_deadline())
+            Err(msg::github_content_search_deadline())
         } else {
             segredos::rodar_gitleaks(bin, lote, prazo, TIMEOUT_FERRAMENTA.max(resta))
         };
@@ -223,7 +238,7 @@ fn buscar_segredos(
         nao_verificados.push(nv(
             Texto::Msg(msg::github_content_not_searched(nao_buscados.len() as u64)),
             motivo,
-            msg::github_content_fix_gitleaks(),
+            msg::github_content_fix_retry(),
         ));
     }
     if sem_origem > 0 {
@@ -333,6 +348,22 @@ impl Validador for Conteudo {
         };
         let mut achados = Achados::new();
 
+        let denylist = denylist.as_ref().filter(|d| d.tem_termos());
+        // Antes do Gitleaks e com prazo próprio: nenhuma das buscas faz a outra perder o que achou.
+        let faltou = denylist.and_then(|d| {
+            let agora = Instant::now();
+            let metade = (inicio + PRAZO_BUSCAS).saturating_duration_since(agora) / 2;
+            buscar_termos(&c, d, agora + self.prazo_termos.min(metade), &mut achados)
+        });
+        let termos_incompletos = faltou.is_some();
+        if let Some(motivo) = faltou {
+            saida.nao_verificados.push(nv(
+                Texto::Msg(msg::github_content_text_search()),
+                motivo,
+                msg::github_content_fix_retry(),
+            ));
+        }
+
         let busca = match &self.gitleaks {
             Some(bin) => buscar_segredos(
                 &c,
@@ -351,16 +382,6 @@ impl Validador for Conteudo {
             }
         };
 
-        let denylist = denylist.as_ref().filter(|d| d.tem_termos());
-        if let Some(d) = denylist
-            && !buscar_termos(&c, d, &mut achados)
-        {
-            saida.nao_verificados.push(nv(
-                Texto::Msg(msg::github_content_text_search()),
-                msg::github_content_unread_text(),
-                msg::github_content_fix_retry(),
-            ));
-        }
         match ctx.visibilidade {
             Visibilidade::Publica if denylist.is_none() => saida.nao_verificados.push(nv(
                 Texto::literal(ARQUIVO_DENYLIST),
@@ -379,8 +400,12 @@ impl Validador for Conteudo {
             _ => {}
         }
 
-        // Os nomes que o Gitleaks leu, e os que alguma busca pegou.
-        let conferidos = busca.nomes;
+        // Os nomes que o Gitleaks leu, e os que alguma busca pegou. Com a busca de termos pela metade, nenhum
+        // nome passa por conferido.
+        let mut conferidos = busca.nomes;
+        if termos_incompletos {
+            conferidos.clear();
+        }
         let pegos: HashSet<Nome> = achados
             .values()
             .flatten()
@@ -476,5 +501,43 @@ impl Validador for Conteudo {
             fora: Vec::new(),
         };
         Ok(saida)
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use crate::conectores::conteudo_github::coleta::Parte;
+    use crate::config::Denylist;
+
+    #[test]
+    fn parte_ilegivel_nao_passa_por_lida() {
+        let dir = tempfile::tempdir().unwrap();
+        let c = Coleta {
+            itens: vec![Item {
+                tipo: TipoItem::Issue,
+                local: "issues/1".to_string(),
+                link: String::new(),
+                partes: vec![Parte {
+                    arquivo: dir.path().join("sumiu.txt"),
+                    linha_base: 0,
+                    inicio: 0,
+                    nome: None,
+                }],
+                sem_tag: None,
+            }],
+            ..Default::default()
+        };
+        let denylist = compilar(&Denylist {
+            literais: vec!["x".to_string()],
+            ..Default::default()
+        })
+        .unwrap();
+        let prazo = Instant::now() + Duration::from_secs(60);
+        let motivo = buscar_termos(&c, &denylist, prazo, &mut Achados::new());
+        assert_eq!(
+            motivo.map(|m| m.chave()),
+            Some(msg::github_content_unread_text().chave())
+        );
     }
 }

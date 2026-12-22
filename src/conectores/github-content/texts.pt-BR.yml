@@ -11,6 +11,8 @@ github-content.private-term:
 messages:
   github-content.area: "Conteúdo no GitHub: {what}"
   github-content.deadline: "o tempo dos downloads acabou"
+  github-content.search_deadline: "o tempo da busca acabou"
+  github-content.next_outside_api: "a próxima página da lista está fora de api.github.com e não foi seguida"
   github-content.log_forbidden: "o token não pode ler os logs do Actions (HTTP 403): precisa de `{permission}`"
   github-content.redirect_refused: "o download foi redirecionado para um host que não é o de download nem o de logs do GitHub; o redirecionamento não foi seguido"
   github-content.download_failed: "um download não pôde ser concluído: {error}"

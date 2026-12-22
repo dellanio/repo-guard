@@ -536,7 +536,7 @@ allowed_git_emails:
 - **令牌：** 来源与 `github check` 相同，只发送到 `api.github.com`；日志下载会重定向到 GitHub 的日志存储主机，不带令牌。细粒度令牌需要 `Metadata: read`、`Issues: read`、`Pull requests: read`、`Contents: read` 和 `Actions: read`；经典令牌读公开仓库不需要任何权限范围，读私有仓库需要 `repo`。只有能写入仓库的令牌才能看到草稿 Release。没有令牌时，GitHub 每小时只允许 60 次请求，且不提供日志。
 - **请求数和时间：** 仓库本身一次，每个列表每 100 个条目一次，每个拉取请求一次（审查），每次 Actions 运行一次（作业），每个作业一次（日志），每个 Release 文件一次。下载在 8 分钟后停止，整个检查在 10 分钟后停止。
 - **限制：** 每个列表最多 100 页，`--runs` 次运行（默认 50），`public_releases` 个 Release（默认 20，最多 100），每个日志或 Release 文件 100 MB，每次执行共 1 GiB。未读取的内容为 `not_verified`，绝不为 `ok`，并在所有配置档中计入结论。因限制而未读取的内容在一个条目中按类型计数（未查看的运行记为 `actions-run`，日志记为 `actions-log`），在页数上限处被截断的列表另有自己的条目。带 `id: github-content` 和 `scope: repository` 的豁免只接受这两类。它不接受因时间、API 速率限制或错误而未读取的内容、无法读取或被拒绝的列表、无法搜索的文本，也不接受缺少 Gitleaks 或私有列表。因此，运行次数超过 `--runs` 的仓库会以 `2` 退出，直到调高该值或添加豁免。
-- **分批搜索：** Gitleaks 分批扫描下载的文本。某一批失败（例如匹配过多）时，会报告为未搜索密钥的条目，其他批次的结果照常有效。
+- **分批搜索：** Gitleaks 分批扫描下载的文本。某一批失败（例如匹配过多）时，会报告为未搜索密钥的条目，其他批次的结果照常有效。私有词语搜索在 Gitleaks 之前运行，最多 3 分钟，且最多占剩余时间的一半；任一搜索未能及时覆盖的内容为 `not_verified`。
 - **缺少工具或列表：** 没有 Gitleaks 时，密钥搜索为 `not_verified`。没有私有列表时，公开仓库在发布方面为 `not_verified`，私有仓库则在 `manual_review` 中得到一个条目。
 - **豁免：** `file:` 填写发现项中显示的位置，例如 `issues/12#issuecomment-34`，只覆盖该条目。
 

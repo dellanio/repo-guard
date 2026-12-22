@@ -21,6 +21,8 @@ const NEUTRA: usize = 600;
 const POSICAO_ISO: usize = 32_769;
 /// Maior sequência ANSI retirada: uma sem fim não engole o texto.
 const MAXIMO_ANSI: usize = 64;
+/// Tantos dígitos seguidos não são parâmetro de cor nem de cursor.
+const DIGITOS_DE_DADO: usize = 6;
 
 /// Uma parte gravada.
 pub struct Gravada {
@@ -36,8 +38,8 @@ pub struct Partido {
     pub partes: Vec<Gravada>,
     /// `false`: o texto não foi lido inteiro.
     pub completo: bool,
-    /// Uma sequência de escape sem parâmetro comeu uma letra grudada no que vem depois: o texto precisa
-    /// ser lido também com a letra.
+    /// Uma sequência de escape pode ter comido texto (uma letra grudada no que vem depois, ou uma corrida de
+    /// dígitos): ele precisa ser lido também preservando.
     pub ambiguo: bool,
 }
 
@@ -78,7 +80,9 @@ enum Estado {
 #[derive(Default)]
 struct Ansi {
     estado: Estado,
-    /// Deixa no texto a letra que fecha uma sequência sem parâmetro.
+    /// Os bytes da sequência em curso, depois do `ESC` e do `[`: voltam ao texto se ela não fechar.
+    corpo: Vec<u8>,
+    /// Deixa no texto o que uma sequência pode ter comido.
     preservar: bool,
     /// Uma letra foi retirada e o próximo byte do texto ainda não veio.
     pendente: bool,
@@ -102,6 +106,33 @@ impl Ansi {
         }
     }
 
+    /// A sequência não fechou: os bytes dela são texto.
+    fn devolver(&mut self, saida: &mut Vec<u8>) {
+        for b in std::mem::take(&mut self.corpo) {
+            self.texto(b, saida);
+        }
+    }
+
+    /// A letra `b` fecha uma sequência `CSI` de `n` bytes. Uma corrida de dígitos que cor e cursor não têm
+    /// pode ser dado: a passagem que preserva a mantém inteira.
+    fn fim_csi(&mut self, n: usize, b: u8, saida: &mut Vec<u8>) {
+        let corrida = self
+            .corpo
+            .split(|c| !c.is_ascii_digit())
+            .any(|d| d.len() >= DIGITOS_DE_DADO);
+        if corrida {
+            if self.preservar {
+                self.devolver(saida);
+                saida.push(b);
+            } else {
+                self.ambiguo = true;
+            }
+        } else if n == 0 {
+            self.fim_sem_parametro(b, saida);
+        }
+        self.corpo.clear();
+    }
+
     /// Copia `entrada` para `saida` sem as sequências de escape.
     fn filtrar(&mut self, entrada: &[u8], saida: &mut Vec<u8>) {
         for &b in entrada {
@@ -111,24 +142,37 @@ impl Ansi {
                     self.texto(b, saida);
                     Estado::Fora
                 }
-                (Estado::Escape(_), b'[') => Estado::Csi(0),
-                (Estado::Escape(n), 0x20..=0x2F) if n < MAXIMO_ANSI => Estado::Escape(n + 1),
+                (Estado::Escape(0), b'[') => Estado::Csi(0),
+                (Estado::Escape(n), 0x20..=0x2F) if n < MAXIMO_ANSI => {
+                    self.corpo.push(b);
+                    Estado::Escape(n + 1)
+                }
                 (Estado::Escape(n), 0x30..=0x7E) => {
                     if n == 0 {
                         self.fim_sem_parametro(b, saida);
                     }
+                    self.corpo.clear();
                     Estado::Fora
                 }
-                (Estado::Csi(n), 0x20..=0x3F) if n < MAXIMO_ANSI => Estado::Csi(n + 1),
+                // Parâmetros (0x30-0x3F) só antes dos intermediários (0x20-0x2F).
+                (Estado::Csi(n), 0x20..=0x3F)
+                    if n < MAXIMO_ANSI
+                        && (b < 0x30 || self.corpo.last().is_none_or(|&u| u >= 0x30)) =>
+                {
+                    self.corpo.push(b);
+                    Estado::Csi(n + 1)
+                }
                 (Estado::Csi(n), 0x40..=0x7E) => {
-                    if n == 0 {
-                        self.fim_sem_parametro(b, saida);
-                    }
+                    self.fim_csi(n, b, saida);
                     Estado::Fora
                 }
-                // Sequência quebrada: o byte é texto (ou o começo de outra).
-                (_, 0x1B) => Estado::Escape(0),
+                // Sequência quebrada: o que ela tinha é texto, e o byte também (ou o começo de outra).
+                (_, 0x1B) => {
+                    self.devolver(saida);
+                    Estado::Escape(0)
+                }
                 (_, _) => {
+                    self.devolver(saida);
                     self.texto(b, saida);
                     Estado::Fora
                 }
@@ -242,7 +286,8 @@ fn gravar(caminho: PathBuf, conteudo: &[u8], linha_base: u64, inicio: u64) -> io
 }
 
 /// Grava o texto de `leitor` em partes, com os nomes dados por `novo`. `continuar` é perguntado entre os
-/// pedaços: `false` para no meio. `preservar` deixa a letra das sequências sem parâmetro.
+/// pedaços: `false` para no meio. `preservar` deixa a letra das sequências sem parâmetro e, inteira, a que tem
+/// uma corrida de dígitos.
 pub fn partir(
     leitor: &mut dyn Read,
     codificacao: Codificacao,
@@ -307,6 +352,8 @@ pub fn partir(
             break;
         }
     }
+    // O texto acabou no meio de uma sequência.
+    ansi.devolver(&mut buf);
     if !buf.is_empty() {
         partes.push(gravar(novo(), &buf, linha_base, posicao)?);
     }

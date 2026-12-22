@@ -12,7 +12,7 @@ use crate::conectores::github::alvo::Alvo;
 use crate::conectores::github::api::{Api, Falha, Fim, Lido};
 use crate::conectores::github::http::{ErroDownload, ErroHttp};
 use crate::conectores::github::{
-    ACTIONS, CONTENTS, ISSUES, PULLS, motivo_da_falha, motivo_da_recusa,
+    ACTIONS, CONTENTS, ISSUES, METADATA, PULLS, motivo_da_falha, motivo_da_recusa,
 };
 use crate::i18n::{Msg, msg};
 use crate::modelo::{NaoVerificado, Texto};
@@ -243,13 +243,21 @@ fn extensao_compactada(nome: &str) -> bool {
         .is_some_and(|(_, e)| COMPACTADOS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
+/// O motivo e o conselho de uma lista cujo `next` não foi seguido.
+fn fora_da_api() -> (Msg, Msg) {
+    (
+        msg::github_content_next_outside_api(),
+        msg::github_content_fix_retry(),
+    )
+}
+
 impl<'a> Coletor<'a> {
-    /// Por que não se faz mais um pedido caro: a rede parou, ou o prazo acabou.
     /// Quanto um download ainda pode durar.
     fn resta(&self) -> Duration {
         self.l.prazo.saturating_duration_since(Instant::now())
     }
 
+    /// Por que não se faz mais um pedido caro: a rede parou, ou o prazo acabou.
     fn parado(&self) -> Option<(Msg, Msg)> {
         self.parada
             .clone()
@@ -336,6 +344,7 @@ impl<'a> Coletor<'a> {
                     msg::github_content_fix_retry(),
                 ),
             ),
+            Ok(Fim::ForaDaApi) => self.falha(nome, fora_da_api()),
             Ok(Fim::Interrompida) => {
                 let p = self.parado().unwrap_or_else(deadline);
                 self.falha(nome, p);
@@ -603,6 +612,10 @@ impl<'a> Coletor<'a> {
                 Ok(Fim::Completa) => self.c.listas_lidas += 1,
                 Ok(Fim::Truncada) => self.limite(TipoItem::Revisao, 1),
                 Ok(Fim::Interrompida) => self.fora(TipoItem::Revisao, 1),
+                Ok(Fim::ForaDaApi) => {
+                    self.falha("pulls/reviews", fora_da_api());
+                    self.fora(TipoItem::Revisao, 1);
+                }
                 Ok(Fim::Recusada(l)) => {
                     // A recusa vale para todos os PRs: uma falha, e o resto contado.
                     let mut m = self.recusa(&l, PULLS);
@@ -665,6 +678,7 @@ impl<'a> Coletor<'a> {
                 let m = self.da_api(&f);
                 self.falha("actions/runs", m);
             }
+            Ok(Fim::ForaDaApi) => self.falha("actions/runs", fora_da_api()),
             Ok(_) => {}
         }
         let Some(total) = total else {
@@ -723,9 +737,9 @@ impl<'a> Coletor<'a> {
                 }
                 jobs.push(serde_json::json!({
                     "id": j["id"], "status": j["status"], "conclusion": j["conclusion"],
-                    // Um job cancelado assim nunca rodou.
+                    // Sem passos e sem runner: nunca rodou.
                     "nao_rodou": j["steps"].as_array().is_some_and(Vec::is_empty)
-                        || j.get("runner_id").is_some_and(|r| r.as_u64().unwrap_or(0) == 0),
+                        && j.get("runner_id").is_some_and(|r| r.as_u64().unwrap_or(0) == 0),
                 }));
             }
             Ok(self.parado().is_none())
@@ -744,6 +758,15 @@ impl<'a> Coletor<'a> {
                 }
             }
             Ok(Fim::Interrompida) => self.fora(TipoItem::Run, 1),
+            // Os jobs já lidos ainda são baixados.
+            Ok(Fim::ForaDaApi) => {
+                self.falha("actions/jobs", fora_da_api());
+                if faltam > 0 {
+                    self.fora(TipoItem::Log, faltam);
+                } else {
+                    self.fora(TipoItem::Run, 1);
+                }
+            }
             // O run sumiu entre a lista e este pedido: os outros seguem.
             Ok(Fim::Recusada(l)) if l.status == 404 => {
                 self.fora(TipoItem::Run, 1);
@@ -813,10 +836,9 @@ impl<'a> Coletor<'a> {
             }
             // Expirado: já não está público.
             Err(ErroDownload::Status(410)) => {}
-            // Um job pulado, ou cancelado antes de rodar, não tem log.
+            // Um job que nunca rodou não tem log.
             Err(ErroDownload::Status(404))
-                if j["conclusion"] == "skipped"
-                    || (j["conclusion"] == "cancelled" && j["nao_rodou"] == true) => {}
+                if j["conclusion"] == "skipped" || j["nao_rodou"] == true => {}
             Err(ErroDownload::AcimaDoLimite) => self.limite(TipoItem::Log, 1),
             Err(ErroDownload::Status(403)) => {
                 self.falha(
@@ -1030,7 +1052,7 @@ pub fn coletar(api: &Api, alvo: &Alvo, area: &AreaDeDownload, l: &Limites) -> Co
     c.comentarios(
         "comments",
         "/comments?per_page=100",
-        CONTENTS,
+        METADATA,
         TipoItem::ComentarioDeCommit,
         |_, id, v| {
             let sha = v["commit_id"].as_str()?;

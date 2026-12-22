@@ -26,6 +26,8 @@ rules:
 messages:
   github-content.area: "GitHub content: {what}"
   github-content.deadline: "the time for downloads ran out"
+  github-content.search_deadline: "the time for the search ran out"
+  github-content.next_outside_api: "the next page of the list is outside api.github.com and was not followed"
   github-content.log_forbidden: "the token cannot read Actions logs (HTTP 403): it needs `{permission}`"
   github-content.redirect_refused: "the download was redirected to a host that is not GitHub's download or log storage; the redirect was not followed"
   github-content.download_failed: "a download could not be completed: {error}"

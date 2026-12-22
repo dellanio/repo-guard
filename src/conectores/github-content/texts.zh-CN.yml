@@ -11,6 +11,8 @@ github-content.private-term:
 messages:
   github-content.area: "GitHub 上的内容：{what}"
   github-content.deadline: "下载时间已用完"
+  github-content.search_deadline: "搜索时间已用完"
+  github-content.next_outside_api: "列表的下一页位于 api.github.com 之外，未跟随"
   github-content.log_forbidden: "令牌无法读取 Actions 日志 (HTTP 403)：需要 `{permission}`"
   github-content.redirect_refused: "下载被重定向到既不是 GitHub 下载主机也不是日志存储主机的地址；未跟随该重定向"
   github-content.download_failed: "某次下载未能完成：{error}"

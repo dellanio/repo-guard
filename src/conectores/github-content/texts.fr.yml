@@ -11,6 +11,8 @@ github-content.private-term:
 messages:
   github-content.area: "Contenu sur GitHub : {what}"
   github-content.deadline: "le temps des téléchargements est écoulé"
+  github-content.search_deadline: "le temps de la recherche est écoulé"
+  github-content.next_outside_api: "la page suivante de la liste est hors d'api.github.com et n'a pas été suivie"
   github-content.log_forbidden: "le jeton ne peut pas lire les journaux d'Actions (HTTP 403) : il lui faut `{permission}`"
   github-content.redirect_refused: "le téléchargement a été redirigé vers un hôte qui n'est ni celui des téléchargements ni celui des journaux de GitHub ; la redirection n'a pas été suivie"
   github-content.download_failed: "un téléchargement n'a pas pu aboutir : {error}"

@@ -68,8 +68,10 @@ pub enum Lista {
 pub enum Fim {
     /// Não há mais páginas.
     Completa,
-    /// Há mais: o teto de páginas, ou um `next` fora de `api.github.com`.
+    /// Há mais: o teto de páginas.
     Truncada,
+    /// O `next` aponta para fora de `api.github.com` e não é seguido.
+    ForaDaApi,
     /// Quem visita pediu para parar.
     Interrompida,
     /// Uma página não foi 2xx.
@@ -211,7 +213,7 @@ impl<'a> Api<'a> {
                 }
                 match caminho_da_api(&url) {
                     Some(p) => proximo = Some(p),
-                    None => return Ok(Fim::Truncada),
+                    None => return Ok(Fim::ForaDaApi),
                 }
             }
         }

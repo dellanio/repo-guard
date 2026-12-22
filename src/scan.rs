@@ -306,6 +306,8 @@ pub fn executar_github_check(
 pub struct RecursosDoConteudo {
     pub gitleaks: Option<PathBuf>,
     pub denylist: Option<Denylist>,
+    /// Quanto a busca de termos pode durar.
+    pub prazo_termos: Duration,
 }
 
 /// O `github content`: o que o repositório publica fora do Git, num relatório como o do `github check`.
@@ -318,6 +320,7 @@ pub fn executar_github_content(
     let recursos = RecursosDoConteudo {
         gitleaks: segredos::gitleaks().and_then(ferramentas::localizar),
         denylist: carregar_denylist()?,
+        prazo_termos: conteudo_github::PRAZO_TERMOS,
     };
     executar_github_content_com(o, runs, hoje, acesso, recursos)
 }
@@ -382,6 +385,7 @@ pub fn executar_github_content_com(
         };
         let (cliente, token) = g.acesso();
         lista.push(Box::new(Conteudo {
+            prazo_termos: recursos.prazo_termos,
             cliente,
             token,
             alvo: lido.map(|_| alvo.clone()).map_err(Clone::clone),
