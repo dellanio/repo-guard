@@ -578,3 +578,25 @@ fn texto_utf16_com_bom_e_lido() {
     // Binário sem BOM continua pulado.
     assert!(detectar_arquivo(Some("x.bin"), b"\0\0\0\0").is_empty());
 }
+
+/// O link depois de uma linha em branco é da linha dele, não da linha em branco anterior, e dois links
+/// diferentes assim têm chaves diferentes.
+#[test]
+fn link_depois_de_linha_em_branco_tem_linha_e_chave_proprias() {
+    let base = ["https://cla", "ude.ai/share/"].concat();
+    let achar = |t: String| {
+        let a = detectar_conteudo(Some("README.md"), t.as_bytes());
+        assert_eq!(a.len(), 1, "{a:?}");
+        a[0].clone()
+    };
+    let um = achar(format!("a\n\n{base}0a1b2c3d4e5f\n"));
+    let dois = achar(format!("a\n\n{base}ffff0000aaaa\n"));
+    assert_eq!(um.linha, 3);
+    assert_ne!(um.chave, dois.chave);
+    // Sem esquema, o link começa logo depois da quebra de linha.
+    let sem = achar(format!(
+        "a\n\n{}0a1b2c3d4e5f\n",
+        ["cla", "ude.ai/share/"].concat()
+    ));
+    assert_eq!(sem.linha, 3);
+}

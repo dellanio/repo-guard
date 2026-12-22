@@ -93,7 +93,7 @@ static LINKS: LazyLock<Vec<(Regex, String)>> = LazyLock::new(|| {
         .map(|(p, rotulo)| {
             (
                 rx(&format!(
-                    r"(?i)(?:^|[^A-Za-z0-9.\-]){p}[A-Za-z0-9_\-]{{8,}}"
+                    r"(?i)(?:^|[^A-Za-z0-9.\-])({p}[A-Za-z0-9_\-]{{8,}})"
                 )),
                 rotulo,
             )
@@ -590,7 +590,8 @@ fn dialogo(texto: &[u8], l: &mut Linhas, saida: &mut Vec<Achado>) {
 
 fn links(texto: &[u8], l: &mut Linhas, saida: &mut Vec<Achado>) {
     for (re, rotulo) in LINKS.iter() {
-        for m in re.find_iter(texto) {
+        // O grupo 1 é o link: o caractere de antes (que pode ser a quebra da linha anterior) fica fora.
+        for m in re.captures_iter(texto).filter_map(|c| c.get(1)) {
             let (n, ini, fim) = l.de(m.start());
             saida.push(achado(LINK, n, format!("{rotulo}{RED}"), l.sha(ini, fim)));
         }

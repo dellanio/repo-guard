@@ -296,3 +296,17 @@ fn evidencia_nunca_traz_a_conversa() {
         assert!(!e.contains("conteudo-da") && !e.contains("segredo1"), "{e}");
     }
 }
+
+#[test]
+fn link_antigo_depois_de_linha_em_branco_nao_some() {
+    let r = base();
+    let curto = |id: &str| ["cla", "ude.ai/share/", id].concat();
+    r.escrever("a.md", format!("x\n\n{}\n", curto("0a1b2c3d4e5f")));
+    r.commit("um");
+    r.escrever("a.md", format!("x\n\n{}\n", curto("ffff0000aaaa")));
+    r.commit("dois");
+    let s = rodar(&r);
+    let l = da_regra(&s, "ai-traces.conversation-link");
+    assert_eq!(l.len(), 2, "{:?}", s.criticas);
+    assert!(l.iter().all(|c| c.local.linha == Some(3)), "{l:?}");
+}
