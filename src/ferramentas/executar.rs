@@ -344,6 +344,8 @@ mod arvore {
 
     impl Arvore {
         /// Cria o Job antes do spawn. O `Command` não muda: a associação vem depois, em `associar`.
+        // `unsafe`: o Job Object só existe pela API do Windows, sem equivalente na `std`.
+        #[allow(unsafe_code)]
         pub fn preparar(_cmd: &mut Command) -> io::Result<Self> {
             // SAFETY: sem atributos de segurança e sem nome, os dois ponteiros nulos são aceitos pela API.
             let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
@@ -373,6 +375,8 @@ mod arvore {
         }
 
         /// Põe o filho no Job, logo depois do spawn; os processos que ele criar depois entram junto.
+        // `unsafe`: o Job Object só existe pela API do Windows, sem equivalente na `std`.
+        #[allow(unsafe_code)]
         pub fn associar(&mut self, filho: &Child) -> io::Result<()> {
             // SAFETY: o handle do Job vale enquanto `self` vive, e o do processo enquanto `filho` vive
             // (o `Child` só o fecha no próprio `Drop`).
@@ -384,6 +388,8 @@ mod arvore {
         }
 
         /// Mata todos os processos do Job. Encerrar um Job já vazio não é erro.
+        // `unsafe`: o Job Object só existe pela API do Windows, sem equivalente na `std`.
+        #[allow(unsafe_code)]
         pub fn encerrar(&self) {
             // SAFETY: o handle do Job vale enquanto `self` vive.
             unsafe {
@@ -393,6 +399,8 @@ mod arvore {
     }
 
     impl Drop for Arvore {
+        // `unsafe`: o Job Object só existe pela API do Windows, sem equivalente na `std`.
+        #[allow(unsafe_code)]
         fn drop(&mut self) {
             // SAFETY: `job` é um handle válido, deste dono só, e não é usado depois daqui.
             unsafe {
@@ -428,6 +436,8 @@ mod arvore {
         }
 
         /// Manda `SIGKILL` ao grupo inteiro. `ESRCH` (grupo já vazio) é ignorado.
+        // `unsafe`: a `std` não sinaliza um grupo de processos; `killpg` é chamada da libc.
+        #[allow(unsafe_code)]
         pub fn encerrar(&self) {
             if let Some(grupo) = self.grupo {
                 // SAFETY: `killpg` só envia um sinal; não lê nem escreve memória deste processo.

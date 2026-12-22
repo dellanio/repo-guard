@@ -59,3 +59,13 @@ predicates = "3"
 # não virar número errado.
 [profile.release]
 overflow-checks = true
+
+# `unsafe` só onde é liberado com `#[allow]` e explicado (encerrar a árvore de processos).
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+dbg_macro = "deny"
+todo = "deny"
