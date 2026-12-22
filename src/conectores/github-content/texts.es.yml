@@ -15,3 +15,28 @@ messages:
   github-content.redirect_refused: "la descarga se redirigió a un host que no es el de descargas ni el de logs de GitHub; la redirección no se siguió"
   github-content.download_failed: "no se pudo completar una descarga: {error}"
   github-content.fix_retry: "ejecuta el comando otra vez; si se repite, revisa ese contenido a mano"
+  github-content.ev_secret:
+    one: "secreto encontrado por la regla {rule} de gitleaks en {kind} {link}: {count} línea"
+    other: "secreto encontrado por la regla {rule} de gitleaks en {kind} {link}: {count} líneas"
+  github-content.ev_term:
+    one: "término de la lista privada en {kind} {link}: {count} línea"
+    other: "término de la lista privada en {kind} {link}: {count} líneas"
+  github-content.secret_search: "búsqueda de secretos"
+  github-content.fix_gitleaks: "ejecuta `repoguard doctor --install` y después el comando otra vez"
+  github-content.text_search: "los textos descargados"
+  github-content.unread_text: "no se pudo leer de la carpeta temporal un texto descargado"
+  github-content.left_out:
+    one: "{count} elemento quedó fuera"
+    other: "{count} elementos quedaron fuera"
+  github-content.left_out_reason: "no leídos por un límite, por el tiempo o por un error: {kinds}"
+  github-content.fix_left_out: "aumenta `--runs` (hasta 1000) o `public_releases` (hasta 100), o revísalos a mano; un waiver con `id: github-content` lo acepta"
+  github-content.files_not_read:
+    one: "{count} archivo de Release no leído: comprimido o binario"
+    other: "{count} archivos de Release no leídos: comprimidos o binarios"
+  github-content.open_files: "ábrelos y revísalos a mano: {names}"
+  github-content.edit_history_area: "historial de ediciones de issues, pull requests, comentarios y Releases"
+  github-content.edit_history: "GitHub puede guardar versiones anteriores de un elemento editado, que este comando no lee: revisa a mano los elementos editados"
+  github-content.read: "Contenido de GitHub leído: {repository} (visibilidad {visibility}); la configuración del repositorio no se comprobó"
+  github-content.history_not_scanned: "repositorio local no analizado: `github content` solo lee lo que GitHub publica fuera de Git"
+  github-content.temp_folder_failed: "no se pudo crear la carpeta temporal: {error}"
+  github-content.temp_folder_left: "no se pudo borrar la carpeta temporal {folder}; bórrala a mano"

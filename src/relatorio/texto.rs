@@ -51,8 +51,15 @@ pub(super) fn descricao_historico(r: &Relatorio) -> String {
     let m = match c.historico {
         "complete" => msg::report_history_complete(c.commits, c.notas, c.refs),
         "shallow" => msg::report_history_shallow(),
-        "not_scanned" => msg::github_history_not_scanned(),
         "artifact_only" => msg::android_artifact_history_not_scanned(),
+        "not_scanned"
+            if r.resultados
+                .iter()
+                .any(|v| v.id == crate::conectores::conteudo_github::ID) =>
+        {
+            msg::github_content_history_not_scanned()
+        }
+        "not_scanned" => msg::github_history_not_scanned(),
         _ => msg::report_history_no_git(),
     };
     t(r.idioma, &m)

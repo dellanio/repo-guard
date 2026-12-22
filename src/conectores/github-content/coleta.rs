@@ -60,7 +60,7 @@ impl TipoItem {
 }
 
 /// O nome livre que uma parte carrega sozinho: um achado nela quer dizer que o nome não pode ser mostrado.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Nome {
     /// A tag do Release de id dado.
     Tag(u64),
@@ -851,11 +851,16 @@ impl<'a> Coletor<'a> {
             return;
         }
         let local = format!("releases/assets/{}", a.id);
+        // Sem a tag, só o link muda: o `local` do arquivo já é o id dele.
+        let sem_tag = a
+            .sem_tag
+            .clone()
+            .map(|(release, _, link)| (release, local.clone(), link));
         self.arquivo_de_texto(
             TipoItem::ArquivoDeRelease,
             local,
             a.link.clone(),
-            a.sem_tag.clone(),
+            sem_tag,
             f,
         );
     }

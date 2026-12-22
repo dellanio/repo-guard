@@ -17,10 +17,12 @@ fn itens_fora(fora: &[ItemFora], idioma: Idioma) -> Vec<Value> {
     fora.iter().map(|f| item_fora(f, idioma)).collect()
 }
 
-/// O GitHub foi lido: o validador `github` rodou (com ou sem críticas, mesmo com lacunas parciais).
+/// O GitHub foi lido: o validador `github` (ou o `github-content`, no comando dele) rodou, com ou sem
+/// críticas, mesmo com lacunas parciais.
 fn github_validado(r: &Relatorio) -> bool {
     r.resultados.iter().any(|v| {
-        v.id == "github" && matches!(v.estado, EstadoValidador::Ok | EstadoValidador::ComCriticas)
+        (v.id == "github" || v.id == crate::conectores::conteudo_github::ID)
+            && matches!(v.estado, EstadoValidador::Ok | EstadoValidador::ComCriticas)
     })
 }
 

@@ -2820,3 +2820,26 @@ fn paginar_ate_respeita_o_teto() {
     );
     assert_eq!(MAX_PAGINAS, 10);
 }
+
+#[test]
+fn github_check_publico_indica_o_comando() {
+    let comando = |r: &Rodada| {
+        textos_de_conferir(r)
+            .into_iter()
+            .filter(|t| t.contains("repoguard github content dono/repo"))
+            .count()
+    };
+    let caminho = format!("{R}/issues?state=all&per_page=1");
+    let com_issues = |vis: &str| tudo_certo(vis).com_resposta(&caminho, contagem(&caminho, 3));
+    // Junto do inventário, sem baixar o veredito nem o "pode publicar".
+    let r = rodar(com_issues("public"), None, Perfil::Producao);
+    assert!(r.regras().contains(&"github.inventory.issues".to_string()));
+    assert_eq!(comando(&r), 1, "{:?}", textos_de_conferir(&r));
+    assert_eq!(r.avaliacao.veredito, Veredito::Seguro);
+    assert_eq!(r.avaliacao.pode_publicar, Some(PodePublicar::Sim));
+    // Sem nada a varrer, ou em relatório privado, a linha não sai.
+    let r = rodar(tudo_certo("public"), None, Perfil::Producao);
+    assert_eq!(comando(&r), 0);
+    let r = rodar(com_issues("private"), None, Perfil::Padrao);
+    assert_eq!(comando(&r), 0);
+}

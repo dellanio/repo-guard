@@ -15,3 +15,28 @@ messages:
   github-content.redirect_refused: "o download foi redirecionado para um host que não é o de download nem o de logs do GitHub; o redirecionamento não foi seguido"
   github-content.download_failed: "um download não pôde ser concluído: {error}"
   github-content.fix_retry: "rode o comando de novo; se repetir, confira esse conteúdo à mão"
+  github-content.ev_secret:
+    one: "segredo achado pela regra {rule} do gitleaks em {kind} {link}: {count} linha"
+    other: "segredo achado pela regra {rule} do gitleaks em {kind} {link}: {count} linhas"
+  github-content.ev_term:
+    one: "termo da lista privada em {kind} {link}: {count} linha"
+    other: "termo da lista privada em {kind} {link}: {count} linhas"
+  github-content.secret_search: "busca de segredos"
+  github-content.fix_gitleaks: "rode `repoguard doctor --install` e depois o comando de novo"
+  github-content.text_search: "os textos baixados"
+  github-content.unread_text: "um texto baixado não pôde ser lido da pasta temporária"
+  github-content.left_out:
+    one: "{count} item ficou de fora"
+    other: "{count} itens ficaram de fora"
+  github-content.left_out_reason: "não lidos por um limite, pelo tempo ou por um erro: {kinds}"
+  github-content.fix_left_out: "aumente `--runs` (até 1000) ou `public_releases` (até 100), ou confira à mão; um waiver com `id: github-content` aceita isto"
+  github-content.files_not_read:
+    one: "{count} arquivo de Release não lido: compactado ou binário"
+    other: "{count} arquivos de Release não lidos: compactados ou binários"
+  github-content.open_files: "abra e confira à mão: {names}"
+  github-content.edit_history_area: "histórico de edições de issues, pull requests, comentários e Releases"
+  github-content.edit_history: "o GitHub pode guardar versões anteriores de um item editado, que este comando não lê: confira à mão os itens editados"
+  github-content.read: "Conteúdo do GitHub lido: {repository} (visibilidade {visibility}); as configurações do repositório não foram conferidas"
+  github-content.history_not_scanned: "repositório local não varrido: o `github content` lê só o que o GitHub publica fora do Git"
+  github-content.temp_folder_failed: "não foi possível criar a pasta temporária: {error}"
+  github-content.temp_folder_left: "a pasta temporária {folder} não pôde ser apagada; apague à mão"

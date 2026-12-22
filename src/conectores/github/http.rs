@@ -21,7 +21,7 @@ pub const TIMEOUT_REQUISICAO: Duration = Duration::from_secs(20);
 /// Tempo máximo do `gh auth token`.
 pub const TIMEOUT_GH: Duration = Duration::from_secs(10);
 /// Maior corpo de resposta aceito.
-pub const LIMITE_CORPO_BYTES: u64 = 8 << 20;
+pub const LIMITE_CORPO_BYTES: u64 = 32 << 20;
 
 /// Token do GitHub. Só caracteres visíveis de ASCII, sem espaço (nada de quebra de linha que vire outro
 /// cabeçalho). Sem `Display`; o `Debug` não mostra o valor.

@@ -117,6 +117,8 @@ github.inventory.*:
   how_to_fix: "Passez l'inventaire en revue et supprimez ou archivez ce qui ne doit pas être public avant de publier."
 
 messages:
+  github.area_content: "ce que le dépôt publie hors de Git"
+  github.content_command: "lancez `repoguard github content {repository}` pour y chercher des secrets et des termes privés"
   github.invalid_target: "dépôt GitHub invalide `{value}` : utilisez PROPRIÉTAIRE/DÉPÔT"
   github.not_validated_missing: "GitHub non validé : le dépôt n'existe pas"
   github.not_validated_failed: "GitHub non validé : impossible de lire {repository} (voir not_verified)"

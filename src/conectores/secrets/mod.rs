@@ -59,11 +59,11 @@ const MAX_REGRA: usize = 80;
 
 pub struct Segredos;
 
-fn gitleaks() -> Option<&'static Ferramenta> {
+pub(crate) fn gitleaks() -> Option<&'static Ferramenta> {
     ferramentas::buscar(FERRAMENTA)
 }
 
-fn msg_ausente() -> Msg {
+pub(crate) fn msg_ausente() -> Msg {
     msg::secrets_gitleaks_missing(gitleaks().map_or("", |g| g.versao))
 }
 
@@ -124,6 +124,21 @@ pub fn varrer_ate(
         return Ok(saida);
     }
 
+    let achados = rodar_gitleaks(bin, m.pasta.path(), prazo, TIMEOUT_FERRAMENTA)?;
+    let (criticas, nao_verificados) = mapear_ate(&achados, &m.origens, m.pasta.path(), Some(prazo));
+    saida.criticas = criticas;
+    saida.nao_verificados.extend(nao_verificados);
+    Ok(saida)
+}
+
+/// Roda o Gitleaks `bin` sobre `pasta` (que não pode ter configuração do Gitleaks na raiz), isolado como
+/// descrito acima, até `prazo` e por no máximo `teto`, e devolve os achados do relatório.
+pub(crate) fn rodar_gitleaks(
+    bin: &Path,
+    pasta: &Path,
+    prazo: Instant,
+    teto: Duration,
+) -> Result<Vec<AchadoGitleaks>, Msg> {
     // Pasta auxiliar irmã da materializada: pasta atual vazia, pasta pessoal isolada, relatório e ignore
     // vazio.
     let aux = tempfile::Builder::new()
@@ -139,7 +154,7 @@ pub fn varrer_ate(
 
     let args: Vec<OsString> = vec![
         "dir".into(),
-        m.pasta.path().into(),
+        pasta.into(),
         "--report-format".into(),
         "json".into(),
         "--report-path".into(),
@@ -156,12 +171,12 @@ pub fn varrer_ate(
     ];
     let resta = prazo.saturating_duration_since(Instant::now());
     if resta < MINIMO_FERRAMENTA {
-        return Err(esgotado());
+        return Err(msg::secrets_materialization_timeout());
     }
-    let s = rodar_em(bin, &args, &cwd, resta.min(TIMEOUT_FERRAMENTA), &ambiente)
-        .map_err(msg::secrets_run_failed)?;
+    let s =
+        rodar_em(bin, &args, &cwd, resta.min(teto), &ambiente).map_err(msg::secrets_run_failed)?;
     let bytes = ler_relatorio(&relatorio)?;
-    let achados = interpretar_relatorio(s.codigo, bytes.as_deref()).map_err(|e| {
+    interpretar_relatorio(s.codigo, bytes.as_deref()).map_err(|e| {
         if depuracao() {
             // Saída de depuração: o motivo vai em inglês, com o stderr do Gitleaks.
             let err = String::from_utf8_lossy(&s.stderr);
@@ -170,11 +185,7 @@ pub fn varrer_ate(
         } else {
             e
         }
-    })?;
-    let (criticas, nao_verificados) = mapear_ate(&achados, &m.origens, m.pasta.path(), Some(prazo));
-    saida.criticas = criticas;
-    saida.nao_verificados.extend(nao_verificados);
-    Ok(saida)
+    })
 }
 
 /// Lê o relatório, se existir, com o mesmo limite da saída do processo.
@@ -231,7 +242,7 @@ pub fn interpretar_relatorio(
 }
 
 /// `RuleID` só com `[A-Za-z0-9._-]` e no máximo `MAX_REGRA` caracteres (vai para a evidência).
-fn regra_segura(r: &str) -> String {
+pub(crate) fn regra_segura(r: &str) -> String {
     let s: String = r
         .chars()
         .take(MAX_REGRA)

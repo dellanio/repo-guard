@@ -4,6 +4,7 @@
 
 use crate::catalogo::{self, NivelRegra};
 use crate::conectores::cadeia::pacote::host_de;
+use crate::conectores::conteudo_github;
 use crate::config::{AlcanceWaiver, ConfigProjeto, Waiver};
 use crate::escopo::Ignorado;
 use crate::i18n::{Msg, msg};
@@ -298,6 +299,8 @@ fn nv_pesa(perfil: Perfil, nv: &NaoVerificado, presentes: &[&str]) -> bool {
     // um pull request, e o repo-guard não sabe que a checagem seria inofensiva.
     nv.motivo.chave() == msg::validator_disabled().chave()
         || nv.validador == VALIDADOR_ESCOPO
+        // Quem roda o `github content` pediu essa leitura: o que ele não leu pesa em qualquer perfil.
+        || nv.validador == conteudo_github::ID
         || obrigatorio(perfil, &nv.validador, presentes)
         || (perfil != Perfil::Poc
             && nv.validador == "github"
@@ -307,6 +310,20 @@ fn nv_pesa(perfil: Perfil, nv: &NaoVerificado, presentes: &[&str]) -> bool {
 fn categoria_do_validador(id: &str) -> Categoria {
     // Validador desconhecido: falha fechada, trata como segurança.
     esperado(id).map_or(Categoria::Seguranca, |e| e.categoria)
+}
+
+/// A lista privada que falta no `github content`: como no `personal-data`, é do lado da publicação.
+fn e_lista_privada_do_conteudo(validador: &str, motivo: &Msg) -> bool {
+    validador == conteudo_github::ID
+        && motivo.chave() == msg::personal_data_denylist_missing().chave()
+}
+
+fn categoria_do_nao_verificado(nv: &NaoVerificado) -> Categoria {
+    if e_lista_privada_do_conteudo(&nv.validador, &nv.motivo) {
+        Categoria::Publicacao
+    } else {
+        categoria_do_validador(&nv.validador)
+    }
 }
 
 fn critica_de_waiver(regra: &str, w: &Waiver) -> Critica {
@@ -539,9 +556,9 @@ pub fn avaliar_com_ignorados(
     }
 
     let nv_obrigatorio = |cat: Categoria| {
-        nao_verificados.iter().any(|nv| {
-            categoria_do_validador(&nv.validador) == cat && nv_pesa(perfil, nv, &presentes)
-        })
+        nao_verificados
+            .iter()
+            .any(|nv| categoria_do_nao_verificado(nv) == cat && nv_pesa(perfil, nv, &presentes))
     };
 
     // Resumo administrativo.
@@ -568,14 +585,21 @@ pub fn avaliar_com_ignorados(
     };
 
     // Item de `conferir_a_mao` de validador de segurança impede `seguro`. A linha do núcleo
-    // (validador "scope") não entra nessa regra, nem o lembrete do e-mail de commit, que vale para a
-    // conta de quem publica e não diz nada do repositório.
+    // (validador "scope") não entra nessa regra, nem os lembretes que não dizem nada do estado do
+    // repositório (o e-mail de commit, o comando `github content`, o histórico de edições), nem a lista
+    // privada que falta no `github content`, que é do lado da publicação.
+    let lembretes = [
+        msg::github_commit_email_public().chave(),
+        msg::github_content_command("").chave(),
+        msg::github_content_edit_history().chave(),
+    ];
     let conferir_de_seguranca = resultados
         .iter()
         .flat_map(|r| r.conferir_a_mao.iter())
         .any(|c| {
             c.validador != VALIDADOR_ESCOPO
-                && c.motivo.chave() != msg::github_commit_email_public().chave()
+                && !lembretes.contains(&c.motivo.chave())
+                && !e_lista_privada_do_conteudo(&c.validador, &c.motivo)
                 && categoria_do_validador(&c.validador) == Categoria::Seguranca
         });
 
@@ -595,7 +619,7 @@ pub fn avaliar_com_ignorados(
             )
     }) || nao_verificados_aceitos
         .iter()
-        .any(|nv| categoria_do_validador(&nv.validador) == Categoria::Seguranca)
+        .any(|nv| categoria_do_nao_verificado(nv) == Categoria::Seguranca)
         || conferir_de_seguranca
     {
         Veredito::ComRessalvas
@@ -622,6 +646,7 @@ pub fn avaliar_com_ignorados(
                     nv.validador.as_str(),
                     "secrets" | "forbidden-files" | "ai-traces" | "github" | VALIDADOR_ESCOPO
                 )
+                || nv.validador == conteudo_github::ID
         });
         Some(if impede {
             PodePublicar::Nao

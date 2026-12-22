@@ -560,3 +560,648 @@ fn utf16_e_convertido_e_o_original_tambem_vai() {
         "{convertido:?}"
     );
 }
+
+// ---- O comando: segredos, termos e o relatório ----
+
+use chrono::NaiveDate;
+use repoguard::conectores::github::Acesso;
+use repoguard::conectores::github::http::ClienteHttp;
+use repoguard::config::Denylist;
+use repoguard::ferramentas::{self};
+use repoguard::politica::{EstadoCritica, PodePublicar, Tipo};
+use repoguard::relatorio::{Formato, Relatorio, renderizar};
+use repoguard::scan::{OpcoesGithub, RecursosDoConteudo, executar_github_content_com};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// O Gitleaks instalado, ou `None` (com aviso) sem `REPOGUARD_TEST_TOOLS=1`.
+fn gitleaks(teste: &str) -> Option<PathBuf> {
+    if std::env::var("REPOGUARD_TEST_TOOLS").as_deref() != Ok("1") {
+        eprintln!("{teste}: ignorado (defina REPOGUARD_TEST_TOOLS=1 para rodar o Gitleaks)");
+        return None;
+    }
+    let f = ferramentas::buscar("gitleaks").unwrap();
+    Some(ferramentas::localizar(f).expect("REPOGUARD_TEST_TOOLS=1 exige o Gitleaks instalado"))
+}
+
+/// Um token de mentira, montado só em tempo de execução.
+fn segredo(semente: u64) -> String {
+    let alfabeto = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    let mut x = semente.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let cauda: String = (0..36)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            alfabeto[(x % alfabeto.len() as u64) as usize] as char
+        })
+        .collect();
+    ["gh", "p_", &cauda].concat()
+}
+
+/// Um termo privado, também montado em tempo de execução.
+fn termo() -> String {
+    ["Projeto", "Jabuticaba"].concat()
+}
+
+fn lista(termos: &[&str]) -> Option<Denylist> {
+    Some(Denylist {
+        literais: termos.iter().map(|t| t.to_string()).collect(),
+        ..Default::default()
+    })
+}
+
+fn hoje() -> NaiveDate {
+    NaiveDate::from_ymd_opt(2026, 12, 13).unwrap()
+}
+
+fn rodar_em(
+    pasta: &Path,
+    f: Falso,
+    gitleaks: Option<PathBuf>,
+    denylist: Option<Denylist>,
+) -> (Relatorio, Registro) {
+    let registro = f.registro.clone();
+    let cliente: Arc<dyn ClienteHttp> = Arc::new(f);
+    let o = OpcoesGithub {
+        pasta: pasta.to_path_buf(),
+        alvo: Some("dono/repo".to_string()),
+        perfil: None,
+        visibilidade: None,
+        fail_on: None,
+        idioma: Idioma::En,
+    };
+    let recursos = RecursosDoConteudo { gitleaks, denylist };
+    let r = executar_github_content_com(
+        &o,
+        50,
+        hoje(),
+        &|| Acesso {
+            cliente: Arc::clone(&cliente),
+            token: Token::novo(TOKEN_FALSO),
+        },
+        recursos,
+    )
+    .unwrap();
+    (r, registro)
+}
+
+fn rodar(f: Falso, gitleaks: Option<PathBuf>, denylist: Option<Denylist>) -> Relatorio {
+    let d = tempfile::tempdir().unwrap();
+    rodar_em(d.path(), f, gitleaks, denylist).0
+}
+
+fn saidas(r: &Relatorio) -> Vec<String> {
+    let mut v: Vec<String> = [Formato::Texto, Formato::Json, Formato::Markdown]
+        .into_iter()
+        .map(|f| renderizar(r, f))
+        .collect();
+    v.push(format!("{:?}", r.resultados));
+    v
+}
+
+/// `(regra, arquivo, evidência)` de cada crítica.
+fn achados(r: &Relatorio) -> Vec<(String, String, String)> {
+    let mut v: Vec<_> = r
+        .avaliacao
+        .criticas
+        .iter()
+        .map(|c| {
+            (
+                c.critica.regra.clone(),
+                c.critica.local.arquivo.clone().unwrap_or_default(),
+                c.critica.evidencia.em(Idioma::En),
+            )
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+fn nao_verificados(r: &Relatorio) -> String {
+    r.avaliacao
+        .nao_verificados
+        .iter()
+        .map(|n| {
+            format!(
+                "{} | {} | {}\n",
+                n.validador,
+                n.o_que.em(Idioma::En),
+                repoguard::i18n::t(Idioma::En, &n.motivo)
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn segredo_em_cada_lugar() {
+    let Some(bin) = gitleaks("segredo_em_cada_lugar") else {
+        return;
+    };
+    let valor = segredo(1);
+    let r = rodar(
+        um_de_cada(&format!("token: {valor}")),
+        Some(bin),
+        lista(&[&termo()]),
+    );
+    let v = achados(&r);
+    let locais: Vec<&str> = v.iter().map(|(_, l, _)| l.as_str()).collect();
+    let mut esperado = vec![
+        "actions/runs/70/job/80",
+        "issues/12",
+        "issues/12#issuecomment-34",
+        "pull/13",
+        "pull/13#discussion_r36",
+        "pull/13#issuecomment-35",
+        "pull/13#pullrequestreview-38",
+        "releases/assets/9",
+        "releases/tag/v1.0",
+        &format!("commit/{SHA}#commitcomment-37"),
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect::<Vec<_>>();
+    esperado.sort();
+    assert_eq!(locais, esperado, "{v:?}\n{}", nao_verificados(&r));
+    for (regra, local, evidencia) in &v {
+        assert_eq!(regra, "github-content.secret");
+        assert!(
+            evidencia.contains("https://github.com/dono/repo/"),
+            "{evidencia}"
+        );
+        assert!(evidencia.contains("github-pat"), "{evidencia}");
+        assert!(evidencia.contains("1 line"), "{local}: {evidencia}");
+    }
+    let linha = v
+        .iter()
+        .find(|a| a.1 == "issues/12#issuecomment-34")
+        .unwrap();
+    assert!(linha.2.contains("comment"), "{}", linha.2);
+    assert!(r.avaliacao.criticas.iter().all(|c| {
+        c.nivel == repoguard::modelo::Nivel::Critico
+            && c.estado == EstadoCritica::Ativa(Tipo::Erro)
+            && c.critica.local.grupo == repoguard::modelo::Grupo::Github
+    }));
+    assert_eq!(r.avaliacao.codigo_saida, 1);
+    for s in saidas(&r) {
+        assert!(!s.contains(&valor), "o valor vazou:\n{s}");
+        assert!(!s.contains(TOKEN_FALSO));
+    }
+}
+
+#[test]
+fn segredo_na_divisa_de_duas_partes_sai_uma_vez() {
+    let Some(bin) = gitleaks("segredo_na_divisa") else {
+        return;
+    };
+    let valor = segredo(2);
+    // A linha do segredo cai na sobreposição: está inteira nas duas partes.
+    let enche = "a".repeat(99) + "\n";
+    let mut texto = enche.repeat(39_700);
+    texto.push_str(&format!("token: {valor}\n"));
+    texto.push_str(&enche.repeat(2_000));
+    // Uma linha só, maior que uma parte, com o segredo atravessando o corte.
+    let mut sem_quebra = "b ".repeat(2_500_000);
+    let outro = segredo(3);
+    sem_quebra.replace_range(
+        3_999_980..3_999_980 + outro.len() + 2,
+        &format!(" {outro} "),
+    );
+    for (texto, valor) in [(texto, valor), (sem_quebra, outro)] {
+        let f = Falso::vazio()
+            .com(RUNS, 200, runs(&[70], 1))
+            .com(&jobs(70), 200, json!({"jobs": [job(80, "success")]}))
+            .baixa(&log(80), texto);
+        let r = rodar(f, Some(bin.clone()), lista(&["nada-disso"]));
+        let v = achados(&r);
+        assert_eq!(v.len(), 1, "{v:?}\n{}", nao_verificados(&r));
+        assert!(v[0].2.contains("1 line"), "{}", v[0].2);
+        for s in saidas(&r) {
+            assert!(!s.contains(&valor));
+        }
+    }
+}
+
+#[test]
+fn termo_privado() {
+    let t = termo();
+    let arquivo_com_termo = format!("{t}.zip");
+    let f = Falso::vazio()
+        .com(
+            ISSUES,
+            200,
+            json!([issue(
+                12,
+                "x",
+                &format!("sobre o {t}\ne o {}", t.to_lowercase()),
+                false
+            )]),
+        )
+        .com(
+            RELEASES,
+            200,
+            json!([release(
+                5,
+                "v1",
+                "r",
+                json!([arquivo(9, &arquivo_com_termo, 4)])
+            )]),
+        )
+        .baixa(&asset(9), b"PK\x03\x04".to_vec());
+    let r = rodar(f, None, lista(&[&t]));
+    let v = achados(&r);
+    let locais: Vec<&str> = v.iter().map(|(_, l, _)| l.as_str()).collect();
+    // Sem Gitleaks a tag não foi conferida para segredo: o Release sai pelo id.
+    assert_eq!(locais, ["issues/12", "releases/5"], "{v:?}");
+    for (regra, _, evidencia) in &v {
+        assert_eq!(regra, "github-content.private-term");
+        assert!(evidencia.contains("https://github.com/dono/repo/"));
+    }
+    assert!(v[0].2.contains("2 lines"), "{}", v[0].2);
+    assert!(
+        r.avaliacao
+            .criticas
+            .iter()
+            .all(|c| c.nivel == repoguard::modelo::Nivel::Alto
+                && c.categoria == repoguard::modelo::Categoria::Publicacao)
+    );
+    assert_eq!(r.avaliacao.pode_publicar, Some(PodePublicar::Nao));
+    assert_eq!(r.avaliacao.codigo_saida, 1);
+    // O nome com o termo sai pelo id.
+    let conferir = conferir(&r);
+    assert!(conferir.contains("releases/assets/9"), "{conferir}");
+    for s in saidas(&r) {
+        assert!(!s.to_lowercase().contains(&t.to_lowercase()), "{s}");
+    }
+}
+
+fn conferir(r: &Relatorio) -> String {
+    r.conferir_a_mao
+        .iter()
+        .map(|c| {
+            format!(
+                "{} | {}\n",
+                c.o_que.em(Idioma::En),
+                repoguard::i18n::t(Idioma::En, &c.motivo)
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_tag_so_vai_no_link_quando_as_duas_buscas_nao_a_pegaram() {
+    let Some(bin) = gitleaks("a_tag_so_vai_no_link") else {
+        return;
+    };
+    let (valor, t) = (segredo(4), termo());
+    let tag_termo = format!("v-{t}");
+    let f = Falso::vazio()
+        .com(
+            RELEASES,
+            200,
+            json!([
+                release(1, "v1.2.0", &format!("token: {valor}"), json!([])),
+                release(2, &valor, "r", json!([arquivo(7, "SHA256SUMS", 2)])),
+                release(3, &tag_termo, "r", json!([])),
+                release(
+                    4,
+                    "v3",
+                    "r",
+                    json!([
+                        arquivo(8, &format!("{valor}.zip"), 4),
+                        arquivo(9, "app.zip", 4),
+                        arquivo(10, "<b>x.zip", 4)
+                    ])
+                ),
+            ]),
+        )
+        .baixa(&asset(7), format!("{t}\n"))
+        .baixa(&asset(8), b"PK\x03\x04".to_vec())
+        .baixa(&asset(9), b"PK\x03\x04".to_vec())
+        .baixa(&asset(10), b"PK\x03\x04".to_vec());
+    let r = rodar(f, Some(bin), lista(&[&t]));
+    let v = achados(&r);
+    let locais: Vec<(&str, &str)> = v
+        .iter()
+        .map(|(regra, l, _)| (regra.as_str(), l.as_str()))
+        .collect();
+    let (s, p) = ("github-content.secret", "github-content.private-term");
+    assert_eq!(
+        locais,
+        [
+            (p, "releases/3"),
+            (p, "releases/assets/7"),
+            (s, "releases/2"),
+            (s, "releases/tag/v1.2.0"),
+            (s, "releases/tag/v3"),
+        ],
+        "{v:?}\n{}",
+        nao_verificados(&r)
+    );
+    // O arquivo do Release de tag escondida aponta para a lista de Releases.
+    let do_arquivo = v.iter().find(|a| a.1 == "releases/assets/7").unwrap();
+    assert!(
+        do_arquivo
+            .2
+            .contains("https://github.com/dono/repo/releases:")
+            || do_arquivo
+                .2
+                .contains("https://github.com/dono/repo/releases "),
+        "{}",
+        do_arquivo.2
+    );
+    let c = conferir(&r);
+    assert!(c.contains("app.zip"), "{c}");
+    assert!(
+        c.contains("releases/assets/8") && c.contains("releases/assets/10"),
+        "{c}"
+    );
+    assert!(!c.contains("<b>"), "{c}");
+    for s in saidas(&r) {
+        assert!(
+            !s.contains(&valor) && !s.to_lowercase().contains(&t.to_lowercase()),
+            "{s}"
+        );
+    }
+}
+
+#[test]
+fn sem_lista_privada() {
+    let r = rodar(um_de_cada("limpo"), None, None);
+    let n = nao_verificados(&r);
+    assert!(n.contains("github-content | owner-denylist.yml"), "{n}");
+    assert_eq!(r.avaliacao.pode_publicar, Some(PodePublicar::NaoVerificado));
+    assert_eq!(r.avaliacao.codigo_saida, 2);
+
+    // Só a lista falta: o lado de publicação fica sem verificar, a segurança não.
+    let Some(bin) = gitleaks("sem_lista_privada") else {
+        return;
+    };
+    for denylist in [None, lista(&[])] {
+        let r = rodar(um_de_cada("limpo"), Some(bin.clone()), denylist);
+        assert_eq!(r.avaliacao.codigo_saida, 2, "{}", nao_verificados(&r));
+        assert_eq!(r.avaliacao.pode_publicar, Some(PodePublicar::NaoVerificado));
+        assert_eq!(
+            r.avaliacao.veredito,
+            repoguard::politica::Veredito::Seguro,
+            "{}",
+            nao_verificados(&r)
+        );
+    }
+    // Em repositório privado, como no `personal-data`: item para conferir, código 0.
+    let privado = json!({"visibility": "private", "private": true, "default_branch": "main"});
+    let r = rodar(um_de_cada("limpo").com("", 200, privado), Some(bin), None);
+    assert_eq!(r.avaliacao.codigo_saida, 0, "{}", nao_verificados(&r));
+    assert!(conferir(&r).contains("owner-denylist.yml"));
+    assert_eq!(r.avaliacao.veredito, repoguard::politica::Veredito::Seguro);
+}
+
+#[test]
+fn sem_gitleaks() {
+    for f in [um_de_cada("limpo"), Falso::vazio()] {
+        let r = rodar(f, None, lista(&["nada-disso"]));
+        let n = nao_verificados(&r);
+        assert!(n.contains("secret search") && n.contains("gitleaks"), "{n}");
+        assert_eq!(r.avaliacao.codigo_saida, 2);
+        assert_ne!(r.avaliacao.veredito, repoguard::politica::Veredito::Seguro);
+    }
+    // Gitleaks que não roda também não vira `ok`.
+    let r = rodar(
+        um_de_cada("limpo"),
+        Some(PathBuf::from("nao-existe-gitleaks")),
+        lista(&["nada-disso"]),
+    );
+    let n = nao_verificados(&r);
+    assert!(n.contains("secret search"), "{n}");
+    assert_eq!(r.avaliacao.codigo_saida, 2);
+}
+
+#[test]
+fn repositorio_sem_conteudo_sai_ok() {
+    let Some(bin) = gitleaks("repositorio_sem_conteudo") else {
+        return;
+    };
+    let r = rodar(Falso::vazio(), Some(bin), lista(&["nada-disso"]));
+    assert_eq!(r.avaliacao.codigo_saida, 0, "{}", nao_verificados(&r));
+    assert!(r.avaliacao.criticas.is_empty());
+    assert!(r.conferir_a_mao.is_empty(), "{}", conferir(&r));
+    let json: serde_json::Value = serde_json::from_str(&renderizar(&r, Formato::Json)).unwrap();
+    assert_eq!(json["github"]["validated"], true);
+    let nota = json["github"]["note"].as_str().unwrap();
+    assert!(
+        nota.contains("dono/repo") && nota.contains("settings were not checked"),
+        "{nota}"
+    );
+    assert_eq!(json["coverage"]["history"], "not_scanned");
+    let texto = renderizar(&r, Formato::Texto);
+    assert!(texto.contains("`github content` reads only"), "{texto}");
+}
+
+#[test]
+fn o_que_ficou_de_fora_vira_um_nao_verificado_que_pesa_em_todo_perfil() {
+    let Some(bin) = gitleaks("o_que_ficou_de_fora") else {
+        return;
+    };
+    let f = || Falso::vazio().com(RUNS, 200, runs(&[], 60));
+    let d = tempfile::tempdir().unwrap();
+    for perfil in ["poc", "standard", "production"] {
+        std::fs::write(
+            d.path().join(".repoguard.yml"),
+            format!("profile: {perfil}\n"),
+        )
+        .unwrap();
+        let r = rodar_em(d.path(), f(), Some(bin.clone()), lista(&["nada-disso"])).0;
+        let n = nao_verificados(&r);
+        assert_eq!(r.avaliacao.nao_verificados.len(), 1, "{n}");
+        assert!(
+            n.contains("60 items") && n.contains("actions-log=60"),
+            "{n}"
+        );
+        assert_eq!(r.avaliacao.codigo_saida, 2, "{perfil}");
+        assert_eq!(
+            r.avaliacao.veredito,
+            repoguard::politica::Veredito::NaoVerificado,
+            "{perfil}"
+        );
+    }
+    // Um waiver de `github-content` aceita.
+    std::fs::write(
+        d.path().join(".repoguard.yml"),
+        "profile: poc\nwaivers:\n  - id: github-content\n    scope: repository\n    reason: conferido à mão\n    author: dono\n    expires_on: 2027-01-01\n",
+    )
+    .unwrap();
+    let r = rodar_em(d.path(), f(), Some(bin), lista(&["nada-disso"])).0;
+    assert_eq!(r.avaliacao.codigo_saida, 0, "{}", nao_verificados(&r));
+    assert_eq!(r.avaliacao.nao_verificados_aceitos.len(), 1);
+}
+
+#[test]
+fn pasta_temporaria_e_apagada() {
+    let base = || {
+        Falso::vazio()
+            .com(
+                RELEASES,
+                200,
+                json!([release(5, "v1", "r", json!([arquivo(9, "a.txt", 2)]))]),
+            )
+            .baixa(&asset(9), "a\n")
+    };
+    let apagada = |registro: &Registro| {
+        let d = registro.destinos.lock().unwrap();
+        assert_eq!(d.len(), 1, "o arquivo foi baixado");
+        let area = d[0].parent().unwrap();
+        assert!(
+            area.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with(".repoguard-conteudo-"),
+            "{}",
+            area.display()
+        );
+        assert!(!area.exists(), "{}", area.display());
+    };
+    let d = tempfile::tempdir().unwrap();
+    // Gitleaks que não roda.
+    let (r, registro) = rodar_em(
+        d.path(),
+        base(),
+        Some(PathBuf::from("nao-existe-gitleaks")),
+        None,
+    );
+    assert_eq!(r.avaliacao.codigo_saida, 2);
+    apagada(&registro);
+    // Pânico no meio da coleta, depois de um download.
+    let privado_com_dois = base().com(
+        RELEASES,
+        200,
+        json!([release(
+            5,
+            "v1",
+            "r",
+            json!([arquivo(9, "a.txt", 2), arquivo(10, "b.txt", 2)])
+        )]),
+    );
+    let (r, registro) = rodar_em(d.path(), privado_com_dois.panico(&asset(10)), None, None);
+    let n = nao_verificados(&r);
+    assert!(n.contains("panicked"), "{n}");
+    assert_eq!(r.avaliacao.codigo_saida, 2);
+    apagada(&registro);
+    // Sucesso.
+    if let Some(bin) = gitleaks("pasta_temporaria_e_apagada") {
+        let (_, registro) = rodar_em(d.path(), base(), Some(bin), lista(&["nada-disso"]));
+        apagada(&registro);
+    }
+}
+
+#[test]
+fn waiver_de_um_item_nao_cobre_os_outros() {
+    let t = termo();
+    let f = Falso::vazio().com(
+        COMENTARIOS,
+        200,
+        json!([comentario(34, 12, &t), comentario(35, 12, &t)]),
+    );
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(
+        d.path().join(".repoguard.yml"),
+        "waivers:\n  - id: github-content.private-term\n    file: issues/12#issuecomment-34\n    reason: citação pública\n    author: dono\n    expires_on: 2027-01-01\n",
+    )
+    .unwrap();
+    let (r, _) = rodar_em(d.path(), f, None, lista(&[&t]));
+    let estados: Vec<(String, bool)> = r
+        .avaliacao
+        .criticas
+        .iter()
+        .map(|c| {
+            (
+                c.critica.local.arquivo.clone().unwrap(),
+                matches!(c.estado, EstadoCritica::Aceita { .. }),
+            )
+        })
+        .collect();
+    assert_eq!(r.avaliacao.criticas.len(), 2, "{estados:?}");
+    assert!(estados.contains(&("issues/12#issuecomment-34".to_string(), true)));
+    assert!(estados.contains(&("issues/12#issuecomment-35".to_string(), false)));
+}
+
+#[test]
+fn historico_de_edicoes_e_item_para_conferir() {
+    let r = rodar(um_de_cada("x"), None, lista(&["nada-disso"]));
+    let c = conferir(&r);
+    assert!(c.contains("edit history"), "{c}");
+    // Não baixa o veredito de quem está limpo.
+    if let Some(bin) = gitleaks("historico_de_edicoes") {
+        let r = rodar(um_de_cada("x"), Some(bin), lista(&["nada-disso"]));
+        assert_eq!(
+            r.avaliacao.veredito,
+            repoguard::politica::Veredito::Seguro,
+            "{}",
+            nao_verificados(&r)
+        );
+        assert_eq!(r.avaliacao.codigo_saida, 0, "{}", nao_verificados(&r));
+    }
+}
+
+#[test]
+fn repositorio_que_nao_le_e_igual_ao_github_check() {
+    // 404 sem prova de que não existe.
+    let f = Falso::vazio().com("", 404, json!({"message": "Not Found"}));
+    let (r, registro) = {
+        let d = tempfile::tempdir().unwrap();
+        rodar_em(d.path(), f, None, None)
+    };
+    let n = nao_verificados(&r);
+    assert!(n.contains("github-content"), "{n}");
+    assert_eq!(r.avaliacao.codigo_saida, 2);
+    assert!(!registro.pediu(RELEASES));
+    let json: serde_json::Value = serde_json::from_str(&renderizar(&r, Formato::Json)).unwrap();
+    assert_eq!(json["github"]["validated"], false);
+    assert!(
+        json["github"]["note"]
+            .as_str()
+            .unwrap()
+            .contains("does not exist or the token cannot see it")
+    );
+}
+
+#[test]
+fn waiver_do_conteudo_nao_e_invalido_nos_outros_comandos() {
+    let d = tempfile::tempdir().unwrap();
+    std::fs::write(
+        d.path().join(".repoguard.yml"),
+        "waivers:\n  - id: github-content.secret\n    file: issues/12\n    reason: exemplo\n    author: dono\n    expires_on: 2027-01-01\n  - id: github-content\n    scope: repository\n    reason: conferido\n    author: dono\n    expires_on: 2027-01-01\n",
+    )
+    .unwrap();
+    let cfg = repoguard::config::carregar_config(d.path()).unwrap();
+    let a = repoguard::politica::avaliar(
+        &[],
+        repoguard::modelo::Perfil::Padrao,
+        repoguard::modelo::Visibilidade::Publica,
+        &cfg,
+        None,
+        hoje(),
+    );
+    assert!(
+        !a.criticas
+            .iter()
+            .any(|c| c.critica.regra.starts_with("waivers.")),
+        "{:?}",
+        a.criticas
+            .iter()
+            .map(|c| &c.critica.regra)
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn lista_recusada_sai_no_relatorio() {
+    let f = Falso::vazio().com(
+        COMENTARIOS,
+        403,
+        json!({"message": "Resource not accessible"}),
+    );
+    let r = rodar(f, None, lista(&["nada-disso"]));
+    let n = nao_verificados(&r);
+    assert!(n.contains("GitHub content: issues/comments |"), "{n}");
+    assert_eq!(r.avaliacao.codigo_saida, 2);
+}

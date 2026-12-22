@@ -1,26 +1,37 @@
 //! Orquestração do `scan`: junta configuração, escopo, stacks, validadores e política num relatório.
 
+use crate::area_temporaria::{DonoDaArea, pasta_no_relatorio};
 use crate::conectores;
+use crate::conectores::conteudo_github::{self, Conteudo};
+use crate::conectores::github::alvo::Alvo;
 use crate::conectores::github::{self, Acesso, Preparado};
-use crate::config::{ErroConfig, carregar_config, carregar_denylist};
+use crate::conectores::segredos;
+use crate::config::{Denylist, ErroConfig, carregar_config, carregar_denylist};
 use crate::escopo::{Escopo, EstadoHistorico, descobrir_raiz, montar_escopo};
+use crate::ferramentas;
 use crate::ferramentas::checagem::{FerramentaAusente, checar};
 use crate::i18n::{Idioma, Msg, msg, t};
+use crate::materializar::limpar_pastas_velhas;
 use crate::modelo::{ConferirAMao, Perfil, Texto, VALIDADOR_ESCOPO, Visibilidade};
 use crate::politica::{LimiteFalha, avaliar, avaliar_com_ignorados};
 use crate::relatorio::{CoberturaEscopo, Relatorio};
 use crate::stack::{self, Stack};
 use crate::validador::{
-    Aplicabilidade, Contexto, VALIDADORES_ESPERADOS, Validador, aplicabilidade, executar_todos,
+    Aplicabilidade, Contexto, EstadoValidador, VALIDADORES_ESPERADOS, Validador, aplicabilidade,
+    executar_todos,
 };
 use chrono::NaiveDate;
 use std::collections::HashSet;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 const TEMPO_LIMITE: Duration = Duration::from_secs(120);
+/// Tempo-limite do `github content` (os downloads param aos 8 minutos).
+pub const TEMPO_LIMITE_CONTEUDO: Duration = Duration::from_secs(600);
+/// Idade a partir da qual uma pasta de downloads deixada por uma execução interrompida é apagada.
+const IDADE_PASTA_VELHA: Duration = Duration::from_secs(3600);
 
 #[derive(Clone, Debug)]
 pub struct OpcoesScan {
@@ -263,6 +274,149 @@ pub fn executar_github_check(
         .filter(|r| r.id == github::ID)
         .collect();
     github::ajustar_como_resolver(&mut resultados, como_github);
+    let mut avaliacao = avaliar(&resultados, perfil, visibilidade, &cfg, o.fail_on, hoje);
+    if !validado && o.fail_on != Some(LimiteFalha::Nunca) {
+        avaliacao.codigo_saida = avaliacao.codigo_saida.max(2);
+    }
+    let conferir_a_mao = resultados
+        .iter()
+        .flat_map(|r| r.conferir_a_mao.iter().cloned())
+        .collect();
+    Ok(Relatorio {
+        versao_repoguard: env!("CARGO_PKG_VERSION").to_string(),
+        perfil,
+        visibilidade,
+        visibilidade_informada,
+        avaliacao_parcial: vec![],
+        stacks: vec![],
+        cobertura,
+        ignorados: vec![],
+        resultados,
+        avaliacao,
+        nota_github: nota,
+        conferir_a_mao,
+        observacoes,
+        ferramentas_ausentes: vec![],
+        config: cfg,
+        idioma: o.idioma,
+    })
+}
+
+/// O Gitleaks e a lista privada do `github content`: os da máquina, ou os que um teste injeta.
+pub struct RecursosDoConteudo {
+    pub gitleaks: Option<PathBuf>,
+    pub denylist: Option<Denylist>,
+}
+
+/// O `github content`: o que o repositório publica fora do Git, num relatório como o do `github check`.
+pub fn executar_github_content(
+    o: &OpcoesGithub,
+    runs: u32,
+    hoje: NaiveDate,
+    acesso: &dyn Fn() -> Acesso,
+) -> Result<Relatorio, ErroScan> {
+    let recursos = RecursosDoConteudo {
+        gitleaks: segredos::gitleaks().and_then(ferramentas::localizar),
+        denylist: carregar_denylist()?,
+    };
+    executar_github_content_com(o, runs, hoje, acesso, recursos)
+}
+
+/// Como `executar_github_content`, com o Gitleaks e a lista privada dados por quem chama.
+pub fn executar_github_content_com(
+    o: &OpcoesGithub,
+    runs: u32,
+    hoje: NaiveDate,
+    acesso: &dyn Fn() -> Acesso,
+    recursos: RecursosDoConteudo,
+) -> Result<Relatorio, ErroScan> {
+    let raiz = descobrir_raiz(&o.pasta).map_err(ErroScan::Escopo)?;
+    let cfg = carregar_config(&raiz)?;
+    let alvo = o.alvo.clone().or_else(|| cfg.github_repo.clone());
+    let Preparado {
+        validador,
+        mut nota,
+        visibilidade: vis_api,
+    } = github::etapa(alvo.as_deref(), acesso).map_err(ErroScan::Github)?;
+    let alvo = alvo
+        .as_deref()
+        .map(Alvo::ler)
+        .transpose()
+        .map_err(ErroScan::Github)?;
+    let (visibilidade, visibilidade_informada, obs) =
+        visibilidade_efetiva(o.visibilidade, cfg.visibilidade, vis_api);
+    let perfil = o.perfil.or(cfg.perfil).unwrap_or(Perfil::Padrao);
+    let mut observacoes: Vec<Msg> = obs.into_iter().collect();
+    if let (Some(flag), Some(configurado)) = (o.perfil, cfg.perfil)
+        && posto(flag) < posto(configurado)
+    {
+        observacoes.push(msg::scan_profile_downgraded(
+            nome_perfil(configurado),
+            nome_perfil(flag),
+        ));
+    }
+    let escopo = Escopo::vazio(raiz);
+    let mut cobertura = CoberturaEscopo::de(&escopo);
+    cobertura.historico = "not_scanned";
+    let validado = validador.is_some();
+    let como_github = validador
+        .as_ref()
+        .filter(|g| g.falhou())
+        .map(|g| g.como_resolver().clone());
+
+    let mut dono = None;
+    let mut lista: Vec<Box<dyn Validador>> = Vec::new();
+    let mut nota_de_leitura = None;
+    if let (Some(g), Some(alvo)) = (&validador, &alvo) {
+        let lido = g.repositorio().map(|r| r.visibilidade.clone());
+        let area = match &lido {
+            Ok(v) => {
+                nota_de_leitura = Some(msg::github_content_read(alvo, v));
+                limpar_pastas_velhas(&std::env::temp_dir(), SystemTime::now(), IDADE_PASTA_VELHA);
+                match DonoDaArea::criar_com_prefixo(".repoguard-conteudo-") {
+                    Ok(d) => Ok(dono.insert(d).area()),
+                    Err(e) => Err(msg::github_content_temp_folder_failed(e)),
+                }
+            }
+            Err(m) => Err((*m).clone()),
+        };
+        let (cliente, token) = g.acesso();
+        lista.push(Box::new(Conteudo {
+            cliente,
+            token,
+            alvo: lido.map(|_| alvo.clone()).map_err(Clone::clone),
+            runs,
+            area,
+            gitleaks: recursos.gitleaks,
+        }));
+    }
+    let ctx = Arc::new(Contexto {
+        escopo,
+        stacks: vec![],
+        perfil,
+        visibilidade,
+        config: cfg.clone(),
+        denylist: recursos.denylist,
+    });
+    let mut resultados: Vec<_> = executar_todos(lista, ctx, TEMPO_LIMITE_CONTEUDO)
+        .into_iter()
+        .filter(|r| r.id == conteudo_github::ID)
+        .collect();
+    if let Some(p) = dono.and_then(DonoDaArea::encerrar) {
+        observacoes.push(msg::github_content_temp_folder_left(pasta_no_relatorio(&p)));
+    }
+    github::ajustar_como_resolver_de(conteudo_github::ID, &mut resultados, como_github);
+    // Sem a consulta inicial, vale a nota dela.
+    if let (Some(lido), Some(alvo)) = (nota_de_leitura, &alvo) {
+        let rodou = resultados
+            .iter()
+            .any(|r| matches!(r.estado, EstadoValidador::Ok | EstadoValidador::ComCriticas));
+        nota = if rodou {
+            lido
+        } else {
+            msg::github_not_validated_failed(alvo)
+        };
+    }
     let mut avaliacao = avaliar(&resultados, perfil, visibilidade, &cfg, o.fail_on, hoje);
     if !validado && o.fail_on != Some(LimiteFalha::Nunca) {
         avaliacao.codigo_saida = avaliacao.codigo_saida.max(2);

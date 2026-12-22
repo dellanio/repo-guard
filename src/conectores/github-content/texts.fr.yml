@@ -15,3 +15,28 @@ messages:
   github-content.redirect_refused: "le téléchargement a été redirigé vers un hôte qui n'est ni celui des téléchargements ni celui des journaux de GitHub ; la redirection n'a pas été suivie"
   github-content.download_failed: "un téléchargement n'a pas pu aboutir : {error}"
   github-content.fix_retry: "relancez la commande ; si cela se répète, vérifiez ce contenu à la main"
+  github-content.ev_secret:
+    one: "secret trouvé par la règle {rule} de gitleaks dans {kind} {link} : {count} ligne"
+    other: "secret trouvé par la règle {rule} de gitleaks dans {kind} {link} : {count} lignes"
+  github-content.ev_term:
+    one: "terme de la liste privée dans {kind} {link} : {count} ligne"
+    other: "terme de la liste privée dans {kind} {link} : {count} lignes"
+  github-content.secret_search: "recherche de secrets"
+  github-content.fix_gitleaks: "lancez `repoguard doctor --install`, puis relancez la commande"
+  github-content.text_search: "les textes téléchargés"
+  github-content.unread_text: "un texte téléchargé n'a pas pu être lu dans le dossier temporaire"
+  github-content.left_out:
+    one: "{count} élément laissé de côté"
+    other: "{count} éléments laissés de côté"
+  github-content.left_out_reason: "non lus à cause d'une limite, du temps ou d'une erreur : {kinds}"
+  github-content.fix_left_out: "augmentez `--runs` (jusqu'à 1000) ou `public_releases` (jusqu'à 100), ou vérifiez-les à la main ; un waiver avec `id: github-content` l'accepte"
+  github-content.files_not_read:
+    one: "{count} fichier de Release non lu : compressé ou binaire"
+    other: "{count} fichiers de Release non lus : compressés ou binaires"
+  github-content.open_files: "ouvrez-les et vérifiez-les à la main : {names}"
+  github-content.edit_history_area: "historique de modifications des issues, pull requests, commentaires et Releases"
+  github-content.edit_history: "GitHub peut conserver les versions antérieures d'un élément modifié, que cette commande ne lit pas : vérifiez à la main les éléments modifiés"
+  github-content.read: "Contenu GitHub lu : {repository} (visibilité {visibility}) ; les paramètres du dépôt n'ont pas été vérifiés"
+  github-content.history_not_scanned: "dépôt local non analysé : `github content` ne lit que ce que GitHub publie hors de Git"
+  github-content.temp_folder_failed: "impossible de créer le dossier temporaire : {error}"
+  github-content.temp_folder_left: "le dossier temporaire {folder} n'a pas pu être supprimé ; supprimez-le à la main"
