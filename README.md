@@ -4,7 +4,7 @@
 
 # repo-guard (repoguard)
 
-**A local pre-publication security and privacy gate for Git repositories: secrets and history, forbidden files, secure defaults, risky code patterns, GitHub Actions, dependencies and licenses, personal data, authors and AI traces, invisible characters, hidden metadata, privacy policy, Android source and published APK/AAB, and GitHub repository settings, in one verdict**
+**A local pre-publication security and privacy gate for Git repositories: secrets and history, forbidden files, secure defaults, risky code patterns, GitHub Actions, dependencies and licenses, package sources and hashes, personal data, authors and AI traces, invisible characters, hidden metadata, privacy policy, Android source and published APK/AAB, and GitHub repository settings, in one verdict**
 
 [![Release](https://img.shields.io/github/v/release/dellanio/repo-guard?style=flat)](https://github.com/dellanio/repo-guard/releases)
 [![CI](https://github.com/dellanio/repo-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/dellanio/repo-guard/actions/workflows/ci.yml)
@@ -14,7 +14,7 @@
 [![Binary](https://img.shields.io/badge/Binary-Single%20executable-success.svg?style=flat)](#-download--getting-started)
 [![Scan](https://img.shields.io/badge/Scan-100%25%20offline-blue.svg?style=flat)](#-security--privacy-model)
 [![License](https://img.shields.io/badge/License-Apache--2.0-green.svg?style=flat)](LICENSE)
-[![Checks](https://img.shields.io/badge/Checks-118%20rules%20%C2%B7%2023%20connectors-6f42c1.svg?style=flat)](#at-a-glance)
+[![Checks](https://img.shields.io/badge/Checks-124%20rules%20%C2%B7%2024%20connectors-6f42c1.svg?style=flat)](#at-a-glance)
 
 *Run it before you push, before you open the repository to the public, or in CI. repo-guard reads the repository, never runs anything from it, and tells you whether it is safe to publish.*
 
@@ -45,7 +45,7 @@ Each of these needs a different tool, a different configuration and a different 
 
 **repo-guard** (`repoguard`) is a single command-line binary that runs a set of checks against a repository and answers one question: **can this be published?**
 
-repo-guard ships **23 connectors and 118 rules** behind three commands: `repoguard scan` (the repository, offline), `repoguard github check` (the repository's settings on GitHub) and `repoguard artifact check` (published APK and AAB files).
+repo-guard ships **24 connectors and 124 rules** behind three commands: `repoguard scan` (the repository, offline), `repoguard github check` (the repository's settings on GitHub) and `repoguard artifact check` (published APK and AAB files).
 
 1. **It inspects everything Git keeps:** the current tree, every commit in the history and the Git Notes.
 2. **It runs native checks and pinned external scanners** (Gitleaks, Opengrep, Safe Anything, zizmor, actionlint and OSV-Scanner), each one isolated, offline and with a time limit.
@@ -166,6 +166,7 @@ Each finding has a rule id, a severity, an explanation (`why`), a fix (`how_to_f
 | [`patterns`](#patterns-risky-patterns-safe-anything-121) | Risky patterns in code and configuration | Safe Anything 1.2.1 | always | 1 |
 | [`actions`](#actions-github-actions-workflows-zizmor-1331-and-actionlint-1712) | Unpinned actions, script injection, risky triggers, broad permissions | native + zizmor 1.33.1, actionlint 1.7.12 | GitHub Actions workflows detected | 9 |
 | [`dependencies`](#dependencies-known-vulnerabilities-osv-scanner-271) | Known vulnerabilities and malicious packages in lockfiles (offline OSV database) | OSV-Scanner 2.7.1 | always | 2 |
+| [`supply-chain`](#supply-chain-where-dependencies-come-from-no-external-tool) | Insecure or unknown package sources, unpinned Git dependencies, missing hashes, unverified Gradle Wrapper and install scripts | native | always | 6 |
 | [`licenses`](#licenses-licenses-no-external-tool) | Missing project license, incompatible dependency licenses, assets without notice | native | always | 6 |
 | [`personal-data`](#personal-data-personal-data-and-infrastructure-footprint-no-external-tool) | Tax IDs, e-mails, phones, private IPs, user paths and private denylist terms | native | always | 8 |
 | [`authors`](#authors-commit-authors-no-external-tool) | Personal e-mails of commit authors, committers and taggers | native | public repos only (`--public`) | 1 |
@@ -180,7 +181,7 @@ Each finding has a rule id, a severity, an explanation (`why`), a fix (`how_to_f
 | [`github`](#github-github-repository-settings-github-rest-api) | Branch protection, secret scanning, Dependabot, Actions token, rulesets, inventory | native (GitHub REST API) | `github check`, `scan --github` | 18 |
 | [`android-artifact`](#android-artifact-published-apk-and-aab-no-external-tool-apksigner-optional) | Debug certificate, debuggable flag and weak signature in published APK and AAB | native (`apksigner` optional) | `artifact check`, `scan --github` | 6 |
 
-**Total: 23 connectors, 118 rules.**
+**Total: 24 connectors, 124 rules.**
 
 `actions.zizmor.*`, `patterns.*` and `dependencies.cve` are families: their concrete rule ids come from the external tool (zizmor, Safe Anything, OSV-Scanner), so the count above lists each family once. `github.inventory.*` is a family too.
 
@@ -252,6 +253,7 @@ Reads nginx, Apache, HAProxy, Caddy and Traefik configuration, `go.mod`, `go.wor
 - **Disabled check:** `id: <connector>` and `scope: repository`.
 - **Ignored files:** `id: scope` and `folder`, `file` or `scope: repository`. Every hidden path must be covered.
 - **Vulnerable dependency:** `dependencies.cve` reports each vulnerable package as its own finding. The waiver needs `package` and `vulnerability` and covers only them. On the command line, use `--package` and `--vulnerability` with `waiver add`.
+- **Source of a dependency:** `supply-chain.insecure-source`, `.unknown-source`, `.unpinned-git` and `.wrapper-unverified` waivers need `host`, exactly as shown in the evidence (only the host: no scheme, path, port or `*`), and cover only that host. On the command line, use `--host` with `waiver add`. The waiver accepts every package of that host in that scope. A finding with no host, or for an official-registry address of another package, cannot be waived: fix the file.
 
 ```yaml
 waivers:
@@ -270,6 +272,12 @@ waivers:
     package: example-package
     vulnerability: GHSA-xxxx-xxxx-xxxx
     reason: No fixed version yet
+    author: your-name
+    expires_on: 2027-03-01
+  - id: supply-chain.unknown-source   # one host
+    file: package-lock.json
+    host: npm.example.com
+    reason: Company mirror
     author: your-name
     expires_on: 2027-03-01
 ```
@@ -318,6 +326,23 @@ Runs the manifest's OSV-Scanner with `--offline` on a copy that holds only the l
 |---|:---:|---|
 | `dependencies.cve` | from the source | A dependency with a known vulnerability in the OSV database. |
 | `dependencies.outdated-database` | 🔵 | An offline vulnerability database older than 7 days. |
+
+#### `supply-chain`: where dependencies come from (no external tool)
+
+Reads, without the network and without running anything, the lockfiles of npm (`package-lock.json` and `npm-shrinkwrap.json` v2 and v3, `pnpm-lock.yaml` 5, 6 and 9), Cargo (`Cargo.lock`), Composer (`composer.lock`) and pip (`requirements*.txt`), the repository and `apply from` addresses in every `*.gradle` and `*.gradle.kts` file, the Gradle Wrapper and the project's `package.json` files. Only the working tree is read. The evidence is the host, a count and package names, never the URL. Findings are grouped: one per file and host for insecure and unknown sources (in Gradle, one per declaration), one per file for missing hashes and install scripts. What this check does not understand the way the package manager reads it (another lockfile format, an unknown line or option in `requirements*.txt`, an unknown top-level section in `pnpm-lock.yaml`, an unknown table in `Cargo.lock`, an unknown field inside a pnpm `resolution`, YAML anchors or merge keys, a source without a readable host, a Gradle address that is not a literal, a lone carriage return in a Gradle file, a project folder listed in an npm or pnpm lockfile without a `package.json` (a pnpm folder may have `package.yaml` or `package.json5`), a file over the size limit, which is 8 MiB for `Cargo.lock`) is `not_verified`, so a repository that uses it exits with code 2. Other unknown fields are ignored: in the JSON lockfiles (npm, Composer), in the package, snapshot and importer entries of `pnpm-lock.yaml`, in the `[[package]]` entries of `Cargo.lock`, as single-value top-level keys of those two files and as keys of the Wrapper properties.
+
+Limits: versions are not compared with the manifest; an alias to another package of the official registry is accepted when the root, a workspace or an override declares it, and one declared only inside the lockfile (a dependency of a dependency) is listed for manual review, not reported (except the `-cjs` names of `string-width`, `strip-ansi` and `wrap-ansi`); commits of a fork reached through the original repository's address are not told apart (npm, pnpm, Cargo, Composer); in a mirror address without `/-/` the path is not compared with the package name; in npm v2 lockfiles the legacy `dependencies` section is not read; in pnpm, a `link:` to a folder outside the repository is accepted; in Composer, a `dist` and a `source` on different Git hosts in a Packagist package are listed for manual review, but when both are changed to the same other repository nothing is reported, the path of the download address is not compared with the package name, and the `extra` section that plugins read is not checked; in Gradle, `sourceControl` is not read, a `publishing` block that wraps `project.repositories` hides it, a helper function that receives the address as an argument (`addRepo("…")`) is not followed, an address held in a variable and assigned to a repository outside `repositories` (`r.url = address`) is not seen, and in an `x.apply { }` block or one inside `publishing`, only a `from` with a literal address is checked.
+
+A company mirror or an extra repository such as JitPack is legitimate: accept that host with a waiver ([`--host`](#loose-suppressions-and-waivers-exceptions-under-control)).
+
+| Rule | Severity | Objective |
+|---|:---:|---|
+| `supply-chain.insecure-source` | 🟠 | A package or repository downloaded over `http`, `ftp`, `svn` or `git` without TLS, or a Gradle repository with `allowInsecureProtocol`. |
+| `supply-chain.unknown-source` | 🟡 | A source that is not the official registry of the ecosystem. |
+| `supply-chain.unpinned-git` | 🟡 | A Git dependency that does not point to a commit. |
+| `supply-chain.missing-integrity` | 🟡 | A dependency recorded without a hash (in pip, `==` without `--hash`). |
+| `supply-chain.wrapper-unverified` | 🟡 | A Gradle Wrapper without `distributionSha256Sum`, or with a distribution from another host. |
+| `supply-chain.install-script` | 🔵 | A package or the project itself that runs a script on install (`preinstall`, `install`, `postinstall`). |
 
 #### `licenses`: licenses (no external tool)
 
@@ -700,6 +725,8 @@ repoguard waiver add --rule hygiene.missing-security-md --repository-scope --rea
 
 # Exception for one vulnerable dependency (package and vulnerability are required)
 repoguard waiver add --rule dependencies.cve --file package-lock.json --package example-package --vulnerability GHSA-xxxx-xxxx-xxxx --reason "No fixed version yet" --author "your-name" --expires-on 2027-03-01
+# Exception for one host of a dependency source (--host is required)
+repoguard waiver add --rule supply-chain.unknown-source --file package-lock.json --host npm.example.com --reason "Company mirror" --author "your-name" --expires-on 2027-03-01
 
 # Show installed and missing tools, the denylist, and the effective profile and visibility
 repoguard doctor
@@ -840,6 +867,7 @@ The tests that run the real tools (Gitleaks, Opengrep, Safe Anything, zizmor, ac
   - `personal-data`, `ai-traces` and `hidden-text` still do not read files over 5 MiB, so such a file keeps the scan `not_verified` even when `metadata` read it.
   - `metadata` stops after 100 seconds, keeps what it found and reports the rest as not verified.
 - `hidden-text` reads the working tree, staged content and commit and annotated tag messages only: it does not read the files of past commits or Git Notes, so a character removed in a later commit is not reported. A binary file (a NUL byte in its first 8 KB, or anywhere in a file that is not valid UTF-8; UTF-16 with a byte order mark is read) is not checked, and files over 5 MiB are reported as not verified. Short runs of variation selectors (up to 7) and joiners outside Latin letters are not reported, so data can still be hidden that way.
+- `supply-chain` reads the working tree only, not history. Lockfiles with no reader here (`yarn.lock`, `bun.lock`, `poetry.lock`, `uv.lock`, `Pipfile.lock`, `pdm.lock`, `pylock.toml`, `go.mod`, `pom.xml`, `gradle.lockfile`, `Gemfile.lock`, `packages.lock.json`, `conan.lock`, `pubspec.lock`, `mix.lock` and `package-lock.json` v1) are reported as not verified. Version catalogs, the scripts that `apply from` downloads (only their address is checked) and `gradle/verification-metadata.xml` are not read, and a repository declared through a plugin or a helper function is not seen. pnpm 9 does not record in the lockfile which packages run scripts, so that goes to `manual_review`; pnpm also leaves the registry address out of registry packages, so a mirror shows up only when a tarball address is written. `.npmrc`, `pip.conf`, environment variables and `.cargo/config.toml`, which can redirect a registry, are not read.
 - `ai-traces` reports a JSON transcript only in data files (`.json`, `.jsonl`, `.log`, `.txt`, `.md` and files with no extension) that hold both sides of a conversation, so code that calls an AI API is not flagged. `privacy` recognizes a README section by its heading only, not by what it says.
 - The files that configure the tools never reach them: `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `osv-scanner.toml`, `zizmor.yml`/`zizmor.yaml` and `actionlint.yml`/`actionlint.yaml`, in any folder. A workflow under `.github/workflows/` is the exception: it is never withheld, even when it is named `zizmor.yml` or `actionlint.yml`, because zizmor and actionlint run with their own configuration switched off and still audit it. Each withheld file is listed in the coverage (`coverage.tool_config_withheld`), so a repository cannot hide findings by shipping one of them.
 - Opengrep runs with its default ignore list turned off, so `tests/`, `vendor/` and similar folders are scanned. Opengrep always skips `*.min.js` files; they are listed in the coverage (`coverage.tool_skipped`).

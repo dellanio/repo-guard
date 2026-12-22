@@ -133,6 +133,8 @@ enum TipoEvidencia {
     Mascarada(String),
     /// Frase descritiva do catálogo, montada no idioma do relatório.
     Msg(Msg),
+    /// Frase do catálogo sobre um host, que vai também como dado para o waiver.
+    DeHost { msg: Msg, host: String },
     /// Dependência vulnerável: o texto mostrado, o nome do pacote e TODOS os ids e aliases do grupo
     /// (o texto corta a lista; o waiver e a deduplicação olham a lista inteira).
     Dependencia {
@@ -157,6 +159,23 @@ impl Evidencia {
     /// trazem valor sensível.
     pub fn msg(m: Msg) -> Self {
         Self(TipoEvidencia::Msg(m))
+    }
+
+    /// Como [`Evidencia::msg`], para um achado de um host só: o texto e o `id` são os mesmos, e o waiver
+    /// confere o `host`.
+    pub fn de_host(m: Msg, host: impl Into<String>) -> Self {
+        Self(TipoEvidencia::DeHost {
+            msg: m,
+            host: host.into(),
+        })
+    }
+
+    /// O host do achado; `None` se ele não é de um host.
+    pub(crate) fn do_host(&self) -> Option<&str> {
+        match &self.0 {
+            TipoEvidencia::DeHost { host, .. } => Some(host),
+            _ => None,
+        }
     }
 
     /// Evidência de uma dependência vulnerável: `texto` é o que se mostra; `pacote` e `ids` (ids e aliases
@@ -188,14 +207,14 @@ impl Evidencia {
         match &self.0 {
             TipoEvidencia::Texto(s) | TipoEvidencia::Mascarada(s) => s.clone(),
             TipoEvidencia::Dependencia { texto, .. } => texto.clone(),
-            TipoEvidencia::Msg(m) => t(idioma, m),
+            TipoEvidencia::Msg(m) | TipoEvidencia::DeHost { msg: m, .. } => t(idioma, m),
         }
     }
 
     /// A chave da mensagem quando a evidência é descritiva; `None` para dado literal ou mascarado.
     pub fn codigo(&self) -> Option<&'static str> {
         match &self.0 {
-            TipoEvidencia::Msg(m) => Some(m.chave()),
+            TipoEvidencia::Msg(m) | TipoEvidencia::DeHost { msg: m, .. } => Some(m.chave()),
             _ => None,
         }
     }
@@ -206,7 +225,7 @@ impl Evidencia {
         match &self.0 {
             TipoEvidencia::Texto(s) | TipoEvidencia::Mascarada(s) => s.clone(),
             TipoEvidencia::Dependencia { texto, .. } => texto.clone(),
-            TipoEvidencia::Msg(m) => {
+            TipoEvidencia::Msg(m) | TipoEvidencia::DeHost { msg: m, .. } => {
                 let args: Vec<String> = m.args().iter().map(|(n, v)| format!("{n}={v}")).collect();
                 format!("{}({})", m.chave(), args.join(","))
             }
@@ -220,6 +239,10 @@ impl Evidencia {
             TipoEvidencia::Texto(s) => TipoEvidencia::Texto(f(s)),
             TipoEvidencia::Mascarada(s) => TipoEvidencia::Mascarada(f(s)),
             TipoEvidencia::Msg(m) => TipoEvidencia::Msg(m.mapear_args(f)),
+            TipoEvidencia::DeHost { msg, host } => TipoEvidencia::DeHost {
+                msg: msg.mapear_args(f),
+                host: f(host),
+            },
             TipoEvidencia::Dependencia { texto, pacote, ids } => TipoEvidencia::Dependencia {
                 texto: f(texto),
                 pacote: f(pacote),

@@ -1,0 +1,103 @@
+# 简体中文翻译。英文原文在 conector.yml 中（见 docs/connectors.md 的 "Translating"）。
+
+supply-chain.insecure-source:
+  title: "依赖在未加密的连接上下载"
+  why: "通过 http、ftp、svn 或不带 TLS 的 git 下载时，网络路径上的任何人都可以替换将要安装的代码。"
+  how_to_fix: "在声明它的清单或配置中把地址改为 https 或 ssh，然后重新生成锁文件。在 Gradle 中还要删除 allowInsecureProtocol。如要接受某个主机，请使用 `repoguard waiver add --rule supply-chain.insecure-source --host <主机>`，并给出范围、理由和到期日；豁免覆盖该范围内该主机的所有包，不覆盖其他主机。"
+
+supply-chain.unknown-source:
+  title: "依赖来自非官方注册表的来源"
+  why: "来自其他地址的代码没有官方注册表的保护，被改动的锁文件可以悄悄指向那里。"
+  how_to_fix: "确认该地址是预期的。公司镜像或知名的附加仓库是正当的：可用 `repoguard waiver add --rule supply-chain.unknown-source --host <主机>` 接受该主机，并给出范围、理由和到期日；豁免覆盖该范围内该主机的所有包，不覆盖其他主机。指向官方注册表中另一个包的地址不能豁免：请修改文件。如果确实需要另一个包，请用 `npm:<名称>@<版本>` 声明。否则改回官方注册表并重新生成锁文件。"
+
+supply-chain.unpinned-git:
+  title: "Git 依赖未固定到提交"
+  why: "分支或标签可以被移动，下一次安装可能拿到不同的代码。"
+  how_to_fix: "用完整的提交 id 声明该依赖，并重新生成锁文件。如要接受某个主机，请使用 `repoguard waiver add --rule supply-chain.unpinned-git --host <主机>`，并给出范围、理由和到期日；豁免覆盖该范围内该主机的所有包，不覆盖其他主机。"
+
+supply-chain.missing-integrity:
+  title: "依赖没有哈希值"
+  why: "没有记录哈希值时，包管理器无法发现下载内容发生了变化。"
+  how_to_fix: "用当前版本的包管理器重新生成锁文件。pip 请使用 `pip-compile --generate-hashes`，安装时加 `--require-hashes`。"
+
+supply-chain.wrapper-unverified:
+  title: "Gradle Wrapper 发行版未经校验"
+  why: "wrapper 会下载并运行 Gradle 发行版；没有它的 SHA-256，或来自其他主机时，被替换的文件会在构建中运行。"
+  how_to_fix: "使用 services.gradle.org 的发行版并记录校验和：`./gradlew wrapper --gradle-version <版本> --gradle-distribution-sha256-sum <sha256>`，取值见 gradle.org/release-checksums。如要接受某个主机，请使用 `repoguard waiver add --rule supply-chain.wrapper-unverified --host <主机>`，并给出范围、理由和到期日；豁免覆盖该范围内该主机的所有包，不覆盖其他主机。"
+
+supply-chain.install-script:
+  title: "安装时运行的脚本"
+  why: "安装脚本在安装者的机器上运行，早于代码的任何使用。"
+  how_to_fix: "确认每个脚本都是必需的。条件允许时用 `--ignore-scripts` 安装，或只放行审查过的包。"
+
+messages:
+  supply-chain.evidence_insecure:
+    other: "来自 {host} 的 {count} 个条目使用未加密的连接"
+  supply-chain.evidence_unknown:
+    other: "来自 {host} 的 {count} 个条目"
+  supply-chain.evidence_unpinned:
+    other: "来自 {host} 的 {count} 个 Git 依赖未固定到提交"
+  supply-chain.evidence_missing:
+    other: "{count} 个包没有哈希值"
+  supply-chain.evidence_scripts:
+    other: "{count} 个包在安装时运行脚本：{names}"
+  supply-chain.evidence_scripts_more:
+    other: "{count} 个包在安装时运行脚本：{names}，另有 {rest} 个"
+  supply-chain.evidence_own_scripts: "本 package.json 在安装时运行：{names}"
+  supply-chain.evidence_repo_insecure: "仓库 {host} 使用未加密的连接"
+  supply-chain.evidence_repo_insecure_unnamed: "某个仓库允许使用不安全的协议"
+  supply-chain.evidence_repo_unknown: "仓库 {host}"
+  supply-chain.evidence_wrapper_insecure: "来自 {host} 的 Gradle 发行版使用未加密的连接"
+  supply-chain.evidence_wrapper_no_sha: "来自 {host} 的发行版没有有效的 distributionSha256Sum"
+  supply-chain.evidence_wrapper_no_sha_local: "发行版没有有效的 distributionSha256Sum"
+  supply-chain.evidence_wrapper_host: "来自 {host} 的 Gradle 发行版"
+  supply-chain.unreadable: "无法读取该文件"
+  supply-chain.too_large: "该文件超过读取上限"
+  supply-chain.invalid_lockfile: "该文件不是本检查能读取的锁文件格式"
+  supply-chain.unsupported_version: "不读取该版本的锁文件"
+  supply-chain.no_reader: "repo-guard 不检查此类文件中的来源和哈希值"
+  supply-chain.unknown_host:
+    other: "{count} 个依赖的来源主机无法读取"
+  supply-chain.include_not_read: "被某个 requirements 文件引用，但其文件名不在本检查读取范围内"
+  supply-chain.include_unresolved: "它引用了工作区中不存在的文件"
+  supply-chain.gradle_url_unknown: "仓库地址不是字面量"
+  supply-chain.gradle_too_complex: "脚本过于复杂，无法分析"
+  supply-chain.wrapper_without_url: "该文件没有 distributionUrl"
+  supply-chain.wrapper_unknown_host: "无法读取 distributionUrl 的主机"
+  supply-chain.invalid_package_json: "package.json 不是有效的 JSON"
+  supply-chain.pnpm_scripts_unknown: "pnpm 9 及更高版本不在锁文件中记录哪些包运行安装脚本"
+  supply-chain.too_many_findings:
+    other: "另有 {count} 个发现未列出"
+  supply-chain.dist_and_source_differ:
+    other: "{count} 个包的下载仓库与其声明的源码仓库位于不同主机：{names}"
+  supply-chain.aliases_to_check:
+    other: "{count} 个依赖名称安装了名称不同的包，而本项目的任何 package.json 都没有这样要求：{names}。请确认右侧的每个包都是你期望的包。"
+  supply-chain.aliases_to_check_more:
+    other: "{count} 个依赖名称安装了名称不同的包，而本项目的任何 package.json 都没有这样要求：{names}，另有 {rest} 个。请确认右侧的每个包都是你期望的包。"
+  supply-chain.gradle_address_not_read: "此处写有一个地址，但本检查不读取这个位置"
+  supply-chain.dist_with_query: "某个包的下载地址带有本检查不读取的查询参数"
+  supply-chain.folder_without_manifest: "锁文件中列出的某个项目目录在此源码树中没有 package.json"
+  supply-chain.dist_without_reference: "某个包的下载地址没有可比较的引用"
+  supply-chain.evidence_script_insecure: "通过未加密连接从 {host} 获取的脚本"
+  supply-chain.evidence_script_unknown: "来自 {host} 的脚本"
+  supply-chain.gradle_script_unknown: "所应用脚本的地址不是字面量"
+  supply-chain.evidence_no_verification:
+    other: "{count} 个条目关闭了证书验证"
+  supply-chain.stopped_in_file: "时间已到：文件的一部分未读取"
+  supply-chain.unknown_dependency: "存在本检查无法比较其声明与安装版本的依赖"
+  supply-chain.unknown_options: "设置了本检查无法理解的下载选项"
+  supply-chain.evidence_other_name:
+    other: "{count} 个条目安装了名称不同的包"
+  supply-chain.evidence_other_package:
+    other: "来自 {host} 的 {count} 个条目使用了另一个包的地址"
+  supply-chain.too_complex: "该文件包含的值过多，无法分析"
+  supply-chain.unknown_line: "其中有一行，本检查无法按包管理器的读法理解"
+  supply-chain.unknown_encoding: "本检查不读取该文件的文本编码"
+  supply-chain.time_up:
+    other: "时间用尽：有 {count} 个文件未读取"
+  supply-chain.remaining_files: "其余依赖文件"
+  supply-chain.fix_time_up: "请对较小的文件夹运行扫描，或手动检查这些文件"
+  supply-chain.fix_read_by_hand: "请手动检查其依赖来自何处以及是否经过校验"
+  supply-chain.fix_lockfile: "用当前版本的包管理器重新生成，或手动检查"
+  supply-chain.fix_gradle: "把地址写成字面量，或手动检查它指向何处"
+  supply-chain.fix_include: "把它改名为包含 `requirements` 且以 .txt 结尾的名称，或手动检查"

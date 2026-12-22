@@ -1396,6 +1396,7 @@ mod osv {
             expira_em: Some(hoje + chrono::Days::new(5)),
             pacote: Some("lodash".to_string()),
             vulnerabilidade: Some(vuln.to_string()),
+            host: None,
         };
         let resultado = ResultadoValidador {
             id: "dependencies".to_string(),

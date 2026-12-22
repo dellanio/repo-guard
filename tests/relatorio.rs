@@ -173,6 +173,7 @@ fn json_tem_chaves_da_especificacao() {
         expira_em: Some(NaiveDate::from_ymd_opt(2027, 1, 10).unwrap()),
         pacote: None,
         vulnerabilidade: None,
+        host: None,
     });
     cfg.agentes_permitidos.push(AgentePermitido {
         caminho: "AGENTS.md".to_string(),
@@ -465,6 +466,7 @@ fn waiver_validador(id: &str) -> Waiver {
         expira_em: Some(NaiveDate::from_ymd_opt(2027, 1, 10).unwrap()),
         pacote: None,
         vulnerabilidade: None,
+        host: None,
     }
 }
 
@@ -773,6 +775,7 @@ fn markdown_escapa_html_fora_de_codigo() {
         expira_em: Some(NaiveDate::from_ymd_opt(2027, 1, 10).unwrap()),
         pacote: None,
         vulnerabilidade: None,
+        host: None,
     });
     let mut res_nv = res(
         "dependencies",
@@ -1388,6 +1391,7 @@ fn exemplo_completo(idioma: Idioma) -> Relatorio {
         expira_em: Some(NaiveDate::from_ymd_opt(2027, 1, 10).unwrap()),
         pacote: None,
         vulnerabilidade: None,
+        host: None,
     });
     r.config.waivers.push(waiver_validador("secrets"));
     r.config.agentes_permitidos.push(AgentePermitido {
@@ -1489,6 +1493,7 @@ fn waiver_de_dependencia_mostra_pacote_e_vulnerabilidade_nas_tres_saidas() {
         expira_em: Some(NaiveDate::from_ymd_opt(2027, 1, 10).unwrap()),
         pacote: Some("lodash".to_string()),
         vulnerabilidade: Some("CVE-2020-8203".to_string()),
+        host: None,
     });
     let r = montar(
         todos_ok(),
@@ -1535,6 +1540,7 @@ fn pacote_e_vulnerabilidade_do_waiver_passam_pela_neutralizacao() {
     cfg.waivers.push(Waiver {
         pacote: Some("lod\u{1b}[31mash\nlinha2".to_string()),
         vulnerabilidade: Some("CVE-1\r\n`x`".to_string()),
+        host: None,
         ..waiver_validador("dependencies.cve")
     });
     let r = montar(

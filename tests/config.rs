@@ -240,6 +240,7 @@ fn salvar_e_recarregar_preserva_valores() {
                 expira_em: NaiveDate::from_ymd_opt(2027, 5, 1),
                 pacote: None,
                 vulnerabilidade: None,
+                host: None,
             },
             Waiver {
                 id: "w2".into(),
@@ -249,6 +250,7 @@ fn salvar_e_recarregar_preserva_valores() {
                 expira_em: None,
                 pacote: None,
                 vulnerabilidade: None,
+                host: None,
             },
             Waiver {
                 id: "w3".into(),
@@ -258,6 +260,7 @@ fn salvar_e_recarregar_preserva_valores() {
                 expira_em: None,
                 pacote: None,
                 vulnerabilidade: None,
+                host: None,
             },
             Waiver {
                 id: "w4".into(),
@@ -267,6 +270,7 @@ fn salvar_e_recarregar_preserva_valores() {
                 expira_em: None,
                 pacote: None,
                 vulnerabilidade: None,
+                host: None,
             },
         ],
     };
@@ -512,6 +516,7 @@ fn waiver_de_dependencia_vai_e_volta_pelo_yaml() {
             expira_em: NaiveDate::from_ymd_opt(2027, 5, 1),
             pacote: Some("lodash".into()),
             vulnerabilidade: Some("CVE-2020-8203".into()),
+            host: None,
         }],
         ..Default::default()
     };

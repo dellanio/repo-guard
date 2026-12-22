@@ -202,7 +202,9 @@ fn deduplicar(criticas: &mut Vec<Critica>) {
             } else {
                 (None, None)
             };
+        // Dois hosts na mesma linha são dois achados: um waiver aceita um só.
         vistas.insert((
+            c.evidencia.do_host().map(str::to_string),
             c.regra.clone(),
             c.local.grupo,
             c.local.arquivo.clone(),

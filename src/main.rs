@@ -154,7 +154,7 @@ fn executar() -> ExitCode {
             acao: AcaoArtifact::Check(a),
         } => cli::artifact::cmd_artifact_check(a, idioma),
         Comando::Waiver { acao } => match acao {
-            AcaoWaiver::Add(a) => cmd_waiver_add(a, idioma),
+            AcaoWaiver::Add(a) => cmd_waiver_add(*a, idioma),
             AcaoWaiver::List { caminho } => cmd_waiver_list(&caminho, idioma),
         },
         Comando::Doctor { install, update_db } => {

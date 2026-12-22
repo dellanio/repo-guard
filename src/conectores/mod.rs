@@ -65,6 +65,10 @@ pub mod segredos;
 #[path = "hidden-text/mod.rs"]
 pub mod texto_invisivel;
 
+/// Público para os testes dos leitores de lockfile, do Gradle e do wrapper.
+#[path = "supply-chain/mod.rs"]
+pub mod cadeia;
+
 /// O modelo só compila nos testes, para não envelhecer sem aviso; nunca é registrado.
 #[cfg(test)]
 #[path = "_template/mod.rs"]
@@ -78,6 +82,7 @@ pub use android_pipeline::AndroidPipeline;
 pub use android_webview::AndroidWebview;
 pub use arquivos_proibidos::ArquivosProibidos;
 pub use autores::Autores;
+pub use cadeia::CadeiaDeSuprimentos;
 pub use dados_pessoais::DadosPessoais;
 pub use dependencies::Dependencias;
 pub use higiene::Higiene;
@@ -110,6 +115,7 @@ pub fn todos() -> Vec<Box<dyn Validador>> {
         Box::new(AndroidWebview),
         Box::new(AndroidArtifact::padrao()),
         Box::new(ArquivosProibidos),
+        Box::new(CadeiaDeSuprimentos),
         Box::new(Autores),
         Box::new(DadosPessoais),
         Box::new(Dependencias),

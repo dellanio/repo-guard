@@ -4,6 +4,7 @@ use super::texto::{
     descricao_historico, linha_administrativo, linha_publicacao, linha_seguranca, lista_stacks,
 };
 use super::*;
+use crate::politica::host_do_waiver;
 use std::fmt::Write;
 
 /// Texto fora de trecho de código: `<` e `>` viram entidades, para que texto vindo do repositório não
@@ -88,6 +89,12 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
                     format!("`{}`", md(p)),
                     format!("`{}`", md(v))
                 ))
+            ));
+        }
+        if let Some(h) = w.host.as_deref().and_then(host_do_waiver) {
+            aviso.push_str(&format!(
+                " ({})",
+                tr(msg::report_waiver_host(format!("`{}`", md(&h))))
             ));
         }
         let _ = writeln!(

@@ -1,6 +1,7 @@
 //! Saída em texto, para o terminal.
 
 use super::*;
+use crate::politica::host_do_waiver;
 use std::fmt::Write;
 
 pub(super) fn linha_publicacao(r: &Relatorio) -> String {
@@ -133,6 +134,9 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         };
         if let (Some(p), Some(v)) = (&w.pacote, &w.vulnerabilidade) {
             aviso.push_str(&format!(" ({})", tr(msg::report_waiver_dependency(p, v))));
+        }
+        if let Some(h) = w.host.as_deref().and_then(host_do_waiver) {
+            aviso.push_str(&format!(" ({})", tr(msg::report_waiver_host(h))));
         }
         let _ = writeln!(
             o,
