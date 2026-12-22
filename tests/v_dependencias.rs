@@ -2,7 +2,8 @@
 //! função pura sobre a lista de arquivos da árvore de trabalho; estes testes não tocam o disco.
 
 use repoguard::conectores::dependencies::ecossistemas::{
-    LOCKFILES, MANIFESTOS, Plano, manifestos_sem_lockfile, planejar, tem_arquivo_de_dependencia,
+    LOCKFILES, MANIFESTOS, Plano, manifestos_sem_lockfile, planejar, rotulo_de_lockfile,
+    tem_arquivo_de_dependencia,
 };
 use repoguard::modelo::Texto;
 
@@ -2121,5 +2122,78 @@ fn raiz_gradle_que_declara_dependencias_de_outra_forma_continua_sem_lockfile() {
     ] {
         let texto = format!("{RAIZ_SO_PLUGINS}{linha}\n");
         assert_eq!(nvs_raiz(&texto), vec![], "{linha}");
+    }
+}
+
+/// Qualquer `.txt` direto numa pasta `requirements` é arquivo de dependência. O OSV-Scanner só lê pelo
+/// próprio nome: os outros são `not_verified`.
+#[test]
+fn requirements_em_pasta_requirements_sao_reconhecidos() {
+    let arquivos = [
+        "requirements/base.txt",
+        "app/Requirements/prod.txt",
+        "requirements/requirements-dev.txt",
+        "requirements.txt",
+    ];
+    assert!(tem_arquivo_de_dependencia(&lista(&[
+        "x/requirements/base.txt"
+    ])));
+    assert!(!tem_arquivo_de_dependencia(&lista(&[
+        "requirements/notes.md",
+        "requirements/sub/base.txt",
+    ])));
+    let p = plano_com(
+        &arquivos,
+        &[
+            (
+                "requirements.txt",
+                "-r requirements/base.txt\nsix==1.16.0\n",
+            ),
+            ("requirements/base.txt", "django==4.2\n"),
+            (
+                "requirements/requirements-dev.txt",
+                "-r base.txt\nsix==1.16.0\n",
+            ),
+        ],
+    );
+    assert_eq!(
+        levados(&p),
+        vec![
+            ("requirements.txt".to_string(), "PyPI"),
+            ("requirements/requirements-dev.txt".to_string(), "PyPI"),
+        ]
+    );
+    assert_eq!(
+        nvs(&p),
+        vec![
+            (
+                "app/Requirements/prod.txt".to_string(),
+                "dependencies.lockfile_not_read"
+            ),
+            (
+                "requirements/base.txt".to_string(),
+                "dependencies.lockfile_not_read"
+            ),
+        ]
+    );
+    assert_eq!(
+        rotulo_de_lockfile("requirements/base.txt").as_deref(),
+        Some("PyPI")
+    );
+}
+
+#[test]
+fn fsproj_e_vbproj_valem_como_csproj() {
+    for arq in ["App/App.fsproj", "App/App.vbproj"] {
+        assert!(tem_arquivo_de_dependencia(&lista(&[arq])), "{arq}");
+        assert_eq!(
+            nvs(&plano(&[arq])),
+            vec![(arq.to_string(), "dependencies.lockfile_missing")]
+        );
+        assert_eq!(
+            manifestos_sem_lockfile(&lista(&[arq]), &sem_conteudo),
+            vec![(arq.to_string(), "NuGet".to_string())]
+        );
+        assert_eq!(nvs(&plano(&[arq, "App/packages.lock.json"])), vec![]);
     }
 }

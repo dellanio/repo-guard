@@ -12,6 +12,8 @@
 //! - Um manifesto numa pasta D conta como travado se houver um lockfile do mesmo gerenciador em D ou numa
 //!   pasta acima (workspaces). Senão é `not_verified` parcial, com a instrução do gerenciador. No Python,
 //!   um `requirements*.txt` fixado **na mesma pasta** também vale.
+//! - Qualquer `.txt` direto numa pasta `requirements` também é requirements; o OSV-Scanner só lê pelo
+//!   próprio nome, então os demais são `not_verified` parcial.
 //! - `requirements*.txt` com algum requisito sem `==` não vai ao OSV-Scanner (daria CVE falso da menor
 //!   versão do intervalo): `not_verified` parcial. O que tem maiúscula em `requirements` ou em `.txt` o
 //!   OSV-Scanner não lê: também não vai e é `not_verified` parcial (`dependencies.lockfile_not_read`).
@@ -50,7 +52,7 @@ pub struct Lockfile {
     pub base: Option<&'static str>,
 }
 
-/// Um manifesto de dependências reconhecido pelo nome. `*.csproj` casa por sufixo.
+/// Um manifesto de dependências reconhecido pelo nome. `*.csproj` (e afins) casa por sufixo.
 #[derive(Debug)]
 pub struct Manifesto {
     pub nome: &'static str,
@@ -104,7 +106,7 @@ pub const LOCKFILES: &[Lockfile] = &[
     lock("mix.lock", Gerenciador::Hex, None),
 ];
 
-/// Os manifestos de dependência (um `*.csproj` casa por sufixo).
+/// Os manifestos de dependência (um `*.csproj`, `*.fsproj` ou `*.vbproj` casa por sufixo).
 pub const MANIFESTOS: &[Manifesto] = &[
     manifesto("package.json", Gerenciador::Npm),
     manifesto("pyproject.toml", Gerenciador::Python),
@@ -117,6 +119,8 @@ pub const MANIFESTOS: &[Manifesto] = &[
     manifesto("Gemfile", Gerenciador::Ruby),
     manifesto("composer.json", Gerenciador::Composer),
     manifesto("*.csproj", Gerenciador::Nuget),
+    manifesto("*.fsproj", Gerenciador::Nuget),
+    manifesto("*.vbproj", Gerenciador::Nuget),
 ];
 
 /// Catálogo de versões do Gradle: sozinho, sem `gradle.lockfile`, é manifesto sem lockfile.
@@ -171,11 +175,19 @@ fn manifesto_de(base: &str) -> Option<&'static Manifesto> {
 }
 
 /// `requirements.txt`, `requirements-dev.txt`, `dev-requirements.txt`...: nome com `requirements` e `.txt`,
-/// sem diferenciar maiúsculas. É arquivo de dependência; se o OSV-Scanner o lê, ver
-/// [`osv_le_requirements`].
-fn e_requirements(base: &str) -> bool {
+/// sem diferenciar maiúsculas.
+fn e_nome_de_requirements(base: &str) -> bool {
     let l = base.to_ascii_lowercase();
     l.ends_with(".txt") && l.contains("requirements")
+}
+
+/// Arquivo de dependência do pip: pelo nome ([`e_nome_de_requirements`]) ou qualquer `.txt` direto numa
+/// pasta `requirements` (`requirements/base.txt`). Se o OSV-Scanner o lê, ver [`osv_le_requirements`].
+fn e_requirements(caminho: &str) -> bool {
+    let base = nome_base(caminho);
+    e_nome_de_requirements(base)
+        || base.to_ascii_lowercase().ends_with(".txt")
+            && nome_base(pasta(caminho)).eq_ignore_ascii_case("requirements")
 }
 
 /// O OSV-Scanner 2.7.1 só extrai o requirements cujo nome tem `requirements` e termina em `.txt`, os dois
@@ -192,7 +204,7 @@ pub fn rotulo_de_lockfile(caminho: &str) -> Option<String> {
     if pasta_de_locks_gradle(caminho).is_some() {
         return Some("Maven".to_string());
     }
-    if e_requirements(base) {
+    if e_requirements(caminho) {
         return Some("PyPI".to_string());
     }
     lockfile_de(base).map(|l| {
@@ -219,7 +231,7 @@ pub fn tem_arquivo_de_dependencia(arquivos: &[String]) -> bool {
         let base = nome_base(c);
         lockfile_de(base).is_some()
             || manifesto_de(base).is_some()
-            || e_requirements(base)
+            || e_requirements(c)
             || e_libs_versions(c)
             || pasta_de_locks_gradle(c).is_some()
     })
@@ -657,7 +669,7 @@ pub fn manifestos_sem_lockfile(
         arquivos.iter().filter_map(|c| trava_por_nome(c)).collect();
     let pastas_requirements: BTreeSet<&str> = arquivos
         .iter()
-        .filter(|c| e_requirements(nome_base(c)))
+        .filter(|c| e_nome_de_requirements(nome_base(c)))
         .map(|c| pasta(c))
         .collect();
     let gradle_travado = travas.iter().any(|(_, g)| *g == Gerenciador::Gradle);
@@ -719,13 +731,13 @@ pub fn planejar(arquivos: &[String], ler: &dyn Fn(&str) -> Option<Vec<u8>>) -> P
                     motivo: msg::dependencies_ecosystem_not_supported(),
                 }),
             }
-        } else if e_requirements(base) && !osv_le_requirements(base) {
+        } else if e_requirements(caminho) && !osv_le_requirements(base) {
             plano.nao_verificados.push(nao_verificado(
                 caminho,
                 msg::dependencies_lockfile_not_read(),
                 msg::dependencies_fix_lockfile_not_read(),
             ));
-        } else if e_requirements(base) {
+        } else if e_requirements(caminho) {
             let mut visitados = BTreeSet::new();
             match avaliar_requirements(caminho, &existentes, ler, &mut visitados, 0) {
                 Fixado::Ilegivel => plano.nao_verificados.push(nao_verificado(
