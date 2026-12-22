@@ -219,6 +219,7 @@ cli.panic: "repoguard 内部错误（panic）；使用 REPOGUARD_DEBUG=1 运行�
 
 scan.install_hint: "→ 运行：repoguard doctor --install"
 scan.write_failed: "无法写入 {path}：{error}"
+scan.out_symlink: "无法写入 {path}：路径经过被扫描仓库内的符号链接"
 scan.report_written: "报告已写入 {path}"
 
 # ---- 配置（.repoguard.yml 与所有者拒绝列表） ----

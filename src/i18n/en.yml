@@ -237,6 +237,7 @@ cli.panic: "internal repoguard error (panic); run with REPOGUARD_DEBUG=1 to see 
 
 scan.install_hint: "→ run: repoguard doctor --install"
 scan.write_failed: "could not write {path}: {error}"
+scan.out_symlink: "could not write {path}: it goes through a symbolic link inside the scanned repository"
 scan.report_written: "Report written to {path}"
 
 # ---- Configuration (.repoguard.yml and the owner denylist) ----

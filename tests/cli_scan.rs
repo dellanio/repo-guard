@@ -1577,3 +1577,43 @@ fn gradle_cache_vazio_sai_2_com_dica_de_compilar() {
     );
     assert_eq!(codigo, 2, "{v}");
 }
+
+#[cfg(unix)]
+#[test]
+fn out_nao_segue_link_plantado_no_repositorio() {
+    let fora = tempfile::tempdir().unwrap();
+    let alvo = fora.path().join("alvo.txt");
+    std::fs::write(&alvo, "intacto").unwrap();
+    let r = repo(true);
+    comum::link_arquivo(&alvo, &r.caminho().join("relatorio.txt"));
+    comum::link_pasta(fora.path(), &r.caminho().join("saida"));
+    for out in ["relatorio.txt", "saida/alvo.txt"] {
+        rg(r.caminho())
+            .args(["scan", "--out", out])
+            .assert()
+            .code(3)
+            .stderr(predicate::str::contains("could not write"));
+        assert_eq!(std::fs::read_to_string(&alvo).unwrap(), "intacto", "{out}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn out_segue_link_de_quem_roda_fora_do_repositorio() {
+    let fora = tempfile::tempdir().unwrap();
+    let alvo = fora.path().join("alvo.txt");
+    std::fs::write(&alvo, "antigo").unwrap();
+    let meu = fora.path().join("meu-link");
+    comum::link_arquivo(&alvo, &meu);
+    let r = repo(true);
+    rg(r.caminho())
+        .args(["scan", "--fail-on", "never", "--out"])
+        .arg(&meu)
+        .assert()
+        .success();
+    assert_ne!(std::fs::read_to_string(&alvo).unwrap(), "antigo");
+    rg(r.caminho())
+        .args(["scan", "--fail-on", "never", "--out", "/dev/stdout"])
+        .assert()
+        .success();
+}

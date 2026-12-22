@@ -226,6 +226,7 @@ cli.panic: "erro interno do repoguard (pânico); rode com REPOGUARD_DEBUG=1 para
 
 scan.install_hint: "→ rode: repoguard doctor --install"
 scan.write_failed: "não foi possível gravar {path}: {error}"
+scan.out_symlink: "não foi possível gravar {path}: o caminho passa por um link simbólico dentro do repositório avaliado"
 scan.report_written: "Relatório gravado em {path}"
 
 # ---- Configuração (.repoguard.yml e a denylist do dono) ----

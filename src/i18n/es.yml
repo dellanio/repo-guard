@@ -226,6 +226,7 @@ cli.panic: "error interno de repoguard (panic); ejecute con REPOGUARD_DEBUG=1 pa
 
 scan.install_hint: "→ ejecute: repoguard doctor --install"
 scan.write_failed: "no se pudo escribir {path}: {error}"
+scan.out_symlink: "no se pudo escribir {path}: la ruta pasa por un enlace simbólico dentro del repositorio analizado"
 scan.report_written: "Informe escrito en {path}"
 
 # ---- Configuración ----

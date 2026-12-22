@@ -2,12 +2,13 @@ use super::{PerfilArg, erro, erro_texto, visibilidade_da_flag};
 use clap::{ArgGroup, Args, ValueEnum};
 use repoguard::ferramentas::checagem::aviso;
 use repoguard::i18n::{Idioma, msg, t};
+use repoguard::escopo::descobrir_raiz;
 use repoguard::modelo::Nivel;
 use repoguard::politica::LimiteFalha;
 use repoguard::relatorio::{Formato, Relatorio, renderizar, resumo};
 use repoguard::scan::{OpcoesScan, executar_scan_com_aviso, hoje_utc};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -72,6 +73,7 @@ pub struct ArgsScan {
 }
 
 pub fn cmd_scan(a: ArgsScan, idioma: Idioma) -> ExitCode {
+    let pasta = a.caminho.clone();
     let opcoes = OpcoesScan {
         caminho: a.caminho,
         perfil: a.perfil.map(Into::into),
@@ -89,16 +91,18 @@ pub fn cmd_scan(a: ArgsScan, idioma: Idioma) -> ExitCode {
         Ok(r) => r,
         Err(e) => return erro_texto(idioma, &e.texto(idioma)),
     };
-    imprimir(&relatorio, a.format, a.out, idioma)
+    imprimir(&relatorio, a.format, a.out, idioma, &pasta)
 }
 
 /// Imprime o relatório no formato pedido (ou grava em `out` e imprime só o resumo) e devolve o código
-/// de saída. O `github check` usa o mesmo caminho.
+/// de saída. O `github check` e o `artifact check` usam o mesmo caminho. `pasta` é a pasta avaliada: um
+/// link simbólico plantado dentro do repositório dela não leva a gravação para outro lugar.
 pub fn imprimir(
     relatorio: &Relatorio,
     formato: FormatoArg,
     out: Option<PathBuf>,
     idioma: Idioma,
+    pasta: &Path,
 ) -> ExitCode {
     let formato = match formato {
         FormatoArg::Text => Formato::Texto,
@@ -108,7 +112,11 @@ pub fn imprimir(
     match out {
         Some(arquivo) => {
             let completo = renderizar(relatorio, formato);
-            if let Err(e) = std::fs::write(&arquivo, completo) {
+            let raiz = descobrir_raiz(pasta).unwrap_or_else(|_| pasta.to_path_buf());
+            if passa_por_link_do_repo(&arquivo, &raiz) {
+                return erro(idioma, &msg::scan_out_symlink(arquivo.display()));
+            }
+            if let Err(e) = gravar(&arquivo, completo.as_bytes()) {
                 return erro(idioma, &msg::scan_write_failed(e, arquivo.display()));
             }
             print!("{}", resumo(relatorio));
@@ -123,4 +131,41 @@ pub fn imprimir(
     }
     let _ = std::io::stdout().flush();
     ExitCode::from(relatorio.avaliacao.codigo_saida.clamp(0, 255) as u8)
+}
+
+/// `true` se o caminho de `destino` passa por um link simbólico que está dentro do repositório avaliado:
+/// o próprio destino, ou uma pasta do caminho que leva para fora dele. Links de quem roda, fora do
+/// repositório (como `/dev/stdout`), continuam valendo.
+fn passa_por_link_do_repo(destino: &Path, raiz: &Path) -> bool {
+    let (Ok(raiz), Ok(destino)) = (std::fs::canonicalize(raiz), std::path::absolute(destino)) else {
+        return true;
+    };
+    destino.ancestors().any(|parte| {
+        if !std::fs::symlink_metadata(parte).is_ok_and(|m| m.file_type().is_symlink()) {
+            return false;
+        }
+        let (Some(pai), Some(nome)) = (parte.parent(), parte.file_name()) else {
+            return false;
+        };
+        // Onde o link está de fato, resolvidos os links das pastas acima dele.
+        let Ok(local) = std::fs::canonicalize(pai).map(|p| p.join(nome)) else {
+            return true;
+        };
+        local.starts_with(&raiz)
+            && (parte == destino
+                || !std::fs::canonicalize(parte).is_ok_and(|alvo| alvo.starts_with(&raiz)))
+    })
+}
+
+/// Como `std::fs::write`. No Unix, se o destino não era link ao ser conferido, `O_NOFOLLOW` recusa um que
+/// apareça depois.
+fn gravar(destino: &Path, conteudo: &[u8]) -> std::io::Result<()> {
+    let mut opcoes = std::fs::OpenOptions::new();
+    opcoes.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    if !std::fs::symlink_metadata(destino).is_ok_and(|m| m.file_type().is_symlink()) {
+        use std::os::unix::fs::OpenOptionsExt;
+        opcoes.custom_flags(libc::O_NOFOLLOW);
+    }
+    opcoes.open(destino)?.write_all(conteudo)
 }
