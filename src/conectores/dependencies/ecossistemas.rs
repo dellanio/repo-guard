@@ -554,16 +554,50 @@ fn sem_bloco(texto: &str, palavra: &str) -> Option<String> {
     Some(saida)
 }
 
-/// O manifesto Gradle (já sem comentários nem `buildscript`/`subprojects`) declara dependências do projeto:
-/// a palavra `dependencies` seguida, após espaços, de `{` ou `(`.
-fn declara_dependencias(texto: &str) -> bool {
-    let b = texto.as_bytes();
-    let e_id = |x: u8| x.is_ascii_alphanumeric() || x == b'_' || x == b'.';
-    texto.match_indices("dependencies").any(|(ini, p)| {
+/// As posições logo depois de cada ocorrência de `palavra` como identificador inteiro (o `.` separa:
+/// `project.dependencies` conta).
+fn depois_da_palavra<'a>(texto: &'a str, palavra: &'a str) -> impl Iterator<Item = &'a str> {
+    let e_id = |x: u8| x.is_ascii_alphanumeric() || x == b'_';
+    texto.match_indices(palavra).filter_map(move |(ini, p)| {
+        let b = texto.as_bytes();
         let fim = ini + p.len();
-        (ini == 0 || !e_id(b[ini - 1]))
-            && matches!(texto[fim..].trim_start().chars().next(), Some('{' | '('))
+        let inteira = (ini == 0 || !e_id(b[ini - 1])) && !b.get(fim).is_some_and(|x| e_id(*x));
+        inteira.then(|| &texto[fim..])
     })
+}
+
+/// O que vem depois de um `apply` não traz outro script: `false`/`true` (bloco `plugins`), `<Plugin>`, ou
+/// `plugin:`/`plugin =` sem `from` na mesma instrução. Qualquer outra forma conta como `apply from`.
+fn apply_inofensivo(resto: &str) -> bool {
+    let r = resto.trim_start_matches([' ', '\t']);
+    if r.starts_with('<') || r.starts_with("false") || r.starts_with("true") {
+        return true;
+    }
+    let (args, instrucao) = match r.strip_prefix('(') {
+        Some(a) => (a.trim_start(), &a[..a.find(')').unwrap_or(a.len())]),
+        None => {
+            // Até o fim da linha (ou `;`), seguindo as linhas que terminam em vírgula.
+            let mut fim = r.len();
+            for (i, c) in r.match_indices(['\n', ';']) {
+                if c == ";" || !r[..i].trim_end().ends_with(',') {
+                    fim = i;
+                    break;
+                }
+            }
+            (r, &r[..fim])
+        }
+    };
+    args.strip_prefix("plugin")
+        .is_some_and(|x| x.trim_start().starts_with([':', '=']))
+        && depois_da_palavra(instrucao, "from").next().is_none()
+}
+
+/// O manifesto Gradle (já sem comentários, strings nem `buildscript`/`subprojects`) pode declarar
+/// dependências do projeto: usa o identificador `dependencies` (bloco, `dependencies.add`,
+/// `project.dependencies`...) ou aplica outro script (`apply from`). Na dúvida, declara.
+fn declara_dependencias(texto: &str) -> bool {
+    depois_da_palavra(texto, "dependencies").next().is_some()
+        || depois_da_palavra(texto, "apply").any(|r| !apply_inofensivo(r))
 }
 
 /// Um `build.gradle(.kts)` que só declara plugins vale como travado quando o `buildscript-gradle.lockfile`

@@ -2087,3 +2087,39 @@ mod osv {
         assert_eq!(v.nao_verificados.len(), 1);
     }
 }
+
+/// Outras formas de declarar dependências na raiz não passam por "só plugins".
+#[test]
+fn raiz_gradle_que_declara_dependencias_de_outra_forma_continua_sem_lockfile() {
+    let falta = vec![(
+        "build.gradle.kts".to_string(),
+        "dependencies.lockfile_missing",
+    )];
+    for linha in [
+        "apply from: \"deps.gradle\"",
+        "apply(from = \"deps.gradle.kts\")",
+        "apply(from: 'deps.gradle')",
+        "apply { from(\"deps.gradle\") }",
+        "apply plugin: 'java', from: 'deps.gradle'",
+        "apply plugin: 'java',\n    from: 'deps.gradle'",
+        "apply(mapOf(\"from\" to \"deps.gradle\"))",
+        "project.apply from: 'deps.gradle'",
+        "dependencies.add(\"implementation\", \"a:b:1\")",
+        "dependencies.implementation(\"a:b:1\")",
+        "project.dependencies.add(\"implementation\", \"a:b:1\")",
+        "val d = project.dependencies",
+    ] {
+        let texto = format!("{RAIZ_SO_PLUGINS}{linha}\n");
+        assert_eq!(nvs_raiz(&texto), falta, "{linha}");
+    }
+    for linha in [
+        "apply plugin: 'java'",
+        "apply(plugin = \"java\")",
+        "apply(plugin: 'java')",
+        "apply<JavaPlugin>()",
+        "allprojects { apply plugin: 'java' }",
+    ] {
+        let texto = format!("{RAIZ_SO_PLUGINS}{linha}\n");
+        assert_eq!(nvs_raiz(&texto), vec![], "{linha}");
+    }
+}
