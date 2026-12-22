@@ -21,6 +21,8 @@
 //!   conteúdo maior que um bloco vai em partes menores que ele, com `SOBREPOSICAO_BYTES` repetidos,
 //!   cada uma na sua pasta numerada, e `Origem.parte` diz onde a parte começa no original. Conteúdo
 //!   binário (NUL nos primeiros 8 KiB) vai inteiro: partido, o Gitleaks passaria a varrer o que pula.
+//!   O corte não desalinha um bloco base64 ou hexadecimal (`trechos`) e não separa o começo de uma
+//!   chave privada do resto dela.
 //! - Em `materializar_ate`, o que o Gitleaks pularia calado (`nomes_gitleaks`) é entregue com nome neutro
 //!   ou depois de uma primeira linha neutra; o binário vai como está e sai em `fora`, por grupo, como
 //!   conteúdo que pode não ter sido varrido; os tipos que só dão achado falso não vão, e saem em `fora`.
@@ -40,11 +42,13 @@ use crate::i18n::{Msg, msg};
 use crate::modelo::{Cobertura, Grupo, ItemFora, Local, NaoVerificado, Texto};
 use crate::nomes_gitleaks::{nome_neutro, parece_aplicacao, so_da_achado_falso};
 use crate::texto_utf16::para_utf8;
+use regex::bytes::Regex;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant, SystemTime};
 
 /// Limite total de bytes materializados numa varredura.
@@ -70,6 +74,13 @@ pub const CABECALHO_DA_PARTE: &[u8] = &{
 };
 /// Quanto se volta atrás para cortar uma parte numa quebra de linha.
 const FOLGA_DO_CORTE: usize = 4 * 1024;
+/// Tamanho de uma parte sem quebra de linha por perto.
+const PARTE_SEM_QUEBRA_BYTES: usize = 40_000;
+/// Quanto antes do corte pode começar uma chave privada que ainda puxa a parte seguinte.
+const CHAVE_ATRAS: usize = 64 * 1024;
+/// Múltiplo do começo de um bloco codificado em que um corte no meio dele cai: 4^5, cinco camadas de
+/// base64 (o `--max-decode-depth` padrão do Gitleaks 8.30.1).
+const ALINHAMENTO: usize = 1024;
 /// Bytes iniciais em que um NUL marca conteúdo binário (a regra do Git).
 const AMOSTRA_BINARIO: usize = 8 * 1024;
 /// Tamanho máximo do nome-base materializado, em bytes.
@@ -122,23 +133,112 @@ fn rotulo_de_binario(nome: &str) -> String {
     }
 }
 
-/// Os trechos `(início, fim)` em que um conteúdo maior que um bloco é partido: cada um cabe num bloco
+/// Onde começa a corrida de bytes de `classe` que termina em `posicao`. Guarda a última resposta, para
+/// um bloco de megabytes não ser relido desde o começo a cada parte.
+struct Corrida {
+    classe: fn(&u8) -> bool,
+    inicio: usize,
+    visto: usize,
+}
+
+impl Corrida {
+    fn nova(classe: fn(&u8) -> bool) -> Self {
+        Corrida {
+            classe,
+            inicio: 0,
+            visto: 0,
+        }
+    }
+
+    fn comprimento(&mut self, c: &[u8], posicao: usize) -> usize {
+        if posicao < self.inicio || posicao > self.visto {
+            let de = if posicao > self.visto { self.visto } else { 0 };
+            match c[de..posicao].iter().rposition(|b| !(self.classe)(b)) {
+                Some(i) => self.inicio = de + i + 1,
+                // Sem quebra desde o que já foi visto: a corrida de lá continua.
+                None if de == 0 => self.inicio = 0,
+                None => {}
+            }
+            self.visto = posicao;
+        }
+        posicao - self.inicio
+    }
+}
+
+/// Começo do primeiro bloco de chave privada que começa a partir de `de` e não termina antes de `fim`,
+/// pelas expressões da regra `private-key` do Gitleaks 8.30.1.
+fn chave_aberta(c: &[u8], de: usize, fim: usize) -> Option<usize> {
+    static COMECO: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----")
+            .expect("a expressão compila")
+    });
+    static FINAL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)KEY(?: BLOCK)?-----").expect("a expressão compila"));
+    let janela = &c[..fim];
+    let mut posicao = de;
+    while let Some(comeco) = COMECO.find_at(janela, posicao) {
+        // A regra pede ao menos 64 bytes entre o começo e o fim.
+        let depois = (comeco.end() + 64).min(janela.len());
+        match FINAL.find_at(janela, depois) {
+            Some(f) => posicao = f.end(),
+            None => return Some(comeco.start()),
+        }
+    }
+    None
+}
+
+/// Os trechos `(início, fim)` em que um conteúdo maior que um bloco é partido. Cada um cabe num bloco
 /// com o cabeçalho, repete ao menos `SOBREPOSICAO_BYTES` do anterior e começa e termina numa quebra de
 /// linha quando há uma a menos de `FOLGA_DO_CORTE` do corte.
+///
+/// Sem quebra de linha perto, a parte é menor (`PARTE_SEM_QUEBRA_BYTES`): o Gitleaks guarda a linha
+/// inteira de cada achado, e a memória cresce com linha × achados. O corte no meio da linha recua até um
+/// múltiplo de `ALINHAMENTO` do começo do bloco base64 (ou hexadecimal) em que cairia, para a
+/// decodificação, de até cinco camadas, não desalinhar.
+///
+/// Uma chave privada aberta puxa o começo da parte seguinte para o `BEGIN` dela (até `CHAVE_ATRAS`
+/// antes), e a parte que a contém é a grande. Todo passo avança ao menos 16 KiB.
 fn trechos(conteudo: &[u8]) -> Vec<(usize, usize)> {
-    let maximo = BLOCO_GITLEAKS_BYTES - 1 - CABECALHO_DA_PARTE.len();
+    // Dois bytes de folga: o cabeçalho e o `#` a mais que ele pode ganhar.
+    let maximo = BLOCO_GITLEAKS_BYTES - 2 - CABECALHO_DA_PARTE.len();
+    let mut base64 = Corrida::nova(|b| b.is_ascii_alphanumeric() || b"_/+-".contains(b));
+    let mut hexa = Corrida::nova(u8::is_ascii_hexdigit);
     let na_linha = |corte: usize| {
         conteudo[corte - FOLGA_DO_CORTE..corte]
             .iter()
             .rposition(|&b| b == b'\n')
-            .map_or(corte, |i| corte - FOLGA_DO_CORTE + i + 1)
+            .map(|i| corte - FOLGA_DO_CORTE + i + 1)
+    };
+    let mut alinhado = |corte: usize| {
+        // Uma corrida hexadecimal longa que não é o começo do bloco base64 manda no alinhamento.
+        let hex = hexa.comprimento(conteudo, corte);
+        let corrida = if hex >= 32 {
+            hex
+        } else {
+            base64.comprimento(conteudo, corte)
+        };
+        corte - corrida % ALINHAMENTO
     };
     let mut trechos = Vec::new();
     let mut inicio = 0;
     while conteudo.len() - inicio > maximo {
-        let fim = na_linha(inicio + maximo);
+        let grande = inicio + maximo;
+        let fim = na_linha(grande).unwrap_or_else(|| {
+            let curto = inicio + PARTE_SEM_QUEBRA_BYTES;
+            let curto = na_linha(curto).unwrap_or_else(|| alinhado(curto));
+            if chave_aberta(conteudo, inicio, curto).is_some() {
+                alinhado(grande)
+            } else {
+                curto
+            }
+        });
         trechos.push((inicio, fim));
-        inicio = na_linha(fim - SOBREPOSICAO_BYTES);
+        let alvo = fim - SOBREPOSICAO_BYTES;
+        let proximo = na_linha(alvo).unwrap_or_else(|| alinhado(alvo));
+        let de = (inicio + SOBREPOSICAO_BYTES).max(proximo.saturating_sub(CHAVE_ATRAS));
+        inicio = chave_aberta(conteudo, de, fim)
+            .filter(|&chave| chave < proximo)
+            .unwrap_or(proximo);
     }
     trechos.push((inicio, conteudo.len()));
     trechos
@@ -182,6 +282,8 @@ struct Montagem {
     itens: u64,
     /// Rótulos do binário entregue como está, para agrupar em `fora`.
     binarios: Vec<String>,
+    /// Rótulos do que parece comprimido ou codificado, para agrupar em `fora`.
+    codificados: Vec<String>,
     /// Nomes dos arquivos não entregues por só darem achado falso, para agrupar em `fora`.
     falsos: Vec<String>,
     estourou: bool,
@@ -227,8 +329,14 @@ impl Montagem {
             return Ok(());
         }
         let utf16 = para_utf8(conteudo);
-        if nome.is_some() && utf16.is_none() && e_binario(conteudo) {
-            self.binarios.push(rotulo_de_binario(base));
+        let rotulo = || match nome {
+            Some(_) => rotulo_de_binario(base),
+            None => local.arquivo.clone().unwrap_or_default(),
+        };
+        if utf16.is_none() && e_binario(conteudo) {
+            self.binarios.push(rotulo());
+        } else if parece_aplicacao(conteudo) || utf16.as_deref().is_some_and(e_binario) {
+            self.codificados.push(rotulo());
         }
         if let Some(texto) = utf16 {
             if texto.len() as u64 > LIMITE_ARQUIVO_BYTES {
@@ -259,12 +367,13 @@ impl Montagem {
         let neutro = nome.filter(|_| !binario).and_then(nome_neutro);
         let nome = neutro.as_deref().or(nome);
         let cabecalho = !binario && parece_aplicacao(conteudo);
-        let tamanho = conteudo.len()
-            + if cabecalho {
-                CABECALHO_DA_PARTE.len()
-            } else {
-                0
-            };
+        // Com o cabeçalho sobra um byte para o `#` a mais que ele pode ganhar.
+        let extra = if cabecalho {
+            CABECALHO_DA_PARTE.len() + 1
+        } else {
+            0
+        };
+        let tamanho = conteudo.len() + extra;
         if binario || (!cabecalho && tamanho <= BLOCO_GITLEAKS_BYTES) {
             return self.gravar_um(pasta, nome, conteudo, local, None);
         }
@@ -302,6 +411,10 @@ impl Montagem {
                 bytes.extend_from_slice(CABECALHO_DA_PARTE);
             }
             bytes.extend_from_slice(&conteudo[inicio..fim]);
+            // Há assinaturas longe do começo (`CD001` no byte 32.769): o que vale é o que foi escrito.
+            while parte.com_cabecalho && parece_aplicacao(&bytes) {
+                bytes.insert(0, b'#');
+            }
             self.gravar_um(pasta, nome, &bytes, local.clone(), Some(parte))?;
         }
         Ok(())
@@ -396,6 +509,7 @@ pub fn materializar_ate(
         contador: 0,
         itens: 0,
         binarios: Vec::new(),
+        codificados: Vec::new(),
         falsos: Vec::new(),
         estourou: false,
         prazo,
@@ -550,6 +664,7 @@ pub fn materializar_ate(
     }
     for (rotulos, motivo) in [
         (m.binarios, msg::secrets_binary_content()),
+        (m.codificados, msg::secrets_encoded_content()),
         (m.falsos, msg::secrets_noisy_kind()),
     ] {
         for (rotulo, n) in agrupar_rotulos(rotulos) {
@@ -667,6 +782,7 @@ pub fn materializar_arvore(
         contador: 0,
         itens: 0,
         binarios: Vec::new(),
+        codificados: Vec::new(),
         falsos: Vec::new(),
         estourou: false,
         prazo,

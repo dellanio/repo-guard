@@ -53,7 +53,9 @@ fn caminho_ignorado(nome: &str) -> bool {
 
 /// O Gitleaks toma o arquivo por compactado só pelo nome, e sem `--max-archive-depth` o pula.
 fn compactado_pelo_nome(nome: &str) -> bool {
-    let n = nome.to_lowercase();
+    // O `strings.ToLower` do Go leva `İ` a `i`; o do Rust, a `i` mais um ponto combinante. É a única
+    // diferença que toca nas letras destas extensões (o sinal Kelvin vira `k` nos dois).
+    let n = nome.replace('\u{130}', "i").to_lowercase();
     [
         ".br", ".bz2", ".gz", ".lz4", ".sz", ".s2", ".xz", ".zz", ".zst", ".rar", ".7z", ".tar",
         ".zip",

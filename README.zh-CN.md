@@ -140,7 +140,7 @@ repoguard 1.0.0 — 档位 standard，可见性：私有
 
 **如何安装：** `repoguard doctor --install` 只下载缺失的部分，通过 HTTPS 从各项目自己的 GitHub Release 获取。编译进二进制的清单为每个平台的每个包固定版本、URL 和 SHA-256；打开压缩包之前先校验哈希，不匹配则什么都不安装。不需要管理员权限。`PATH` 中同名工具的副本会被忽略。
 
-**如何运行：** 每个工具都在独立进程中运行，使用干净的环境、时间限制和输出上限，结束时终止其整个子进程树；工作目录是被扫描仓库之外的一个空临时文件夹，处理的是扫描范围内文件的副本。被扫描仓库自己的工具配置（`.gitleaks.toml`、`.gitleaksignore`、Semgrep/Opengrep 规则等）从不交给这些工具，每个工具在有离线模式时都以离线模式运行（zizmor、OSV-Scanner、Safe Anything），并且只使用本地规则（Opengrep、Gitleaks）。
+**如何运行：** 每个工具都在独立进程中运行，使用干净的环境、时间限制和输出上限，结束时终止其整个子进程树；工作目录是被扫描仓库之外的临时文件夹（为空，或只含该副本），处理的是扫描范围内文件的副本。被扫描仓库自己的工具配置（`.gitleaks.toml`、`.gitleaksignore`、Semgrep/Opengrep 规则等）从不交给这些工具，每个工具在有离线模式时都以离线模式运行（zizmor、OSV-Scanner、Safe Anything），并且只使用本地规则（Opengrep、Gitleaks）。
 
 **缺少工具时：** 依赖它的连接器结果为 `not_verified`，绝不是 `ok`，裁决中也会说明。文件夹、大小和环境变量见[外部工具](#外部工具)和[漏洞数据库](#漏洞数据库)。
 
@@ -859,7 +859,7 @@ cargo test --locked
 - Android 源码连接器是启发式的。`android-webview` 看不到写成提前返回（`if (!BuildConfig.DEBUG) return`）或否定判断的 `else` 分支的保护，因此会把它们报告为未受保护；它只在同一文件或同一目录中查找桥接类；完全没有 CSP 的 HTML 不算问题。`android-build` 不会跟踪通过变量、`ext` 块或 convention plugin 传递的值（它们会成为 `not_verified`），看不到像 `android.buildTypes.release.minifyEnabled = false` 这样的单行设置，也不读取 `gradle.properties`。`android-manifest` 读取的是源清单而不是合并后的清单：看不到构建时从库合并进来的清单，`release` 清单用 `tools:replace` 覆盖 `main` 的属性也不会消除 `main` 上的问题。因只监听系统广播而被豁免的 receiver 仍会收到其他应用发来的显式 `Intent`，因此其 `onReceive` 必须检查 action；该连接器不会读取代码来确认这一点。`android-pipeline` 只读取 GitHub Actions，不跟进可复用工作流或脚本。
 - 在应用代码中，`secure-defaults` 只能看到写在代码里的 TLS 设置。程序运行时才读取的值（环境变量、配置文件）不会被检查。这包括从环境变量读取的密钥交换组列表。
 - `secure-defaults` 不会跟随对本身不是候选文件的相对 `include`（例如 nginx 中的 `include snippets/tls.inc;`）。对仓库之外文件的 `include` 同样不会被跟随：它会列在 `coverage.excluded`（覆盖范围之外）下，不影响结论。
-- `secrets` 扫描的是范围的扁平化临时副本，因此 Gitleaks 默认的文件夹排除规则（如 `node_modules/` 和 `vendor/`）不会生效。这只会增加发现。Gitleaks 还会按文件名和开头字节跳过文件（`package-lock.json`、`*.svg`、`*.pdf`、`gradlew`、`*.gz` 等）：这些文本会以中性名称或在中性首行之后交给它，因此会被扫描。有两类内容不会被扫描，并列在覆盖范围中：`go.sum`、`go.work.sum` 和 `verification-metadata.xml`（其中的校验和会被 Gitleaks 当作密钥上报），以及二进制内容（前 8 KiB 中含 NUL 字节），Gitleaks 可能不会扫描它。超过 5,000,000 字节的文件会被跳过，并连同原因列在覆盖范围中。超过 100,000 字节的内容会分成相互重叠 16 KiB 的若干部分交给 Gitleaks，避免密钥丢失在它的读取块之间；二进制内容（前 8 KiB 中含 NUL 字节）仍整体传递，因此位于其两个读取块之间的密钥，或长于 16 KiB 且跨两个部分的密钥，可能无法发现。
+- `secrets` 扫描的是范围的扁平化临时副本，因此 Gitleaks 默认的文件夹排除规则（如 `node_modules/` 和 `vendor/`）不会生效。这只会增加发现。Gitleaks 还会按文件名和开头字节跳过文件（`package-lock.json`、`*.svg`、`*.pdf`、`gradlew`、`*.gz` 等）：这些文本会以中性名称或在中性首行之后交给它，因此会被扫描；对 PDF 或压缩文件而言，扫描的是原始字节，而不是其内部压缩的内容。这类内容以及 UTF-32 文本也会在覆盖范围中列为可能未扫描。有两类内容不会被扫描，并列在覆盖范围中：`go.sum`、`go.work.sum` 和 `verification-metadata.xml`（其中的校验和会被 Gitleaks 当作密钥上报），以及二进制内容（前 8 KiB 中含 NUL 字节），Gitleaks 可能不会扫描它。超过 5,000,000 字节的文件会被跳过，并连同原因列在覆盖范围中。超过 100,000 字节的内容会分成相互重叠 16 KiB 的若干部分交给 Gitleaks，避免密钥丢失在它的读取块之间；二进制内容（前 8 KiB 中含 NUL 字节）仍整体传递，因此位于其两个读取块之间的密钥可能无法发现。长于 16 KiB（无论是否经过编码）且跨两个部分的密钥也可能无法发现；私钥若起始于切分点之前最多 64 KiB 且能放入一个部分，则保持完整。
 - 检测到但没有专属连接器的技术栈，评估结果为部分评估。
 - `github` 只与 `api.github.com` 通信（不支持 GitHub Enterprise Server），并且不跟随重定向，因此重命名的仓库需要使用新名称。Dependabot 警报和 Immutable Releases 端点返回的 404 只有在令牌拥有仓库管理员权限时才算“已关闭”；否则记为 `not_verified` 或 `manual_review` 项。组织共享的 runner 不会出现在仓库端点中，会归入 `manual_review`。列表最多读取 10 页和 20 个标签 ruleset。不读取组织的 webhook 和组织的 secrets。CodeQL 对工作流文件的分析不算作一种语言。没有默认设置时，没有推送的仓库需要定时分析才能保持在 90 天之内，已归档的仓库也不例外。待接受的邀请不计为协作者；对 code scanning 而言，任意工具的分析都算数，无论它覆盖了什么。不扫描 issue、评论和 Actions 日志的内容。
 - `android-artifact` 只读取 `.apk` 和 `.aab`（不读取 `.apks`、`.xapk` 或 v4 签名文件），不运行 MobSF，目前也没有针对导出组件的规则。AAB 的签名从不进行密码学验证。当清单以资源引用的形式给出 `debuggable` 或 `allowBackup` 时，不解析其值，该项为部分 `not_verified`；缺少 `allowBackup` 时按开启处理，与平台一致。

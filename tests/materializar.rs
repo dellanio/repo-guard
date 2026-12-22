@@ -1160,3 +1160,179 @@ fn binario_vai_como_esta_e_o_que_nao_e_varrido_sai_em_fora() {
     );
     assert_eq!(m.cobertura.itens_varridos, 3);
 }
+
+/// As partes de um arquivo da árvore, como `(início no original, bytes da parte sem o cabeçalho)`, para
+/// um original numa linha só.
+fn trechos_de_uma_linha(m: &Materializado, arquivo: &str) -> Vec<(usize, usize)> {
+    origem(m, Grupo::Rastreado, arquivo)
+        .iter()
+        .map(|o| {
+            let parte = o.parte.unwrap();
+            let bytes = conteudo(m, &o.relativo_na_pasta);
+            let cabecalho = if parte.com_cabecalho {
+                CABECALHO_DA_PARTE.len()
+            } else {
+                0
+            };
+            (parte.bytes_antes_na_linha as usize, bytes.len() - cabecalho)
+        })
+        .collect()
+}
+
+fn materializar_um(nome: &str, conteudo: &[u8]) -> (RepoTeste, Materializado) {
+    let r = RepoTeste::novo();
+    r.escrever(nome, conteudo);
+    r.commit("um");
+    let m = materializar(&escopo_de(&r), LIMITE_MATERIALIZACAO_BYTES).unwrap();
+    (r, m)
+}
+
+/// Numa linha longa as partes são de ~40 KB (o Gitleaks guarda a linha inteira de cada achado), e o
+/// corte dentro de um bloco base64 ou hexadecimal cai num múltiplo de 1.024 do começo dele.
+#[test]
+fn linha_longa_vai_em_partes_menores_e_alinhadas() {
+    for (prefixo, c) in [("{\"d\":\"", b'Q'), ("{\"sk_", b'f')] {
+        let mut s = prefixo.as_bytes().to_vec();
+        s.resize(1_000_000, c);
+        let (_r, m) = materializar_um("uma.txt", &s);
+        let trechos = trechos_de_uma_linha(&m, "uma.txt");
+        let comeco_do_bloco = if c == b'f' { 5 } else { 6 };
+        let mut fim_anterior = 0;
+        for (i, &(inicio, n)) in trechos.iter().enumerate() {
+            // A última parte leva o que sobrou, até um bloco.
+            if i + 1 < trechos.len() {
+                assert!(n <= 40_000, "{n}");
+            }
+            if i > 0 {
+                assert_eq!((inicio - comeco_do_bloco) % 1_024, 0, "{inicio}");
+                assert!(fim_anterior - inicio >= SOBREPOSICAO_BYTES);
+            }
+            fim_anterior = inicio + n;
+            if i + 1 < trechos.len() {
+                assert_eq!((fim_anterior - comeco_do_bloco) % 1_024, 0);
+            }
+        }
+        assert_eq!(fim_anterior, s.len());
+        assert!(trechos.len() < 60, "{}", trechos.len());
+    }
+}
+
+/// Um `BEGIN … PRIVATE KEY` sem fim antes do corte: a parte seguinte começa nele. Com um `BEGIN` em
+/// cada linha, ou um só no começo, cada passo ainda avança e o número de partes fica pequeno.
+#[test]
+fn chave_aberta_puxa_o_comeco_da_parte_sem_travar() {
+    let begin = format!("-----BEGIN {} KEY-----", "PRIVATE");
+    let mut s = vec![b'x'; 300_000];
+    s[60_000..60_000 + begin.len()].copy_from_slice(begin.as_bytes());
+    let (_r, m) = materializar_um("uma.txt", &s);
+    let trechos = trechos_de_uma_linha(&m, "uma.txt");
+    assert!(trechos.iter().any(|t| t.0 == 60_000), "{trechos:?}");
+
+    for hostil in [
+        format!("{begin}\n").repeat(5_000_000 / (begin.len() + 1)),
+        begin.repeat(5_000_000 / begin.len()),
+        format!("{begin}{}", "y".repeat(19_000)).repeat(250),
+    ] {
+        let (_r, m) = materializar_um("hostil.txt", hostil.as_bytes());
+        let escritos: usize = m
+            .origens
+            .iter()
+            .map(|o| conteudo(&m, &o.relativo_na_pasta).len())
+            .sum();
+        assert!(
+            m.origens.len() <= hostil.len() / 16_384,
+            "{}",
+            m.origens.len()
+        );
+        assert!(escritos <= 6 * hostil.len(), "{escritos}");
+    }
+}
+
+/// Assinaturas que só ficam no lugar depois do cabeçalho: a linha neutra ganha um `#` a mais.
+#[test]
+fn cabecalho_cresce_quando_a_parte_ainda_parece_aplicacao() {
+    let mut pdf = b"%PDF\n".to_vec();
+    pdf.extend(linhas_numeradas(60_000));
+    pdf[32_468..32_473].copy_from_slice(b"CD001");
+    let (_r, m) = materializar_um("a.txt", &pdf);
+    let bytes = conteudo(&m, &m.origens[0].relativo_na_pasta);
+    assert_eq!(m.origens.len(), 1);
+    assert!(!repoguard::nomes_gitleaks::parece_aplicacao(&bytes));
+    assert_eq!(bytes, [b"#", CABECALHO_DA_PARTE, &pdf].concat());
+}
+
+#[test]
+fn assinaturas_de_aplicacao() {
+    use repoguard::nomes_gitleaks::parece_aplicacao;
+    for (nome, inicio) in comum::assinaturas() {
+        assert!(parece_aplicacao(&inicio), "{nome}");
+    }
+    for texto in ["", "P", "PK", "PKx", "dex\n", " %PDF", "x = 1\n"] {
+        assert!(!parece_aplicacao(texto.as_bytes()), "{texto:?}");
+    }
+    assert!(!parece_aplicacao(&[b'x'; 40_000]));
+}
+
+/// O que parece comprimido ou codificado, e o UTF-32 (a cópia convertida é binária), saem na
+/// cobertura.
+#[test]
+fn conteudo_codificado_sai_em_fora() {
+    let utf32: Vec<u8> = [0xFF, 0xFE, 0, 0]
+        .into_iter()
+        .chain("x=1\n".chars().flat_map(|c| (c as u32).to_le_bytes()))
+        .collect();
+    let r = RepoTeste::novo();
+    r.escrever("doc.pdf", "%PDF-1.4\nx\n");
+    r.escrever("u.txt", &utf32);
+    r.commit("um");
+    r.nota("MZ nota");
+    let m = materializar(&escopo_de(&r), LIMITE_MATERIALIZACAO_BYTES).unwrap();
+    let fora: Vec<(String, &str)> = m
+        .cobertura
+        .fora
+        .iter()
+        .map(|f| (f.o_que.em(Idioma::En), f.motivo.chave()))
+        .collect();
+    let motivo = "secrets.encoded_content";
+    assert_eq!(
+        fora,
+        [
+            ("*.pdf (1 file)".to_string(), motivo),
+            ("*.txt (1 file)".to_string(), motivo),
+            ("refs/notes/commits (1 file)".to_string(), motivo),
+        ]
+    );
+}
+
+/// O prazo é conferido entre as partes de um arquivo só.
+#[test]
+fn prazo_vence_entre_as_partes_de_um_arquivo() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("a.txt"), linhas_numeradas(5_000_000)).unwrap();
+    let escopo = Escopo::para_teste(d.path().to_path_buf(), vec!["a.txt".into()], vec![]);
+    let todas = materializar(&escopo, LIMITE_MATERIALIZACAO_BYTES)
+        .unwrap()
+        .origens
+        .len();
+    for _ in 0..20 {
+        let mut orcamento = Duration::from_micros(500);
+        loop {
+            let m = materializar_ate(
+                &escopo,
+                LIMITE_MATERIALIZACAO_BYTES,
+                Some(Instant::now() + orcamento),
+            )
+            .unwrap();
+            let n = m.origens.len();
+            if n > 0 && n < todas {
+                assert!(m.esgotado);
+                return;
+            }
+            if n == todas {
+                break;
+            }
+            orcamento = orcamento.mul_f64(1.2);
+        }
+    }
+    panic!("o prazo nunca venceu entre as partes");
+}

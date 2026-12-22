@@ -6,8 +6,11 @@
 //!   a raiz dessa pasta nunca tem `.gitleaks.toml` nem `.gitleaksignore`;
 //! - roda com ambiente limpo (`ferramentas::executar::rodar_em`), então `GITLEAKS_CONFIG` e
 //!   `GITLEAKS_CONFIG_TOML` não chegam a ele, com a pasta pessoal isolada (`pasta_pessoal_isolada`, como
-//!   toda execução de scanner) e com a pasta atual numa pasta temporária vazia (o Gitleaks carrega
-//!   `./.gitleaksignore` da pasta atual, e no Windows a pasta atual entra na busca de DLLs);
+//!   toda execução de scanner) e com a pasta atual na própria pasta materializada, varrida como `.`: o
+//!   Gitleaks casa os caminhos que ignora contra o caminho que recebe, e a pasta temporária pode estar
+//!   sob um `node_modules/` ou `vendor/`. A raiz dela só tem `arvore/`, `historico/` e `notes/`: nem o
+//!   `./.gitleaksignore` que ele carrega da pasta atual nem uma DLL que o Windows ali procure podem vir
+//!   do repositório avaliado. O executável é chamado pelo caminho absoluto;
 //! - recebe um arquivo de ignore vazio e `--ignore-gitleaks-allow` (os comentários de supressão inline
 //!   do Gitleaks não valem);
 //! - `--redact` e uma struct de leitura sem `Secret`, `Match` nem `Fragment`: o valor nunca entra numa
@@ -124,22 +127,21 @@ pub fn varrer_ate(
         return Ok(saida);
     }
 
-    // Pasta auxiliar irmã da materializada: pasta atual vazia, pasta pessoal isolada, relatório e ignore
-    // vazio.
+    // Pasta auxiliar irmã da materializada: pasta pessoal isolada, relatório e ignore vazio.
     let aux = tempfile::Builder::new()
         .prefix(".repoguard-gitleaks-")
         .tempdir()
         .map_err(msg::secrets_temp_folder_create_failed)?;
-    let cwd = aux.path().join("cwd");
-    std::fs::create_dir(&cwd).map_err(msg::secrets_temp_folder_failed)?;
-    let relatorio = aux.path().join("relatorio.json");
-    let ignore = aux.path().join("vazio.gitleaksignore");
+    // Caminhos absolutos: a pasta atual do Gitleaks é outra.
+    let aux_absoluta = std::path::absolute(aux.path()).map_err(msg::secrets_temp_folder_failed)?;
+    let relatorio = aux_absoluta.join("relatorio.json");
+    let ignore = aux_absoluta.join("vazio.gitleaksignore");
     std::fs::write(&ignore, b"").map_err(msg::secrets_temp_folder_failed)?;
     let ambiente = pasta_pessoal_isolada(aux.path()).map_err(msg::secrets_temp_folder_failed)?;
 
     let args: Vec<OsString> = vec![
         "dir".into(),
-        m.pasta.path().into(),
+        ".".into(),
         "--report-format".into(),
         "json".into(),
         "--report-path".into(),
@@ -158,8 +160,14 @@ pub fn varrer_ate(
     if resta < MINIMO_FERRAMENTA {
         return Err(esgotado());
     }
-    let s = rodar_em(bin, &args, &cwd, resta.min(TIMEOUT_FERRAMENTA), &ambiente)
-        .map_err(msg::secrets_run_failed)?;
+    let s = rodar_em(
+        bin,
+        &args,
+        m.pasta.path(),
+        resta.min(TIMEOUT_FERRAMENTA),
+        &ambiente,
+    )
+    .map_err(msg::secrets_run_failed)?;
     let bytes = ler_relatorio(&relatorio)?;
     let achados = interpretar_relatorio(s.codigo, bytes.as_deref()).map_err(|e| {
         if depuracao() {
@@ -177,7 +185,12 @@ pub fn varrer_ate(
     Ok(saida)
 }
 
-/// Lê o relatório, se existir, com o mesmo limite da saída do processo.
+/// Limite do relatório do Gitleaks: seis vezes o da saída de um processo, porque as partes repetem
+/// trechos (no pior caso medido, menos de seis vezes o conteúdo) e, com eles, os achados. Assim o que
+/// cabia sem partir continua cabendo.
+const LIMITE_RELATORIO_BYTES: usize = 6 * LIMITE_SAIDA_BYTES;
+
+/// Lê o relatório, se existir, até `LIMITE_RELATORIO_BYTES`.
 fn ler_relatorio(caminho: &Path) -> Result<Option<Vec<u8>>, Msg> {
     let arquivo = match std::fs::File::open(caminho) {
         Ok(a) => a,
@@ -186,11 +199,11 @@ fn ler_relatorio(caminho: &Path) -> Result<Option<Vec<u8>>, Msg> {
     };
     let mut buf = Vec::new();
     arquivo
-        .take(LIMITE_SAIDA_BYTES as u64 + 1)
+        .take(LIMITE_RELATORIO_BYTES as u64 + 1)
         .read_to_end(&mut buf)
         .map_err(msg::secrets_report_unreadable)?;
-    if buf.len() > LIMITE_SAIDA_BYTES {
-        return Err(msg::secrets_report_too_large(LIMITE_SAIDA_BYTES >> 20));
+    if buf.len() > LIMITE_RELATORIO_BYTES {
+        return Err(msg::secrets_report_too_large(LIMITE_RELATORIO_BYTES >> 20));
     }
     Ok(Some(buf))
 }
@@ -300,7 +313,8 @@ fn achar_origem<'a>(
 /// Linha e coluna de um achado no conteúdo de onde a parte saiu. A coluna é o byte na linha original,
 /// a partir de 0 (o Gitleaks 8.30.1 conta de 1 na primeira linha do arquivo e de 2 nas demais).
 fn no_original(a: &AchadoGitleaks, parte: &Parte) -> (u32, u64) {
-    let Some(linha) = a.start_line else {
+    // Sem linha (regra que olha só o caminho): nenhuma se inventa, e a repetição sai como as demais.
+    let Some(linha) = a.start_line.filter(|&l| l > 0) else {
         return (0, 0);
     };
     let coluna = a
@@ -385,7 +399,7 @@ pub fn mapear_ate(
     let mut na_parte: HashMap<(usize, String, u32, u64), u32> = HashMap::new();
     let mut criticas = Vec::new();
     for (i, na_pasta, coluna, regra, o, linha) in mapeados {
-        if let Some(parte) = o.parte.filter(|_| linha > 0) {
+        if let Some(parte) = o.parte {
             let n = na_parte
                 .entry((i, regra.clone(), linha, coluna))
                 .or_default();
