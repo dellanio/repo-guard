@@ -612,3 +612,22 @@ fn readme_md_tem_preferencia_e_nao_texto_e_ignorado() {
     r.commit("c");
     assert!(tem(&rodar(&r), "hygiene.missing-readme"));
 }
+
+#[test]
+fn bomba_de_aliases_no_workflow_e_nao_verificado() {
+    let r = base();
+    let itens = vec!["x"; 2000].join(",");
+    let usos = vec!["*a0"; 1000].join(",");
+    r.escrever(
+        ".github/workflows/a.yml",
+        format!("on: pull_request\na0: &a0 [{itens}]\njobs: [{usos}]\n"),
+    );
+    let s = rodar(&r);
+    assert!(
+        s.nao_verificados
+            .iter()
+            .any(|n| n.motivo == repoguard::i18n::msg::hygiene_invalid_workflow_yaml()),
+        "{:?}",
+        s.nao_verificados
+    );
+}

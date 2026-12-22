@@ -95,7 +95,7 @@ pub fn analisar(rel: &str, texto: &str) -> Analise {
     let Some(tipo) = tipo(rel) else {
         return a;
     };
-    let raiz: Option<Value> = serde_yaml_ng::from_str(texto).ok();
+    let raiz: Option<Value> = crate::yaml::ler(texto).ok();
     let Some(Value::Mapping(raiz)) = raiz else {
         a.ilegivel = true;
         a.conferir.push(ConferirAMao {
