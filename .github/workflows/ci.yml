@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# Um push novo num pull request cancela a execução anterior; na main toda execução termina.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -15,6 +20,7 @@ jobs:
   testes:
     name: testes (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -53,7 +59,21 @@ jobs:
         shell: bash
         env:
           REPOGUARD_TOOLS_DIR: ${{ runner.temp }}/repoguard-tools
-        run: cargo run --locked --release -- scan --public --format markdown --fail-on never >> "$GITHUB_STEP_SUMMARY"
+        # O Markdown vai para o resumo; o JSON decide. Falha se o veredito não for safe nem
+        # safe_with_remarks, ou se não houver JSON. Os achados de publicação (autoria antiga na
+        # história) não entram no veredito: ficam só no resumo. --fail-on never porque quem
+        # decide é o jq. O cargo fetch baixa também as dependências de outras plataformas, para a
+        # checagem de licenças ler todas do cache.
+        run: |
+          set -euo pipefail
+          cargo fetch --locked
+          cargo run --locked --release -- scan --public --format markdown --fail-on never >> "$GITHUB_STEP_SUMMARY"
+          json="$RUNNER_TEMP/repoguard.json"
+          cargo run --locked --release -- scan --public --format json --fail-on never > "$json"
+          if ! jq -es 'length == 1 and (.[0].verdict == "safe" or .[0].verdict == "safe_with_remarks")' "$json"; then
+            echo "A auto-varredura não aprovou o repositório: veredito $(jq -r '.verdict' "$json")." >&2
+            exit 1
+          fi
 
   # O runner ubuntu-24.04-arm exige repositório público ou plano pago.
   # Enquanto o repositório for privado, o job é pulado em vez de ficar parado na fila.
@@ -61,6 +81,7 @@ jobs:
     name: testes (ubuntu-24.04-arm)
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -90,3 +111,38 @@ jobs:
           REPOGUARD_TOOLS_DIR: ${{ runner.temp }}/repoguard-tools
           REPOGUARD_TEST_TOOLS: "1"
         run: cargo test --locked
+
+  # Compila na menor versão do Rust declarada em rust-version no Cargo.toml.
+  msrv:
+    name: msrv
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Compilar com a versão mínima do Rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          msrv="$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[0].rust_version')"
+          rustup toolchain install "$msrv" --profile minimal
+          cargo "+$msrv" check --locked --all-targets
+
+  # Barra o pull request que traz dependência com vulnerabilidade conhecida.
+  dependencias:
+    name: dependencias
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: moderate
