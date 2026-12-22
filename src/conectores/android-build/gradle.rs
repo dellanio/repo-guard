@@ -605,16 +605,30 @@ impl Arquivo {
     /// `application` puro é o plugin da JVM, não o do Android.
     pub fn tipo(&self) -> TipoModulo {
         let mut nao_app = false;
+        // Numa passada só: procurar o `apply false` e o fim da linha a cada plugin seria quadrático.
+        let apply_false: Vec<(usize, usize)> = APPLY_FALSE
+            .find_iter(&self.limpo)
+            .map(|m| (m.start(), m.end()))
+            .collect();
+        let cortes: Vec<usize> = self
+            .limpo
+            .match_indices(['{', '}', '\n'])
+            .map(|(i, _)| i)
+            .collect();
         for c in PLUGIN.captures_iter(&self.limpo) {
             let m = c.get(0).expect("grupo 0");
             if !self.em_codigo(m.start()) {
                 continue;
             }
-            let fim_linha = self.limpo[m.end()..]
-                .find('\n')
-                .map_or(self.limpo.len(), |k| m.end() + k);
-            let resto = &self.limpo[m.end()..fim_linha];
-            if APPLY_FALSE.is_match(resto) {
+            // Vale o `apply false` inteiro entre o plugin e a primeira chave ou o fim da linha.
+            let corte = cortes
+                .get(cortes.partition_point(|&i| i < m.end()))
+                .map_or(self.limpo.len(), |&i| i);
+            let proximo = apply_false.partition_point(|&(ini, _)| ini < m.end());
+            if apply_false
+                .get(proximo)
+                .is_some_and(|&(_, fim)| fim <= corte)
+            {
                 continue;
             }
             let nome = c
@@ -800,7 +814,7 @@ static PLUGIN: LazyLock<Regex> = LazyLock::new(|| {
     .expect("regex fixa")
 });
 static APPLY_FALSE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[^{}]*\bapply\s*\(?\s*false\b").expect("regex fixa"));
+    LazyLock::new(|| Regex::new(r"\bapply\s*\(?\s*false\b").expect("regex fixa"));
 
 /// O `targetSdk` de um arquivo.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -850,6 +864,41 @@ pub fn target_sdk(a: &Arquivo) -> Sdk {
 #[cfg(test)]
 mod testes {
     use super::*;
+
+    /// Muitos plugins numa linha só: o `tipo` não pode reler o resto da linha a cada um.
+    #[test]
+    fn tipo_nao_e_quadratico_com_muitos_plugins_numa_linha() {
+        let a = Arquivo::novo(&"id(\"a\") ".repeat(8000));
+        let ini = std::time::Instant::now();
+        assert_eq!(a.tipo(), TipoModulo::Indefinido);
+        assert!(ini.elapsed().as_secs() < 3, "{:?}", ini.elapsed());
+    }
+
+    /// `apply false` vale só na linha do plugin e antes de uma chave.
+    #[test]
+    fn apply_false_so_na_mesma_linha_e_antes_de_chave() {
+        let tipo = |t: &str| Arquivo::novo(t).tipo();
+        let id = "id(\"com.android.application\")";
+        for resto in [
+            " apply false",
+            " version \"1\" apply(false)",
+            " apply false {}",
+        ] {
+            assert_eq!(
+                tipo(&format!("{id}{resto}\n")),
+                TipoModulo::Indefinido,
+                "{resto}"
+            );
+        }
+        for resto in [
+            "\napply false",
+            " apply\nfalse",
+            " { } apply false",
+            " } apply false",
+        ] {
+            assert_eq!(tipo(&format!("{id}{resto}\n")), TipoModulo::App, "{resto}");
+        }
+    }
 
     #[test]
     fn blocos_com_nome() {
