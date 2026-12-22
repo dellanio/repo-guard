@@ -43,13 +43,17 @@ pub fn rel_principal(alvo: &str) -> String {
     format!("<Relationship Id=\"r0\" Type=\"{REL_DOCUMENTO}\" Target=\"{alvo}\"/>")
 }
 
-/// Documento OOXML: `[Content_Types].xml`, o `_rels/.rels` (se as partes não derem outro) e as partes.
+/// Documento OOXML: `[Content_Types].xml`, o `_rels/.rels` (se as partes não derem outro), a parte
+/// principal `word/document.xml` (idem) e as partes.
 pub fn ooxml(partes: &[(&str, &str)]) -> Vec<u8> {
     let tipos = "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"/>";
     let rels = relacoes(&rel_principal("word/document.xml"));
     let mut v: Vec<(&str, &[u8])> = vec![("[Content_Types].xml", tipos.as_bytes())];
     if !partes.iter().any(|(n, _)| *n == "_rels/.rels") {
         v.push(("_rels/.rels", rels.as_bytes()));
+    }
+    if !partes.iter().any(|(n, _)| *n == "word/document.xml") {
+        v.push(("word/document.xml", b"<a/>"));
     }
     v.extend(partes.iter().map(|(n, c)| (*n, c.as_bytes())));
     pacote_com(&v, true)
@@ -62,6 +66,9 @@ pub fn ooxml_bytes(partes: &[(&str, &[u8])], deflate: bool) -> Vec<u8> {
         ("[Content_Types].xml", b"<Types/>"),
         ("_rels/.rels", rels.as_bytes()),
     ];
+    if !partes.iter().any(|(n, _)| *n == "word/document.xml") {
+        v.push(("word/document.xml", b"<a/>"));
+    }
     v.extend_from_slice(partes);
     pacote_com(&v, deflate)
 }

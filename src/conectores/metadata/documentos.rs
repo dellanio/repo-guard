@@ -19,7 +19,7 @@ const LIMITE_ENTRADAS: usize = 10_000;
 const LIMITE_ENTRADA: u64 = 32 << 20;
 /// Soma do que as entradas lidas descomprimem.
 const LIMITE_TOTAL: u64 = 128 << 20;
-const LIMITE_PARTES: usize = 1_000;
+const LIMITE_PARTES: usize = 5_000;
 const LIMITE_NOS: u32 = 2_000_000;
 
 // O analisador de XML tem passos quadráticos em atributos e em declarações de namespace.
@@ -36,7 +36,7 @@ const LIMITE_ATRIBUTOS_DOCUMENTO: u64 = 3_000_000;
 /// achar os prefixos, mais atributos² / 2, para achar atributo repetido.
 const LIMITE_CUSTO: u64 = 250_000_000;
 /// Texto em que se procuram caminhos, contando o dos metadados das imagens.
-const LIMITE_BUSCA: usize = 16 << 20;
+const LIMITE_BUSCA: usize = 64 << 20;
 /// Trabalho somado dos leitores das imagens e mídias guardadas.
 const LIMITE_TRABALHO_EMBUTIDO: u64 = 64 << 20;
 
@@ -462,7 +462,8 @@ fn resolver_alvo(alvo: &str) -> String {
 /// O que o `_rels/.rels` declara.
 #[derive(Default)]
 struct Raiz {
-    principal: Option<String>,
+    /// Os alvos de todas as relações `officeDocument`: um documento tem exatamente um.
+    principais: Vec<String>,
     /// Partes de propriedades, qualquer que seja o nome delas.
     propriedades: HashSet<String>,
 }
@@ -475,12 +476,17 @@ fn ler_raiz<R: Read + Seek>(l: &mut Leitor<R>, rels: &Entrada) -> Raiz {
             if !n.has_tag_name((RELACOES, "Relationship")) {
                 continue;
             }
-            let Some(alvo) = n.attribute("Target") else {
+            let alvo = n.attribute("Target");
+            if REL_PRINCIPAL.contains(&tipo) {
+                // Sem alvo também conta: é uma relação que não se sabe aonde leva.
+                raiz.principais
+                    .push(resolver_alvo(alvo.unwrap_or_default()));
+                continue;
+            }
+            let Some(alvo) = alvo else {
                 continue;
             };
-            if REL_PRINCIPAL.contains(&tipo) {
-                raiz.principal = Some(resolver_alvo(alvo));
-            } else if tipo.ends_with("/metadata/core-properties")
+            if tipo.ends_with("/metadata/core-properties")
                 || tipo.ends_with("/extended-properties")
                 || tipo.ends_with("/extendedProperties")
             {
@@ -555,6 +561,9 @@ impl Papel {
     fn de(nome: &str, ooxml: bool, raiz: &Raiz) -> Papel {
         if nome.ends_with('/') {
             Papel::Nada
+        } else if raiz.principais.iter().any(|p| p == nome) {
+            // A parte principal é lida como XML, com qualquer nome ou extensão.
+            Papel::Autores
         } else if ooxml && nome.ends_with(".rels") {
             Papel::Vinculos
         } else if (ooxml && nome.starts_with("docprops/") && nome.ends_with(".xml"))
@@ -651,12 +660,14 @@ pub(super) fn ler_documento<R: Read + Seek>(
         if let Some(rels) = entradas.iter().find(|e| e.nome == "_rels/.rels") {
             raiz = ler_raiz(&mut l, rels);
         }
-        // Sem a parte principal numa pasta conhecida, o conteúdo pode estar onde não se procura.
-        if !raiz.principal.as_deref().is_some_and(|p| {
+        // Sem uma única parte principal, presente e numa pasta conhecida, o conteúdo pode estar onde
+        // não se procura.
+        let conhecida = |p: &str| {
             ["word/", "xl/", "ppt/"]
                 .iter()
                 .any(|pasta| p.starts_with(pasta))
-        }) {
+        };
+        if !matches!(raiz.principais.as_slice(), [p] if conhecida(p) && tem(p)) {
             l.anotar(Falha::NaoSuportado);
         }
         // Parte de propriedades declarada e ausente: o que ela diria não foi lido.

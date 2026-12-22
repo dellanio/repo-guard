@@ -312,11 +312,12 @@ fn limites() {
     let base: (&str, &[u8]) = ("[Content_Types].xml", b"<Types/>");
     let rels = relacoes(&rel_principal("word/document.xml"));
     let raiz: (&str, &[u8]) = ("_rels/.rels", rels.as_bytes());
+    let principal: (&str, &[u8]) = ("word/document.xml", b"<a/>");
     let falha = |v: &[u8]| parcial("a.docx", v).1;
     let lim = Some(Falha::NaoSuportado);
 
-    let nomes: Vec<String> = (0..9_999).map(|i| format!("x/{i}")).collect();
-    let mut muitas = vec![base, raiz];
+    let nomes: Vec<String> = (0..9_998).map(|i| format!("x/{i}")).collect();
+    let mut muitas = vec![base, raiz, principal];
     muitas.extend(nomes.iter().map(|n| (n.as_str(), &b""[..])));
     assert_eq!(falha(&pacote_com(&muitas, false)), lim, "10.001 entradas");
     muitas.pop();
@@ -332,7 +333,7 @@ fn limites() {
 
     let parte = recheado(30);
     let nomes: Vec<String> = (0..5).map(|i| format!("word/p{i}.xml")).collect();
-    let mut total = vec![base, raiz, ("docProps/core.xml", c.as_bytes())];
+    let mut total = vec![base, raiz, principal, ("docProps/core.xml", c.as_bytes())];
     total.extend(nomes.iter().map(|n| (n.as_str(), parte.as_slice())));
     let v = pacote_com(&total, true);
     assert_eq!(
@@ -341,11 +342,13 @@ fn limites() {
         "total descomprimido"
     );
 
-    let nomes: Vec<String> = (0..1_001).map(|i| format!("word/p{i}.xml")).collect();
-    // Com o `_rels/.rels` (lido duas vezes), passam de 1.000.
-    let mut partes = vec![base, raiz];
+    let nomes: Vec<String> = (0..5_001).map(|i| format!("word/p{i}.xml")).collect();
+    // Com o `_rels/.rels` (lido duas vezes) e a parte principal, passam de 5.000.
+    let mut partes = vec![base, raiz, principal];
     partes.extend(nomes.iter().map(|n| (n.as_str(), &b"<a/>"[..])));
-    assert_eq!(falha(&pacote_com(&partes, false)), lim, "1.001 partes");
+    assert_eq!(falha(&pacote_com(&partes, false)), lim, "5.001 partes");
+    partes.truncate(4_000);
+    assert_eq!(falha(&pacote_com(&partes, false)), None, "4.000 partes");
 
     let dupla = pacote_com(
         &[
@@ -713,7 +716,13 @@ fn a_parte_principal_tem_de_estar_numa_pasta_conhecida() {
     let com = |rels: &str| {
         parcial(
             "a.docx",
-            &ooxml(&[("_rels/.rels", rels), ("docProps/core.xml", &c)]),
+            &ooxml(&[
+                ("_rels/.rels", rels),
+                ("docProps/core.xml", &c),
+                ("xl/workbook.xml", "<a/>"),
+                ("ppt/p.xml", "<a/>"),
+                ("outro/document.xml", "<a/>"),
+            ]),
         )
     };
     let recusado = (autores(&["Ana Exemplo"]), Some(Falha::NaoSuportado));
@@ -751,7 +760,7 @@ fn a_parte_principal_tem_de_estar_numa_pasta_conhecida() {
 #[test]
 fn limites_nao_escondem_o_autor() {
     let autor = parte(NS_P, "<n:cmAuthor name=\"Ana Exemplo\"/>");
-    let nomes: Vec<String> = (0..1_001)
+    let nomes: Vec<String> = (0..5_001)
         .map(|i| format!("ppt/slides/_rels/slide{i}.xml.rels"))
         .collect();
     let mut partes: Vec<(&str, &[u8])> = nomes.iter().map(|n| (n.as_str(), &b"<a/>"[..])).collect();
@@ -855,6 +864,7 @@ fn diretorio_falso_no_comentario_e_malformado() {
             ("[Content_Types].xml", b"<Types/>", Vec::new()),
             ("_rels/.rels", rels.as_bytes(), Vec::new()),
             ("docProps/core.xml", c.as_bytes(), Vec::new()),
+            ("word/document.xml", b"<a/>", Vec::new()),
         ])
     };
     assert_eq!(achados("a.docx", &montar("Ana")), autores(&["Ana"]));
@@ -879,6 +889,7 @@ fn nome_trocado_pelo_campo_extra_e_malformado() {
         ("[Content_Types].xml", b"<Types/>", Vec::new()),
         ("_rels/.rels", rels.as_bytes(), Vec::new()),
         ("docProps/core.xml", c.as_bytes(), extra),
+        ("word/document.xml", b"<a/>", Vec::new()),
     ]);
     assert_eq!(lido("a.docx", &v), Err(Falha::Malformado));
 }
@@ -903,12 +914,13 @@ fn content_xml_do_opendocument_passa_de_32_mib() {
 
 #[test]
 fn busca_de_caminhos_e_atributos_por_elemento_tem_teto() {
-    let valor = format!("<a><v>{}{}</v></a>", caminho_unix(), " x".repeat(5 << 20));
+    let valor = format!("<a><v>{}{}</v></a>", caminho_unix(), " x".repeat(12 << 20));
     let c = so_core();
     let v = ooxml_bytes(
         &[
             ("docProps/a.xml", valor.as_bytes()),
             ("docProps/b.xml", valor.as_bytes()),
+            ("docProps/c.xml", valor.as_bytes()),
             ("docProps/core.xml", c.as_bytes()),
         ],
         false,
@@ -945,4 +957,96 @@ fn muitos_pdfs_pequenos_com_referencias_esbarram_no_teto_de_trabalho() {
         parcial("a.docx", &com(200)),
         (autores(&["a"]), Some(Falha::NaoSuportado))
     );
+}
+
+/// Resultado de um documento cuja raiz aponta `alvos` como parte principal.
+fn com_principais(alvos: &[&str], partes: &[(&str, &str)]) -> (Vec<(Tipo, String)>, Option<Falha>) {
+    let rels = relacoes(&alvos.iter().map(|a| rel_principal(a)).collect::<String>());
+    let mut v = vec![("_rels/.rels", rels.as_str())];
+    v.extend_from_slice(partes);
+    parcial("a.docx", &ooxml(&v))
+}
+
+fn pasta_de_trabalho(autor: &str) -> String {
+    format!("<workbook xmlns=\"{NS_S}\"><fileSharing userName=\"{autor}\"/></workbook>")
+}
+
+#[test]
+fn parte_principal_com_outro_numero_e_lida() {
+    let x = pasta_de_trabalho("Um");
+    assert_eq!(
+        com_principais(&["xl/workbook2.xml"], &[("xl/workbook2.xml", &x)]),
+        (autores(&["Um"]), None)
+    );
+}
+
+#[test]
+fn duas_partes_principais_nao_passam_em_silencio() {
+    let x = format!("<w:a xmlns:w=\"{NS_W}\"><w:ins w:author=\"Um\"/></w:a>");
+    for alvos in [
+        ["doc/main.xml", "word/document.xml"],
+        ["word/document.xml", "doc/main.xml"],
+    ] {
+        assert_eq!(
+            com_principais(&alvos, &[("doc/main.xml", &x)]),
+            (autores(&["Um"]), Some(Falha::NaoSuportado)),
+            "{alvos:?}"
+        );
+    }
+}
+
+#[test]
+fn parte_principal_com_outra_extensao_e_lida() {
+    let x = format!("<w:a xmlns:w=\"{NS_W}\"><w:ins w:author=\"Um\"/></w:a>");
+    for alvo in ["word/main.dat", "word/media/main.png"] {
+        assert_eq!(
+            com_principais(&[alvo], &[(alvo, &x)]),
+            (autores(&["Um"]), None),
+            "{alvo}"
+        );
+    }
+}
+
+#[test]
+fn parte_principal_ausente_do_pacote_nao_passa_em_silencio() {
+    assert_eq!(
+        com_principais(&["word/outro.xml"], &[("docProps/core.xml", &so_core())]),
+        (autores(&["Ana Exemplo"]), Some(Falha::NaoSuportado))
+    );
+}
+
+/// JPEG com um perfil ICC de `n` bytes, repartido em segmentos APP2.
+fn jpeg_com_perfil(n: usize, semente: u64) -> Vec<u8> {
+    let mut x = semente;
+    let perfil: Vec<u8> = (0..n)
+        .map(|_| {
+            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (x >> 56) as u8
+        })
+        .collect();
+    let mut v = vec![0xFF, 0xD8];
+    for pedaco in perfil.chunks(65_000) {
+        v.extend([0xFF, 0xE2]);
+        v.extend((pedaco.len() as u16 + 16).to_be_bytes());
+        v.extend(b"ICC_PROFILE\0\x01\x01");
+        v.extend(pedaco);
+    }
+    v.extend([0xFF, 0xD9]);
+    v
+}
+
+#[test]
+fn apresentacao_com_fotos_e_perfis_de_cor_e_lida() {
+    let fotos: Vec<(String, Vec<u8>)> = (0..40)
+        .map(|i| {
+            let nome = format!("ppt/media/image{i}.jpeg");
+            (nome, jpeg_com_perfil(557 << 10, i))
+        })
+        .collect();
+    let partes: Vec<(&str, &[u8])> = fotos
+        .iter()
+        .map(|(n, b)| (n.as_str(), b.as_slice()))
+        .collect();
+    let (_, falha) = parcial("a.pptx", &ooxml_bytes(&partes, false));
+    assert_eq!(falha, None);
 }
