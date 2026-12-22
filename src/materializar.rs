@@ -30,6 +30,7 @@
 use crate::escopo::{BlobIntroduzido, Escopo, EstadoHistorico, LIMITE_BLOB_BYTES};
 use crate::i18n::{Msg, msg};
 use crate::modelo::{Cobertura, Grupo, ItemFora, Local, NaoVerificado, Texto};
+use crate::texto_utf16::para_utf8;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fs;
@@ -102,6 +103,8 @@ struct Montagem {
     total: u64,
     limite: u64,
     contador: u64,
+    /// Cópias em UTF-8 de arquivos UTF-16: não contam como itens varridos.
+    convertidos: u64,
     estourou: bool,
     prazo: Option<Instant>,
     esgotado: bool,
@@ -125,9 +128,31 @@ impl Montagem {
         true
     }
 
+    /// Grava o conteúdo e, se ele é UTF-16 com BOM (o `>` do PowerShell 5.1), também uma cópia em UTF-8
+    /// com a mesma origem: o Gitleaks trata UTF-16 como binário e o pula sem avisar. O original vai junto
+    /// porque um BOM na frente de texto comum não pode esconder um segredo.
+    fn gravar(
+        &mut self,
+        pasta: &str,
+        nome: Option<&str>,
+        conteudo: &[u8],
+        local: Local,
+    ) -> Result<(), Msg> {
+        if let Some(texto) = para_utf8(conteudo) {
+            if texto.len() as u64 > LIMITE_ARQUIVO_BYTES {
+                let o_que = local.arquivo.clone().unwrap_or_default();
+                self.fora(&o_que, msg::coverage_too_large());
+            } else {
+                self.gravar_um(pasta, nome, &texto, local.clone())?;
+                self.convertidos += 1;
+            }
+        }
+        self.gravar_um(pasta, nome, conteudo, local)
+    }
+
     /// Grava `conteudo` em `<pasta>/<nnnnnn>/<nome>` (ou `<pasta>/<nnnnnn>.txt` sem nome) e registra a
     /// origem. O chamador já conferiu `cabe`.
-    fn gravar(
+    fn gravar_um(
         &mut self,
         pasta: &str,
         nome: Option<&str>,
@@ -211,6 +236,7 @@ pub fn materializar_ate(
         total: 0,
         limite: limite_bytes,
         contador: 0,
+        convertidos: 0,
         estourou: false,
         prazo,
         esgotado: false,
@@ -363,7 +389,7 @@ pub fn materializar_ate(
         ));
     }
     let cobertura = Cobertura {
-        itens_varridos: m.origens.len() as u64,
+        itens_varridos: m.origens.len() as u64 - m.convertidos,
         fora: m.fora,
     };
     Ok(Materializado {
@@ -468,6 +494,7 @@ pub fn materializar_arvore(
         total: 0,
         limite: limite_bytes,
         contador: 0,
+        convertidos: 0,
         estourou: false,
         prazo,
         esgotado: false,

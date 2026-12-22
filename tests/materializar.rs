@@ -216,6 +216,25 @@ fn blob_do_historico_igual_ao_atual_nao_duplica() {
     assert_eq!(m.cobertura.itens_varridos, 5);
 }
 
+/// O Gitleaks pula UTF-16 sem avisar: a pasta leva também a versão em UTF-8, com a mesma origem.
+#[test]
+fn utf16_com_bom_ganha_copia_em_utf8() {
+    let texto = "linha=1\nchave=valor\n";
+    let mut utf16 = vec![0xFF, 0xFE];
+    utf16.extend(texto.encode_utf16().flat_map(u16::to_le_bytes));
+    let r = RepoTeste::novo();
+    r.escrever("config.txt", &utf16);
+    r.commit("a");
+    let m = materializar(&escopo_de(&r), LIMITE_MATERIALIZACAO_BYTES).unwrap();
+    let origens = origem(&m, Grupo::Rastreado, "config.txt");
+    let conteudos: Vec<Vec<u8>> = origens
+        .iter()
+        .map(|o| conteudo(&m, &o.relativo_na_pasta))
+        .collect();
+    assert_eq!(conteudos, [texto.as_bytes().to_vec(), utf16]);
+    assert_eq!(m.cobertura.itens_varridos, 1);
+}
+
 #[test]
 fn raso_materializa_arvore_e_marca_historico_nao_verificado() {
     let r = RepoTeste::novo();

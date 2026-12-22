@@ -663,6 +663,30 @@ fn segredo_no_codigo_e_critica_critico_mascarada() {
     }
 }
 
+/// O `>` do PowerShell 5.1 grava UTF-16LE com BOM, que o Gitleaks sozinho pula como binário.
+#[test]
+fn segredo_em_arquivo_utf16_e_achado() {
+    let Some(bin) = gitleaks("segredo_em_arquivo_utf16_e_achado") else {
+        return;
+    };
+    let t = token(77);
+    let mut utf16 = vec![0xFF, 0xFE];
+    utf16.extend(
+        format!("a=1\nGITHUB_TOKEN={t}\n")
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes),
+    );
+    let r = RepoTeste::novo();
+    r.escrever("saida.txt", &utf16);
+    r.commit("a");
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    sem_valor(&s, &t);
+    let c = criticas(&s, NO_CODIGO);
+    assert_eq!(c.len(), 1, "{:?}", s.criticas);
+    assert_eq!(c[0].local.arquivo.as_deref(), Some("saida.txt"));
+    assert_eq!(c[0].local.linha, Some(2));
+}
+
 #[test]
 fn segredo_so_no_historico_tem_commit() {
     let Some(bin) = gitleaks("segredo_so_no_historico_tem_commit") else {
