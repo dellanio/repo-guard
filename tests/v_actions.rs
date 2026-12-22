@@ -1741,3 +1741,11 @@ fn sem_actionlint_com_zizmor_real() {
     assert!(s.criticas.iter().any(|c| c.ferramenta == "zizmor"));
     assert!(s.criticas.iter().any(|c| c.ferramenta == "repo-guard"));
 }
+
+#[test]
+fn bomba_de_aliases_no_workflow_e_ilegivel() {
+    let itens = vec!["x"; 2000].join(",");
+    let usos = vec!["*a0"; 1000].join(",");
+    let texto = format!("on: push\na0: &a0 [{itens}]\njobs: [{usos}]\n");
+    assert!(workflow::analisar(".github/workflows/a.yml", &texto).ilegivel);
+}

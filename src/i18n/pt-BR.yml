@@ -10,6 +10,7 @@ scan.missing_tools:
 # ---- Itens do relatório ----
 
 scope.worktree: "árvore de trabalho"
+scope.worktree_outside: "o core.worktree do repositório aponta para fora da pasta pedida ({path}); nada foi varrido"
 scope.requested_folder: "pasta pedida"
 scope.history: "histórico"
 scope.notes: "notes"
@@ -56,6 +57,7 @@ history.fix_shallow: "use fetch-depth: 0 (ou git fetch --unshallow)"
 history.no_git: "pasta sem Git: o histórico não foi avaliado"
 history.fix_no_git: "rode dentro de um repositório Git para avaliar o histórico"
 history.fix_cause: "corrija a causa indicada e rode de novo"
+history.tree_limit: "histórico grande demais para percorrer (bomba de árvores ou acima do limite de segurança): histórico não avaliado"
 
 validator.whole: "validador inteiro"
 validator.not_applicable: "não se aplica"
@@ -225,6 +227,7 @@ cli.panic: "erro interno do repoguard (pânico); rode com REPOGUARD_DEBUG=1 para
 
 scan.install_hint: "→ rode: repoguard doctor --install"
 scan.write_failed: "não foi possível gravar {path}: {error}"
+scan.out_symlink: "não foi possível gravar {path}: o caminho passa por um link simbólico dentro do repositório avaliado"
 scan.report_written: "Relatório gravado em {path}"
 
 # ---- Configuração (.repoguard.yml e a denylist do dono) ----
@@ -239,6 +242,7 @@ config.yaml_invalid_type: "tipo de valor inválido"
 config.yaml_invalid_value: "valor inválido"
 config.yaml_missing_field: "campo obrigatório ausente"
 config.yaml_duplicate_key: "chave repetida"
+config.yaml_too_large: "o YAML é grande ou profundo demais, ou os aliases dele expandem para conteúdo demais"
 config.denylist_structure: "estrutura inválida da denylist"
 config.denylist_invalid_regex: "regex inválida na denylist (entrada {index} de regex)"
 config.denylist_invalid_entry: "entrada inválida na denylist (entrada {index} de {list}: grande demais para compilar)"

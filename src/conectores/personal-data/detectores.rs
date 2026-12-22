@@ -254,6 +254,8 @@ fn ips(l: &[u8], saida: &mut Vec<Achado>) {
             && o.iter().all(|x| *x <= 255)
             && o[3] != 0
             && ip_privado(o)
+            // Atalhos do emulador Android para o computador hospedeiro: iguais em toda máquina.
+            && !matches!(o, [10, 0, 2 | 3, 2])
         {
             saida.push(achado(IP, i, f));
         }

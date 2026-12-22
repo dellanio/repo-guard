@@ -49,6 +49,8 @@ impl ClienteHttp for Falso {
 }
 
 #[test]
+// `unsafe`: `set_var` mexe no ambiente do processo, e a varredura o lê das variáveis.
+#[allow(unsafe_code)]
 fn scan_github_em_projeto_android_avalia_o_ultimo_release() {
     let aux = tempfile::tempdir().unwrap();
     // SAFETY: único teste deste binário; nenhuma outra thread lê o ambiente neste momento.

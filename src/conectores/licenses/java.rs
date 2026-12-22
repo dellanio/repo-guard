@@ -310,10 +310,34 @@ pub fn licenca_do_pom(
 
 // ---- lockfile do Gradle ------------------------------------------------------------------------------
 
-/// Configuração de produção: o nome tem `classpath` e não tem `test` (sem diferenciar maiúsculas).
+/// As palavras de um nome em camelCase (`debugUnitTestRuntimeClasspath`, `XMLTest`); o que não é letra
+/// nem número também separa.
+fn palavras_camel(nome: &str) -> Vec<&str> {
+    let c = nome.as_bytes();
+    let mut palavras = Vec::new();
+    let mut ini = 0;
+    for i in 1..=c.len() {
+        let corta = i == c.len()
+            || !c[i].is_ascii_alphanumeric()
+            || !c[i - 1].is_ascii_alphanumeric()
+            || c[i].is_ascii_uppercase()
+                && (!c[i - 1].is_ascii_uppercase()
+                    || c.get(i + 1).is_some_and(u8::is_ascii_lowercase));
+        if corta {
+            palavras.extend(nome.get(ini..i));
+            ini = i;
+        }
+    }
+    palavras
+}
+
+/// Configuração de produção: o nome tem `classpath` e nenhuma palavra dele é `test`. Só a palavra inteira
+/// conta: `testnet`, `latest` e `contest` são variantes de produção.
 fn configuracao_de_producao(conf: &str) -> bool {
-    let l = conf.to_ascii_lowercase();
-    l.contains("classpath") && !l.contains("test")
+    conf.to_ascii_lowercase().contains("classpath")
+        && !palavras_camel(conf)
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case("test"))
 }
 
 /// As coordenadas de produção de um `gradle.lockfile` (`grupo:artefato:versão=conf1,conf2`) ou de um

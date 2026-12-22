@@ -1,6 +1,6 @@
 # repo-guard: design
 
-This document describes how repo-guard is designed and why. It covers the v1.0.0 behavior as implemented. For
+This document describes how repo-guard is designed and why. It covers the 1.x behavior as implemented. For
 usage, see the [README](../README.md); for adding a check, see the [connector guide](connectors.md).
 
 ## 1. Purpose and problem
@@ -104,7 +104,8 @@ repoguard scan [PATH] [--github OWNER/REPO] [--public|--private] [--profile ...]
   CLI
    |
    v
-  1. scope + index        tracked files, untracked files not ignored, full history (all refs,
+  1. scope + index        tracked files, untracked files not ignored, staged content that
+   |                      differs from the disk, full history (all refs,
    |                      annotated tags, refs/notes/*); shallow clone detected
    v
   2. stack detection      file markers -> list of stacks
@@ -194,7 +195,7 @@ src/conectores/<id>/
 - **Acceptance criteria for a contributed connector:** failing and clean fixtures, primary sources on security
   rules, honest coverage, no network access and no execution of the target.
 
-The connectors implemented in v1.0.0 are listed below.
+The connectors implemented in 1.x are listed below.
 
 | Group | Connectors |
 |---|---|

@@ -13,6 +13,7 @@ scan.missing_tools:
 
 # The core's own items (`scope`) and the "what" of whole areas.
 scope.worktree: "working tree"
+scope.worktree_outside: "the repository's core.worktree points outside the requested folder ({path}); nothing was scanned"
 scope.requested_folder: "requested folder"
 scope.history: "history"
 scope.notes: "notes"
@@ -61,6 +62,7 @@ history.fix_shallow: "use fetch-depth: 0 (or git fetch --unshallow)"
 history.no_git: "folder without Git: history was not evaluated"
 history.fix_no_git: "run inside a Git repository to evaluate history"
 history.fix_cause: "fix the cause shown and run again"
+history.tree_limit: "history too large to walk (tree bomb or past the safety limit): history not evaluated"
 
 # The validator runner.
 validator.whole: "whole validator"
@@ -236,6 +238,7 @@ cli.panic: "internal repoguard error (panic); run with REPOGUARD_DEBUG=1 to see 
 
 scan.install_hint: "→ run: repoguard doctor --install"
 scan.write_failed: "could not write {path}: {error}"
+scan.out_symlink: "could not write {path}: it goes through a symbolic link inside the scanned repository"
 scan.report_written: "Report written to {path}"
 
 # ---- Configuration (.repoguard.yml and the owner denylist) ----
@@ -251,6 +254,7 @@ config.yaml_invalid_type: "invalid value type"
 config.yaml_invalid_value: "invalid value"
 config.yaml_missing_field: "required field missing"
 config.yaml_duplicate_key: "duplicate key"
+config.yaml_too_large: "the YAML is too large or too deep, or its aliases expand to too much content"
 config.denylist_structure: "invalid denylist structure"
 config.denylist_invalid_regex: "invalid regex in the denylist (entry {index} of regex)"
 config.denylist_invalid_entry: "invalid entry in the denylist (entry {index} of {list}: too large to compile)"

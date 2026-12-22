@@ -543,8 +543,8 @@ flowchart TD
 Windows x64（PowerShell）：下载，用 `SHA256SUMS` 校验 SHA-256，然后解压。
 
 ```powershell
-# 按你的平台调整版本和目标。
-$v = "1.0.0"
+# 使用最新版本；按你的平台调整目标。
+$v = (Invoke-RestMethod "https://api.github.com/repos/dellanio/repo-guard/releases/latest").tag_name.TrimStart("v")
 $t = "x86_64-pc-windows-msvc"
 $base = "https://github.com/dellanio/repo-guard/releases/download/v$v"
 Invoke-WebRequest "$base/repoguard-$v-$t.zip" -OutFile "repoguard-$v-$t.zip"
@@ -560,8 +560,8 @@ Expand-Archive "repoguard-$v-$t.zip" -DestinationPath .
 Linux x64 或 ARM64（bash）：下载、校验并安装。
 
 ```bash
-# 按你的平台调整版本和目标。
-v=1.0.0
+# 使用最新版本；按你的平台调整目标。
+v=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/dellanio/repo-guard/releases/latest); v=${v##*/v}
 t=x86_64-unknown-linux-gnu   # aarch64-unknown-linux-gnu
 base="https://github.com/dellanio/repo-guard/releases/download/v$v"
 curl -fsSLO "$base/repoguard-$v-$t.tar.gz"
@@ -573,7 +573,7 @@ install -m 755 "repoguard-$v-$t/repoguard" ~/.local/bin/repoguard
 repoguard --version
 ```
 
-这些 URL 指向 `$v` / `v` 所指版本的 Release，文件名里也带有该版本号。下面的命令使用 `1.0.0`：请把 `$v` / `v` 改成你想要的版本（见 [Releases 页面](https://github.com/dellanio/repo-guard/releases)）。
+这些 URL 指向 `$v` / `v` 所指版本的 Release，文件名里也带有该版本号。上面的命令会自动取最新的 Release；如需安装其他版本，请把 `$v` / `v` 改成对应的版本号，例如 `1.1.0`（见 [Releases 页面](https://github.com/dellanio/repo-guard/releases)）。
 
 用 [GitHub CLI](https://cli.github.com/) 确认文件的构建位置和方式（文件名要与你下载的一致）：
 
@@ -792,7 +792,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-运行真实工具（Gitleaks、Opengrep、Safe Anything、zizmor、actionlint 和 OSV-Scanner）的测试只有在执行 `repoguard doctor --install`（它也会获取 OSV 数据库）之后、并设置 `REPOGUARD_TEST_TOOLS=1` 时才会运行。CI 在 Windows 和 Linux 上运行相同的步骤，然后用 repo-guard 自身扫描本仓库，并把报告发布到运行摘要中。参见 [CONTRIBUTING](CONTRIBUTING.md)。
+运行真实工具（Gitleaks、Opengrep、Safe Anything、zizmor、actionlint 和 OSV-Scanner）的测试只有在执行 `repoguard doctor --install`（它也会获取 OSV 数据库）之后、并设置 `REPOGUARD_TEST_TOOLS=1` 时才会运行。CI 在 Windows 和 Linux 上运行相同的步骤，然后用 repo-guard 自身扫描本仓库，并把报告发布到运行摘要中。参见 [CONTRIBUTING](CONTRIBUTING.md)。各版本的变更见 [CHANGELOG](CHANGELOG.md)（英文）。
 
 ---
 
@@ -821,7 +821,7 @@ cargo test --locked
 - 在 Unix 上，每个工具都在自己的进程组中运行，因此对 repo-guard 按 Ctrl+C 不会传到工具的进程：它们会继续运行，直到自行结束。
 - OSV 服务器没有为其数据库 zip 发布签名或校验和。`doctor` 只检查每个 zip 能否打开、每个条目能否通过 CRC32，因此只能发现损坏的下载，发现不了篡改。
 - 只扫描数据库所含 8 个生态的锁文件。其他生态（Conan、Pub、Hex 等）的锁文件会在覆盖范围中列为未扫描。
-- 在所在文件夹或上级文件夹中没有锁文件的清单（`package.json`、`pyproject.toml`、`Cargo.toml`、`Gemfile`、`composer.json`、`build.gradle`、`*.csproj`，或只有 `gradle/libs.versions.toml`）会显示为 `not_verified` 并附带说明。它绝不会是 `ok`，也绝不会按版本范围的最低版本去猜。此外，只声明插件的 `build.gradle` 或 `build.gradle.kts`（在 `buildscript { }` 和 `subprojects { }` 之外没有 `dependencies` 块），如果同一文件夹中有 `buildscript-gradle.lockfile`，就算已锁定。
+- 在所在文件夹或上级文件夹中没有锁文件的清单（`package.json`、`pyproject.toml`、`Cargo.toml`、`Gemfile`、`composer.json`、`build.gradle`、`*.csproj`、`*.fsproj`、`*.vbproj`，或只有 `gradle/libs.versions.toml`）会显示为 `not_verified` 并附带说明。它绝不会是 `ok`，也绝不会按版本范围的最低版本去猜。此外，只声明插件的 `build.gradle` 或 `build.gradle.kts`（在 `buildscript { }` 和 `subprojects { }` 之外没有 `dependencies` 块），如果同一文件夹中有 `buildscript-gradle.lockfile`，就算已锁定。
 - requirements 文件只有在每个依赖都用 `==` 固定时才会被扫描。带有 `-r` 或 `-c` 引用时，只有被引用的仓库内文件也全部固定，才算固定（引用链上限为深度 32 和 1000 个文件）。否则该文件不会发送给 OSV-Scanner，并显示为未验证。OSV-Scanner 只读取文件名中 `requirements` 和 `.txt` 都是小写的 requirements 文件，因此像 `Requirements.txt` 这样的文件也不会发送，并显示为未验证。
 - repo-guard 无法交给 OSV-Scanner 的锁文件（超过 5,000,000 字节、符号链接、无法读取或文件名不可移植），以及 OSV-Scanner 收到但没有读取的锁文件，都会显示为未验证，绝不会是 `ok`。OSV-Scanner 读取后没有找到任何包的锁文件会列在覆盖范围中。当 OSV-Scanner 以退出码 1 结束并写出 repo-guard 无法识别的错误行时，该连接器同样会部分未验证。
 - 从 `pom.xml` 中只读取带字面版本号的直接依赖，该文件会列在覆盖范围中。

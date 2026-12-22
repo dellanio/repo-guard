@@ -543,8 +543,8 @@ Cada [Release de GitHub](https://github.com/dellanio/repo-guard/releases) incluy
 Windows x64 (PowerShell): descarga, comprueba el SHA-256 con `SHA256SUMS` y descomprime.
 
 ```powershell
-# Ajusta la versión y el destino a tu plataforma.
-$v = "1.0.0"
+# La versión más reciente; ajusta el destino a tu plataforma.
+$v = (Invoke-RestMethod "https://api.github.com/repos/dellanio/repo-guard/releases/latest").tag_name.TrimStart("v")
 $t = "x86_64-pc-windows-msvc"
 $base = "https://github.com/dellanio/repo-guard/releases/download/v$v"
 Invoke-WebRequest "$base/repoguard-$v-$t.zip" -OutFile "repoguard-$v-$t.zip"
@@ -560,8 +560,8 @@ Expand-Archive "repoguard-$v-$t.zip" -DestinationPath .
 Linux x64 o ARM64 (bash): descarga, comprueba e instala.
 
 ```bash
-# Ajusta la versión y el destino a tu plataforma.
-v=1.0.0
+# La versión más reciente; ajusta el destino a tu plataforma.
+v=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/dellanio/repo-guard/releases/latest); v=${v##*/v}
 t=x86_64-unknown-linux-gnu   # aarch64-unknown-linux-gnu
 base="https://github.com/dellanio/repo-guard/releases/download/v$v"
 curl -fsSLO "$base/repoguard-$v-$t.tar.gz"
@@ -573,7 +573,7 @@ install -m 755 "repoguard-$v-$t/repoguard" ~/.local/bin/repoguard
 repoguard --version
 ```
 
-Las URL apuntan al Release de la versión en `$v` / `v`, y el nombre de los archivos lleva esa versión. Los comandos usan `1.0.0`: cambia `$v` / `v` por la versión que quieras (consulta la [página de Releases](https://github.com/dellanio/repo-guard/releases)).
+Las URL apuntan al Release de la versión en `$v` / `v`, y el nombre de los archivos lleva esa versión. Los comandos anteriores toman el Release más reciente; para instalar otro, pon su número en `$v` / `v`, por ejemplo `1.1.0` (consulta la [página de Releases](https://github.com/dellanio/repo-guard/releases)).
 
 Comprueba dónde y cómo se compiló el archivo, con el [GitHub CLI](https://cli.github.com/) (el nombre del archivo debe ser el del que descargaste):
 
@@ -792,7 +792,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-Las pruebas que ejecutan las herramientas reales (Gitleaks, Opengrep, Safe Anything, zizmor, actionlint y OSV-Scanner) solo corren con `REPOGUARD_TEST_TOOLS=1`, después de `repoguard doctor --install` (que también descarga la base de datos de OSV). CI ejecuta los mismos pasos en Windows y Linux, luego analiza este repositorio con el propio repo-guard y publica el informe en el resumen de la ejecución. Consulta [CONTRIBUTING](CONTRIBUTING.md).
+Las pruebas que ejecutan las herramientas reales (Gitleaks, Opengrep, Safe Anything, zizmor, actionlint y OSV-Scanner) solo corren con `REPOGUARD_TEST_TOOLS=1`, después de `repoguard doctor --install` (que también descarga la base de datos de OSV). CI ejecuta los mismos pasos en Windows y Linux, luego analiza este repositorio con el propio repo-guard y publica el informe en el resumen de la ejecución. Consulta [CONTRIBUTING](CONTRIBUTING.md). Los cambios de cada versión están en el [CHANGELOG](CHANGELOG.md) (en inglés).
 
 ---
 
@@ -821,7 +821,7 @@ Las pruebas que ejecutan las herramientas reales (Gitleaks, Opengrep, Safe Anyth
 - En Unix, cada herramienta se ejecuta en su propio grupo de procesos, así que Ctrl+C en repo-guard no llega a los procesos de la herramienta: siguen ejecutándose hasta terminar por sí solos.
 - El servidor de OSV no publica firma ni checksum de los zips de su base de datos. `doctor` solo comprueba que cada zip se abre y que todas las entradas pasan el CRC32: eso detecta una descarga dañada, no una manipulación.
 - Solo se analizan los lockfiles de los 8 ecosistemas de la base de datos. Los lockfiles de otros ecosistemas (Conan, Pub, Hex y otros) aparecen en la cobertura como no analizados.
-- Un manifiesto sin lockfile en su carpeta o en una carpeta superior (`package.json`, `pyproject.toml`, `Cargo.toml`, `Gemfile`, `composer.json`, `build.gradle`, `*.csproj`, o solo `gradle/libs.versions.toml`) sale como `not_verified` con una instrucción. Nunca es `ok`, ni una suposición con la versión más baja de un rango. Un `build.gradle` o `build.gradle.kts` que declara solo plugins (sin bloque `dependencies` fuera de `buildscript { }` y `subprojects { }`) cuenta como bloqueado por un `buildscript-gradle.lockfile` en la misma carpeta.
+- Un manifiesto sin lockfile en su carpeta o en una carpeta superior (`package.json`, `pyproject.toml`, `Cargo.toml`, `Gemfile`, `composer.json`, `build.gradle`, `*.csproj`, `*.fsproj`, `*.vbproj`, o solo `gradle/libs.versions.toml`) sale como `not_verified` con una instrucción. Nunca es `ok`, ni una suposición con la versión más baja de un rango. Un `build.gradle` o `build.gradle.kts` que declara solo plugins (sin bloque `dependencies` fuera de `buildscript { }` y `subprojects { }`) cuenta como bloqueado por un `buildscript-gradle.lockfile` en la misma carpeta.
 - Un archivo de requirements solo se analiza si todos los requisitos están fijados con `==`. Con inclusiones `-r` o `-c`, solo cuenta como fijado si todos los archivos incluidos del repositorio también lo están (las cadenas de inclusión se limitan a profundidad 32 y 1000 archivos). Si no, el archivo no se envía a OSV-Scanner y sale como no verificado. OSV-Scanner solo lee un archivo de requirements cuando `requirements` y `.txt` están en minúsculas en el nombre, así que un archivo como `Requirements.txt` tampoco se envía y sale como no verificado.
 - Un lockfile que repo-guard no puede entregar a OSV-Scanner (más de 5.000.000 bytes, un enlace simbólico, ilegible o con un nombre que no es portable) y un lockfile que OSV-Scanner recibe pero no lee salen como no verificados, nunca como `ok`. Un lockfile que OSV-Scanner lee sin encontrar ningún paquete se lista en la cobertura. Cuando OSV-Scanner termina con el código 1 y escribe una línea de error que repo-guard no reconoce, el conector también queda parcialmente sin verificar.
 - De `pom.xml` solo se leen las dependencias directas con versión literal, y el archivo aparece en la cobertura.

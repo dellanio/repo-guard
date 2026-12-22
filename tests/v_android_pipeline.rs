@@ -361,3 +361,15 @@ fn fallback_por_ou_depois_do_release() {
               - run: ./gradlew assembleRelease || ./gradlew assembleDebug\n";
     assert!(regras(&rodar(wf), FALLBACK).is_empty());
 }
+
+#[test]
+fn bomba_de_aliases_e_nao_verificado() {
+    let itens = vec!["x"; 2000].join(",");
+    let usos = vec!["*a0"; 1000].join(",");
+    let s = rodar(&format!("a0: &a0 [{itens}]\njobs: [{usos}]\n"));
+    assert_eq!(s.nao_verificados.len(), 1);
+    assert_eq!(
+        s.nao_verificados[0].motivo,
+        repoguard::i18n::msg::android_pipeline_invalid_yaml()
+    );
+}

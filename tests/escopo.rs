@@ -2,9 +2,10 @@ mod comum;
 
 use comum::{Isolamento, RepoTeste, git_em};
 use repoguard::escopo::{
-    BlobIntroduzido, Escopo, EstadoHistorico, Historico, LIMITE_BLOB_BYTES, montar_escopo,
+    BlobIntroduzido, Escopo, EstadoHistorico, Historico, LIMITE_BLOB_BYTES, LimiteArvores,
+    descobrir_raiz, montar_escopo, montar_escopo_com_limite,
 };
-use repoguard::i18n::Idioma;
+use repoguard::i18n::{Idioma, msg};
 use repoguard::modelo::Texto;
 use repoguard::padroes_proibidos::nunca_ignoravel;
 use std::fs;
@@ -573,27 +574,6 @@ fn juncao_para_fora_nao_e_seguida() {
     );
 }
 
-/// `core.excludesFile` é o mecanismo do excludes global; aqui ele vem da config local do repositório,
-/// porque os testes não podem mudar variáveis de ambiente do próprio processo.
-#[test]
-fn excludes_file_da_config_vale() {
-    let r = RepoTeste::novo();
-    r.escrever("a.txt", "a");
-    r.commit("um");
-    let externo = tempfile::tempdir().unwrap();
-    let arquivo = externo.path().join("ignore-global");
-    fs::write(&arquivo, "*.tmp\n").unwrap();
-    r.git(&[
-        "config",
-        "core.excludesFile",
-        &arquivo.to_string_lossy().replace('\\', "/"),
-    ]);
-    r.escrever("x.tmp", "t");
-    r.escrever("y.txt", "y");
-    let e = sem_ignorados(r.caminho());
-    assert_eq!(e.nao_rastreados, vec!["y.txt"]);
-}
-
 #[test]
 fn ignorado_so_no_historico_tambem_aparece() {
     let r = RepoTeste::novo();
@@ -1017,4 +997,301 @@ fn ler_sem_seguir_trata_ausente_limite_e_caminho_invalido() {
         ler_sem_seguir(raiz, "d", 5),
         Err(ErroLeitura::Link)
     ));
+}
+
+// ---- conteúdo preparado no índice ----
+
+/// Os blobs que vieram do índice, como `(caminho, conteúdo)`.
+fn do_indice(e: &Escopo) -> Vec<(String, String)> {
+    todos_blobs(historico(e))
+        .0
+        .into_iter()
+        .filter(|b| b.commit == "index")
+        .map(|b| (b.caminho, String::from_utf8_lossy(&b.conteudo).into_owned()))
+        .collect()
+}
+
+#[test]
+fn conteudo_preparado_e_entregue_mesmo_limpo_no_disco() {
+    let r = RepoTeste::novo();
+    r.escrever("secret.txt", "SEGREDO preparado");
+    r.git(&["add", "secret.txt"]);
+    r.escrever("secret.txt", "limpo");
+    let e = sem_ignorados(r.caminho());
+    assert_eq!(
+        do_indice(&e),
+        vec![("secret.txt".to_string(), "SEGREDO preparado".to_string())]
+    );
+}
+
+#[test]
+fn conteudo_preparado_de_arquivo_apagado_e_entregue() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "a");
+    r.commit("base");
+    r.escrever("novo.txt", "SEGREDO novo");
+    r.git(&["add", "novo.txt"]);
+    r.remover("novo.txt");
+    let e = sem_ignorados(r.caminho());
+    assert_eq!(
+        do_indice(&e),
+        vec![("novo.txt".to_string(), "SEGREDO novo".to_string())]
+    );
+}
+
+#[test]
+fn estagios_de_conflito_sao_entregues() {
+    let r = RepoTeste::novo();
+    r.escrever("c.txt", "resolvido no disco");
+    let um = r.git_entrada(&["hash-object", "-w", "--stdin"], b"lado um");
+    let dois = r.git_entrada(&["hash-object", "-w", "--stdin"], b"lado dois");
+    let info = format!("100644 {um} 2\tc.txt\n100644 {dois} 3\tc.txt\n");
+    r.git_entrada(&["update-index", "--index-info"], info.as_bytes());
+    let e = sem_ignorados(r.caminho());
+    let mut lados: Vec<String> = do_indice(&e).into_iter().map(|(_, c)| c).collect();
+    lados.sort();
+    assert_eq!(lados, vec!["lado dois", "lado um"]);
+}
+
+#[test]
+fn repo_limpo_ou_ja_no_historico_nao_entrega_nada_do_indice() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "um\ndois\n");
+    r.escrever("b.txt", "b");
+    r.commit("base");
+    assert!(do_indice(&sem_ignorados(r.caminho())).is_empty());
+    // Como um checkout com CRLF: o disco difere, mas o blob já veio do commit.
+    r.escrever("a.txt", "um\r\ndois\r\n");
+    assert!(do_indice(&sem_ignorados(r.caminho())).is_empty());
+}
+
+#[test]
+fn indice_respeita_ignorados_e_limite() {
+    let r = RepoTeste::novo();
+    r.escrever("fora/x.txt", "preparado");
+    r.escrever("grande.bin", vec![b'a'; 6 * 1024 * 1024]);
+    r.git(&["add", "-A"]);
+    r.escrever("fora/x.txt", "limpo");
+    r.escrever("grande.bin", "pequeno");
+    let e = montar_escopo(r.caminho(), &["fora/**".to_string()]).unwrap();
+    let (blobs, fora) = todos_blobs(historico(&e));
+    assert!(
+        blobs.is_empty(),
+        "{:?}",
+        blobs.iter().map(|b| &b.caminho).collect::<Vec<_>>()
+    );
+    assert!(
+        fora.iter()
+            .any(|f| f.o_que == Texto::Literal("grande.bin".to_string()))
+    );
+}
+
+#[test]
+fn blob_do_indice_ausente_vai_para_fora() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "a");
+    r.commit("base");
+    let falso = "0123456789012345678901234567890123456789";
+    r.git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{falso},sumiu.txt"),
+    ]);
+    r.escrever("intencao.txt", "x");
+    r.git(&["add", "-N", "intencao.txt"]);
+    let e = sem_ignorados(r.caminho());
+    let (_, fora) = todos_blobs(historico(&e));
+    for nome in ["sumiu.txt", "intencao.txt"] {
+        assert!(
+            fora.iter()
+                .any(|f| f.o_que == Texto::Literal(nome.to_string())),
+            "{nome}: {fora:?}"
+        );
+    }
+}
+
+#[test]
+fn clone_raso_lista_o_preparado_que_nao_foi_avaliado() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "1");
+    r.commit("um");
+    r.escrever("a.txt", "2");
+    r.commit("dois");
+    let raso = r.clonar_raso();
+    raso.escrever("a.txt", "preparado");
+    raso.git(&["add", "a.txt"]);
+    raso.escrever("a.txt", "limpo");
+    let e = sem_ignorados(raso.caminho());
+    assert!(
+        e.fora
+            .iter()
+            .any(|f| f.o_que == Texto::Literal("a.txt".to_string())),
+        "{:?}",
+        e.fora
+    );
+}
+
+// ---- bomba de árvores ----
+
+/// Cria `refs/heads/bomba`: `niveis` árvores, cada uma com 10 entradas iguais apontando para a anterior.
+fn bomba(r: &RepoTeste, niveis: usize) -> String {
+    let mut id = r.git_entrada(&["hash-object", "-w", "--stdin"], b"folha");
+    let mut tipo = ("100644", "blob");
+    for _ in 0..niveis {
+        let linhas: String = (0..10)
+            .map(|i| format!("{} {} {id}\te{i}\n", tipo.0, tipo.1))
+            .collect();
+        id = r.git_entrada(&["mktree"], linhas.as_bytes());
+        tipo = ("040000", "tree");
+    }
+    id
+}
+
+fn limite_de_teste() -> LimiteArvores {
+    LimiteArvores {
+        entradas: 1_000,
+        bytes: 1 << 30,
+        profundidade: 64,
+    }
+}
+
+#[test]
+fn bomba_de_arvores_vira_historico_nao_verificado() {
+    let r = RepoTeste::novo();
+    let arvore = bomba(&r, 4);
+    let commit = r.git(&["commit-tree", &arvore, "-m", "bomba"]);
+    r.git(&["update-ref", "refs/heads/bomba", &commit]);
+    let e = montar_escopo_com_limite(r.caminho(), &[], limite_de_teste()).unwrap();
+    let h = historico(&e);
+    let erro = h.caminhos_historicos().unwrap_err();
+    assert_eq!(erro, msg::history_tree_limit());
+    assert_eq!(
+        h.blobs_introduzidos(&mut |_| ControlFlow::Continue(()))
+            .unwrap_err(),
+        msg::history_tree_limit()
+    );
+    assert!(e.fora.iter().any(|f| f.motivo == msg::history_tree_limit()));
+}
+
+#[test]
+fn bomba_de_arvores_com_ignorados_nao_derruba_a_varredura() {
+    let r = RepoTeste::novo();
+    let arvore = bomba(&r, 4);
+    let commit = r.git(&["commit-tree", &arvore, "-m", "bomba"]);
+    r.git(&["update-ref", "refs/heads/bomba", &commit]);
+    let globs = ["x/**".to_string()];
+    let e = montar_escopo_com_limite(r.caminho(), &globs, limite_de_teste()).unwrap();
+    assert!(e.fora.iter().any(|f| f.motivo == msg::history_tree_limit()));
+}
+
+#[test]
+fn limites_de_bytes_e_profundidade_das_arvores() {
+    let r = RepoTeste::novo();
+    r.escrever("um/dois/tres/quatro.txt", "x");
+    r.commit("base");
+    for limite in [
+        LimiteArvores {
+            entradas: 1_000,
+            bytes: 100,
+            profundidade: 64,
+        },
+        LimiteArvores {
+            entradas: 1_000,
+            bytes: 1 << 30,
+            profundidade: 2,
+        },
+    ] {
+        let e = montar_escopo_com_limite(r.caminho(), &[], limite).unwrap();
+        assert!(historico(&e).caminhos_historicos().is_err(), "{limite:?}");
+    }
+    let e = sem_ignorados(r.caminho());
+    assert!(historico(&e).caminhos_historicos().is_ok());
+}
+
+#[test]
+fn bomba_de_arvores_nas_notas_vira_nao_verificado() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "a");
+    r.commit("base");
+    let arvore = bomba(&r, 4);
+    let commit = r.git(&["commit-tree", &arvore, "-m", "notas"]);
+    r.git(&["update-ref", "refs/notes/commits", &commit]);
+    let e = montar_escopo_com_limite(r.caminho(), &[], limite_de_teste()).unwrap();
+    assert_eq!(
+        historico(&e).notas().unwrap_err(),
+        msg::history_tree_limit()
+    );
+    assert!(e.fora.iter().any(|f| f.motivo == msg::history_tree_limit()));
+}
+
+// ---- configuração do repositório avaliado ----
+
+#[test]
+fn core_worktree_para_outra_pasta_e_erro() {
+    let outra = tempfile::tempdir().unwrap();
+    fs::write(outra.path().join("limpo.txt"), "x").unwrap();
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "a");
+    r.commit("base");
+    let destino = outra.path().to_string_lossy().replace('\\', "/");
+    r.git(&["config", "core.worktree", &destino]);
+    assert!(montar_escopo(r.caminho(), &[]).is_err());
+    assert!(descobrir_raiz(r.caminho()).is_err());
+}
+
+#[test]
+fn core_worktree_para_pasta_acima_e_erro() {
+    // O repositório fica dentro de uma pasta de quem roda, para a pasta de cima também ser dele.
+    let r = RepoTeste::novo();
+    r.git(&["init", "-q", "interno"]);
+    r.git(&["-C", "interno", "config", "core.worktree", "../.."]);
+    let interno = r.caminho().join("interno");
+    assert!(montar_escopo(&interno, &[]).is_err());
+    assert!(descobrir_raiz(&interno).is_err());
+}
+
+#[test]
+fn worktree_ligada_e_submodulo_continuam_valendo() {
+    let r = RepoTeste::novo();
+    r.escrever("sub/a.txt", "a");
+    r.commit("base");
+    let t = tempfile::tempdir().unwrap();
+    let ligada = t.path().join("ligada");
+    r.git(&["worktree", "add", "-q", &ligada.to_string_lossy()]);
+    let e = sem_ignorados(&ligada.join("sub"));
+    assert_eq!(canon(&e.raiz), canon(&ligada));
+
+    let lib = RepoTeste::novo();
+    lib.escrever("x.txt", "x");
+    lib.commit("lib");
+    r.git(&[
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        "-q",
+        &lib.caminho().to_string_lossy(),
+        "mod",
+    ]);
+    let e = sem_ignorados(&r.caminho().join("mod"));
+    assert_eq!(canon(&e.raiz), canon(&r.caminho().join("mod")));
+}
+
+#[test]
+fn excludes_file_do_proprio_repositorio_nao_esconde_arquivos() {
+    let t = tempfile::tempdir().unwrap();
+    let lista = t.path().join("esconder");
+    fs::write(&lista, "*\n").unwrap();
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "a");
+    r.commit("base");
+    r.git(&[
+        "config",
+        "core.excludesFile",
+        &lista.to_string_lossy().replace('\\', "/"),
+    ]);
+    r.escrever("segredo.txt", "x");
+    let e = sem_ignorados(r.caminho());
+    assert_eq!(e.nao_rastreados, vec!["segredo.txt"]);
 }

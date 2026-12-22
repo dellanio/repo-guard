@@ -32,8 +32,9 @@ fn licenca_npm(pacote: &Value) -> String {
 }
 
 /// As dependências de produção de um `package-lock.json` com `lockfileVersion` 2 ou 3: as entradas de
-/// `packages` com chave `node_modules/...` e `dev` diferente de `true`. O nome é o do último
-/// `node_modules/` da chave. A versão 1 não traz licença: vira `Err`, como um JSON inválido.
+/// `packages` cuja chave tem um trecho `node_modules/` (na raiz ou dentro de uma pasta de workspace, como
+/// `packages/web/node_modules/...`) e `dev` diferente de `true`. O nome é o que vem depois do último
+/// `node_modules/`. A versão 1 não traz licença: vira `Err`, como um JSON inválido.
 pub fn licencas_npm(json: &[u8]) -> Result<Vec<(String, String, String)>, Msg> {
     let raiz: Value =
         serde_json::from_slice(json).map_err(|_| msg::licenses_lockfile_unreadable())?;
@@ -47,11 +48,14 @@ pub fn licencas_npm(json: &[u8]) -> Result<Vec<(String, String, String)>, Msg> {
         .ok_or_else(msg::licenses_lockfile_unreadable)?;
     let mut saida = Vec::new();
     for (chave, p) in pacotes {
-        let Some((_, nome)) = chave.rsplit_once("node_modules/") else {
+        let Some(nome) = chave
+            .rsplit_once("/node_modules/")
+            .map(|(_, n)| n)
+            .or_else(|| chave.strip_prefix("node_modules/"))
+        else {
             continue;
         };
-        if !chave.starts_with("node_modules/")
-            || nome.is_empty()
+        if nome.is_empty()
             || p.get("dev").and_then(Value::as_bool) == Some(true)
             || p.get("link").and_then(Value::as_bool) == Some(true)
         {

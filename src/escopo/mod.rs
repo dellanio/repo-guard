@@ -6,7 +6,10 @@
 
 pub mod historico;
 
-pub use historico::{BlobIntroduzido, CommitInfo, ContagemHistorico, Historico, Nota, TagInfo};
+pub use historico::{
+    BlobIntroduzido, CommitInfo, ContagemHistorico, Historico, LimiteArvores, Nota, ROTULO_INDICE,
+    TagInfo,
+};
 
 use crate::i18n::{Msg, msg};
 use crate::modelo::{ItemFora, Texto};
@@ -302,6 +305,16 @@ pub fn descobrir_raiz(pedido: &Path) -> Result<PathBuf, Msg> {
 /// Monta o escopo a partir da pasta pedida. Se ela estiver dentro de um repositório Git, a raiz é a do
 /// repositório (o `pedido` fica registrado). Sem repositório, lista todos os arquivos da pasta.
 pub fn montar_escopo(pedido: &Path, ignorados: &[String]) -> Result<Escopo, Msg> {
+    montar_escopo_com_limite(pedido, ignorados, LimiteArvores::PADRAO)
+}
+
+/// Como `montar_escopo`, com o teto das árvores do histórico escolhido por quem chama (testes).
+#[doc(hidden)]
+pub fn montar_escopo_com_limite(
+    pedido: &Path,
+    ignorados: &[String],
+    limite: LimiteArvores,
+) -> Result<Escopo, Msg> {
     let pedido = std::path::absolute(pedido).map_err(msg::scope_path_invalid)?;
     let meta = fs::metadata(&pedido).map_err(|e| msg::scope_cannot_access(e, pedido.display()))?;
     if !meta.is_dir() {
@@ -310,7 +323,7 @@ pub fn montar_escopo(pedido: &Path, ignorados: &[String]) -> Result<Escopo, Msg>
     let filtro = FiltroIgnorados::novo(ignorados)?;
 
     match gix::discover::upwards(&pedido) {
-        Ok(_) => montar_com_git(pedido, filtro),
+        Ok(_) => montar_com_git(pedido, filtro, limite),
         Err(e) if sem_repositorio(&e) => montar_sem_git(pedido, filtro),
         Err(e) => Err(msg::scope_git_open_failed(e)),
     }
@@ -330,10 +343,92 @@ fn sem_repositorio(e: &gix::Error) -> bool {
 }
 
 fn abrir_repositorio(pedido: &Path) -> Result<gix::ThreadSafeRepository, Msg> {
+    let mut repo = descobrir_com_gix(pedido, None)?;
+    if let Some(excludes) = excludes_sem_o_do_repo(&repo.to_thread_local()) {
+        repo = descobrir_com_gix(pedido, Some(excludes))?;
+    }
+    conferir_workdir(&repo.to_thread_local(), pedido)?;
+    Ok(repo)
+}
+
+/// Um `core.excludesFile` da configuração do próprio repositório esconderia os arquivos não rastreados
+/// sem rastro no relatório. Devolve então o valor que o substitui: o da configuração de quem roda ou, sem
+/// ela, o arquivo padrão do Git. `None` se o repositório não define a chave.
+fn excludes_sem_o_do_repo(repo: &gix::Repository) -> Option<String> {
+    use gix::config::Source;
+    let config = repo.config_snapshot();
+    let mut do_repo = false;
+    let mut de_quem_roda = None;
+    for secao in config
+        .plumbing()
+        .sections_by_name("core")
+        .into_iter()
+        .flatten()
+    {
+        if secao.header().subsection_name().is_some() {
+            continue;
+        }
+        let Some(valor) = secao.value("excludesFile") else {
+            continue;
+        };
+        if matches!(secao.meta().source, Source::Local | Source::Worktree) {
+            do_repo = true;
+        } else {
+            de_quem_roda = Some(valor.to_string());
+        }
+    }
+    do_repo.then(|| de_quem_roda.unwrap_or_else(excludes_padrao))
+}
+
+/// `$XDG_CONFIG_HOME/git/ignore` ou `~/.config/git/ignore`; sem pasta pessoal, um arquivo vazio.
+fn excludes_padrao() -> String {
+    let variavel = |nome| {
+        std::env::var_os(nome)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    variavel("XDG_CONFIG_HOME")
+        .or_else(|| {
+            variavel("HOME")
+                .or_else(|| variavel("USERPROFILE"))
+                .map(|casa| casa.join(".config"))
+        })
+        .map(|pasta| {
+            pasta
+                .join("git")
+                .join("ignore")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .unwrap_or_else(|| if cfg!(windows) { "NUL" } else { "/dev/null" }.to_string())
+}
+
+fn descobrir_com_gix(
+    pedido: &Path,
+    excludes: Option<String>,
+) -> Result<gix::ThreadSafeRepository, Msg> {
     gix::ThreadSafeRepository::discover_opts(pedido, Default::default(), |opcoes, _confianca| {
-        opcoes_de_abertura(opcoes)
+        opcoes_de_abertura(opcoes, excludes.as_deref())
     })
     .map_err(msg::scope_git_open_failed)
+}
+
+/// Recusa um `core.worktree` que leve a varredura para outro lugar: a raiz tem de ser a pasta, da pedida
+/// para cima, onde está o `.git`. Sem isso o repositório avaliado escolheria o que é lido no lugar dele
+/// (outra pasta, com o `.repoguard.yml` dela, ou uma pasta acima, com o resto do disco).
+fn conferir_workdir(repo: &gix::Repository, pedido: &Path) -> Result<(), Msg> {
+    let Some(workdir) = repo.workdir() else {
+        return Ok(());
+    };
+    let workdir = fs::canonicalize(workdir).map_err(msg::scope_root_invalid)?;
+    let pedido = fs::canonicalize(pedido).map_err(msg::scope_path_invalid)?;
+    let com_git = pedido
+        .ancestors()
+        .find(|p| fs::symlink_metadata(p.join(".git")).is_ok());
+    if !pedido.starts_with(&workdir) || com_git.is_some_and(|p| p != workdir) {
+        return Err(msg::scope_worktree_outside(workdir.display()));
+    }
+    Ok(())
 }
 
 /// Ajusta as opções de abertura do `gix` para que nada seja executado e nada fique mascarado.
@@ -345,17 +440,27 @@ fn abrir_repositorio(pedido: &Path) -> Result<gix::ThreadSafeRepository, Msg> {
 ///   `git`, então essas fontes ficam de fora.
 /// - `git_binary` continua `false` (é o padrão; fica explícito aqui).
 /// - Ficam ligadas a configuração global (`~/.gitconfig`, `$XDG_CONFIG_HOME/git/config`) e a do
-///   repositório, que trazem `core.excludesFile` e os excludes locais usados pelo dirwalk.
+///   repositório. O `core.excludesFile` só vale o de quem roda (`excludes_sem_o_do_repo`, que passa o
+///   valor em `excludes`); os excludes locais (`.git/info/exclude`) continuam valendo.
 /// - Substituições (`refs/replace`) desligadas: o histórico é lido como foi gravado, sem máscara.
-fn opcoes_de_abertura(mut opcoes: gix::open::Options) -> gix::open::Options {
+fn opcoes_de_abertura(
+    mut opcoes: gix::open::Options,
+    excludes: Option<&str>,
+) -> gix::open::Options {
     opcoes.permissions.config.system = false;
     opcoes.permissions.config.git_binary = false;
     opcoes.permissions.attributes.system = false;
     opcoes.permissions.attributes.git_binary = false;
-    opcoes.config_overrides(["core.useReplaceRefs=false"])
+    let mut trocas = vec!["core.useReplaceRefs=false".to_string()];
+    trocas.extend(excludes.map(|v| format!("core.excludesFile={v}")));
+    opcoes.config_overrides(trocas)
 }
 
-fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, Msg> {
+fn montar_com_git(
+    pedido: PathBuf,
+    filtro: FiltroIgnorados,
+    limite: LimiteArvores,
+) -> Result<Escopo, Msg> {
     let seguro = abrir_repositorio(&pedido)?;
     let repo = seguro.to_thread_local();
     let raiz = match repo.workdir() {
@@ -375,6 +480,7 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, Ms
     let mut submodulos = BTreeSet::new();
     let mut links_indice = Vec::new();
     let mut esparsas = BTreeSet::new();
+    let mut preparados = Vec::new();
     for entrada in estado.entries() {
         let caminho = String::from_utf8_lossy(entrada.path(&estado)).into_owned();
         let modo = entrada.mode;
@@ -387,6 +493,15 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, Ms
             if modo.contains(gix::index::entry::Mode::SYMLINK) {
                 links.insert(caminho.clone());
                 links_indice.push((caminho.clone(), entrada.id));
+            } else if entrada
+                .flags
+                .contains(gix::index::entry::Flags::INTENT_TO_ADD)
+            {
+                // `git add -N`: não há conteúdo preparado. O id nulo nunca existe no banco de objetos,
+                // então a entrada vira lacuna em vez de sumir.
+                preparados.push((caminho.clone(), repo.object_hash().null()));
+            } else if difere_do_disco(&repo, &raiz, &caminho, entrada.id) {
+                preparados.push((caminho.clone(), entrada.id));
             }
             rastreados.insert(caminho);
         }
@@ -451,9 +566,17 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, Ms
     }
 
     let historico = if repo.is_shallow().map_err(msg::scope_shallow_check_failed)? {
+        // Sem histórico ninguém lê o que está preparado no índice: cada caminho vira lacuna.
+        for (caminho, _) in preparados.iter().filter(|(c, _)| !filtro.remove(c)) {
+            fora.push(ItemFora {
+                o_que: Texto::Literal(caminho.clone()),
+                motivo: msg::history_shallow(),
+            });
+        }
         EstadoHistorico::Raso
     } else {
-        EstadoHistorico::Completo(Historico::novo(seguro, filtro.clone())?)
+        let h = Historico::novo(seguro, filtro.clone(), preparados, limite)?;
+        EstadoHistorico::Completo(h)
     };
 
     let mut casados = vec![BTreeSet::new(); filtro.globs.len()];
@@ -462,7 +585,13 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, Ms
     if !filtro.vazio()
         && let EstadoHistorico::Completo(h) = &historico
     {
-        for caminho in h.caminhos_brutos()? {
+        let caminhos = match h.caminhos_brutos() {
+            Ok(c) => Some(c),
+            // A lacuna já está em `h.fora()`.
+            Err(e) if e == msg::history_tree_limit() => None,
+            Err(e) => return Err(e),
+        };
+        for caminho in caminhos.into_iter().flatten() {
             for i in filtro.casados(caminho) {
                 casados[i].insert(caminho.clone());
             }
@@ -550,6 +679,17 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, Ms
         ignorados,
         links,
     })
+}
+
+/// `true` se o que está no disco não é o conteúdo que o índice vai publicar no próximo commit (ou se não
+/// dá para ler o disco): então o blob do índice precisa ser varrido também. Compara o id que os bytes do
+/// disco teriam como blob, sem filtros (CRLF conta como diferença; o blob já commitado não se repete).
+fn difere_do_disco(repo: &gix::Repository, raiz: &Path, caminho: &str, id: gix::ObjectId) -> bool {
+    let Ok(Some(bytes)) = ler_sem_seguir(raiz, caminho, LIMITE_BLOB_BYTES) else {
+        return true;
+    };
+    gix::objs::compute_hash(repo.object_hash(), gix::object::Kind::Blob, &bytes)
+        .map_or(true, |do_disco| do_disco != id)
 }
 
 fn montar_sem_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, Msg> {
@@ -789,7 +929,7 @@ mod testes {
 
     #[test]
     fn abertura_nao_usa_config_do_sistema_nem_binario_git() {
-        let o = opcoes_de_abertura(gix::open::Options::default());
+        let o = opcoes_de_abertura(gix::open::Options::default(), None);
         assert!(!o.permissions.config.system);
         assert!(!o.permissions.config.git_binary);
         assert!(!o.permissions.attributes.system);

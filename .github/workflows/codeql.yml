@@ -18,6 +18,7 @@ jobs:
   analisar:
     name: analisar (${{ matrix.language }})
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       contents: read # baixar o código
       security-events: write # enviar os resultados para a aba Security

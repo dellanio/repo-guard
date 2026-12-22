@@ -3,6 +3,7 @@
 use crate::escopo::{ErroLeitura, LIMITE_BLOB_BYTES, ler_sem_seguir};
 use crate::i18n::{Idioma, Msg, msg, t};
 use crate::modelo::{Perfil, Visibilidade};
+use crate::yaml::ErroYaml;
 use chrono::NaiveDate;
 use globset::Glob;
 use serde::{Deserialize, Serialize};
@@ -254,7 +255,7 @@ fn chave_antiga_em(
 /// Confere, antes do parse tipado, se o texto usa um nome de chave antigo (em português) e devolve a
 /// explicação. Olha só os nomes das chaves; nenhum valor é lido para a mensagem.
 fn explicar_chave_antiga(texto: &str) -> Option<Msg> {
-    let doc: serde_yaml_ng::Value = serde_yaml_ng::from_str(texto).ok()?;
+    let doc: serde_yaml_ng::Value = crate::yaml::ler(texto).ok()?;
     let topo = doc.as_mapping()?;
     if let Some(m) = chave_antiga_em(topo, CHAVES_TOPO_RENOMEADAS, NOME_CONFIG) {
         return Some(m);
@@ -329,7 +330,14 @@ fn parse_yaml<T: serde::de::DeserializeOwned + Default>(
     if texto.trim().is_empty() {
         return Ok(T::default());
     }
-    serde_yaml_ng::from_str(texto).map_err(|e| erro_yaml(arquivo, &e))
+    crate::yaml::ler(texto).map_err(|e| match e {
+        ErroYaml::Yaml(e) => erro_yaml(arquivo, &e),
+        ErroYaml::Grande => ErroConfig::Yaml {
+            arquivo: arquivo.to_path_buf(),
+            linha: 0,
+            mensagem: msg::config_yaml_too_large(),
+        },
+    })
 }
 
 /// Como `parse_yaml`, mas sem repetir a mensagem do serde, que pode citar o valor lido.
@@ -337,7 +345,7 @@ fn parse_yaml_sem_valores<T: serde::de::DeserializeOwned + Default>(
     arquivo: &Path,
     texto: &str,
 ) -> Result<T, ErroConfig> {
-    if let Some(m) = serde_yaml_ng::from_str::<serde_yaml_ng::Value>(texto)
+    if let Some(m) = crate::yaml::ler::<serde_yaml_ng::Value>(texto)
         .ok()
         .as_ref()
         .and_then(|v| v.as_mapping())
@@ -352,7 +360,11 @@ fn parse_yaml_sem_valores<T: serde::de::DeserializeOwned + Default>(
         return Err(ErroConfig::Invalida(m));
     }
     parse_yaml(arquivo, texto).map_err(|e| match e {
-        ErroConfig::Yaml { arquivo, linha, .. } => ErroConfig::Yaml {
+        ErroConfig::Yaml {
+            arquivo,
+            linha,
+            mensagem,
+        } if mensagem != msg::config_yaml_too_large() => ErroConfig::Yaml {
             arquivo,
             linha,
             mensagem: msg::config_denylist_structure(),
@@ -541,7 +553,8 @@ fn converter(b: ConfigBruta) -> Result<ConfigProjeto, Msg> {
 /// se houver, é dado depois pela carga normal (`carregar_config`), já no idioma escolhido.
 pub fn idioma_do_repo(raiz: &Path) -> Option<String> {
     let bytes = ler_arquivo_do_repo(raiz, NOME_CONFIG).ok()??;
-    let doc: serde_yaml_ng::Value = serde_yaml_ng::from_slice(&bytes).ok()?;
+    let texto = std::str::from_utf8(&bytes).ok()?;
+    let doc: serde_yaml_ng::Value = crate::yaml::ler(texto).ok()?;
     doc.as_mapping()?
         .get("language")?
         .as_str()

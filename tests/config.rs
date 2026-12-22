@@ -540,3 +540,40 @@ fn desligar_o_scope_e_recusado() {
     assert!(id_de_waiver_conhecido("scope"));
     assert!(!conector_conhecido("scope"));
 }
+
+/// Poucos KB de texto que, com os aliases expandidos, passam de 1 milhão de nós.
+fn bomba_de_aliases() -> String {
+    let itens = vec!["x"; 2000].join(",");
+    let usos = vec!["*a0"; 1000].join(",");
+    format!("a0: &a0 [{itens}]\nignored: [{usos}]\n")
+}
+
+#[test]
+fn bomba_de_aliases_na_config_e_erro() {
+    let (_d, r) = com_yaml(&bomba_de_aliases());
+    match r {
+        Err(ErroConfig::Yaml { mensagem, .. }) => {
+            assert_eq!(mensagem, repoguard::i18n::msg::config_yaml_too_large())
+        }
+        outro => panic!("esperava erro de YAML grande demais, veio {outro:?}"),
+    }
+    // Um texto grande repetido por alias também conta.
+    let texto = "y".repeat(1 << 20);
+    let usos = vec!["*a0"; 100].join(",");
+    let (_d, r) = com_yaml(&format!("a0: &a0 \"{texto}\"\nignored: [{usos}]\n"));
+    match r {
+        Err(ErroConfig::Yaml { mensagem, .. }) => {
+            assert_eq!(mensagem, repoguard::i18n::msg::config_yaml_too_large())
+        }
+        outro => panic!("esperava erro de YAML grande demais, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn alias_pequeno_e_tag_continuam_lidos() {
+    let (_d, r) = com_yaml("ignored: &a [a/**]\ndisabled: []\n");
+    assert_eq!(r.unwrap().ignorados, vec!["a/**"]);
+    let doc: serde_yaml_ng::Value =
+        repoguard::yaml::ler("a: &a [1, !t x, null, 1.5, true, -3]\nb: *a\n").unwrap();
+    assert!(doc.get("b").is_some());
+}

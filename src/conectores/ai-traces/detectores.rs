@@ -7,6 +7,7 @@
 //! Os marcadores são montados por concatenação para que nenhuma linha deste fonte contenha um deles
 //! inteiro: a auto-varredura do repo-guard não pode acusar o próprio detector.
 
+use crate::texto_utf16::para_utf8;
 use regex::bytes::Regex;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -92,7 +93,7 @@ static LINKS: LazyLock<Vec<(Regex, String)>> = LazyLock::new(|| {
         .map(|(p, rotulo)| {
             (
                 rx(&format!(
-                    r"(?i)(?:^|[^A-Za-z0-9.\-]){p}[A-Za-z0-9_\-]{{8,}}"
+                    r"(?i)(?:^|[^A-Za-z0-9.\-])({p}[A-Za-z0-9_\-]{{8,}})"
                 )),
                 rotulo,
             )
@@ -589,7 +590,8 @@ fn dialogo(texto: &[u8], l: &mut Linhas, saida: &mut Vec<Achado>) {
 
 fn links(texto: &[u8], l: &mut Linhas, saida: &mut Vec<Achado>) {
     for (re, rotulo) in LINKS.iter() {
-        for m in re.find_iter(texto) {
+        // O grupo 1 é o link: o caractere de antes (que pode ser a quebra da linha anterior) fica fora.
+        for m in re.captures_iter(texto).filter_map(|c| c.get(1)) {
             let (n, ini, fim) = l.de(m.start());
             saida.push(achado(LINK, n, format!("{rotulo}{RED}"), l.sha(ini, fim)));
         }
@@ -685,30 +687,9 @@ pub fn eh_binario(bytes: &[u8]) -> bool {
     bytes[..bytes.len().min(8192)].contains(&0)
 }
 
-/// Texto UTF-16 com BOM (o `>` do PowerShell 5.1 grava UTF-16LE), convertido para UTF-8.
-fn utf16(bytes: &[u8]) -> Option<Vec<u8>> {
-    let (le, resto) = match bytes.strip_prefix(&[0xFF, 0xFE]) {
-        Some(r) => (true, r),
-        None => (false, bytes.strip_prefix(&[0xFE, 0xFF])?),
-    };
-    let unidades: Vec<u16> = resto
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|p| {
-            if le {
-                u16::from_le_bytes(*p)
-            } else {
-                u16::from_be_bytes(*p)
-            }
-        })
-        .collect();
-    Some(String::from_utf16_lossy(&unidades).into_bytes())
-}
-
 /// Rastros de conteúdo de um arquivo ou blob: UTF-16 com BOM é convertido; binário é pulado.
 pub fn detectar_arquivo(caminho: Option<&str>, bytes: &[u8]) -> Vec<Achado> {
-    if let Some(t) = utf16(bytes) {
+    if let Some(t) = para_utf8(bytes) {
         return detectar_conteudo(caminho, &t);
     }
     if eh_binario(bytes) {

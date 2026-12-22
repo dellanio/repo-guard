@@ -461,3 +461,53 @@ fn pdf_com_caminho_fora_do_info_e_acusado() {
         s.criticas
     );
 }
+
+/// Texto em UTF-16 com BOM, como o `>` do PowerShell 5.1 grava.
+fn utf16(texto: &str, le: bool) -> Vec<u8> {
+    let mut b = if le {
+        vec![0xFF, 0xFE]
+    } else {
+        vec![0xFE, 0xFF]
+    };
+    for u in texto.encode_utf16() {
+        b.extend(if le { u.to_le_bytes() } else { u.to_be_bytes() });
+    }
+    b
+}
+
+#[test]
+fn utf16_com_bom_e_lido_na_arvore_e_no_historico() {
+    let r = base();
+    r.escrever(
+        "apagado.csv",
+        utf16(&format!("nome,cpf\r\n\r\nx,{}\r\n", cpf_b()), false),
+    );
+    r.commit("antigo");
+    r.remover("apagado.csv");
+    r.escrever(
+        "dados.csv",
+        utf16(
+            &format!("nome,cpf\r\nProjeto-Secreto,{}\r\n", cpf_a()),
+            true,
+        ),
+    );
+    r.commit("novo");
+    let d = Denylist {
+        literais: vec!["Projeto-Secreto".into()],
+        ..Default::default()
+    };
+    let s = rodar_com(&r, Visibilidade::Publica, Some(d));
+    let c = da_regra(&s, "personal-data.tax-id");
+    assert_eq!(c.len(), 2, "{:?}", s.criticas);
+    assert!(
+        c.iter()
+            .any(|c| c.local.grupo == Grupo::Rastreado && c.local.linha == Some(2))
+    );
+    assert!(
+        c.iter()
+            .any(|c| c.local.grupo == Grupo::Historico && c.local.linha == Some(3))
+    );
+    let t = da_regra(&s, "personal-data.private-term");
+    assert_eq!(t.len(), 1, "{:?}", s.criticas);
+    assert_eq!(t[0].local.linha, Some(2));
+}

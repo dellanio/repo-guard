@@ -112,6 +112,10 @@ struct Fonte {
 /// Até onde os argumentos de uma chamada são lidos.
 const MAX_ARGUMENTOS: usize = 4096;
 
+/// Quantos objetos e quantas classes distintas são resolvidos por arquivo (cada um relê o arquivo). Além
+/// disso a ponte fica não resolvida: continua acusada e vai para conferir à mão.
+const MAX_RESOLUCOES: usize = 64;
+
 /// Janela lida depois de cada ocorrência da palavra-chave de um padrão.
 const JANELA: usize = 256;
 
@@ -242,8 +246,18 @@ fn metodos_da_classe(a: &Arquivo, classe: &str) -> Option<BTreeSet<String>> {
     None
 }
 
-/// A classe do objeto passado à ponte, pelo primeiro argumento.
-fn classe_do_objeto(a: &Arquivo, pos: usize, arg: &str) -> Option<String> {
+/// As declarações de classe do arquivo, na ordem: onde cada uma termina e o nome.
+fn classes_declaradas(a: &Arquivo) -> Vec<(usize, String)> {
+    let classe = rx(r"\b(?:class|object)\s+([A-Z][A-Za-z0-9_]*)");
+    classe
+        .captures_iter(a.limpo())
+        .map(|c| (c.get(0).map_or(0, |g| g.end()), c[1].to_string()))
+        .collect()
+}
+
+/// A classe do objeto passado à ponte, pelo primeiro argumento. `this` (resolvido pelo chamador, com
+/// `classes_declaradas`) não passa por aqui.
+fn classe_do_objeto(a: &Arquivo, arg: &str) -> Option<String> {
     if let Some(c) = CLASSE_CONSTRUIDA.captures(arg) {
         return Some(c[1].to_string());
     }
@@ -251,13 +265,6 @@ fn classe_do_objeto(a: &Arquivo, pos: usize, arg: &str) -> Option<String> {
         return Some(r.trim().to_string());
     }
     let t = a.limpo();
-    if arg == "this" {
-        let classe = rx(r"\b(?:class|object)\s+([A-Z][A-Za-z0-9_]*)");
-        return classe
-            .captures_iter(&t[..pos])
-            .last()
-            .map(|c| c[1].to_string());
-    }
     let id = IDENTIFICADOR.captures(arg)?.get(1)?.as_str();
     let e = regex::escape(id);
     let padroes = [
@@ -314,6 +321,8 @@ impl Execucao<'_> {
         // A classe de cada argumento e os métodos de cada classe são resolvidos uma vez por arquivo.
         let mut classes: HashMap<String, Option<String>> = HashMap::new();
         let mut metodos_de: HashMap<String, Option<BTreeSet<String>>> = HashMap::new();
+        // Lidas na primeira ponte com `this`: reler o arquivo a cada uma seria quadrático.
+        let mut declaradas: Option<Vec<(usize, String)>> = None;
         for (m_start, fim, _) in ocorrencias(t, &["addJavascriptInterface"], &CHAMADA_PONTE)
             .into_iter()
             .filter(|(i, _, _)| a.em_codigo(*i))
@@ -323,14 +332,23 @@ impl Execucao<'_> {
             let linha = a.linha(m_start);
             let classe = args.first().and_then(|x| {
                 if x == "this" {
-                    return classe_do_objeto(a, m_start, x);
+                    // A última classe declarada antes da chamada.
+                    let d = declaradas.get_or_insert_with(|| classes_declaradas(a));
+                    let n = d.partition_point(|&(fim, _)| fim <= m_start);
+                    return n.checked_sub(1).map(|i| d[i].1.clone());
+                }
+                if !classes.contains_key(x) && classes.len() >= MAX_RESOLUCOES {
+                    return None;
                 }
                 classes
                     .entry(x.clone())
-                    .or_insert_with(|| classe_do_objeto(a, m_start, x))
+                    .or_insert_with(|| classe_do_objeto(a, x))
                     .clone()
             });
             let metodos = classe.as_ref().and_then(|k| {
+                if !metodos_de.contains_key(k) && metodos_de.len() >= MAX_RESOLUCOES {
+                    return None;
+                }
                 metodos_de
                     .entry(k.clone())
                     .or_insert_with(|| {

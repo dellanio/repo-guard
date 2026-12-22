@@ -1,10 +1,12 @@
 [package]
 name = "repoguard"
-version = "1.1.0"
+version = "1.1.1"
 edition = "2024"
 rust-version = "1.95"
 description = "Orquestra scanners de segurança locais e emite um relatório sobre um repositório."
 license = "Apache-2.0"
+repository = "https://github.com/dellanio/repo-guard"
+readme = "README.md"
 publish = false
 
 [lib]
@@ -52,3 +54,18 @@ serde_yaml_ng = "0.10"
 [dev-dependencies]
 assert_cmd = "2"
 predicates = "3"
+
+# O programa faz contas com tamanhos vindos de arquivos hostis; estouro deve parar o programa,
+# não virar número errado.
+[profile.release]
+overflow-checks = true
+
+# `unsafe` só onde é liberado com `#[allow]` e explicado (encerrar a árvore de processos).
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+dbg_macro = "deny"
+todo = "deny"

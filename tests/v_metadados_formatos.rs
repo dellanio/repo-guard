@@ -530,3 +530,53 @@ fn caminho_em_qualquer_trecho_de_texto_das_imagens() {
     let j = jpeg(&[(0xE1, exif_app1(&t))]);
     assert_eq!(tipos(Formato::Jpeg, &j), vec![Tipo::Caminho]);
 }
+
+/// Muitos streams `/Metadata` que dividem o mesmo `endstream` distante: cada um relê o mesmo trecho.
+fn pdf_com_endstream_compartilhado(streams: usize, miolo: &[u8]) -> Vec<u8> {
+    let mut c = Vec::new();
+    for i in 0..streams {
+        c.extend(format!("{} 0 obj\n<< /Type /Metadata >>\nstream\n", i + 3).bytes());
+    }
+    c.extend(miolo);
+    c.extend(b"\nendstream\nendobj\n");
+    pdf(&c)
+}
+
+#[test]
+fn pdf_streams_sobrepostos_gastam_o_orcamento() {
+    let p = pdf_com_endstream_compartilhado(200, &vec![b'a'; 1_500_000]);
+    assert_eq!(ler(Formato::Pdf, &p), Err(Falha::NaoSuportado));
+}
+
+#[test]
+fn pdf_achados_repetidos_ou_demais_nao_acumulam() {
+    let miolo: String = (0..2_000)
+        .map(|i| format!("<dc:creator>Fulano {i}</dc:creator><dc:creator>Fulano</dc:creator>"))
+        .collect();
+    let p = pdf_com_endstream_compartilhado(20, miolo.as_bytes());
+    let a = ler(Formato::Pdf, &p).unwrap();
+    assert!(!a.is_empty() && a.len() <= 256, "{}", a.len());
+}
+
+#[test]
+fn exif_com_entradas_sobrepostas_gasta_o_orcamento() {
+    // 600 entradas de texto apontando para o mesmo bloco de 500 KB.
+    let n = 600u16;
+    let inicio = 8 + 2 + 12 * u32::from(n) + 4;
+    let tam = 500_000u32;
+    let mut t = b"II*\0".to_vec();
+    t.extend(8u32.to_le_bytes());
+    t.extend(n.to_le_bytes());
+    for _ in 0..n {
+        t.extend(0x010Eu16.to_le_bytes());
+        t.extend(2u16.to_le_bytes());
+        t.extend(tam.to_le_bytes());
+        t.extend(inicio.to_le_bytes());
+    }
+    t.extend(0u32.to_le_bytes());
+    t.extend(vec![b'a'; tam as usize]);
+    assert_eq!(
+        ler(Formato::Png, &png(&[(b"eXIf", t), (b"IEND", Vec::new())])),
+        Err(Falha::NaoSuportado)
+    );
+}

@@ -8,6 +8,7 @@
 use crate::conectores::dados_pessoais::detectores::detectar_binario;
 use flate2::read::ZlibDecoder;
 use regex::bytes::Regex;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::sync::LazyLock;
 
@@ -27,6 +28,8 @@ const JANELA_DICIONARIO: usize = 4096;
 const LIMITE_TRABALHO: u64 = 256 * 1024 * 1024;
 /// Limite de valores indiretos (`/Author 12 0 R`) resolvidos por PDF; cada um percorre o arquivo.
 const LIMITE_REFERENCIAS: usize = 16;
+/// Limite de achados diferentes de um mesmo tipo por arquivo: os primeiros já reprovam o arquivo.
+const LIMITE_ACHADOS_POR_TIPO: usize = 64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Formato {
@@ -103,6 +106,9 @@ pub fn ler(formato: Formato, bytes: &[u8]) -> Result<Vec<Achado>, Falha> {
 #[derive(Default)]
 struct Coletor {
     achados: Vec<Achado>,
+    /// Valores já acusados, por tipo, e quantos há de cada tipo.
+    vistos: HashSet<(Tipo, Vec<u8>)>,
+    por_tipo: HashMap<Tipo, usize>,
     inflado: u64,
     trabalho: u64,
 }
@@ -121,6 +127,11 @@ fn aparar(v: &[u8]) -> &[u8] {
 
 impl Coletor {
     fn add(&mut self, tipo: Tipo, valor: &[u8]) {
+        let n = self.por_tipo.entry(tipo).or_default();
+        if *n >= LIMITE_ACHADOS_POR_TIPO || !self.vistos.insert((tipo, valor.to_vec())) {
+            return;
+        }
+        *n += 1;
         self.achados.push(Achado {
             tipo,
             valor: valor.to_vec(),
@@ -320,6 +331,8 @@ fn exif(c: &mut Coletor, b: &[u8]) -> Result<(), Falha> {
     let mut p_exif = None;
     let mut p_gps = None;
     for campo in t.ifd(t.u32(4)?)? {
+        // Várias entradas podem apontar para o mesmo bloco: cada uma paga o que manda ler.
+        c.gastar(campo.valor.map_or(0, <[u8]>::len))?;
         match campo.tag {
             0x013B => c.valor(Tipo::Autor, campo.valor.ok_or(Falha::Malformado)?),
             0x9C9D => c.valor(Tipo::Autor, &ucs2_le(campo.valor.ok_or(Falha::Malformado)?)),
@@ -342,6 +355,7 @@ fn exif(c: &mut Coletor, b: &[u8]) -> Result<(), Falha> {
     }
     if let Some(p) = p_exif {
         for campo in t.ifd(p)? {
+            c.gastar(campo.valor.map_or(0, <[u8]>::len))?;
             match campo.tag {
                 0xA430 => c.valor(Tipo::Autor, campo.valor.ok_or(Falha::Malformado)?),
                 0xA431 | 0xA435 => c.valor(Tipo::Serial, campo.valor.ok_or(Falha::Malformado)?),
@@ -854,6 +868,8 @@ fn streams(c: &mut Coletor, b: &[u8]) -> Result<(), Falha> {
             .get(fins.partition_point(|&f| f < ini))
             .copied()
             .ok_or(Falha::Malformado)?;
+        // Vários streams podem dividir o mesmo `endstream` distante: cada um paga o trecho que relê.
+        c.gastar(fim - ini)?;
         let mut dados = &b[ini..fim];
         while let Some(d) = dados
             .strip_suffix(b"\n")

@@ -457,7 +457,7 @@ impl Validador for AndroidPipeline {
             };
             varridos += 1;
             let t = String::from_utf8_lossy(&b);
-            match serde_yaml_ng::from_str::<Value>(&t) {
+            match crate::yaml::ler::<Value>(&t) {
                 Ok(raiz @ Value::Mapping(_)) => {
                     let a = avaliar(rel, grupo, &raiz, &t);
                     saida.criticas.extend(a.criticas);

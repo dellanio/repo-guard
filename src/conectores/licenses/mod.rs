@@ -134,11 +134,13 @@ fn dependencias(escopo: &Escopo, arquivos: &[String]) -> Dependencias {
                 .ler(arq)
                 .map(|b| licencas_composer(&b).map(de_pacotes)),
             "Cargo.lock" => escopo.ler(arq).map(|b| {
+                // Um `Cargo.toml` que não se lê: sem manifestos, nenhuma aresta é filtrada.
                 let manifestos: Vec<Vec<u8>> = arquivos
                     .iter()
                     .filter(|a| nome_base(a) == "Cargo.toml")
-                    .filter_map(|a| escopo.ler(a))
-                    .collect();
+                    .map(|a| escopo.ler(a))
+                    .collect::<Option<_>>()
+                    .unwrap_or_default();
                 licencas_cargo(&b, &manifestos, &caches)
             }),
             "gradle.lockfile" => escopo

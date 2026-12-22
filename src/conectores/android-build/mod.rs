@@ -146,17 +146,20 @@ impl Execucao<'_> {
     }
 
     fn senhas(&mut self, caminho: &str, a: &Arquivo) {
+        let mut orcamento = gradle::ORCAMENTO_VALORES;
         for at in a.atribuicoes(CHAVES_SENHA) {
-            if a.ancestrais(at.pos).contains(&"debug") {
+            if a.dentro_de(at.pos, "debug") {
                 continue;
             }
-            if a.tem_literal_no_valor(&at) {
-                self.critica(
+            match a.tem_literal_no_valor(&at, &mut orcamento) {
+                Some(true) => self.critica(
                     SENHA,
                     caminho,
                     a.linha(at.pos),
                     Evidencia::mascarada(&at.chave),
-                );
+                ),
+                Some(false) => {}
+                None => self.nao_verificado(caminho, &at.chave, msg::coverage_too_large()),
             }
         }
     }
@@ -164,8 +167,7 @@ impl Execucao<'_> {
     fn lint(&mut self, caminho: &str, a: &Arquivo) {
         let mut nao_literal = false;
         for at in a.atribuicoes(CHAVES_LINT) {
-            let anc = a.ancestrais(at.pos);
-            if !anc.iter().any(|n| *n == "lint" || *n == "lintOptions") {
+            if !(a.dentro_de(at.pos, "lint") || a.dentro_de(at.pos, "lintOptions")) {
                 continue;
             }
             match at.valor {

@@ -9,6 +9,7 @@ scan.missing_tools:
 # ---- 报告条目：校验器无法验证的内容、需要手动检查的内容、被排除在外的内容 ----
 
 scope.worktree: "工作树"
+scope.worktree_outside: "仓库的 core.worktree 指向请求的文件夹之外（{path}）；未扫描任何内容"
 scope.requested_folder: "请求的文件夹"
 scope.history: "历史记录"
 scope.notes: "备注"
@@ -53,6 +54,7 @@ history.fix_shallow: "使用 fetch-depth: 0（或 git fetch --unshallow）"
 history.no_git: "文件夹不在 Git 中：未评估历史记录"
 history.fix_no_git: "请在 Git 仓库内运行，以评估历史记录"
 history.fix_cause: "请修复所示原因后重新运行"
+history.tree_limit: "历史记录过大，无法遍历（树炸弹或超过安全上限）：未评估历史记录"
 
 validator.whole: "整个校验器"
 validator.not_applicable: "不适用"
@@ -218,6 +220,7 @@ cli.panic: "repoguard 内部错误（panic）；使用 REPOGUARD_DEBUG=1 运行�
 
 scan.install_hint: "→ 运行：repoguard doctor --install"
 scan.write_failed: "无法写入 {path}：{error}"
+scan.out_symlink: "无法写入 {path}：路径经过被扫描仓库内的符号链接"
 scan.report_written: "报告已写入 {path}"
 
 # ---- 配置（.repoguard.yml 与所有者拒绝列表） ----
@@ -232,6 +235,7 @@ config.yaml_invalid_type: "值的类型无效"
 config.yaml_invalid_value: "值无效"
 config.yaml_missing_field: "缺少必填字段"
 config.yaml_duplicate_key: "键重复"
+config.yaml_too_large: "YAML 过大或嵌套过深，或其别名展开后内容过多"
 config.denylist_structure: "拒绝列表结构无效"
 config.denylist_invalid_regex: "拒绝列表中的正则表达式无效（regex 第 {index} 项）"
 config.denylist_invalid_entry: "拒绝列表中的条目无效（{list} 第 {index} 项：过大，无法编译）"

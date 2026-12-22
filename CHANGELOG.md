@@ -1,0 +1,83 @@
+# Changelog
+
+Changes that matter to people who use repo-guard. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [1.1.1] - Unreleased
+
+### Security
+
+Earlier versions could approve a repository that they should not have. Upgrade and scan again.
+
+- Content staged with `git add` that differs from the file on disk is now scanned.
+- `core.worktree` and `core.excludesFile` set by the evaluated repository can no longer redirect the scan or
+  hide files.
+- A secret or personal data in a UTF-16 file is now found.
+- A literal or escaped `$` in an Android signing password no longer makes it pass as interpolation.
+- Android flavors whose name only starts with `test` are no longer treated as test code, and a Gradle
+  configuration is only a test one when `test` is a whole word of its name.
+- `apply from` and other ways of declaring dependencies no longer let a `build.gradle` count as
+  plugins only.
+- The `requirements` folder and `.fsproj` / `.vbproj` projects are now recognized as dependencies, and a
+  requirements file included with `-r` that OSV-Scanner does not receive is reported as not verified.
+- Renamed Cargo workspace dependencies and `node_modules` folders inside npm workspaces are no longer left
+  out of the license check.
+- Hostile repositories can no longer hang or crash the scan with shared Git trees, YAML alias bombs or
+  very deep nesting, huge Gradle or `Cargo.lock` files, large WebView sources or overlapping metadata. What goes
+  over a limit is reported as not verified.
+- `--out` no longer follows a symbolic link planted in the evaluated repository.
+
+### Changed
+
+- Histories with many repeated trees are scanned faster.
+- The published binaries stop on integer overflow instead of continuing with a wrong number.
+
+### Fixed
+
+- Android emulator addresses are no longer reported as private IPs.
+- The line and identifier of a conversation link finding no longer count the preceding line break.
+
+## [1.1.0] - 2026-12-18
+
+### Added
+
+- Dependency licenses for Gradle, Maven and Cargo, read offline from the local package manager caches. A
+  license that is not in the cache is reported as not verified.
+
+### Changed
+
+- A `build.gradle(.kts)` that declares only plugins counts as locked by the `buildscript-gradle.lockfile`
+  in the same folder, instead of being reported as having no lockfile.
+- `WITH Classpath-exception-2.0` licenses no longer count as strong copyleft.
+
+## [1.0.1] - 2026-12-17
+
+### Security
+
+Earlier versions could approve a repository that they should not have.
+
+- `disabled:` and `ignored:` in `.repoguard.yml` could remove a check or a file and still end in `safe`.
+  What they take out is now `not_verified` until a waiver accepts it.
+- Only one vulnerable dependency per lockfile was shown, so a waiver for it accepted the others. All are
+  shown now.
+
+### Changed
+
+- A `dependencies.cve` waiver requires `package` and `vulnerability` and covers only them
+  (`repoguard waiver add --package --vulnerability`). Older waivers without both are invalid.
+- Projects that use `disabled:` or `ignored:` may now exit with code 2 until they record a waiver.
+
+## [1.0.0] - 2026-12-16
+
+### Added
+
+- First release: `scan`, `github check` and `artifact check`, with 22 connectors and 115 rules in one
+  verdict.
+- Reports in text, JSON and Markdown, in English, Portuguese, Spanish, French and Simplified Chinese.
+- Binaries for Windows x64, Linux x64 and Linux ARM64, with `SHA256SUMS`, an SBOM and build provenance.
+
+[1.1.1]: https://github.com/dellanio/repo-guard/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/dellanio/repo-guard/compare/v1.0.1...v1.1.0
+[1.0.1]: https://github.com/dellanio/repo-guard/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/dellanio/repo-guard/releases/tag/v1.0.0

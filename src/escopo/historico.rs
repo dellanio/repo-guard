@@ -5,12 +5,16 @@ use super::{FiltroIgnorados, LIMITE_BLOB_BYTES};
 use crate::i18n::{Msg, msg};
 use crate::modelo::{ItemFora, Texto};
 use gix::ObjectId;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::ops::ControlFlow;
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 const PREFIXO_NOTAS: &str = "refs/notes/";
+
+/// O `commit` dos blobs preparados no índice (`git add`) que o disco já não tem.
+pub const ROTULO_INDICE: &str = "index";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitInfo {
@@ -53,7 +57,7 @@ pub struct Historico {
     /// Em caixa: o repositório ocupa mais de 1 KiB e deixaria `EstadoHistorico` desbalanceado.
     repo: Box<gix::ThreadSafeRepository>,
     /// Em caixa pelo mesmo motivo de `repo`.
-    filtro: Box<FiltroIgnorados>,
+    ajustes: Box<Ajustes>,
     /// Commits alcançáveis por todas as refs (menos `refs/notes/*`) e pelo HEAD, pais antes dos filhos.
     ordem: Vec<ObjectId>,
     contagem: ContagemHistorico,
@@ -76,6 +80,135 @@ impl fmt::Debug for Historico {
             .field("contagem", &self.contagem)
             .finish()
     }
+}
+
+/// Teto de um percurso das árvores do histórico. Árvores compartilhadas são expandidas uma vez por
+/// caminho, então poucos KB de objetos (uma "bomba de árvores") podem descrever bilhões de caminhos.
+#[derive(Clone, Copy, Debug)]
+pub struct LimiteArvores {
+    /// Entradas de árvore visitadas, somando cada par (árvore, caminho) uma vez.
+    pub entradas: u64,
+    /// Bytes guardados em memória (caminhos, com um custo fixo por item, e textos das notas).
+    pub bytes: u64,
+    /// Pastas aninhadas.
+    pub profundidade: usize,
+}
+
+impl LimiteArvores {
+    /// Folgado para monorepos reais com histórico longo; uma bomba o estoura em segundos, com memória
+    /// abaixo de 1 GB.
+    pub const PADRAO: LimiteArvores = LimiteArvores {
+        entradas: 20_000_000,
+        bytes: 512 << 20,
+        profundidade: 512,
+    };
+}
+
+/// Teto de entradas guardadas em `Orcamento::lidas` (alguns MB); cheio, recomeça vazio.
+const MAX_ENTRADAS_LIDAS: usize = 50_000;
+/// Custo fixo, em bytes, cobrado por caminho guardado, além do texto dele.
+const CUSTO_POR_ITEM: u64 = 64;
+/// Objeto árvore maior que isto (cerca de 400 mil entradas) não é nem descompactado.
+const TAMANHO_MAXIMO_ARVORE: u64 = 16 << 20;
+
+/// O que um percurso já gastou do `LimiteArvores`.
+struct Orcamento {
+    limite: LimiteArvores,
+    entradas: u64,
+    bytes: u64,
+    /// Árvores lidas há pouco: numa bomba as mesmas poucas voltam milhões de vezes, e descompactar cada
+    /// uma de novo seria quase todo o tempo do percurso.
+    lidas: HashMap<ObjectId, Rc<Vec<EntradaArvore>>>,
+    /// Entradas somadas em `lidas`.
+    entradas_lidas: usize,
+}
+
+impl Orcamento {
+    fn novo(limite: LimiteArvores) -> Self {
+        Self {
+            limite,
+            entradas: 0,
+            bytes: 0,
+            lidas: HashMap::new(),
+            entradas_lidas: 0,
+        }
+    }
+
+    fn reter(&mut self, bytes: usize) -> Result<(), Msg> {
+        self.bytes = self.bytes.saturating_add(bytes as u64 + CUSTO_POR_ITEM);
+        if self.bytes > self.limite.bytes {
+            return Err(msg::history_tree_limit());
+        }
+        Ok(())
+    }
+
+    /// Marca a subárvore como vista e a empilha, se ainda não foi vista neste caminho.
+    fn empilhar(
+        &mut self,
+        pilha: &mut Vec<Pendente>,
+        vistas: &mut HashSet<(ObjectId, String)>,
+        id: ObjectId,
+        caminho: String,
+        nivel: usize,
+    ) -> Result<(), Msg> {
+        if !vistas.insert((id, caminho.clone())) {
+            return Ok(());
+        }
+        if nivel > self.limite.profundidade {
+            return Err(msg::history_tree_limit());
+        }
+        self.reter(caminho.len())?;
+        pilha.push((id, caminho, nivel));
+        Ok(())
+    }
+
+    fn ler_arvore(
+        &mut self,
+        repo: &gix::Repository,
+        id: ObjectId,
+    ) -> Result<Rc<Vec<EntradaArvore>>, Msg> {
+        if let Some(entradas) = self.lidas.get(&id).cloned() {
+            self.contar(entradas.len())?;
+            return Ok(entradas);
+        }
+        // Árvore ausente segue para `find_tree`, que dá o erro de sempre.
+        if let Ok(Some(c)) = repo.try_find_header(id)
+            && c.size() > TAMANHO_MAXIMO_ARVORE
+        {
+            return Err(msg::history_tree_limit());
+        }
+        let entradas = Rc::new(ler_arvore(repo, id)?);
+        self.contar(entradas.len())?;
+        if self.entradas_lidas + entradas.len() > MAX_ENTRADAS_LIDAS {
+            self.lidas.clear();
+            self.entradas_lidas = 0;
+        }
+        if entradas.len() <= MAX_ENTRADAS_LIDAS {
+            self.entradas_lidas += entradas.len();
+            self.lidas.insert(id, Rc::clone(&entradas));
+        }
+        Ok(entradas)
+    }
+
+    fn contar(&mut self, entradas: usize) -> Result<(), Msg> {
+        self.entradas = self.entradas.saturating_add(entradas as u64);
+        if self.entradas > self.limite.entradas {
+            return Err(msg::history_tree_limit());
+        }
+        Ok(())
+    }
+}
+
+/// Árvore por percorrer: `(id, caminho, nível)`.
+type Pendente = (ObjectId, String, usize);
+
+/// O que quem monta o escopo escolhe para a leitura do histórico.
+struct Ajustes {
+    filtro: FiltroIgnorados,
+    limite: LimiteArvores,
+    /// Entradas do índice cujo conteúdo difere do disco: `(caminho, id)`, entregues por
+    /// `blobs_introduzidos` com `commit` = `ROTULO_INDICE`.
+    preparados: Vec<(String, ObjectId)>,
 }
 
 /// Visita de uma raiz de travessia: `(origem, id da árvore)`.
@@ -104,6 +237,8 @@ impl Historico {
     pub(crate) fn novo(
         repo: gix::ThreadSafeRepository,
         filtro: FiltroIgnorados,
+        preparados: Vec<(String, ObjectId)>,
+        limite: LimiteArvores,
     ) -> Result<Self, Msg> {
         let local = repo.to_thread_local();
         let mut pontas = Pontas::default();
@@ -155,7 +290,11 @@ impl Historico {
         let ordem = ordenar_commits(&local, pontas.commits)?;
         let mut h = Self {
             repo: Box::new(repo),
-            filtro: Box::new(filtro),
+            ajustes: Box::new(Ajustes {
+                filtro,
+                limite,
+                preparados,
+            }),
             contagem: ContagemHistorico {
                 commits: ordem.len() as u64,
                 refs,
@@ -167,9 +306,25 @@ impl Historico {
             fora,
             caminhos: OnceLock::new(),
         };
-        let (notas, fora_notas) = h.ler_notas()?;
-        h.contagem.notas = notas.len() as u64;
-        h.fora.extend(fora_notas);
+        // O teto das árvores é conferido já aqui: estourado, o histórico inteiro fica não verificado.
+        let grande = msg::history_tree_limit();
+        let mut estourou = false;
+        match h.ler_notas() {
+            Ok((notas, fora_notas)) => {
+                h.contagem.notas = notas.len() as u64;
+                h.fora.extend(fora_notas);
+            }
+            Err(e) if e == grande => estourou = true,
+            Err(e) => return Err(e),
+        }
+        // Outros erros ficam guardados e voltam a quem pedir os caminhos.
+        estourou |= h.caminhos_brutos().err() == Some(grande.clone());
+        if estourou {
+            h.fora.push(ItemFora {
+                o_que: Texto::Msg(msg::scope_history()),
+                motivo: grande,
+            });
+        }
         Ok(h)
     }
 
@@ -249,7 +404,7 @@ impl Historico {
         Ok(self
             .caminhos_brutos()?
             .iter()
-            .filter(|c| !self.filtro.remove(c))
+            .filter(|c| !self.ajustes.filtro.remove(c))
             .cloned()
             .collect())
     }
@@ -265,18 +420,19 @@ impl Historico {
         let repo = self.repo.to_thread_local();
         let mut caminhos = BTreeSet::new();
         let mut arvores_vistas: HashSet<(ObjectId, String)> = HashSet::new();
+        let mut orcamento = Orcamento::novo(self.ajustes.limite);
         // A visita nunca pede parada, então o `ControlFlow` devolvido não interessa.
         let _ = self.para_cada_raiz(&repo, &mut |_, arvore| {
-            let mut pilha = vec![(arvore, String::new())];
-            while let Some((arvore, prefixo)) = pilha.pop() {
-                if !arvores_vistas.insert((arvore, prefixo.clone())) {
-                    continue;
-                }
-                for e in ler_arvore(&repo, arvore)? {
+            let mut pilha = Vec::new();
+            orcamento.empilhar(&mut pilha, &mut arvores_vistas, arvore, String::new(), 0)?;
+            while let Some((arvore, prefixo, nivel)) = pilha.pop() {
+                for e in orcamento.ler_arvore(&repo, arvore)?.iter() {
                     let caminho = juntar(&prefixo, &e.nome);
                     if e.modo.is_tree() {
-                        pilha.push((e.id, caminho));
-                    } else {
+                        let vistas = &mut arvores_vistas;
+                        orcamento.empilhar(&mut pilha, vistas, e.id, caminho, nivel + 1)?;
+                    } else if !caminhos.contains(&caminho) {
+                        orcamento.reter(caminho.len())?;
                         caminhos.insert(caminho);
                     }
                 }
@@ -312,7 +468,8 @@ impl Historico {
     /// `LIMITE_BLOB_BYTES` não são lidos e voltam como `ItemFora`. `ControlFlow::Break` para a leitura.
     ///
     /// Árvores apontadas direto por refs entram depois dos commits, com `commit` = nome da ref. Blobs
-    /// apontados direto por refs vêm por último, com `commit` e `caminho` = nome da ref.
+    /// apontados direto por refs vêm depois, com `commit` e `caminho` = nome da ref. Por último vêm os
+    /// blobs preparados no índice que o disco já não tem (`commit` = `ROTULO_INDICE`).
     pub fn blobs_introduzidos(
         &self,
         f: &mut dyn FnMut(BlobIntroduzido) -> ControlFlow<()>,
@@ -322,24 +479,30 @@ impl Historico {
         let mut fora_vistos: HashSet<String> = HashSet::new();
         let mut arvores_vistas: HashSet<(ObjectId, String)> = HashSet::new();
         let mut pares_vistos: HashSet<(ObjectId, String)> = HashSet::new();
+        // Árvores acima do teto: nem começa (um percurso cortado no meio não diria o que faltou).
+        let grande = msg::history_tree_limit();
+        if self.caminhos_brutos().err() == Some(grande.clone()) {
+            return Err(grande);
+        }
+        let mut orcamento = Orcamento::novo(self.ajustes.limite);
         let fluxo = self.para_cada_raiz(&repo, &mut |origem, arvore| {
-            let mut pilha = vec![(arvore, String::new())];
-            while let Some((arvore, prefixo)) = pilha.pop() {
-                if !arvores_vistas.insert((arvore, prefixo.clone())) {
-                    continue;
-                }
-                for e in ler_arvore(&repo, arvore)? {
+            let mut pilha = Vec::new();
+            orcamento.empilhar(&mut pilha, &mut arvores_vistas, arvore, String::new(), 0)?;
+            while let Some((arvore, prefixo, nivel)) = pilha.pop() {
+                for e in orcamento.ler_arvore(&repo, arvore)?.iter() {
                     let caminho = juntar(&prefixo, &e.nome);
                     if e.modo.is_tree() {
-                        pilha.push((e.id, caminho));
+                        let vistas = &mut arvores_vistas;
+                        orcamento.empilhar(&mut pilha, vistas, e.id, caminho, nivel + 1)?;
                         continue;
                     }
-                    if !e.modo.is_blob() || self.filtro.remove(&caminho) {
+                    if !e.modo.is_blob() || self.ajustes.filtro.remove(&caminho) {
                         continue;
                     }
                     if !pares_vistos.insert((e.id, caminho.clone())) {
                         continue;
                     }
+                    orcamento.reter(caminho.len())?;
                     let fluxo =
                         entregar(&repo, e.id, origem, caminho, &mut fora, &mut fora_vistos, f)?;
                     if fluxo.is_break() {
@@ -366,6 +529,24 @@ impl Historico {
                 f,
             )?;
             if fluxo.is_break() {
+                return Ok(fora);
+            }
+        }
+        for (caminho, blob) in &self.ajustes.preparados {
+            if self.ajustes.filtro.remove(caminho) || !pares_vistos.insert((*blob, caminho.clone()))
+            {
+                continue;
+            }
+            let fluxo = entregar(
+                &repo,
+                *blob,
+                ROTULO_INDICE,
+                caminho.clone(),
+                &mut fora,
+                &mut fora_vistos,
+                f,
+            )?;
+            if fluxo.is_break() {
                 break;
             }
         }
@@ -387,6 +568,7 @@ impl Historico {
         let prefixadas = plataforma
             .prefixed(PREFIXO_NOTAS)
             .map_err(msg::history_err_read_notes_refs)?;
+        let mut orcamento = Orcamento::novo(self.ajustes.limite);
         for r in prefixadas {
             let mut r = match r {
                 Ok(r) => r,
@@ -409,6 +591,7 @@ impl Historico {
             let ponta = ponta.detach();
             let mut vistos: HashSet<(String, ObjectId)> = HashSet::new();
             let mut commits_vistos = HashSet::new();
+            let mut arvores_vistas = HashSet::new();
             let mut fila = std::collections::VecDeque::from([ponta]);
             while let Some(c) = fila.pop_front() {
                 if !commits_vistos.insert(c) {
@@ -422,13 +605,15 @@ impl Historico {
                     .tree_id()
                     .map_err(msg::history_err_notes_commit_no_tree)?
                     .detach();
-                let mut pilha = vec![(arvore, String::new())];
-                while let Some((arvore, prefixo)) = pilha.pop() {
-                    for e in ler_arvore(&repo, arvore)? {
+                let mut pilha = Vec::new();
+                orcamento.empilhar(&mut pilha, &mut arvores_vistas, arvore, String::new(), 0)?;
+                while let Some((arvore, prefixo, nivel)) = pilha.pop() {
+                    for e in orcamento.ler_arvore(&repo, arvore)?.iter() {
                         // Notas ficam em leques: "ab/cdef…"; o alvo é o caminho sem as barras.
                         let alvo = format!("{prefixo}{}", e.nome);
                         if e.modo.is_tree() {
-                            pilha.push((e.id, alvo));
+                            let vistas = &mut arvores_vistas;
+                            orcamento.empilhar(&mut pilha, vistas, e.id, alvo, nivel + 1)?;
                             continue;
                         }
                         if !e.modo.is_blob() || !vistos.insert((alvo.clone(), e.id)) {
@@ -456,6 +641,7 @@ impl Historico {
                             .map_err(msg::history_err_read_note)?
                             .detach()
                             .data;
+                        orcamento.reter(alvo.len() + referencia.len() + dados.len())?;
                         v.push(Nota {
                             referencia: referencia.clone(),
                             alvo,

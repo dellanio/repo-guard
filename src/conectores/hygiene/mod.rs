@@ -609,7 +609,7 @@ impl Validador for Higiene {
             let texto = ler_texto(w);
             let valor = texto
                 .as_deref()
-                .and_then(|t| serde_yaml_ng::from_str::<serde_yaml_ng::Value>(t).ok());
+                .and_then(|t| crate::yaml::ler::<serde_yaml_ng::Value>(t).ok());
             match valor {
                 Some(v) => algum_pr |= on_tem_pull_request(&v),
                 None => {

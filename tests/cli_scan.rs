@@ -1577,3 +1577,73 @@ fn gradle_cache_vazio_sai_2_com_dica_de_compilar() {
     );
     assert_eq!(codigo, 2, "{v}");
 }
+
+#[cfg(unix)]
+#[test]
+fn out_nao_segue_link_plantado_no_repositorio() {
+    let fora = tempfile::tempdir().unwrap();
+    let alvo = fora.path().join("alvo.txt");
+    std::fs::write(&alvo, "intacto").unwrap();
+    let r = repo(true);
+    comum::link_arquivo(&alvo, &r.caminho().join("relatorio.txt"));
+    comum::link_pasta(fora.path(), &r.caminho().join("saida"));
+    for out in ["relatorio.txt", "saida/alvo.txt"] {
+        rg(r.caminho())
+            .args(["scan", "--out", out])
+            .assert()
+            .code(3)
+            .stderr(predicate::str::contains("could not write"));
+        assert_eq!(std::fs::read_to_string(&alvo).unwrap(), "intacto", "{out}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn out_segue_link_de_quem_roda_fora_do_repositorio() {
+    let fora = tempfile::tempdir().unwrap();
+    let alvo = fora.path().join("alvo.txt");
+    std::fs::write(&alvo, "antigo").unwrap();
+    let meu = fora.path().join("meu-link");
+    comum::link_arquivo(&alvo, &meu);
+    let r = repo(true);
+    rg(r.caminho())
+        .args(["scan", "--fail-on", "never", "--out"])
+        .arg(&meu)
+        .assert()
+        .success();
+    assert_ne!(std::fs::read_to_string(&alvo).unwrap(), "antigo");
+    rg(r.caminho())
+        .args(["scan", "--fail-on", "never", "--out", "/dev/stdout"])
+        .assert()
+        .success();
+}
+
+#[test]
+fn excludes_de_quem_roda_continua_valendo_com_o_do_repositorio() {
+    let casa = tempfile::tempdir().unwrap();
+    let barra = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    let meu = casa.path().join("meu-excludes");
+    let dele = casa.path().join("dele-excludes");
+    std::fs::write(&meu, "meu.jks\n").unwrap();
+    std::fs::write(&dele, "dele.jks\n").unwrap();
+    std::fs::write(
+        casa.path().join(".gitconfig"),
+        format!("[core]\n\texcludesFile = {}\n", barra(&meu)),
+    )
+    .unwrap();
+    let r = repo(true);
+    r.git(&["config", "core.excludesFile", &barra(&dele)]);
+    r.escrever("meu.jks", "x");
+    r.escrever("dele.jks", "x");
+    let saida = rg(r.caminho())
+        .env("HOME", casa.path())
+        .env("USERPROFILE", casa.path())
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("GIT_CONFIG_GLOBAL")
+        .args(["scan", "--format", "json"])
+        .output()
+        .unwrap();
+    let texto = String::from_utf8_lossy(&saida.stdout);
+    assert!(texto.contains("dele.jks"), "{texto}");
+    assert!(!texto.contains("meu.jks"), "{texto}");
+}

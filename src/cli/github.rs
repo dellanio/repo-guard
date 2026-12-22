@@ -54,8 +54,9 @@ pub fn cmd_github_check(a: ArgsGithubCheck, idioma: Idioma) -> ExitCode {
         fail_on: a.fail_on.map(Into::into),
         idioma,
     };
+    let pasta = o.pasta.clone();
     match executar_github_check(&o, hoje_utc(), &Acesso::real) {
-        Ok(r) => imprimir(&r, a.format, a.out, idioma),
+        Ok(r) => imprimir(&r, a.format, a.out, idioma, &pasta),
         Err(e) => erro_texto(idioma, &e.texto(idioma)),
     }
 }
