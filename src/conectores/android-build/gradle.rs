@@ -13,7 +13,9 @@
 //! `android-webview`, que usa a mesma leitura em Kotlin e Java.
 //!
 //! Tudo é linear no tamanho do arquivo: as linhas têm índice (busca binária), os parênteses são casados numa
-//! passada e cada bloco guarda o pai, de modo que achar os blocos que envolvem um ponto custa a profundidade.
+//! passada e cada bloco guarda o pai e os nomes que o envolvem, de modo que perguntar em que bloco um ponto
+//! está não depende da profundidade. A leitura dos valores tem um orçamento por arquivo, porque valores de
+//! atribuições na mesma linha se sobrepõem.
 
 use regex::Regex;
 use std::collections::HashMap;
@@ -61,6 +63,8 @@ struct Bloco {
     abre: usize,
     fecha: usize,
     pai: Option<usize>,
+    /// Um bit para cada nome de `NOMES_MARCADOS` que este bloco ou um ancestral tem.
+    marcas: u8,
 }
 
 /// Um arquivo Gradle lido.
@@ -72,10 +76,34 @@ pub struct Arquivo {
     linhas: Vec<usize>,
     /// Para cada `)` em código, o `(` que casa.
     parenteses: HashMap<usize, usize>,
+    /// Para cada `,` em código cujo delimitador aberto mais próximo é um `(`, a posição dele.
+    chamadas: HashMap<usize, usize>,
+    /// A partir de cada posição, o bloco mais interno (muda em cada `{` e `}`).
+    internos: Vec<(usize, Option<usize>)>,
 }
 
 /// Até onde o lado direito de uma atribuição é lido (um valor real é curto; isto evita custo quadrático).
 const MAX_VALOR: usize = 4096;
+
+/// Bytes que a leitura dos valores pode percorrer por arquivo (um arquivo real gasta uma fração disto).
+pub const ORCAMENTO_VALORES: usize = 16 * 1024 * 1024;
+
+/// Nomes de bloco que as regras procuram entre os ancestrais.
+const NOMES_MARCADOS: &[&str] = &["debug", "lint", "lintOptions", "testOptions", "buildTypes"];
+
+fn bit_de(nome: &str) -> u8 {
+    NOMES_MARCADOS
+        .iter()
+        .position(|n| *n == nome)
+        .map_or(0, |i| 1 << i)
+}
+
+/// Desconta `n` do orçamento; quando não cabe, zera e devolve `None`.
+fn cobrar(orcamento: &mut usize, n: usize) -> Option<()> {
+    let resta = orcamento.checked_sub(n);
+    *orcamento = resta.unwrap_or(0);
+    resta.map(|_| ())
+}
 
 /// Chamadas cujo argumento de cadeia dá nome ao bloco (`getByName("release") {`).
 const CHAMADAS_COM_NOME: &[&str] = &["getByName", "named", "create", "register", "maybeCreate"];
@@ -180,9 +208,13 @@ impl Arquivo {
             blocos: Vec::new(),
             linhas,
             parenteses: HashMap::new(),
+            chamadas: HashMap::new(),
+            internos: Vec::new(),
         };
         a.parenteses = a.casar_parenteses();
+        a.chamadas = a.achar_chamadas();
         a.blocos = a.achar_blocos();
+        a.internos = a.achar_internos();
         a
     }
 
@@ -204,6 +236,59 @@ impl Arquivo {
             }
         }
         m
+    }
+
+    /// A chamada que envolve cada vírgula, numa passada: `(`, `[` e `{` empilham, qualquer fechamento
+    /// desempilha.
+    fn achar_chamadas(&self) -> HashMap<usize, usize> {
+        let mut pilha: Vec<(usize, u8)> = Vec::new();
+        let mut m = HashMap::new();
+        for (i, c) in self.limpo.bytes().enumerate() {
+            if !self.em_codigo(i) {
+                continue;
+            }
+            match c {
+                b'(' | b'[' | b'{' => pilha.push((i, c)),
+                b')' | b']' | b'}' => {
+                    pilha.pop();
+                }
+                b',' => {
+                    if let Some(&(a, b'(')) = pilha.last() {
+                        m.insert(i, a);
+                    }
+                }
+                _ => {}
+            }
+        }
+        m
+    }
+
+    /// Onde o bloco mais interno muda: depois de cada `{` e em cada `}`.
+    fn achar_internos(&self) -> Vec<(usize, Option<usize>)> {
+        let b = self.limpo.as_bytes();
+        let mut v = Vec::new();
+        let mut proximo = 0;
+        let mut atual: Option<usize> = None;
+        for (i, &c) in b.iter().enumerate() {
+            if !self.em_codigo(i) {
+                continue;
+            }
+            match c {
+                b'{' => {
+                    atual = Some(proximo);
+                    proximo += 1;
+                    v.push((i + 1, atual));
+                }
+                b'}' => {
+                    if let Some(k) = atual {
+                        atual = self.blocos[k].pai;
+                        v.push((i, atual));
+                    }
+                }
+                _ => {}
+            }
+        }
+        v
     }
 
     /// O texto sem comentários (cadeias preservadas).
@@ -237,11 +322,15 @@ impl Arquivo {
             }
             match b[i] {
                 b'{' => {
+                    let nomes = self.nome_antes(i);
+                    let pai = pilha.last().copied();
+                    let herdadas = pai.map_or(0, |p| blocos[p].marcas);
                     blocos.push(Bloco {
-                        nomes: self.nome_antes(i),
+                        marcas: nomes.iter().fold(herdadas, |m, n| m | bit_de(n)),
+                        nomes,
                         abre: i,
                         fecha: b.len(),
-                        pai: pilha.last().copied(),
+                        pai,
                     });
                     pilha.push(blocos.len() - 1);
                 }
@@ -269,7 +358,12 @@ impl Arquivo {
             let Some(&k) = self.parenteses.get(&(j - 1)) else {
                 return Vec::new();
             };
-            let args = &self.limpo[k + 1..j - 1];
+            // Só o começo: blocos aninhados como argumentos releriam o mesmo texto a cada `{`.
+            let mut teto = (j - 1).min(k + 1 + MAX_VALOR);
+            while !self.limpo.is_char_boundary(teto) {
+                teto -= 1;
+            }
+            let args = &self.limpo[k + 1..teto];
             argumento = PRIMEIRA_CADEIA
                 .captures(args)
                 .and_then(|c| c.get(1).or_else(|| c.get(2)))
@@ -307,16 +401,19 @@ impl Arquivo {
         nomes
     }
 
-    /// O índice do bloco mais interno que envolve `pos`. Os blocos estão em ordem de abertura e bem
-    /// aninhados: o último aberto antes de `pos` ou o envolve, ou algum ancestral dele envolve.
+    /// O índice do bloco mais interno que envolve `pos`.
     fn interno(&self, pos: usize) -> Option<usize> {
-        let n = self.blocos.partition_point(|bl| bl.abre < pos);
-        let mut k = n.checked_sub(1)?;
-        loop {
-            if pos < self.blocos[k].fecha {
-                return Some(k);
-            }
-            k = self.blocos[k].pai?;
+        let n = self.internos.partition_point(|&(p, _)| p <= pos);
+        self.internos[n.checked_sub(1)?].1
+    }
+
+    /// `true` se algum bloco que envolve `pos` se chama `nome`.
+    pub fn dentro_de(&self, pos: usize, nome: &str) -> bool {
+        match bit_de(nome) {
+            0 => self.ancestrais(pos).contains(&nome),
+            bit => self
+                .interno(pos)
+                .is_some_and(|k| self.blocos[k].marcas & bit != 0),
         }
     }
 
@@ -371,7 +468,7 @@ impl Arquivo {
             .filter(|bl| {
                 dentro_de.is_none_or(|d| {
                     bl.nomes[..bl.nomes.len() - 1].iter().any(|n| n == d)
-                        || self.ancestrais(bl.abre).contains(&d)
+                        || self.dentro_de(bl.abre, d)
                 })
             })
             .map(|bl| (bl.abre, bl.fecha))
@@ -558,13 +655,16 @@ impl Arquivo {
     /// valor: sozinha, como reserva (`?:`, `||`, `.orElse(...)`, `getOrElse { ... }`), concatenada (`+`), num
     /// ramo de `if/else`, `when` ou ternário, ou como padrão de `getProperty(chave, "lit")`. Cadeia que é a
     /// chave de uma leitura (a leitura de uma variável de ambiente, `props["x"]`) ou parte da condição não conta.
-    pub fn tem_literal_no_valor(&self, at: &Atribuicao) -> bool {
+    ///
+    /// `None` quando o `orcamento` do arquivo acaba antes da resposta.
+    pub fn tem_literal_no_valor(&self, at: &Atribuicao, orcamento: &mut usize) -> Option<bool> {
         let b = self.limpo.as_bytes();
         let ini = at.inicio_valor;
         let teto = (ini + MAX_VALOR).min(b.len());
         let mut prof = 0i32;
         let mut i = ini;
         while i < teto {
+            cobrar(orcamento, 1)?;
             if self.em_codigo(i) {
                 match b[i] {
                     b'(' | b'[' | b'{' => prof += 1,
@@ -583,12 +683,18 @@ impl Arquivo {
                         }
                         let fechou = j < b.len() && b[j] == aspa;
                         let conteudo = &self.limpo[i + 1..j.min(b.len())];
-                        if fechou
-                            && !conteudo.is_empty()
-                            && !(aspa == b'"' && interpola(conteudo))
-                            && (self.antes_e_valor(ini, i) || self.depois_concatena(j + 1))
+                        // A cadeia pode ir além do trecho lido: paga o tamanho dela.
+                        cobrar(orcamento, j - i)?;
+                        if fechou && !conteudo.is_empty() && !(aspa == b'"' && interpola(conteudo))
                         {
-                            return true;
+                            if self.antes_e_valor(ini, i) {
+                                return Some(true);
+                            }
+                            let (concatena, espacos) = self.depois_concatena(j + 1);
+                            cobrar(orcamento, espacos)?;
+                            if concatena {
+                                return Some(true);
+                            }
                         }
                         i = j + 1;
                         continue;
@@ -598,7 +704,7 @@ impl Arquivo {
             }
             i += 1;
         }
-        false
+        Some(false)
     }
 
     /// `true` se o que vem antes de `q` (dentro do valor, que começa em `ini`) faz da cadeia um valor:
@@ -672,31 +778,16 @@ impl Arquivo {
         &self.limpo[s..j]
     }
 
-    /// O `(` da chamada que envolve `pos`, dentro de `[ini, pos)`.
+    /// O `(` da chamada que envolve a vírgula em `pos`, se estiver em `[ini, pos)`.
     fn abre_da_chamada(&self, ini: usize, pos: usize) -> Option<usize> {
-        let b = self.limpo.as_bytes();
-        let mut prof = 0i32;
-        let mut k = pos;
-        while k > ini {
-            k -= 1;
-            if !self.em_codigo(k) {
-                continue;
-            }
-            match b[k] {
-                b')' | b']' | b'}' => prof += 1,
-                b'(' if prof == 0 => return Some(k),
-                b'(' | b'[' | b'{' => prof -= 1,
-                _ => {}
-            }
-        }
-        None
+        self.chamadas.get(&pos).copied().filter(|&a| a >= ini)
     }
 
-    /// `true` se depois de `j` (fim da cadeia) vem um `+`.
-    fn depois_concatena(&self, j: usize) -> bool {
-        self.limpo[j.min(self.limpo.len())..]
-            .trim_start_matches([' ', '\t'])
-            .starts_with('+')
+    /// Se depois de `j` (fim da cadeia) vem um `+`, e quantos espaços foram pulados até lá.
+    fn depois_concatena(&self, j: usize) -> (bool, usize) {
+        let resto = &self.limpo[j.min(self.limpo.len())..];
+        let depois = resto.trim_start_matches([' ', '\t']);
+        (depois.starts_with('+'), resto.len() - depois.len())
     }
 }
 
@@ -731,11 +822,7 @@ const BLOCOS_FORA_DO_TARGET: &[&str] = &["lint", "lintOptions", "testOptions"];
 pub fn atribuicoes_de_target(a: &Arquivo) -> Vec<Atribuicao> {
     a.atribuicoes(CHAVES_TARGET)
         .into_iter()
-        .filter(|at| {
-            !a.ancestrais(at.pos)
-                .iter()
-                .any(|n| BLOCOS_FORA_DO_TARGET.contains(n))
-        })
+        .filter(|at| !BLOCOS_FORA_DO_TARGET.iter().any(|n| a.dentro_de(at.pos, n)))
         .collect()
 }
 

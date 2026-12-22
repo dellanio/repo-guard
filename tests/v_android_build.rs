@@ -542,3 +542,22 @@ fn senha_com_cifrao_literal_e_critica() {
         assert!(regras(&s, SENHA).is_empty(), "{caso}: {:?}", s.criticas);
     }
 }
+
+/// Atribuições sobrepostas numa linha enorme e blocos muito aninhados não custam tempo quadrático; o que
+/// passa do orçamento de leitura vira `not_verified`, nunca `ok`.
+#[test]
+fn gradle_adversario_termina_a_tempo() {
+    let linha = "storePassword=f,\"b\",".repeat(5 * 1024 * 1024 / 20);
+    let (s, tempo) = rodar_medindo(&[(KTS, &linha)]);
+    assert!(tempo.as_secs_f64() < 20.0, "{tempo:?}");
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", nv_textos(&s));
+
+    let fundo = format!(
+        "{}{}",
+        "a {\n".repeat(200_000),
+        "storePassword = x\nabortOnError = x\n".repeat(50_000)
+    );
+    let (s, tempo) = rodar_medindo(&[(KTS, &fundo)]);
+    assert!(tempo.as_secs_f64() < 20.0, "{tempo:?}");
+    assert!(s.criticas.is_empty(), "{}", s.criticas.len());
+}
