@@ -14,17 +14,25 @@ use std::fmt;
 const MAX_NOS: u64 = 1_000_000;
 /// Bytes de texto depois de expandir os aliases.
 const MAX_BYTES: u64 = 32 << 20;
+/// Aberturas `[` e `{` no texto inteiro. O leitor confere todos os níveis abertos a cada token, então 64 KB
+/// de `{` seguidos levavam minutos. Conta também as que estão em texto e comentário e não desconta as
+/// fechadas: descontar deixaria um `}` num comentário esconder a profundidade.
+const MAX_ABERTURAS: usize = 10_000;
 
 /// Por que o YAML não foi lido.
 #[derive(Debug)]
 pub enum ErroYaml {
-    /// Os aliases expandiriam além do orçamento.
+    /// Os aliases expandiriam além do orçamento, ou há aberturas demais.
     Grande,
     Yaml(serde_yaml_ng::Error),
 }
 
 /// Como `serde_yaml_ng::from_str`, recusando antes o documento que expandiria demais.
 pub fn ler<T: DeserializeOwned>(texto: &str) -> Result<T, ErroYaml> {
+    let aberturas = texto.bytes().filter(|b| matches!(b, b'[' | b'{'));
+    if aberturas.count() > MAX_ABERTURAS {
+        return Err(ErroYaml::Grande);
+    }
     let mut conta = Conta::default();
     // Erro que não é do orçamento fica para a leitura de verdade, que dá a mensagem com linha e coluna;
     // ela para no mesmo ponto, até onde o orçamento já foi conferido.
@@ -140,5 +148,30 @@ impl<'de> Visitor<'de> for Contador<'_> {
         self.0.somar(0)?;
         let ((), variante) = a.variant_seed(Contador(self.0))?;
         variante.newtype_variant_seed(Contador(self.0))
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+
+    /// Muitas aberturas são recusadas sem chamar o leitor, mesmo com fechamentos em comentários.
+    #[test]
+    fn aberturas_demais_sao_recusadas_na_hora() {
+        for texto in [
+            format!("a: {}", "{".repeat(200_000)),
+            format!("a: {}", "[ # ]\n".repeat(200_000)),
+        ] {
+            let ini = std::time::Instant::now();
+            let r = ler::<serde_yaml_ng::Value>(&texto);
+            assert!(matches!(r, Err(ErroYaml::Grande)));
+            assert!(ini.elapsed().as_secs() < 3, "{:?}", ini.elapsed());
+        }
+    }
+
+    #[test]
+    fn documento_grande_e_raso_e_lido() {
+        let texto = "- {a: [1, 2]}\n".repeat(4_000);
+        assert!(ler::<serde_yaml_ng::Value>(&texto).is_ok());
     }
 }

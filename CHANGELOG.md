@@ -23,13 +23,15 @@ Earlier versions could approve a repository that they should not have. Upgrade a
   requirements file included with `-r` that OSV-Scanner does not receive is reported as not verified.
 - Renamed Cargo workspace dependencies and `node_modules` folders inside npm workspaces are no longer left
   out of the license check.
-- Hostile repositories can no longer hang or crash the scan with shared Git trees, YAML alias bombs, huge
-  Gradle or `Cargo.lock` files or overlapping metadata.
+- Hostile repositories can no longer hang or crash the scan with shared Git trees, YAML alias bombs or
+  very deep nesting, huge Gradle or `Cargo.lock` files, large WebView sources or overlapping metadata. What goes
+  over a limit is reported as not verified.
 - `--out` no longer follows a symbolic link planted in the evaluated repository.
 
 ### Changed
 
 - Histories with many repeated trees are scanned faster.
+- The published binaries stop on integer overflow instead of continuing with a wrong number.
 
 ### Fixed
 
