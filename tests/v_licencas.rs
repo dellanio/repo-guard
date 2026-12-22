@@ -1462,3 +1462,24 @@ fn cargo_toml_ilegivel_nao_deixa_filtrar_as_dependencias() {
         s.nao_verificados
     );
 }
+
+/// Dependência de workspace não içada (`packages/web/node_modules/...`) também é de produção.
+#[test]
+fn licencas_npm_le_node_modules_de_workspace() {
+    let lock = r#"{"lockfileVersion": 3, "packages": {
+        "": {"name": "app"},
+        "packages/web": {"name": "web", "version": "1.0.0", "license": "MIT"},
+        "packages/web/node_modules/gpl-lib": {"version": "1.0.0", "license": "GPL-3.0"},
+        "packages/web/node_modules/a/node_modules/@s/b": {"version": "2.0.0", "license": "MIT"},
+        "packages/web/node_modules/dev-lib": {"version": "1.0.0", "license": "GPL-3.0", "dev": true},
+        "packages/web/node_modules/web": {"resolved": "packages/web", "link": true},
+        "packages/nao_node_modules/x": {"version": "1.0.0", "license": "GPL-3.0"}
+    }}"#;
+    let v = licencas_npm(lock.as_bytes()).unwrap();
+    let mut t = tuplas(&v);
+    t.sort();
+    assert_eq!(
+        t,
+        vec![("@s/b", "2.0.0", "MIT"), ("gpl-lib", "1.0.0", "GPL-3.0")]
+    );
+}
