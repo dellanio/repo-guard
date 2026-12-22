@@ -14,7 +14,7 @@
 [![Binary](https://img.shields.io/badge/Binary-Single%20executable-success.svg?style=flat)](#-下载与快速开始)
 [![Scan](https://img.shields.io/badge/Scan-100%25%20offline-blue.svg?style=flat)](#-安全与隐私模型)
 [![License](https://img.shields.io/badge/License-Apache--2.0-green.svg?style=flat)](LICENSE)
-[![Checks](https://img.shields.io/badge/Checks-129%20rules%20%C2%B7%2024%20connectors-6f42c1.svg?style=flat)](#概览)
+[![Checks](https://img.shields.io/badge/Checks-131%20rules%20%C2%B7%2025%20connectors-6f42c1.svg?style=flat)](#概览)
 
 *在推送之前、仓库公开之前或在 CI 中运行它。repo-guard 只读取仓库，从不运行仓库中的任何内容，并告诉你是否可以安全发布。*
 
@@ -45,7 +45,7 @@
 
 **repo-guard**（`repoguard`）是一个单文件命令行程序，它对仓库运行一组检查，并回答一个问题：**这个仓库可以发布吗？**
 
-repo-guard 提供 **24 个连接器和 129 条规则**，通过三个命令使用：`repoguard scan`（仓库本身，离线）、`repoguard github check`（GitHub 上的仓库设置）和 `repoguard artifact check`（已发布的 APK 和 AAB 文件）。
+repo-guard 提供 **25 个连接器和 131 条规则**，通过三个命令使用：`repoguard scan`（仓库本身，离线）、`repoguard github check`（GitHub 上的仓库设置）和 `repoguard artifact check`（已发布的 APK 和 AAB 文件）。
 
 1. **检查 Git 保存的一切内容：** 当前工作树、历史中的每一次提交以及 Git Notes。
 2. **运行原生检查和固定版本的外部扫描器**（Gitleaks、Opengrep、Safe Anything、zizmor、actionlint 和 OSV-Scanner），每个都相互隔离、离线运行并有时间限制。
@@ -179,9 +179,10 @@ repoguard 1.0.0 — 档位 standard，可见性：私有
 | [`android-webview`](#android-manifestandroid-buildandroid-webview-和-android-pipelineandroid-源码无外部工具) | 文件访问、JavaScript 桥、调试、薄弱的 CSP | 原生 | 检测到 Android 技术栈 | 5 |
 | [`android-pipeline`](#android-manifestandroid-buildandroid-webview-和-android-pipelineandroid-源码无外部工具) | 用 debug 任务构建或回退到 debug 的发布 | 原生 | 检测到 Android 技术栈 | 2 |
 | [`github`](#githubgithub-仓库设置github-rest-api) | 分支保护、密钥扫描、Dependabot、Actions 令牌、规则集、code scanning、部署密钥、webhook、清单 | 原生（GitHub REST API） | `github check`、`scan --github` | 23 |
+| [`github-content`](#github-contentgit-之外公开的内容) | Git 之外公开的内容：议题、拉取请求、评论、审查、Release 和 Actions 日志 | 原生（GitHub REST API）+ Gitleaks 8.30.1 | `github content` | 2 |
 | [`android-artifact`](#android-artifact已发布的-apk-和-aab无外部工具apksigner-可选) | 已发布的 APK 和 AAB 中的调试证书、debuggable 标志和薄弱的签名 | 原生（`apksigner` 可选） | `artifact check`、`scan --github` | 6 |
 
-**合计：24 个连接器，129 条规则。**
+**合计：25 个连接器，131 条规则。**
 
 `actions.zizmor.*`、`patterns.*` 和 `dependencies.cve` 是规则族：具体的规则 id 来自外部工具（zizmor、Safe Anything、OSV-Scanner），因此上面的数量把每个规则族只算一次。`github.inventory.*` 也是一个规则族。
 
@@ -525,6 +526,13 @@ allowed_git_emails:
 | `github.human-review` | ⚪ | 合并前不要求人工审查。 |
 | `github.outside-collaborators` | ⚪ | 有多少外部协作者可以写入。 |
 | `github.inventory.*` | ⚪ 🌐 | 发布前清单：`actions-runs`、`issues`、`pull-requests`、`comments`、`wiki` 和 `pages`（只列出存在的内容）。 |
+
+#### `github-content`：Git 之外公开的内容
+
+| 规则 | 严重级别 | 目的 |
+|---|:---:|---|
+| `github-content.secret` | 🔴 | 议题、拉取请求、评论、审查、Release 或 Actions 日志中的密钥。 |
+| `github-content.private-term` | 🟠 | 这些内容中出现私有列表中的词语。 |
 
 #### `android-artifact`：已发布的 APK 和 AAB（无外部工具；`apksigner` 可选）
 

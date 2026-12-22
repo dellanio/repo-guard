@@ -7,10 +7,10 @@
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-/// Donos de regra que não são validadores do `scan`: `github` (comando `github check`, §4.5) e `waivers`
-/// (política de exceções do núcleo, §4.10). Declaram-se com `kind: core`, entram no catálogo e nunca
+/// Donos de regra que não são validadores do `scan`: `github` (comando `github check`, §4.5),
+/// `github-content` (comando `github content`) e `waivers` (política de exceções do núcleo, §4.10). Declaram-se com `kind: core`, entram no catálogo e nunca
 /// na lista de validadores esperados. Aumentar esta lista é mudança do núcleo, revisada à parte.
-pub const DONOS_DO_NUCLEO: &[&str] = &["github", "waivers"];
+pub const DONOS_DO_NUCLEO: &[&str] = &["github", "github-content", "waivers"];
 
 /// Regras cujo id não começa pelo id do conector dono: `(id da regra, conector dono)`. O id de regra é
 /// contrato público (`explain`, waivers), então mover o dono não o renomeia. A regra precisa também

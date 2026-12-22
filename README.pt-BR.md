@@ -14,7 +14,7 @@
 [![Binary](https://img.shields.io/badge/Binary-Single%20executable-success.svg?style=flat)](#-download-e-primeiros-passos)
 [![Scan](https://img.shields.io/badge/Scan-100%25%20offline-blue.svg?style=flat)](#-modelo-de-segurança-e-privacidade)
 [![License](https://img.shields.io/badge/License-Apache--2.0-green.svg?style=flat)](LICENSE)
-[![Checks](https://img.shields.io/badge/Checks-129%20rules%20%C2%B7%2024%20connectors-6f42c1.svg?style=flat)](#visão-geral)
+[![Checks](https://img.shields.io/badge/Checks-131%20rules%20%C2%B7%2025%20connectors-6f42c1.svg?style=flat)](#visão-geral)
 
 *Rode antes de dar push, antes de abrir o repositório ao público ou no CI. O repo-guard lê o repositório, nunca executa nada que venha dele e diz se é seguro publicar.*
 
@@ -45,7 +45,7 @@ Cada um desses casos pede uma ferramenta diferente, uma configuração diferente
 
 O **repo-guard** (`repoguard`) é um único binário de linha de comando que roda um conjunto de verificações em um repositório e responde a uma pergunta: **isto pode ser publicado?**
 
-O repo-guard traz **24 conectores e 129 regras** em três comandos: `repoguard scan` (o repositório, offline), `repoguard github check` (as configurações do repositório no GitHub) e `repoguard artifact check` (arquivos APK e AAB publicados).
+O repo-guard traz **25 conectores e 131 regras** em três comandos: `repoguard scan` (o repositório, offline), `repoguard github check` (as configurações do repositório no GitHub) e `repoguard artifact check` (arquivos APK e AAB publicados).
 
 1. **Ele inspeciona tudo o que o Git guarda:** a árvore atual, todos os commits do histórico e as Git Notes.
 2. **Ele roda verificações nativas e scanners externos com versão fixa** (Gitleaks, Opengrep, Safe Anything, zizmor, actionlint e OSV-Scanner), cada um isolado, offline e com limite de tempo.
@@ -179,9 +179,10 @@ Cada achado tem um id de regra, uma gravidade, uma explicação (`why`), uma cor
 | [`android-webview`](#android-manifest-android-build-android-webview-e-android-pipeline-código-fonte-android-sem-ferramenta-externa) | Acesso a arquivos, pontes JavaScript, depuração, CSP fraca | nativo | stack Android detectada | 5 |
 | [`android-pipeline`](#android-manifest-android-build-android-webview-e-android-pipeline-código-fonte-android-sem-ferramenta-externa) | Releases construídos com tarefas debug ou com fallback para debug | nativo | stack Android detectada | 2 |
 | [`github`](#github-configurações-do-repositório-no-github-rest-api-do-github) | Proteção de branch, secret scanning, Dependabot, token do Actions, rulesets, code scanning, chaves de deploy, webhooks, inventário | nativo (REST API do GitHub) | `github check`, `scan --github` | 23 |
+| [`github-content`](#github-content-o-que-é-publicado-fora-do-git) | O que é publicado fora do Git: issues, pull requests, comentários, revisões, Releases e logs do Actions | nativo (REST API do GitHub) + Gitleaks 8.30.1 | `github content` | 2 |
 | [`android-artifact`](#android-artifact-apk-e-aab-publicados-sem-ferramenta-externa-apksigner-opcional) | Certificado de debug, flag debuggable e assinatura fraca em APK e AAB publicados | nativo (`apksigner` opcional) | `artifact check`, `scan --github` | 6 |
 
-**Total: 24 conectores, 129 regras.**
+**Total: 25 conectores, 131 regras.**
 
 `actions.zizmor.*`, `patterns.*` e `dependencies.cve` são famílias: os ids concretos das regras vêm da ferramenta externa (zizmor, Safe Anything, OSV-Scanner), então a contagem acima lista cada família uma vez. `github.inventory.*` também é uma família.
 
@@ -525,6 +526,13 @@ Roda só quando você nomeia o repositório: `repoguard github check DONO/REPO` 
 | `github.human-review` | ⚪ | Revisão humana não exigida antes do merge. |
 | `github.outside-collaborators` | ⚪ | Quantos colaboradores externos podem escrever. |
 | `github.inventory.*` | ⚪ 🌐 | Inventário pré-publicação: `actions-runs`, `issues`, `pull-requests`, `comments`, `wiki` e `pages` (só o que existe). |
+
+#### `github-content`: o que é publicado fora do Git
+
+| Regra | Severidade | Objetivo |
+|---|:---:|---|
+| `github-content.secret` | 🔴 | Um segredo em issue, pull request, comentário, revisão, Release ou log do Actions. |
+| `github-content.private-term` | 🟠 | Um termo da lista privada nesse conteúdo. |
 
 #### `android-artifact`: APK e AAB publicados (sem ferramenta externa; `apksigner` opcional)
 

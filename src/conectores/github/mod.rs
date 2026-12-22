@@ -28,10 +28,10 @@ pub const ID: &str = "github";
 
 /// Permissões nomeadas nas mensagens (token fine-grained; o clássico precisa do escopo `repo`).
 const ADMIN: &str = "Administration: read";
-const METADATA: &str = "Metadata: read";
-const ISSUES: &str = "Issues: read";
-const PULLS: &str = "Pull requests: read";
-const ACTIONS: &str = "Actions: read";
+pub(crate) const METADATA: &str = "Metadata: read";
+pub(crate) const ISSUES: &str = "Issues: read";
+pub(crate) const PULLS: &str = "Pull requests: read";
+pub(crate) const ACTIONS: &str = "Actions: read";
 
 /// Teto de rulesets de tag lidos em detalhe.
 const MAX_RULESETS: usize = 20;
@@ -334,7 +334,7 @@ pub fn ajustar_como_resolver(
 
 // ---- Motivos de não verificado ----
 
-fn motivo_da_falha(f: &Falha) -> (Msg, Msg) {
+pub(crate) fn motivo_da_falha(f: &Falha) -> (Msg, Msg) {
     match f {
         Falha::Rede(ErroHttp::TempoEsgotado) => (msg::github_timeout(), msg::github_fix_retry()),
         Falha::Rede(ErroHttp::Conexao) => (msg::github_network_failed(), msg::github_fix_retry()),
@@ -369,7 +369,7 @@ fn detalhe(l: &Lido) -> String {
 
 /// Uma resposta 4xx sem significado próprio: falta token, falta permissão (403/404) ou outra recusa, que
 /// guarda o texto do GitHub e o endpoint. Nenhuma delas manda "tentar mais tarde".
-fn motivo_da_recusa(l: &Lido, permissao: &str, tem_token: bool) -> (Msg, Msg) {
+pub(crate) fn motivo_da_recusa(l: &Lido, permissao: &str, tem_token: bool) -> (Msg, Msg) {
     if !tem_token {
         (msg::github_needs_token(permissao), msg::github_fix_token())
     } else if pede_sso(l) {

@@ -289,7 +289,10 @@ fn excecao_de_prefixo_so_vale_para_a_lista_do_nucleo() {
 
 #[test]
 fn tipo_nucleo_so_para_donos_listados() {
-    assert_eq!(esquema::DONOS_DO_NUCLEO, &["github", "waivers"]);
+    assert_eq!(
+        esquema::DONOS_DO_NUCLEO,
+        &["github", "github-content", "waivers"]
+    );
     let nucleo = "id: example\nkind: core\ncategory: security\nrules: []\n";
     let e = erro(nucleo);
     assert!(e.contains("core"), "{e}");

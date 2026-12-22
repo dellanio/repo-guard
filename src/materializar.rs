@@ -53,11 +53,12 @@ const MAX_NOME: usize = 120;
 const MAX_EXTENSAO: usize = 24;
 
 /// Prefixos das pastas temporárias do repo-guard (`tempfile` acrescenta 6 caracteres aleatórios).
-pub const PREFIXOS_TEMPORARIOS: [&str; 4] = [
+pub const PREFIXOS_TEMPORARIOS: [&str; 5] = [
     ".repoguard-mat-",
     ".repoguard-gitleaks-",
     ".repoguard-arv-",
     ".repoguard-run-",
+    ".repoguard-conteudo-",
 ];
 
 /// De onde veio um arquivo materializado.

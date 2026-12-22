@@ -1,0 +1,17 @@
+github-content.secret:
+  title: "Segredo publicado fora do Git (GitHub)"
+  why: "Uma credencial numa issue, num pull request, comentário, revisão, Release ou log de Actions pode ser usada por quem puder ler, e reescrever o histórico do Git não a remove."
+  how_to_fix: "Revogue e troque o segredo primeiro. Depois edite ou apague o item no GitHub, inclusive o histórico de edições; apague o log ou o arquivo do Release."
+
+github-content.private-term:
+  title: "Termo da denylist publicado fora do Git (GitHub)"
+  why: "Um termo que o dono marcou como privado aparece em conteúdo que o GitHub publica com o repositório."
+  how_to_fix: "Edite ou apague o item no GitHub, inclusive o histórico de edições; apague o log ou o arquivo do Release."
+
+messages:
+  github-content.area: "Conteúdo no GitHub: {what}"
+  github-content.deadline: "o tempo dos downloads acabou"
+  github-content.log_forbidden: "o token não pode ler os logs do Actions (HTTP 403): precisa de `{permission}`"
+  github-content.redirect_refused: "o download foi redirecionado para um host que não é o de download nem o de logs do GitHub; o redirecionamento não foi seguido"
+  github-content.download_failed: "um download não pôde ser concluído: {error}"
+  github-content.fix_retry: "rode o comando de novo; se repetir, confira esse conteúdo à mão"

@@ -14,7 +14,7 @@
 [![Binary](https://img.shields.io/badge/Binary-Single%20executable-success.svg?style=flat)](#-download--getting-started)
 [![Scan](https://img.shields.io/badge/Scan-100%25%20offline-blue.svg?style=flat)](#-security--privacy-model)
 [![License](https://img.shields.io/badge/License-Apache--2.0-green.svg?style=flat)](LICENSE)
-[![Checks](https://img.shields.io/badge/Checks-129%20rules%20%C2%B7%2024%20connectors-6f42c1.svg?style=flat)](#at-a-glance)
+[![Checks](https://img.shields.io/badge/Checks-131%20rules%20%C2%B7%2025%20connectors-6f42c1.svg?style=flat)](#at-a-glance)
 
 *Run it before you push, before you open the repository to the public, or in CI. repo-guard reads the repository, never runs anything from it, and tells you whether it is safe to publish.*
 
@@ -45,7 +45,7 @@ Each of these needs a different tool, a different configuration and a different 
 
 **repo-guard** (`repoguard`) is a single command-line binary that runs a set of checks against a repository and answers one question: **can this be published?**
 
-repo-guard ships **24 connectors and 129 rules** behind three commands: `repoguard scan` (the repository, offline), `repoguard github check` (the repository's settings on GitHub) and `repoguard artifact check` (published APK and AAB files).
+repo-guard ships **25 connectors and 131 rules** behind three commands: `repoguard scan` (the repository, offline), `repoguard github check` (the repository's settings on GitHub) and `repoguard artifact check` (published APK and AAB files).
 
 1. **It inspects everything Git keeps:** the current tree, every commit in the history and the Git Notes.
 2. **It runs native checks and pinned external scanners** (Gitleaks, Opengrep, Safe Anything, zizmor, actionlint and OSV-Scanner), each one isolated, offline and with a time limit.
@@ -179,9 +179,10 @@ Each finding has a rule id, a severity, an explanation (`why`), a fix (`how_to_f
 | [`android-webview`](#android-manifest-android-build-android-webview-and-android-pipeline-android-source-no-external-tool) | File access, JavaScript bridges, debugging, weak CSP | native | Android stack detected | 5 |
 | [`android-pipeline`](#android-manifest-android-build-android-webview-and-android-pipeline-android-source-no-external-tool) | Releases built with debug tasks or with a debug fallback | native | Android stack detected | 2 |
 | [`github`](#github-github-repository-settings-github-rest-api) | Branch protection, secret scanning, Dependabot, Actions token, rulesets, code scanning, deploy keys, webhooks, inventory | native (GitHub REST API) | `github check`, `scan --github` | 23 |
+| [`github-content`](#github-content-what-is-published-outside-git) | What is published outside Git: issues, pull requests, comments, reviews, Releases and Actions logs | native (GitHub REST API) + Gitleaks 8.30.1 | `github content` | 2 |
 | [`android-artifact`](#android-artifact-published-apk-and-aab-no-external-tool-apksigner-optional) | Debug certificate, debuggable flag and weak signature in published APK and AAB | native (`apksigner` optional) | `artifact check`, `scan --github` | 6 |
 
-**Total: 24 connectors, 129 rules.**
+**Total: 25 connectors, 131 rules.**
 
 `actions.zizmor.*`, `patterns.*` and `dependencies.cve` are families: their concrete rule ids come from the external tool (zizmor, Safe Anything, OSV-Scanner), so the count above lists each family once. `github.inventory.*` is a family too.
 
@@ -525,6 +526,13 @@ Runs only when you name the repository: `repoguard github check OWNER/REPO` or `
 | `github.human-review` | ⚪ | Human review not required before merging. |
 | `github.outside-collaborators` | ⚪ | How many outside collaborators can write. |
 | `github.inventory.*` | ⚪ 🌐 | Pre-publication inventory: `actions-runs`, `issues`, `pull-requests`, `comments`, `wiki` and `pages` (only what exists). |
+
+#### `github-content`: what is published outside Git
+
+| Rule | Severity | Objective |
+|---|:---:|---|
+| `github-content.secret` | 🔴 | A secret in an issue, pull request, comment, review, Release or Actions log. |
+| `github-content.private-term` | 🟠 | A term of the private list in that content. |
 
 #### `android-artifact`: published APK and AAB (no external tool; `apksigner` optional)
 

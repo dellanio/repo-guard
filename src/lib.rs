@@ -1,5 +1,6 @@
 //! Biblioteca do `repoguard`: orquestra scanners de segurança locais e emite um relatório.
 
+pub mod area_temporaria;
 pub mod catalogo;
 pub mod conectores;
 pub mod config;

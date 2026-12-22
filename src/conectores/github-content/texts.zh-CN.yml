@@ -1,0 +1,17 @@
+github-content.secret:
+  title: "Git 之外公开的密钥 (GitHub)"
+  why: "议题、拉取请求、评论、审查、Release 或 Actions 日志中的凭据，任何能读到的人都可以使用，重写 Git 历史也不会把它删除。"
+  how_to_fix: "先吊销并轮换该密钥。然后在 GitHub 上编辑或删除该条目（包括其编辑历史）；删除日志或 Release 文件。"
+
+github-content.private-term:
+  title: "Git 之外公开的 denylist 词语 (GitHub)"
+  why: "所有者标记为私密的词语出现在 GitHub 随仓库一起公开的内容中。"
+  how_to_fix: "在 GitHub 上编辑或删除该条目（包括其编辑历史）；删除日志或 Release 文件。"
+
+messages:
+  github-content.area: "GitHub 上的内容：{what}"
+  github-content.deadline: "下载时间已用完"
+  github-content.log_forbidden: "令牌无法读取 Actions 日志 (HTTP 403)：需要 `{permission}`"
+  github-content.redirect_refused: "下载被重定向到既不是 GitHub 下载主机也不是日志存储主机的地址；未跟随该重定向"
+  github-content.download_failed: "某次下载未能完成：{error}"
+  github-content.fix_retry: "重新运行该命令；如果仍然出现，请手动检查这部分内容"
