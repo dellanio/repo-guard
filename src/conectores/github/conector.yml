@@ -171,7 +171,7 @@ rules:
     level: medium
     public_only: false
     title: "Insecure webhook"
-    why: "A webhook over http, without TLS verification or without a secret lets the delivery be read or forged on the way."
+    why: "Over http or without TLS verification someone can read the delivery on the way; without a secret, anyone who knows the address can send a forged one."
     how_to_fix: "In Settings > Webhooks, edit the webhook: use an https URL, keep SSL verification enabled and set a secret that the receiver checks."
     how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.insecure-webhook`)"
     sources:
@@ -192,7 +192,7 @@ rules:
     public_only: false
     title: "Outside collaborators with write access"
     why: "People outside the organization, or other than the owner of a personal repository, can change the code."
-    how_to_fix: "In Settings > Collaborators (Collaborators and teams on an organization repository), remove the access that is no longer needed."
+    how_to_fix: "In Settings > Collaborators (Collaborators & teams on an organization repository), remove the access that is no longer needed."
     how_to_verify: "repoguard github check OWNER/REPO --format json (filter rule `github.outside-collaborators`)"
     sources:
       - "https://docs.github.com/en/organizations/managing-user-access-to-your-organizations-repositories/managing-outside-collaborators/adding-outside-collaborators-to-repositories-in-your-organization"
@@ -303,10 +303,16 @@ messages:
   github.commit_email_public: "without it, merges made on the site can record your personal address in public history; repo-guard cannot read this setting: turn it on at https://github.com/settings/emails"
   github.field_unreadable: "the API returned {field} in a form repo-guard cannot read"
   github.ev_code_scanning_none: "{branch}: default setup not configured and no successful code scanning analysis in the last {days} days"
-  github.ev_code_scanning_old: "{branch}: default setup not configured; last successful code scanning analysis {days} days ago"
+  github.ev_code_scanning_old: "{branch}: default setup not configured; last successful code scanning analysis on {date}"
   github.ev_deploy_key: "deploy key {id} has write access"
   github.ev_webhook: "webhook {id}: {reasons}"
   github.ev_sha_pinning: "sha_pinning_required: false"
   github.ev_collaborators: "outside collaborators with write access: {count}"
   github.ev_collaborators_min: "outside collaborators with write access: at least {count}"
   github.analyses_truncated: "there are more analyses than one page holds, and none of the ones read succeeded"
+  github.area_deploy_key: "deploy key {id}"
+  github.area_webhook: "repository webhook {id}"
+  github.sso_required: "GitHub answered {status} on {endpoint}: the organization requires single sign-on (SSO) for this token"
+  github.fix_sso: "authorize the token for the organization (SSO)"
+  github.fix_collaborators: "the user of the token needs write access to the repository; give a fine-grained token `Metadata: read`, or a classic token the `repo` and `read:org` scopes; on the repository of an organization, the user must be a member of the organization"
+  github.limit_code_security: "GitHub offers code scanning on this private repository only with Code Security, which is not enabled; check it again right after publishing"

@@ -93,7 +93,7 @@ github.deploy-key-write:
 
 github.insecure-webhook:
   title: "Webhook inseguro"
-  why: "Um webhook por http, sem verificação TLS ou sem segredo permite que a entrega seja lida ou forjada no caminho."
+  why: "Por http ou sem verificação TLS, alguém pode ler a entrega no caminho; sem segredo, qualquer um que conheça o endereço pode enviar uma forjada."
   how_to_fix: "Em Settings > Webhooks, edite o webhook: use uma URL https, mantenha a verificação SSL ligada e defina um segredo que o receptor confira."
 
 github.sha-pinning-not-required:
@@ -104,7 +104,7 @@ github.sha-pinning-not-required:
 github.outside-collaborators:
   title: "Colaboradores externos com escrita"
   why: "Pessoas de fora da organização, ou além do dono num repositório pessoal, podem alterar o código."
-  how_to_fix: "Em Settings > Collaborators (Collaborators and teams em repositório de organização), remova o acesso que não for mais necessário."
+  how_to_fix: "Em Settings > Collaborators (Collaborators & teams em repositório de organização), remova o acesso que não for mais necessário."
 
 github.history-outside-git:
   title: "Histórico fora do Git ficaria exposto"
@@ -205,10 +205,16 @@ messages:
   github.commit_email_public: "sem ele, merges feitos pelo site podem gravar o seu e-mail pessoal no histórico público; o repo-guard não consegue ler esse ajuste: ligue-o em https://github.com/settings/emails"
   github.field_unreadable: "a API devolveu {field} num formato que o repo-guard não consegue ler"
   github.ev_code_scanning_none: "{branch}: configuração padrão não ativada e nenhuma análise de code scanning bem-sucedida nos últimos {days} dias"
-  github.ev_code_scanning_old: "{branch}: configuração padrão não ativada; última análise de code scanning bem-sucedida há {days} dias"
+  github.ev_code_scanning_old: "{branch}: configuração padrão não ativada; última análise de code scanning bem-sucedida em {date}"
   github.ev_deploy_key: "a chave de deploy {id} tem acesso de escrita"
   github.ev_collaborators: "colaboradores externos com acesso de escrita: {count}"
   github.ev_collaborators_min: "colaboradores externos com acesso de escrita: pelo menos {count}"
   github.ev_webhook: "webhook {id}: {reasons}"
   github.ev_sha_pinning: "sha_pinning_required: false"
   github.analyses_truncated: "há mais análises do que cabe numa página, e nenhuma das lidas teve sucesso"
+  github.area_deploy_key: "chave de deploy {id}"
+  github.area_webhook: "webhook {id} do repositório"
+  github.sso_required: "o GitHub respondeu {status} em {endpoint}: a organização exige login único (SSO) para este token"
+  github.fix_sso: "autorize o token para a organização (SSO)"
+  github.fix_collaborators: "o usuário do token precisa de acesso de escrita ao repositório; dê a um token fine-grained `Metadata: read`, ou a um token clássico os escopos `repo` e `read:org`; em repositório de organização, o usuário precisa ser membro da organização"
+  github.limit_code_security: "o GitHub só oferece code scanning neste repositório privado com o Code Security, que não está ligado; confira de novo logo depois de publicar"

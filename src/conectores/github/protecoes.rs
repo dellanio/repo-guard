@@ -4,7 +4,8 @@
 
 use super::api::{self, Lido, Lista};
 use super::{
-    ADMIN, ID, Leitura, METADATA, Verificacao, codificar, detalhe, motivo_da_falha, nv, texto,
+    ADMIN, ID, Leitura, METADATA, Repositorio, Verificacao, codificar, detalhe, motivo_da_falha,
+    nv, pede_sso, texto,
 };
 use crate::i18n::{Msg, msg};
 use crate::modelo::{ConferirAMao, Evidencia, Texto};
@@ -13,7 +14,7 @@ use serde_json::Value;
 
 const ALERTAS: &str = "Code scanning alerts: read";
 const WEBHOOKS: &str = "Webhooks: read";
-const COLABORADORES: &str = "Metadata: read (push access)";
+const COLABORADORES: &str = "Metadata: read (write access)";
 
 /// Idade máxima, em dias, da última análise de código sem erro.
 const DIAS_DE_ANALISE: i64 = 90;
@@ -74,8 +75,8 @@ enum Lacuna {
 /// O que as análises da branch padrão provam.
 enum Analises {
     Recente,
-    /// Nenhuma sem erro nos últimos 90 dias; a idade, em dias, da última sem erro que se viu.
-    SemRecente(Option<i64>),
+    /// Nenhuma sem erro nos últimos 90 dias; a data da última sem erro que se viu.
+    SemRecente(Option<NaiveDate>),
 }
 
 /// Só é achado com as três provas: `default-setup` não configurado, nenhuma análise sem erro (de qualquer
@@ -108,13 +109,13 @@ fn analise_de_codigo(v: &mut Verificacao, hoje: NaiveDate) {
         "/code-scanning/analyses?ref=refs%2Fheads%2F{}&per_page=30",
         codificar(&branch)
     );
-    let mut idade = None;
+    let mut ultima = None;
     let mut sem_analise = false;
     match v.ler(&resto, &o_analises, ALERTAS, true) {
         Leitura::Lido(l) if l.sucesso() => match analises(&l, hoje) {
             Ok(Analises::Recente) => return,
-            Ok(Analises::SemRecente(i)) => {
-                idade = i;
+            Ok(Analises::SemRecente(data)) => {
+                ultima = data;
                 sem_analise = true;
             }
             Err(motivo) => lacunas.push(Lacuna::Nv(Box::new(nv(
@@ -148,8 +149,13 @@ fn analise_de_codigo(v: &mut Verificacao, hoje: NaiveDate) {
     }
 
     if sem_default_setup && sem_analise {
-        let evidencia = match idade.filter(|d| *d > DIAS_DE_ANALISE) {
-            Some(d) => msg::github_ev_code_scanning_old(&branch, d),
+        // Sem Code Security não há como ligar o code scanning num privado: é limite, não achado.
+        if v.admin_de_privado() && !tem_code_security(v.repo) {
+            v.limite(&o_que, msg::github_limit_code_security());
+            return;
+        }
+        let evidencia = match ultima {
+            Some(data) => msg::github_ev_code_scanning_old(&branch, data),
             None => msg::github_ev_code_scanning_none(&branch, DIAS_DE_ANALISE),
         };
         v.critica(
@@ -163,7 +169,9 @@ fn analise_de_codigo(v: &mut Verificacao, hoje: NaiveDate) {
         match lacuna {
             Lacuna::Nv(n) => v.nao_verificado(*n),
             // Como no PVR: privado com admin, o que a API recusa é a visibilidade.
-            Lacuna::Recusa(o, l, _) if v.admin_de_privado() && matches!(l.status, 403 | 404) => {
+            Lacuna::Recusa(o, l, _)
+                if v.admin_de_privado() && matches!(l.status, 403 | 404) && !pede_sso(&l) =>
+            {
                 v.limite(&o, msg::github_limit_public_only(detalhe(&l)));
             }
             Lacuna::Recusa(o, l, permissao) => v.recusar(&o, &l, permissao),
@@ -171,27 +179,36 @@ fn analise_de_codigo(v: &mut Verificacao, hoje: NaiveDate) {
     }
 }
 
+fn tem_code_security(repo: &Repositorio) -> bool {
+    repo.security_and_analysis.as_ref().is_some_and(|sa| {
+        ["code_security", "advanced_security"]
+            .iter()
+            .any(|campo| sa[campo]["status"] == "enabled")
+    })
+}
+
 /// A lista vem da mais nova para a mais antiga. `Err` é o motivo de não haver prova.
 fn analises(l: &Lido, hoje: NaiveDate) -> Result<Analises, Msg> {
     let Some(lista) = l.json.as_array() else {
         return Err(msg::github_field_unreadable("analyses"));
     };
-    let (mut ultima, mut mais_antiga): (Option<i64>, Option<i64>) = (None, None);
+    let mut ultima: Option<NaiveDate> = None;
+    let mut mais_antiga: Option<i64> = None;
     let mut ilegivel = None;
     for a in lista {
-        let idade = a["created_at"]
+        let data = a["created_at"]
             .as_str()
             .and_then(|d| DateTime::parse_from_rfc3339(d).ok())
-            .map(|d| (hoje - d.with_timezone(&Utc).date_naive()).num_days());
-        mais_antiga = mais_antiga.max(idade);
-        match (a["error"].as_str(), idade) {
-            (Some(""), Some(i)) => ultima = Some(ultima.map_or(i, |u| u.min(i))),
+            .map(|d| d.with_timezone(&Utc).date_naive());
+        mais_antiga = mais_antiga.max(data.map(|d| (hoje - d).num_days()));
+        match (a["error"].as_str(), data) {
+            (Some(""), Some(d)) => ultima = ultima.max(Some(d)),
             (Some(""), None) => ilegivel = Some("created_at"),
             (Some(_), _) => {}
             (None, _) => ilegivel = Some("error"),
         }
     }
-    match ultima {
+    match ultima.map(|d| (hoje - d).num_days()) {
         // Mais de um dia no futuro não é data em que se possa confiar.
         Some(i) if i < -1 => Err(msg::github_field_unreadable("created_at")),
         Some(i) if i <= DIAS_DE_ANALISE => Ok(Analises::Recente),
@@ -235,7 +252,16 @@ fn listar(
             Some((itens, truncada))
         }
         Ok(Lista::Recusada(mut l)) => {
-            l.detalhe = String::new();
+            // O pedido de SSO é reconhecido pelo texto, que `motivo_da_recusa` troca pela frase fixa.
+            if !pede_sso(&l) {
+                l.detalhe = String::new();
+                if permissao == COLABORADORES && matches!(l.status, 403 | 404) {
+                    let mut n = v.recusa(o_que, &l, permissao);
+                    n.como_resolver = msg::github_fix_collaborators();
+                    v.nao_verificado(n);
+                    return None;
+                }
+            }
             v.recusar(o_que, &l, permissao);
             None
         }
@@ -262,23 +288,25 @@ fn chaves_de_deploy(v: &mut Verificacao) {
         return;
     };
     for chave in &chaves {
+        let id = chave["id"].as_u64();
+        let item = id.map_or_else(|| o_que.clone(), msg::github_area_deploy_key);
         match chave.get("enabled").map(Value::as_bool) {
             Some(Some(false)) => continue,
             Some(None) => {
-                ilegivel(v, &o_que, "enabled");
+                ilegivel(v, &item, "enabled");
                 continue;
             }
             _ => {}
         }
-        match (chave["read_only"].as_bool(), chave["id"].as_u64()) {
+        match (chave["read_only"].as_bool(), id) {
             (Some(true), _) => {}
             (Some(false), Some(id)) => v.critica(
                 "github.deploy-key-write",
                 "settings/keys",
                 Evidencia::msg(msg::github_ev_deploy_key(id)),
             ),
-            (Some(false), None) => ilegivel(v, &o_que, "id"),
-            (None, _) => ilegivel(v, &o_que, "read_only"),
+            (Some(false), None) => ilegivel(v, &item, "id"),
+            (None, _) => ilegivel(v, &item, "read_only"),
         }
     }
     if truncada {
@@ -292,21 +320,23 @@ fn webhooks(v: &mut Verificacao) {
         return;
     };
     for gancho in &ganchos {
+        let id = gancho["id"].as_u64();
+        let item = id.map_or_else(|| o_que.clone(), msg::github_area_webhook);
         match gancho.get("active").map(Value::as_bool) {
             Some(Some(false)) => continue,
             Some(None) => {
-                ilegivel(v, &o_que, "active");
+                ilegivel(v, &item, "active");
                 continue;
             }
             _ => {}
         }
-        let Some(id) = gancho["id"].as_u64() else {
-            ilegivel(v, &o_que, "id");
+        let Some(id) = id else {
+            ilegivel(v, &item, "id");
             continue;
         };
         let config = &gancho["config"];
         let Some(url) = config["url"].as_str() else {
-            ilegivel(v, &o_que, "config.url");
+            ilegivel(v, &item, "config.url");
             continue;
         };
         // Motivos fixos, com os nomes dos campos da API: nada do que veio no webhook entra.
@@ -316,20 +346,20 @@ fn webhooks(v: &mut Verificacao) {
             Some((esquema, _)) if esquema.eq_ignore_ascii_case("http") => {
                 motivos.push("url: http");
             }
-            _ => ilegivel(v, &o_que, "config.url"),
+            _ => ilegivel(v, &item, "config.url"),
         }
         let ssl = &config["insecure_ssl"];
         match (ssl.as_str(), ssl.as_u64()) {
             (Some("0"), _) | (_, Some(0)) => {}
             (Some("1"), _) | (_, Some(1)) => motivos.push("insecure_ssl: 1"),
-            _ => ilegivel(v, &o_que, "config.insecure_ssl"),
+            _ => ilegivel(v, &item, "config.insecure_ssl"),
         }
         // A API mascara o segredo que existe; ausente, nulo ou vazio é não ter.
         match &config["secret"] {
             Value::Null => motivos.push("secret: none"),
             Value::String(s) if s.is_empty() => motivos.push("secret: none"),
             Value::String(_) => {}
-            _ => ilegivel(v, &o_que, "config.secret"),
+            _ => ilegivel(v, &item, "config.secret"),
         }
         if !motivos.is_empty() {
             v.critica(

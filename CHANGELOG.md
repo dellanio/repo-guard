@@ -26,8 +26,8 @@ Changes that matter to people who use repo-guard. The format follows
   that host. It is refused for every other rule.
 - Five new `github` rules: `github.code-scanning-disabled` (medium, public reports only),
   `github.deploy-key-write`, `github.insecure-webhook` (medium), `github.sha-pinning-not-required` (low) and
-  `github.outside-collaborators` (info). A public report that reads GitHub also asks in `manual_review` to turn on
-  "Keep my email addresses private", so its verdict is at best `safe_with_remarks`. `github check` and
+  `github.outside-collaborators` (info). A public report that reads GitHub also reminds you in `manual_review`
+  to turn on "Keep my email addresses private"; the reminder does not change the verdict. `github check` and
   `scan --github` may now report more, and a token without `Webhooks: read`, `Code scanning alerts: read` or
   admin rights leaves more items `not_verified`.
 - `metadata` now also reads videos and audio (`.mp4`, `.mov`, `.m4v`, `.m4a`), HEIC and AVIF images, Office

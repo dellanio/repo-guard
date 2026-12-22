@@ -598,8 +598,7 @@ fn tudo_ligado_em_publico_sai_seguro_e_pode_publicar() {
         r.nv_motivos()
     );
     assert_eq!(r.github().estado, EstadoValidador::Ok);
-    // O item de e-mail para conferir à mão impede o `seguro` sem ressalvas.
-    assert_eq!(r.avaliacao.veredito, Veredito::ComRessalvas);
+    assert_eq!(r.avaliacao.veredito, Veredito::Seguro);
     assert_eq!(r.avaliacao.pode_publicar, Some(PodePublicar::Sim));
     assert!(
         r.preparado_nota.starts_with("GitHub validated: dono/repo"),
@@ -743,9 +742,8 @@ fn token_sem_permissao_vira_nao_verificado_com_a_permissao() {
         "{motivos:?}"
     );
     assert!(matches!(r.github().estado, EstadoValidador::Ok));
-    // `standard`: o parcial não muda o veredito; em público, `pode_publicar` fica `not_verified`. A
-    // ressalva é o item de e-mail para conferir à mão.
-    assert_eq!(r.avaliacao.veredito, Veredito::ComRessalvas);
+    // `standard`: o parcial não muda o veredito; em público, `pode_publicar` fica `not_verified`.
+    assert_eq!(r.avaliacao.veredito, Veredito::Seguro);
     assert_eq!(r.avaliacao.pode_publicar, Some(PodePublicar::NaoVerificado));
 }
 
@@ -1852,8 +1850,9 @@ fn analise_por_workflow_proprio_nao_e_achado() {
         Perfil::Padrao,
     );
     assert_eq!(r.regras(), vec![CS]);
+    // A data, não a idade: o id do achado não muda de um dia para o outro.
     assert!(
-        evidencias(&r, CS)[0].contains("91 days ago"),
+        evidencias(&r, CS)[0].ends_with("last successful code scanning analysis on 2026-09-13"),
         "{:?}",
         evidencias(&r, CS)
     );
@@ -2416,4 +2415,268 @@ fn respostas_de_um_repositorio_com_codeql_proprio_so_apontam_o_sha() {
     assert!(r.avaliacao.nao_verificados.is_empty());
     assert_eq!(r.conferir_a_mao.len(), 1);
     assert!(renderizar(&r, Formato::Texto).contains("Keep my email addresses private"));
+}
+
+// ---- Permissão dos colaboradores, campos malformados, SSO e Code Security ----
+
+fn como_resolver(r: &Rodada) -> Vec<String> {
+    r.avaliacao
+        .nao_verificados
+        .iter()
+        .map(|n| repoguard::i18n::t(repoguard::i18n::Idioma::En, &n.como_resolver))
+        .collect()
+}
+
+fn o_que(r: &Rodada) -> Vec<String> {
+    r.avaliacao
+        .nao_verificados
+        .iter()
+        .map(|n| n.o_que.em(repoguard::i18n::Idioma::En))
+        .collect()
+}
+
+#[test]
+fn recusa_dos_colaboradores_diz_o_que_o_usuario_do_token_precisa() {
+    let recusa = json!({"message": "Must have push access to view repository collaborators."});
+    for (c, organizacao) in [
+        (
+            tudo_certo("private").com(TODOS_COL, 403, recusa.clone()),
+            false,
+        ),
+        (
+            de_organizacao(json!([])).com(OUTSIDE, 403, recusa.clone()),
+            true,
+        ),
+        (
+            de_organizacao(json!([])).com(OUTSIDE, 404, json!({"message": "Not Found"})),
+            true,
+        ),
+    ] {
+        let r = rodar(c, None, Perfil::Padrao);
+        let textos = como_resolver(&r);
+        assert_eq!(textos.len(), 1, "{organizacao}: {textos:?}");
+        for parte in [
+            "write access",
+            "`Metadata: read`",
+            "`repo` and `read:org`",
+            "member of the organization",
+        ] {
+            assert!(textos[0].contains(parte), "{parte}: {textos:?}");
+        }
+    }
+}
+
+#[test]
+fn campo_malformado_fica_nao_verificado_sem_achado() {
+    let mut chave_enabled = chave(21, false);
+    chave_enabled["enabled"] = json!("sim");
+    let mut chave_sem_id = chave(22, false);
+    chave_sem_id.as_object_mut().unwrap().remove("id");
+    let mut gancho_active = gancho(23, URL_SECRETA, json!("1"), None);
+    gancho_active["active"] = json!("sim");
+    let mut gancho_sem_id = gancho(24, URL_SECRETA, json!("1"), None);
+    gancho_sem_id.as_object_mut().unwrap().remove("id");
+    let mut dono_estranho = repo_json("private", true);
+    dono_estranho["owner"]["type"] = json!("Bot");
+    let mut sem_login = colaborador("outra", true);
+    sem_login.as_object_mut().unwrap().remove("login");
+    let mut erro_numero = analise("2026-12-01T00:00:00Z", "");
+    erro_numero["error"] = json!(1);
+
+    // (cenário, campo no motivo, item nomeado)
+    let casos: Vec<(ClienteFalso, &str, &str)> = vec![
+        (
+            tudo_certo("private").com(CHAVES, 200, json!([chave_enabled])),
+            "enabled",
+            "deploy key 21",
+        ),
+        (
+            tudo_certo("private").com(CHAVES, 200, json!([chave_sem_id])),
+            "id",
+            "deploy keys",
+        ),
+        (
+            tudo_certo("private").com(GANCHOS, 200, json!([gancho_active])),
+            "active",
+            "repository webhook 23",
+        ),
+        (
+            tudo_certo("private").com(GANCHOS, 200, json!([gancho_sem_id])),
+            "id",
+            "repository webhooks",
+        ),
+        (
+            tudo_certo("private").com(R, 200, dono_estranho),
+            "owner.type",
+            "collaborators with write access",
+        ),
+        (
+            tudo_certo("private").com(TODOS_COL, 200, json!([sem_login])),
+            "login",
+            "collaborators with write access",
+        ),
+        (
+            sem_default_setup(json!([erro_numero])),
+            "error",
+            "code scanning analyses of the branch main",
+        ),
+    ];
+    for (c, campo, item) in casos {
+        let r = rodar(c, None, Perfil::Padrao);
+        assert!(r.regras().is_empty(), "{campo} {item}: {:?}", r.regras());
+        assert_eq!(
+            r.nv_motivos(),
+            vec![format!(
+                "the API returned {campo} in a form repo-guard cannot read"
+            )],
+            "{item}"
+        );
+        assert_eq!(o_que(&r), vec![item.to_string()]);
+    }
+}
+
+#[test]
+fn chave_e_webhook_nao_verificados_trazem_o_id() {
+    let mut sem_campo = chave(15, false);
+    sem_campo.as_object_mut().unwrap().remove("read_only");
+    let c = tudo_certo("private")
+        .com(CHAVES, 200, json!([sem_campo]))
+        .com(
+            GANCHOS,
+            200,
+            json!([gancho(4, URL_SECRETA, json!("2"), Some("********"))]),
+        );
+    let r = rodar(c, None, Perfil::Padrao);
+    let mut itens = o_que(&r);
+    itens.sort();
+    assert_eq!(itens, vec!["deploy key 15", "repository webhook 4"]);
+}
+
+#[test]
+fn sem_token_nenhuma_lista_e_pedida() {
+    let mut repo = repo_json("public", false);
+    repo.as_object_mut().unwrap().remove("permissions");
+    let c = tudo_certo("public").com(R, 200, repo);
+    let r = rodar_com(c, false, None, Perfil::Padrao, ConfigProjeto::default());
+    for p in ["/keys", "/hooks", "/collaborators"] {
+        assert!(
+            !r.cliente.pediu(&format!("{R}{p}")),
+            "{p} não devia ser chamado"
+        );
+    }
+    let itens = o_que(&r);
+    for item in [
+        "deploy keys",
+        "repository webhooks",
+        "collaborators with write access",
+    ] {
+        assert!(itens.iter().any(|x| x == item), "{item}: {itens:?}");
+    }
+}
+
+#[test]
+fn pagina_de_analises_cortada_so_prova_quando_passa_de_90_dias() {
+    let link = format!(r#"<https://api.github.com{ANALISES}&page=2>; rel="next""#);
+    let com_pagina = |data: &str| {
+        sem_default_setup(json!([])).com_resposta(
+            ANALISES,
+            pagina(json!([analise(data, "falhou")]), Some(link.clone())),
+        )
+    };
+    let r = rodar(com_pagina("2026-09-14T00:00:00Z"), None, Perfil::Padrao);
+    assert!(r.regras().is_empty(), "{:?}", r.regras());
+    assert_eq!(o_que(&r), vec!["code scanning analyses of the branch main"]);
+    let r = rodar(com_pagina("2026-09-13T00:00:00Z"), None, Perfil::Padrao);
+    assert_eq!(r.regras(), vec![CS]);
+    assert!(
+        r.avaliacao.nao_verificados.is_empty(),
+        "{:?}",
+        r.nv_motivos()
+    );
+}
+
+#[test]
+fn privado_sem_code_security_vira_limite_e_nao_achado() {
+    let cenario = |sa: Option<(&str, &str)>| {
+        let mut repo = repo_json("private", true);
+        if let Some((campo, status)) = sa {
+            repo["security_and_analysis"][campo] = json!({"status": status});
+        }
+        let c = sem_default_setup(json!([])).com(R, 200, repo).com(
+            ANALISES,
+            404,
+            json!({"message": "no analysis found"}),
+        );
+        rodar(c, Some(Visibilidade::Publica), Perfil::Padrao)
+    };
+    for sa in [None, Some(("code_security", "disabled"))] {
+        let r = cenario(sa);
+        assert!(evidencias(&r, CS).is_empty(), "{sa:?}");
+        let motivos = r.nv_motivos();
+        assert!(
+            motivos.iter().any(|m| m.contains("Code Security")),
+            "{sa:?}: {motivos:?}"
+        );
+        assert_eq!(r.avaliacao.pode_publicar, Some(PodePublicar::NaoVerificado));
+    }
+    for campo in ["code_security", "advanced_security"] {
+        let r = cenario(Some((campo, "enabled")));
+        assert_eq!(evidencias(&r, CS).len(), 1, "{campo}");
+    }
+}
+
+#[test]
+fn recusa_por_sso_pede_a_autorizacao_sem_repetir_o_texto() {
+    let sso = json!({"message": "Resource protected by organization SAML enforcement. TEXTO-DO-SERVIDOR"});
+    for caminho in [
+        format!("{R}/keys?per_page=100"),
+        format!("{R}/hooks?per_page=100"),
+        format!("{R}/actions/permissions"),
+        format!("{R}/branches/main/protection"),
+        TODOS_COL.to_string(),
+    ] {
+        let c = tudo_certo("private").com(&caminho, 403, sso.clone());
+        let r = rodar(c, None, Perfil::Padrao);
+        assert_eq!(
+            como_resolver(&r),
+            vec!["authorize the token for the organization (SSO)"],
+            "{caminho}"
+        );
+        let motivos = r.nv_motivos();
+        assert!(
+            motivos[0].contains("403") && motivos[0].contains("SSO"),
+            "{motivos:?}"
+        );
+        assert!(
+            !format!("{motivos:?}").contains("TEXTO-DO-SERVIDOR"),
+            "{motivos:?}"
+        );
+    }
+    // A consulta inicial também.
+    let d = tempfile::tempdir().unwrap();
+    let c = ClienteFalso::default().com(R, 403, sso.clone());
+    let (_, r) = check(&opcoes(d.path(), Some("dono/repo")), c, true);
+    let textos: Vec<String> = r
+        .avaliacao
+        .nao_verificados
+        .iter()
+        .map(|n| repoguard::i18n::t(repoguard::i18n::Idioma::En, &n.como_resolver))
+        .collect();
+    assert_eq!(
+        textos,
+        vec!["authorize the token for the organization (SSO)"]
+    );
+    assert!(!renderizar(&r, Formato::Json).contains("TEXTO-DO-SERVIDOR"));
+    // `sso` dentro de outra palavra não conta.
+    let c = tudo_certo("private").com(
+        &format!("{R}/actions/permissions"),
+        403,
+        json!({"message": "Resource associated with another lesson"}),
+    );
+    let r = rodar(c, None, Perfil::Padrao);
+    assert!(
+        r.nv_motivos()[0].contains("associated"),
+        "{:?}",
+        r.nv_motivos()
+    );
 }

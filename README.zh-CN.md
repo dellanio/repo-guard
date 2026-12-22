@@ -488,16 +488,16 @@ allowed_git_emails:
 
 只有在你指定仓库时才运行：`repoguard github check OWNER/REPO` 或 `repoguard scan --github OWNER/REPO`（`.repoguard.yml` 中的 `github.repo` 只是 `github check` 的默认目标）。它读取默认分支的经典保护及其生效的 rulesets、`security_and_analysis`（包括非提供商模式和有效性检查）、Dependabot 警报、Actions 令牌的默认权限、fork pull request 的审批策略、self-hosted runner、`v*` 发布标签的 rulesets Immutable Releases、部署密钥、仓库 webhook、是否要求将 actions 固定到 SHA，以及有写入权限的外部协作者。在公开报告中，它还会检查默认分支上的 code scanning。使用 `--public` 时，它还会列出发布前清单；当 GitHub 仍显示仓库为私有时，会查找会随仓库一同公开的 issue、已关闭的 pull request、评论和旧的 Actions 运行记录。
 
-- **令牌：** 依次为 `GH_TOKEN`、`GITHUB_TOKEN`、`gh auth token` 的输出（`gh` 二进制在时间限制内运行，不经过 shell）。大多数检查（经典保护、Dependabot 警报、Actions 权限与 SHA 固定、fork 审批、runner、Immutable Releases、`security_and_analysis`、code scanning 默认设置和部署密钥）需要 `Administration: read`（fine-grained 令牌）、`repo` 范围（经典令牌）或管理员权限。code scanning 分析需要 `Code scanning alerts: read`，webhook 需要 `Webhooks: read`（经典令牌：`repo`），协作者列表需要 `Metadata: read` 和对仓库的 push 权限。rulesets、仓库的编程语言、issue、pull request 和 Actions 运行记录用读取权限即可。令牌绝不会出现在日志、错误或报告中。
+- **令牌：** 依次为 `GH_TOKEN`、`GITHUB_TOKEN`、`gh auth token` 的输出（`gh` 二进制在时间限制内运行，不经过 shell）。大多数检查（经典保护、Dependabot 警报、Actions 权限与 SHA 固定、fork 审批、runner、Immutable Releases、`security_and_analysis`、code scanning 默认设置和部署密钥）需要 `Administration: read`（fine-grained 令牌）、`repo` 范围（经典令牌）或管理员权限。code scanning 分析需要 `Code scanning alerts: read`，webhook 需要 `Webhooks: read`（经典令牌：`repo`），协作者列表需要对仓库的写入权限（fine-grained 令牌：`Metadata: read`；经典令牌：`repo` 和 `read:org`）；组织仓库还要求令牌的用户是组织成员。rulesets、仓库的编程语言、issue、pull request 和 Actions 运行记录用读取权限即可。令牌绝不会出现在日志、错误或报告中。
 - **没有令牌或没有权限：** 每个无法读取的设置都会成为部分 `not_verified`，并写明缺少的权限，绝不会是 `ok`。在 `production` 下它影响结论，在 `--public` 下影响 `can_publish`；在 `standard` 下，只有完全无法读取的仓库才会让结论变为 `not_verified`。
 - **未提供仓库或仓库不存在：** 没有目标时，报告以 `GitHub not validated: not provided`（使用报告语言）结尾，结论不变。只有当令牌的登录名（`GET /user`）就是所有者本人，且令牌是带 `repo` 范围的经典令牌（`X-OAuth-Scopes` 响应头）时，404 才表示“不存在”：报告以 `GitHub not validated: repository does not exist` 结尾，结论不变。其他情况下（没有令牌、其他登录名、所有者是组织、fine-grained 令牌或只有 `public_repo` 的令牌），可能只是令牌看不到该仓库：报告以 `GitHub not validated: repository does not exist or the token cannot see it` 结尾，整个 `github` 记为 `not_verified`。只要没有验证任何内容，`github check` 的退出码至少为 `2`。
-- **套餐和可见性限制：** GitHub 不向此私有仓库提供的功能（“Upgrade to GitHub Pro”答复、只在公开仓库存在的 Private Vulnerability Reporting 和 fork 审批，或管理员也拿不到的 `security_and_analysis`）会连同功能名和限制一起报告，绝不会当作缺少权限：使用 `--public` 时它是部分 `not_verified`，因此缺少该检查时 `can_publish` 绝不会是 `yes`；在私有报告中它归入 `manual_review`。其他拒绝会在 `not_verified` 的原因中保留 GitHub 的消息（一行，最多 200 个字符）和端点；部署密钥、webhook 和协作者的拒绝不会重复 GitHub 的消息。
+- **套餐和可见性限制：** GitHub 不向此私有仓库提供的功能（“Upgrade to GitHub Pro”答复、只在公开仓库存在的 Private Vulnerability Reporting 和 fork 审批，或管理员也拿不到的 `security_and_analysis`）会连同功能名和限制一起报告，绝不会当作缺少权限：使用 `--public` 时它是部分 `not_verified`，因此缺少该检查时 `can_publish` 绝不会是 `yes`；在私有报告中它归入 `manual_review`。其他拒绝会在 `not_verified` 的原因中保留 GitHub 的消息（一行，最多 200 个字符）和端点；部署密钥、webhook 和协作者的拒绝不会重复 GitHub 的消息。提到 SAML 或 SSO 的拒绝会给出固定消息，要求为组织授权该令牌。
 - **计数：** 按游标分页的列表（如 issue）会逐页读取；超过 10 页上限时，计数显示为 `≥N`。
 - **可见性：** 没有 `--public`/`--private`，且 `.repoguard.yml` 中没有 `visibility:` 时，使用 GitHub 报告的可见性。
 - **免费套餐：** 在免费账户的私有仓库上，分支保护和 rulesets 不会生效；这会以 `github.plan-without-protection` 报告一次，取代各项分支规则。
-- **Code scanning（仅公开报告）：** 已配置默认设置即可；最近 90 天内默认分支上有任意工具的一次无错误分析也可以。只有当默认设置读出为未配置、没有这样的分析且仓库含有 CodeQL 可分析的语言时，才会报告。
+- **Code scanning（仅公开报告）：** 已配置默认设置即可；最近 90 天内默认分支上有任意工具的一次无错误分析也可以。只有当默认设置读出为未配置、没有这样的分析且仓库含有 CodeQL 可分析的语言时，才会报告。对用 `--public` 检查且未启用 Code Security 的私有仓库，这是一项限制，而不是发现。
 - **部署密钥、webhook、SHA、协作者：** 当 webhook 未被停用，并且使用 `http://`、不验证 TLS 或没有密钥时会被报告。报告只给出部署密钥或 webhook 的 id，或协作者的数量，绝不给出 URL、密钥标题或登录名。当 Actions 已关闭或只允许所有者自己的 actions 时，不报告 SHA 固定。个人仓库中，所有者以外的每位协作者都计入；待接受的邀请不计入。不读取组织的 webhook 和组织的 secrets。
-- **你的提交邮箱：** 每一份读取了 GitHub 的公开报告都会在 `manual_review` 中要求开启 “Keep my email addresses private”（repo-guard 无法读取该设置），因此其结论最好只能是 `safe_with_remarks`。
+- **你的提交邮箱：** 每一份读取了 GitHub 的公开报告都会在 `manual_review` 中要求开启 “Keep my email addresses private”（repo-guard 无法读取该设置）。这条提醒不改变结论。
 - **Waivers：** `target: github` 覆盖这些发现，`id: github` 加 `target: github` 的 waiver 覆盖它的 `not_verified` 项。
 
 | 规则 | 严重程度 | 目标 |
@@ -861,7 +861,7 @@ cargo test --locked
 - `secure-defaults` 不会跟随对本身不是候选文件的相对 `include`（例如 nginx 中的 `include snippets/tls.inc;`）。对仓库之外文件的 `include` 同样不会被跟随：它会列在 `coverage.excluded`（覆盖范围之外）下，不影响结论。
 - `secrets` 扫描的是范围的扁平化临时副本，因此 Gitleaks 默认的文件夹排除规则（如 `node_modules/` 和 `vendor/`）不会生效。这可能增加发现，但绝不会隐藏发现。超过 5,000,000 字节的文件会被跳过，并连同原因列在覆盖范围中。
 - 检测到但没有专属连接器的技术栈，评估结果为部分评估。
-- `github` 只与 `api.github.com` 通信（不支持 GitHub Enterprise Server），并且不跟随重定向，因此重命名的仓库需要使用新名称。Dependabot 警报和 Immutable Releases 端点返回的 404 只有在令牌拥有仓库管理员权限时才算“已关闭”；否则记为 `not_verified` 或 `manual_review` 项。组织共享的 runner 不会出现在仓库端点中，会归入 `manual_review`。列表最多读取 10 页和 20 个标签 ruleset。不读取组织的 webhook 和组织的 secrets，待接受的邀请不计为协作者；对 code scanning 而言，任意工具的分析都算数，无论它覆盖了什么。不扫描 issue、评论和 Actions 日志的内容。
+- `github` 只与 `api.github.com` 通信（不支持 GitHub Enterprise Server），并且不跟随重定向，因此重命名的仓库需要使用新名称。Dependabot 警报和 Immutable Releases 端点返回的 404 只有在令牌拥有仓库管理员权限时才算“已关闭”；否则记为 `not_verified` 或 `manual_review` 项。组织共享的 runner 不会出现在仓库端点中，会归入 `manual_review`。列表最多读取 10 页和 20 个标签 ruleset。不读取组织的 webhook 和组织的 secrets。CodeQL 对工作流文件的分析不算作一种语言。没有默认设置时，没有推送的仓库需要定时分析才能保持在 90 天之内，已归档的仓库也不例外。待接受的邀请不计为协作者；对 code scanning 而言，任意工具的分析都算数，无论它覆盖了什么。不扫描 issue、评论和 Actions 日志的内容。
 - `android-artifact` 只读取 `.apk` 和 `.aab`（不读取 `.apks`、`.xapk` 或 v4 签名文件），不运行 MobSF，目前也没有针对导出组件的规则。AAB 的签名从不进行密码学验证。当清单以资源引用的形式给出 `debuggable` 或 `allowBackup` 时，不解析其值，该项为部分 `not_verified`；缺少 `allowBackup` 时按开启处理，与平台一致。
 - 仅存在于历史中的内容（大型二进制文件、云客户端配置）暂不评估，会显示在 `manual_review` 中。
 - `sast`、`patterns`、`actions` 以及 `secure-defaults` 的代码部分只查看工作树（已跟踪的文件，以及 Git 没有忽略的未跟踪文件），不查看历史。`secrets`、`forbidden-files`、`personal-data`、`authors`、`ai-traces` 和 `metadata` 会查看历史。

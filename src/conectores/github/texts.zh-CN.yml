@@ -92,7 +92,7 @@ github.deploy-key-write:
 
 github.insecure-webhook:
   title: "不安全的 webhook"
-  why: "使用 http、不验证 TLS 或没有密钥的 webhook，投递内容可能在途中被读取或伪造。"
+  why: "使用 http 或不验证 TLS 时，投递内容可能在途中被读取；没有密钥时，任何知道该地址的人都可以发送伪造的投递。"
   how_to_fix: "在 Settings > Webhooks 中编辑该 webhook：使用 https URL，保持 SSL 验证开启，并设置由接收方校验的密钥。"
 
 github.sha-pinning-not-required:
@@ -103,7 +103,7 @@ github.sha-pinning-not-required:
 github.outside-collaborators:
   title: "有写入权限的外部协作者"
   why: "组织之外的人，或个人仓库中所有者以外的人，可以修改代码。"
-  how_to_fix: "在 Settings > Collaborators（组织仓库为 Collaborators and teams）中移除不再需要的访问权限。"
+  how_to_fix: "在 Settings > Collaborators（组织仓库为 Collaborators & teams）中移除不再需要的访问权限。"
 
 github.history-outside-git:
   title: "Git 之外的历史记录将被暴露"
@@ -204,10 +204,16 @@ messages:
   github.commit_email_public: "未开启时，在网页上进行的合并可能把你的个人邮箱写入公开历史；repo-guard 无法读取此设置：请在 https://github.com/settings/emails 开启"
   github.field_unreadable: "API 返回的 {field} 格式 repo-guard 无法读取"
   github.ev_code_scanning_none: "{branch}：未配置默认设置，且最近 {days} 天内没有成功的 code scanning 分析"
-  github.ev_code_scanning_old: "{branch}：未配置默认设置；上一次成功的 code scanning 分析在 {days} 天前"
+  github.ev_code_scanning_old: "{branch}：未配置默认设置；上一次成功的 code scanning 分析日期为 {date}"
   github.ev_deploy_key: "部署密钥 {id} 有写入权限"
   github.ev_collaborators: "有写入权限的外部协作者：{count}"
   github.ev_collaborators_min: "有写入权限的外部协作者：至少 {count}"
   github.ev_webhook: "webhook {id}: {reasons}"
   github.ev_sha_pinning: "sha_pinning_required: false"
   github.analyses_truncated: "分析记录超过一页，且已读取的记录中没有一条成功"
+  github.area_deploy_key: "部署密钥 {id}"
+  github.area_webhook: "仓库 webhook {id}"
+  github.sso_required: "GitHub 对 {endpoint} 返回 {status}：组织要求此令牌通过单点登录（SSO）"
+  github.fix_sso: "为组织授权该令牌（SSO）"
+  github.fix_collaborators: "令牌的用户需要对仓库有写入权限；为 fine-grained 令牌授予 `Metadata: read`，或为经典令牌授予 `repo` 和 `read:org` 范围；组织仓库还要求该用户是组织成员"
+  github.limit_code_security: "GitHub 只在启用 Code Security 时为此私有仓库提供 code scanning，而它未启用；请在公开后立即再次检查"

@@ -372,6 +372,11 @@ fn detalhe(l: &Lido) -> String {
 fn motivo_da_recusa(l: &Lido, permissao: &str, tem_token: bool) -> (Msg, Msg) {
     if !tem_token {
         (msg::github_needs_token(permissao), msg::github_fix_token())
+    } else if pede_sso(l) {
+        (
+            msg::github_sso_required(&l.caminho, l.status),
+            msg::github_fix_sso(),
+        )
     } else if matches!(l.status, 403 | 404) {
         (
             msg::github_no_permission(detalhe(l), &l.caminho, permissao, l.status),
@@ -383,6 +388,13 @@ fn motivo_da_recusa(l: &Lido, permissao: &str, tem_token: bool) -> (Msg, Msg) {
             msg::github_fix_review(),
         )
     }
+}
+
+/// A organização exige que o token seja autorizado no SSO dela.
+fn pede_sso(l: &Lido) -> bool {
+    l.detalhe
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|p| p.eq_ignore_ascii_case("saml") || p.eq_ignore_ascii_case("sso"))
 }
 
 /// Uma recusa que é limite do plano ou da visibilidade, não permissão: o texto do GitHub diz isso.
