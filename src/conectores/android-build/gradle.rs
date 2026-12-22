@@ -26,7 +26,7 @@ pub enum Valor {
     Inteiro(u32),
     /// Cadeia literal sem interpolação (o conteúdo nunca vai para o relatório).
     Texto(String),
-    /// Cadeia com `$` (Kotlin ou Groovy com aspas duplas): o valor vem de fora.
+    /// Cadeia com `${…}` ou `$nome` (Kotlin ou Groovy com aspas duplas): o valor vem de fora.
     Interpolado,
     /// Variável, chamada, catálogo de versões, propriedade: não dá para saber sem executar.
     Expressao,
@@ -82,6 +82,19 @@ const CHAMADAS_COM_NOME: &[&str] = &["getByName", "named", "create", "register",
 
 fn eh_ident(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
+}
+
+/// `true` se o conteúdo de uma cadeia de aspas duplas interpola: `${` ou `$` seguido do começo de um
+/// identificador, sem um número ímpar de `\` antes. `"abc$"` e `"Pa\$word"` são literais.
+fn interpola(conteudo: &str) -> bool {
+    conteudo.match_indices('$').any(|(i, _)| {
+        let barras = conteudo[..i].len() - conteudo[..i].trim_end_matches('\\').len();
+        barras.is_multiple_of(2)
+            && conteudo[i + 1..]
+                .chars()
+                .next()
+                .is_some_and(|c| c == '{' || c == '_' || c.is_alphabetic())
+    })
 }
 
 /// Apaga os comentários (vira espaço, mantendo `\n`) e marca os bytes dentro de cadeias.
@@ -467,7 +480,7 @@ impl Arquivo {
             if !termina_ok(j + 1) {
                 return r(Valor::Expressao);
             }
-            if aspa == b'"' && conteudo.contains('$') {
+            if aspa == b'"' && interpola(conteudo) {
                 return r(Valor::Interpolado);
             }
             return r(Valor::Texto(conteudo.to_string()));
@@ -572,7 +585,7 @@ impl Arquivo {
                         let conteudo = &self.limpo[i + 1..j.min(b.len())];
                         if fechou
                             && !conteudo.is_empty()
-                            && !(aspa == b'"' && conteudo.contains('$'))
+                            && !(aspa == b'"' && interpola(conteudo))
                             && (self.antes_e_valor(ini, i) || self.depois_concatena(j + 1))
                         {
                             return true;
