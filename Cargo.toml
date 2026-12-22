@@ -5,6 +5,8 @@ edition = "2024"
 rust-version = "1.95"
 description = "Orquestra scanners de segurança locais e emite um relatório sobre um repositório."
 license = "Apache-2.0"
+repository = "https://github.com/dellanio/repo-guard"
+readme = "README.md"
 publish = false
 
 [lib]
