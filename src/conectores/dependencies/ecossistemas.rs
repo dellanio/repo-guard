@@ -183,7 +183,7 @@ fn e_nome_de_requirements(base: &str) -> bool {
 
 /// Arquivo de dependência do pip: pelo nome ([`e_nome_de_requirements`]) ou qualquer `.txt` direto numa
 /// pasta `requirements` (`requirements/base.txt`). Se o OSV-Scanner o lê, ver [`osv_le_requirements`].
-fn e_requirements(caminho: &str) -> bool {
+pub(crate) fn e_requirements(caminho: &str) -> bool {
     let base = nome_base(caminho);
     e_nome_de_requirements(base)
         || base.to_ascii_lowercase().ends_with(".txt")
@@ -309,7 +309,7 @@ fn ler_requisitos(texto: &str) -> Requisitos {
 
 /// O caminho de `alvo` relativo ao arquivo que o inclui, normalizado. `None` se sair da raiz, for
 /// absoluto ou for URL.
-fn resolver_inclusao(de: &str, alvo: &str) -> Option<String> {
+pub(crate) fn resolver_inclusao(de: &str, alvo: &str) -> Option<String> {
     if alvo.contains("://") || alvo.starts_with('/') || alvo.contains('\\') || alvo.contains(':') {
         return None;
     }

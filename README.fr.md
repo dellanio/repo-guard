@@ -4,7 +4,7 @@
 
 # repo-guard (repoguard)
 
-**Un garde-fou local de sécurité et de confidentialité avant publication pour les dépôts Git : secrets et historique, fichiers interdits, valeurs sûres par défaut, motifs de code à risque, GitHub Actions, dépendances et licences, données personnelles, auteurs et traces d'IA, caractères invisibles, métadonnées cachées, politique de confidentialité, code Android et APK/AAB publiés, et paramètres du dépôt GitHub, en un seul verdict**
+**Un garde-fou local de sécurité et de confidentialité avant publication pour les dépôts Git : secrets et historique, fichiers interdits, valeurs sûres par défaut, motifs de code à risque, GitHub Actions, dépendances et licences, sources et empreintes des paquets, données personnelles, auteurs et traces d'IA, caractères invisibles, métadonnées cachées, politique de confidentialité, code Android et APK/AAB publiés, et paramètres du dépôt GitHub, en un seul verdict**
 
 [![Release](https://img.shields.io/github/v/release/dellanio/repo-guard?style=flat)](https://github.com/dellanio/repo-guard/releases)
 [![CI](https://github.com/dellanio/repo-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/dellanio/repo-guard/actions/workflows/ci.yml)
@@ -14,7 +14,7 @@
 [![Binary](https://img.shields.io/badge/Binary-Single%20executable-success.svg?style=flat)](#-téléchargement-et-premiers-pas)
 [![Scan](https://img.shields.io/badge/Scan-100%25%20offline-blue.svg?style=flat)](#-modèle-de-sécurité-et-de-confidentialité)
 [![License](https://img.shields.io/badge/License-Apache--2.0-green.svg?style=flat)](LICENSE)
-[![Checks](https://img.shields.io/badge/Checks-118%20rules%20%C2%B7%2023%20connectors-6f42c1.svg?style=flat)](#vue-densemble)
+[![Checks](https://img.shields.io/badge/Checks-124%20rules%20%C2%B7%2024%20connectors-6f42c1.svg?style=flat)](#vue-densemble)
 
 *Lancez-le avant de pousser, avant d'ouvrir le dépôt au public, ou en CI. repo-guard lit le dépôt, n'exécute jamais rien qui en provienne, et vous dit s'il peut être publié sans danger.*
 
@@ -45,7 +45,7 @@ Chacun de ces cas demande un outil différent, une configuration différente et 
 
 **repo-guard** (`repoguard`) est un binaire unique en ligne de commande qui exécute un ensemble de vérifications sur un dépôt et répond à une seule question : **peut-on le publier ?**
 
-repo-guard fournit **23 connecteurs et 118 règles** derrière trois commandes : `repoguard scan` (le dépôt, hors ligne), `repoguard github check` (les paramètres du dépôt sur GitHub) et `repoguard artifact check` (fichiers APK et AAB publiés).
+repo-guard fournit **24 connecteurs et 124 règles** derrière trois commandes : `repoguard scan` (le dépôt, hors ligne), `repoguard github check` (les paramètres du dépôt sur GitHub) et `repoguard artifact check` (fichiers APK et AAB publiés).
 
 1. **Il inspecte tout ce que Git conserve :** l'arborescence actuelle, chaque commit de l'historique et les Git Notes.
 2. **Il exécute des vérifications natives et des scanners externes figés** (Gitleaks, Opengrep, Safe Anything, zizmor, actionlint et OSV-Scanner), chacun isolé, hors ligne et avec une limite de temps.
@@ -166,6 +166,7 @@ Chaque constat a un identifiant de règle, une gravité, une explication (`why`)
 | [`patterns`](#patterns--motifs-à-risque-safe-anything-121) | Motifs à risque dans le code et la configuration | Safe Anything 1.2.1 | toujours | 1 |
 | [`actions`](#actions--workflows-github-actions-zizmor-1331-et-actionlint-1712) | Actions non figées par hash, injection de script, déclencheurs à risque, permissions larges | natif + zizmor 1.33.1, actionlint 1.7.12 | workflows GitHub Actions détectés | 9 |
 | [`dependencies`](#dependencies--vulnérabilités-connues-osv-scanner-271) | Vulnérabilités connues et paquets malveillants dans les lockfiles (base OSV hors ligne) | OSV-Scanner 2.7.1 | toujours | 2 |
+| [`supply-chain`](#supply-chain--doù-viennent-les-dépendances-sans-outil-externe) | Source de paquets non sûre ou inconnue, dépendances Git sans commit fixe, empreintes absentes, Gradle Wrapper non vérifié et scripts d'installation | natif | toujours | 6 |
 | [`licenses`](#licenses--licences-sans-outil-externe) | Licence du projet absente, licences de dépendances incompatibles, ressources sans mention | natif | toujours | 6 |
 | [`personal-data`](#personal-data--données-personnelles-et-empreinte-dinfrastructure-sans-outil-externe) | Identifiants fiscaux, e-mails, téléphones, IP privées, chemins d'utilisateur et termes de la denylist privée | natif | toujours | 8 |
 | [`authors`](#authors--auteurs-des-commits-sans-outil-externe) | E-mails personnels des auteurs, committers et taggers des commits | natif | dépôts publics uniquement (`--public`) | 1 |
@@ -180,7 +181,7 @@ Chaque constat a un identifiant de règle, une gravité, une explication (`why`)
 | [`github`](#github--paramètres-du-dépôt-github-api-rest-de-github) | Protection de branche, secret scanning, Dependabot, jeton Actions, rulesets, inventaire | natif (API REST de GitHub) | `github check`, `scan --github` | 18 |
 | [`android-artifact`](#android-artifact--apk-et-aab-publiés-sans-outil-externe--apksigner-facultatif) | Certificat de debug, indicateur debuggable et signature faible dans les APK et AAB publiés | natif (`apksigner` facultatif) | `artifact check`, `scan --github` | 6 |
 
-**Total : 23 connecteurs, 118 règles.**
+**Total : 24 connecteurs, 124 règles.**
 
 `actions.zizmor.*`, `patterns.*` et `dependencies.cve` sont des familles : les identifiants concrets des règles viennent de l'outil externe (zizmor, Safe Anything, OSV-Scanner), donc le décompte ci-dessus compte chaque famille une fois. `github.inventory.*` est aussi une famille.
 
@@ -318,6 +319,19 @@ Exécute l'OSV-Scanner du manifeste avec `--offline` sur une copie qui ne contie
 |---|:---:|---|
 | `dependencies.cve` | selon la source | Une dépendance avec une vulnérabilité connue dans la base OSV. |
 | `dependencies.outdated-database` | 🔵 | Une base de vulnérabilités hors ligne de plus de 7 jours. |
+
+#### `supply-chain` : d'où viennent les dépendances (sans outil externe)
+
+Lit, sans réseau et sans rien exécuter, les lockfiles de npm (`package-lock.json` et `npm-shrinkwrap.json` v2 et v3, `pnpm-lock.yaml` 5, 6 et 9), Cargo (`Cargo.lock`), Composer (`composer.lock`) et pip (`requirements*.txt`), les dépôts déclarés dans `build.gradle(.kts)` et `settings.gradle(.kts)`, le Gradle Wrapper et les `package.json` du projet. Seul l'arbre de travail est lu. La preuve est l'hôte, un nombre et des noms de paquets, jamais l'URL. Les résultats sont groupés : un par fichier et par hôte pour les sources non sûres et inconnues, un par fichier pour les empreintes absentes et les scripts d'installation. Ce qui ne peut pas être lu (un autre format de lockfile, une source sans hôte lisible, une adresse Gradle qui n'est pas un littéral) sort en `not_verified` : un dépôt qui en utilise finit avec le code 2. Un miroir de l'entreprise ou un dépôt supplémentaire comme JitPack est légitime : acceptez-le avec un waiver pour ce fichier.
+
+| Règle | Sévérité | Objectif |
+|---|:---:|---|
+| `supply-chain.insecure-source` | 🟠 | Un paquet ou un dépôt téléchargé par `http`, `ftp`, `svn` ou `git` sans TLS, ou un dépôt Gradle avec `allowInsecureProtocol`. |
+| `supply-chain.unknown-source` | 🟡 | Une source qui n'est pas le registre officiel de l'écosystème. |
+| `supply-chain.unpinned-git` | 🟡 | Une dépendance Git qui ne pointe pas sur un commit. |
+| `supply-chain.missing-integrity` | 🟡 | Une dépendance enregistrée sans empreinte (avec pip, `==` sans `--hash`). |
+| `supply-chain.wrapper-unverified` | 🟡 | Un Gradle Wrapper sans `distributionSha256Sum`, ou avec une distribution d'un autre hôte. |
+| `supply-chain.install-script` | 🔵 | Un paquet, ou le projet lui-même, qui exécute un script à l'installation (`preinstall`, `install`, `postinstall`). |
 
 #### `licenses` : licences (sans outil externe)
 
@@ -840,6 +854,7 @@ Les tests qui exécutent les vrais outils (Gitleaks, Opengrep, Safe Anything, zi
   - `personal-data`, `ai-traces` et `hidden-text` ne lisent toujours pas les fichiers de plus de 5 Mio : un tel fichier laisse donc l'analyse `not_verified`, même quand `metadata` l'a lu.
   - `metadata` s'arrête après 100 secondes, garde ce qu'il a trouvé et signale le reste comme non vérifié.
 - `hidden-text` ne lit que l'arbre de travail, le contenu préparé dans l'index et les messages de commit et de tag annoté : il ne lit ni les fichiers des anciens commits ni les Git Notes, donc un caractère retiré par un commit ultérieur n'est pas signalé. Un fichier binaire (un octet nul dans les 8 premiers Ko, ou n'importe où dans un fichier qui n'est pas en UTF-8 valide ; l'UTF-16 avec BOM est lu) n'est pas vérifié, et les fichiers de plus de 5 Mio sortent comme non vérifiés. Les courtes suites de sélecteurs de variante (jusqu'à 7) et les liants hors des lettres latines ne sont pas signalés : on peut donc encore cacher des données de cette façon.
+- `supply-chain` ne lit que l'arbre de travail, pas l'historique. Les lockfiles sans lecteur ici (`yarn.lock`, `bun.lock`, `poetry.lock`, `uv.lock`, `Pipfile.lock`, `pdm.lock`, `pylock.toml`, `go.mod`, `pom.xml`, `gradle.lockfile`, `Gemfile.lock`, `packages.lock.json`, `conan.lock`, `pubspec.lock`, `mix.lock` et `package-lock.json` v1) sortent comme non vérifiés. Les scripts Gradle autres que les quatre cités, les catalogues de versions, les URL d'`apply from` et `gradle/verification-metadata.xml` ne sont pas lus, et un dépôt déclaré par un plugin ou une fonction auxiliaire n'est pas vu. pnpm 9 n'indique pas dans le lockfile quels paquets exécutent des scripts : cela va dans `manual_review` ; pnpm n'écrit pas non plus l'adresse du registre pour les paquets du registre, donc un miroir n'apparaît que lorsque l'adresse du tarball est écrite. `.npmrc`, `pip.conf`, les variables d'environnement et `.cargo/config.toml`, qui peuvent rediriger un registre, ne sont pas lus. Avec Composer, un paquet dont l'adresse de notification est sur `packagist.org` compte comme officiel même si son adresse de téléchargement a été changée.
 - `ai-traces` ne signale une transcription JSON que dans les fichiers de données (`.json`, `.jsonl`, `.log`, `.txt`, `.md` et fichiers sans extension) qui contiennent les deux côtés de la conversation, pour ne pas signaler du code qui appelle une API d'IA. `privacy` reconnaît la section du README à son titre seulement, pas à son contenu.
 - Les fichiers qui configurent les outils ne leur parviennent jamais : `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `osv-scanner.toml`, `zizmor.yml`/`zizmor.yaml` et `actionlint.yml`/`actionlint.yaml`, dans n'importe quel dossier. Un workflow sous `.github/workflows/` fait exception : il n'est jamais retenu, même nommé `zizmor.yml` ou `actionlint.yml`, car zizmor et actionlint tournent avec leur propre configuration désactivée et auditent quand même ce fichier. Chaque fichier retenu est listé dans la couverture (`coverage.tool_config_withheld`), donc un dépôt ne peut pas masquer des constats en embarquant l'un d'eux.
 - Opengrep s'exécute avec sa liste d'exclusions par défaut désactivée, donc `tests/`, `vendor/` et les dossiers semblables sont analysés. Opengrep ignore toujours les fichiers `*.min.js` ; ils sont listés dans la couverture (`coverage.tool_skipped`).

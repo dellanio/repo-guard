@@ -199,14 +199,14 @@ The connectors implemented in 1.x are listed below.
 
 | Group | Connectors |
 |---|---|
-| Universal, security | `secrets`, `forbidden-files`, `patterns`, `dependencies`, `sast`, `secure-defaults`, `actions`, `loose-suppressions`, `hidden-text` |
+| Universal, security | `secrets`, `forbidden-files`, `patterns`, `dependencies`, `sast`, `secure-defaults`, `actions`, `loose-suppressions`, `hidden-text`, `supply-chain` |
 | Universal, publication | `personal-data`, `metadata`, `authors`, `licenses`, `privacy` |
 | Universal, administrative | `ai-traces`, `hygiene`, `waivers` |
 | Android | `android-manifest`, `android-build`, `android-webview`, `android-pipeline`, `android-artifact` |
 | GitHub | `github` (repository settings through the REST API) |
 
 Several connectors are written in Rust with no external tool: `forbidden-files`, `personal-data`, `metadata`,
-`authors`, `licenses`, `privacy`, `ai-traces`, `hidden-text`, `hygiene`, `loose-suppressions`,
+`authors`, `licenses`, `privacy`, `ai-traces`, `hidden-text`, `supply-chain`, `hygiene`, `loose-suppressions`,
 `secure-defaults` (configuration part), `actions` (own rules), and all Android source connectors. The Android
 artifact reader parses APK and AAB files (binary manifest, protobuf manifest, signing block, signing
 certificate) inside repo-guard, with caps on size, entries, depth and compression ratio, and without Java.
@@ -329,6 +329,12 @@ catalog and `repoguard explain <rule>` prints the full text of any rule, with it
   `not_verified`, never `ok`. A `build.gradle(.kts)` that declares only plugins counts as locked by a
   `buildscript-gradle.lockfile` in the same folder. A database older than 7 days adds a warning; with `production`, older than 30
   days makes the connector `not_verified`.
+- **Supply chain** reads the working tree only, without the network and without running anything: npm, pnpm,
+  Cargo, Composer and pip lockfiles, Gradle repositories, the Gradle Wrapper and the project's `package.json`
+  files. It reports sources without encryption or outside the official registry, unpinned Git dependencies,
+  missing hashes, an unverified wrapper and install scripts, grouped by file and host. Evidence is the host, a
+  count and package names, never the URL. A lockfile with no reader, a source with no readable host and a
+  Gradle address that is not a literal are `not_verified`.
 - **Secure defaults** reports only an explicit regression from a secure runtime default (TLS verification
   turned off, legacy TLS, a fixed key-exchange group list that excludes every hybrid post-quantum group, a Go
   `godebug` that weakens defaults, `rustls` without a post-quantum provider). No configuration means the
@@ -465,7 +471,8 @@ The README lists limitations per connector; the ones that shape the design are:
   manifests or reusable workflows; such cases are `not_verified` or `manual_review`, never `ok`.
 - **Working tree only for some tools.** `sast`, `patterns`, `actions` and the code part of `secure-defaults`
   scan the working tree, not history. `secrets`, `forbidden-files`, `personal-data`, `authors`, `ai-traces` and
-  `metadata` do read history; `hidden-text` reads only staged content and commit and tag messages.
+  `metadata` do read history; `hidden-text` reads only staged content and commit and tag messages, and
+  `supply-chain` reads no history.
 - **Stacks.** Android has stack-specific connectors. Other stacks are detected and listed as partial
   evaluation; the universal connectors still cover their code.
 - **Two tools may call `git` themselves.** Safe Anything runs `git ls-files`, and Opengrep may call `git`.
@@ -478,6 +485,9 @@ The README lists limitations per connector; the ones that shape the design are:
 - **Dependencies.** Only the lockfiles of eight ecosystems are scanned; other lockfiles are listed as not
   scanned. Gradle lock files under `gradle/dependency-locks/` are not read by OSV-Scanner and are reported as
   an unsupported format. A requirements file is scanned only when every requirement is pinned.
+- **Supply chain.** Only the lockfiles of npm, pnpm, Cargo, Composer and pip are read; the other lockfiles
+  are `not_verified`. Version catalogs, other Gradle scripts and the files that redirect a registry (`.npmrc`,
+  `pip.conf`, `.cargo/config.toml`) are not read.
 - **Licenses.** Dependency licenses are read from npm and Composer lockfiles and, for Gradle, Maven (direct
   dependencies only) and Cargo, from the local caches of the package managers, so they depend on what the
   machine has cached.

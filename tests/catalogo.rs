@@ -674,11 +674,47 @@ const ESPERADO: &[(&str, Nivel, Categoria, bool)] = &[
         Categoria::Seguranca,
         false,
     ),
+    (
+        "supply-chain.insecure-source",
+        Nivel::Alto,
+        Categoria::Seguranca,
+        false,
+    ),
+    (
+        "supply-chain.unknown-source",
+        Nivel::Medio,
+        Categoria::Seguranca,
+        false,
+    ),
+    (
+        "supply-chain.unpinned-git",
+        Nivel::Medio,
+        Categoria::Seguranca,
+        false,
+    ),
+    (
+        "supply-chain.missing-integrity",
+        Nivel::Medio,
+        Categoria::Seguranca,
+        false,
+    ),
+    (
+        "supply-chain.wrapper-unverified",
+        Nivel::Medio,
+        Categoria::Seguranca,
+        false,
+    ),
+    (
+        "supply-chain.install-script",
+        Nivel::Baixo,
+        Categoria::Seguranca,
+        false,
+    ),
 ];
 
 #[test]
 fn catalogo_bate_com_a_especificacao() {
-    assert_eq!(ESPERADO.len(), 115);
+    assert_eq!(ESPERADO.len(), 121);
     for (id, nivel, categoria, so_publico) in ESPERADO {
         let regra = buscar(id).unwrap_or_else(|| panic!("regra ausente no catálogo: {id}"));
         assert_eq!(regra.nivel, NivelRegra::Fixo(*nivel), "nível de {id}");

@@ -13,6 +13,14 @@ Changes that matter to people who use repo-guard. The format follows
   differs from the file on disk and in commit and tag messages. The new rules are `hidden-text.bidi-control`
   (high), `hidden-text.invisible-payload` (high) and `hidden-text.zero-width` (medium), so a repository that
   passed before may now fail. Files of past commits and Git Notes are not read.
+- New `supply-chain` connector: reads npm, pnpm, Cargo, Composer and pip lockfiles, Gradle repositories, the
+  Gradle Wrapper and `package.json`, without the network and without running anything. The new rules are
+  `supply-chain.insecure-source` (high), `supply-chain.unknown-source`, `supply-chain.unpinned-git`,
+  `supply-chain.missing-integrity`, `supply-chain.wrapper-unverified` (medium) and
+  `supply-chain.install-script` (low). A repository that passed before may now fail or become not verified:
+  for example, a `requirements.txt` pinned without `--hash`, a Gradle Wrapper without
+  `distributionSha256Sum`, or a lockfile that this connector does not read (`yarn.lock`, `poetry.lock`,
+  `go.mod`, `pom.xml`, `gradle.lockfile`, `Gemfile.lock` and others).
 - `metadata` now also reads videos and audio (`.mp4`, `.mov`, `.m4v`, `.m4a`), HEIC and AVIF images, Office
   and OpenDocument files and the images inside Jupyter notebooks, besides PNG, JPEG, WebP and PDF. A
   repository that passed before may now fail or become not verified.

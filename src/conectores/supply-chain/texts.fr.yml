@@ -1,0 +1,82 @@
+# Traduction française. L'anglais est dans conector.yml (voir docs/connectors.md, "Translating").
+
+supply-chain.insecure-source:
+  title: "Dépendance téléchargée sans chiffrement"
+  why: "Par http, ftp, svn ou git sans TLS, n'importe qui sur le chemin réseau peut remplacer le code installé."
+  how_to_fix: "Passez l'adresse en https ou ssh dans le manifeste ou la configuration qui la déclare, puis régénérez le lockfile. Dans Gradle, retirez aussi allowInsecureProtocol."
+
+supply-chain.unknown-source:
+  title: "Dépendance d'une source qui n'est pas le registre officiel"
+  why: "Le code venant d'une autre adresse n'a pas les protections du registre officiel, et un lockfile modifié peut y pointer sans qu'on le remarque."
+  how_to_fix: "Vérifiez que l'adresse est attendue. Un miroir de l'entreprise ou un dépôt supplémentaire connu est légitime : acceptez-le avec `repoguard waiver add` pour ce fichier. Sinon, revenez au registre officiel et régénérez le lockfile."
+
+supply-chain.unpinned-git:
+  title: "Dépendance Git sans commit fixe"
+  why: "Une branche ou un tag peuvent être déplacés, et la prochaine installation peut apporter un autre code."
+  how_to_fix: "Déclarez la dépendance avec l'identifiant complet du commit et régénérez le lockfile."
+
+supply-chain.missing-integrity:
+  title: "Dépendance sans empreinte"
+  why: "Sans empreinte enregistrée, le gestionnaire de paquets ne voit pas que le téléchargement a changé."
+  how_to_fix: "Régénérez le lockfile avec une version actuelle du gestionnaire de paquets. Avec pip, utilisez `pip-compile --generate-hashes` et installez avec `--require-hashes`."
+
+supply-chain.wrapper-unverified:
+  title: "Distribution du Gradle Wrapper non vérifiée"
+  why: "Le wrapper télécharge et exécute une distribution de Gradle ; sans son SHA-256, ou depuis un autre hôte, un fichier modifié s'exécute pendant le build."
+  how_to_fix: "Utilisez une distribution de services.gradle.org et enregistrez sa somme de contrôle : `./gradlew wrapper --gradle-version <version> --gradle-distribution-sha256-sum <sha256>`, avec la valeur publiée sur gradle.org/release-checksums."
+
+supply-chain.install-script:
+  title: "Script exécuté à l'installation"
+  why: "Un script d'installation s'exécute sur la machine de la personne qui installe, avant toute utilisation du code."
+  how_to_fix: "Vérifiez que chaque script est nécessaire. Si possible, installez avec `--ignore-scripts` ou n'autorisez que les paquets que vous avez relus."
+
+messages:
+  supply-chain.evidence_insecure:
+    one: "{count} entrée de {host} par une connexion sans chiffrement"
+    other: "{count} entrées de {host} par une connexion sans chiffrement"
+  supply-chain.evidence_unknown:
+    one: "{count} entrée de {host}"
+    other: "{count} entrées de {host}"
+  supply-chain.evidence_unpinned:
+    one: "{count} dépendance Git de {host} sans commit fixe"
+    other: "{count} dépendances Git de {host} sans commit fixe"
+  supply-chain.evidence_missing:
+    one: "{count} paquet sans empreinte"
+    other: "{count} paquets sans empreinte"
+  supply-chain.evidence_scripts:
+    one: "{count} paquet exécute un script à l'installation : {names}"
+    other: "{count} paquets exécutent un script à l'installation : {names}"
+  supply-chain.evidence_scripts_more:
+    one: "{count} paquet exécute un script à l'installation : {names} et {rest} de plus"
+    other: "{count} paquets exécutent un script à l'installation : {names} et {rest} de plus"
+  supply-chain.evidence_own_scripts: "ce package.json exécute à l'installation : {names}"
+  supply-chain.evidence_repo_insecure: "dépôt {host} par une connexion sans chiffrement"
+  supply-chain.evidence_repo_insecure_unnamed: "un dépôt qui autorise un protocole non sûr"
+  supply-chain.evidence_repo_unknown: "dépôt {host}"
+  supply-chain.evidence_wrapper_insecure: "distribution Gradle de {host} par une connexion sans chiffrement"
+  supply-chain.evidence_wrapper_no_sha: "distribution de {host} sans distributionSha256Sum valide"
+  supply-chain.evidence_wrapper_no_sha_local: "distribution sans distributionSha256Sum valide"
+  supply-chain.evidence_wrapper_host: "distribution Gradle de {host}"
+  supply-chain.unreadable: "le fichier n'a pas pu être lu"
+  supply-chain.too_large: "le fichier dépasse la limite de lecture"
+  supply-chain.invalid_lockfile: "le fichier n'est pas dans un format de lockfile que cette vérification sache lire"
+  supply-chain.unsupported_version: "cette version de lockfile n'est pas lue"
+  supply-chain.no_reader: "repo-guard ne vérifie ni les sources ni les empreintes dans ce type de fichier"
+  supply-chain.unknown_host:
+    one: "{count} dépendance dont l'hôte source n'a pas pu être lu"
+    other: "{count} dépendances dont l'hôte source n'a pas pu être lu"
+  supply-chain.include_not_read: "inclus par un fichier requirements, mais son nom n'est pas de ceux que cette vérification lit"
+  supply-chain.include_unresolved: "il inclut un fichier absent de l'arbre de travail"
+  supply-chain.gradle_url_unknown: "l'adresse du dépôt n'est pas un littéral"
+  supply-chain.gradle_too_complex: "le script est trop complexe pour être analysé"
+  supply-chain.wrapper_without_url: "le fichier n'a pas de distributionUrl"
+  supply-chain.wrapper_unknown_host: "l'hôte de la distributionUrl n'a pas pu être lu"
+  supply-chain.invalid_package_json: "le package.json n'est pas un JSON valide"
+  supply-chain.pnpm_scripts_unknown: "pnpm 9 et les versions suivantes n'indiquent pas dans le lockfile quels paquets exécutent des scripts d'installation"
+  supply-chain.too_many_findings:
+    one: "{count} résultat de plus de cette règle n'a pas été listé"
+    other: "{count} résultats de plus de cette règle n'ont pas été listés"
+  supply-chain.fix_read_by_hand: "vérifiez à la main d'où viennent ses dépendances et si elles sont contrôlées"
+  supply-chain.fix_lockfile: "régénérez-le avec une version actuelle du gestionnaire de paquets, ou vérifiez-le à la main"
+  supply-chain.fix_gradle: "écrivez l'adresse comme un littéral, ou vérifiez à la main où elle pointe"
+  supply-chain.fix_include: "donnez-lui un nom contenant `requirements` et terminé par .txt, ou vérifiez-le à la main"

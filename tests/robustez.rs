@@ -15,13 +15,14 @@ use comum::midia as m;
 use repoguard::conectores::actions::workflow;
 use repoguard::conectores::android_artifact::{artefato, axml, der, manifesto, proto, versao};
 use repoguard::conectores::android_build::gradle;
+use repoguard::conectores::cadeia;
 use repoguard::conectores::dependencies::ecossistemas;
 use repoguard::conectores::licenses::dependencias;
 use repoguard::conectores::metadados::formatos;
 use repoguard::conectores::{
     AndroidBuild, AndroidManifesto, AndroidPipeline, AndroidWebview, ArquivosProibidos,
-    DadosPessoais, Higiene, IgnoresSoltos, Licenses, Metadados, PadraoSeguro, Privacidade,
-    RastroIa, TextoInvisivel,
+    CadeiaDeSuprimentos, DadosPessoais, Higiene, IgnoresSoltos, Licenses, Metadados, PadraoSeguro,
+    Privacidade, RastroIa, TextoInvisivel,
 };
 use repoguard::config::{self, ConfigProjeto};
 use repoguard::escopo::Escopo;
@@ -796,6 +797,75 @@ fn grupo_texto() -> Vec<Alvo> {
     ]
 }
 
+fn pacotes<E>(r: Result<Vec<cadeia::pacote::Pacote>, E>) -> usize {
+    r.map_or(0, |v| v.len())
+}
+
+/// Cada leitor de arquivo do `supply-chain`, direto e pelo conector.
+fn grupo_cadeia() -> Vec<Alvo> {
+    macro_rules! arq {
+        ($nome:literal, $rel:literal, $conteudo:expr, $leitor:expr) => {
+            alvo($nome, $conteudo, |b| {
+                let ler: fn(&[u8]) -> usize = $leitor;
+                ler(b) + validar(b, $rel, &[], &[&CadeiaDeSuprimentos])
+            })
+        };
+    }
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    vec![
+        arq!(
+            "npm",
+            "package-lock.json",
+            "{\"lockfileVersion\":3,\"packages\":{\"\":{\"dependencies\":{\"b\":\"u/b\"}},\"node_modules/b\":{\"resolved\":\"git+ssh://git@h.invalid/u/b.git#main\",\"hasInstallScript\":true}}}",
+            |b| pacotes(cadeia::npm::ler_npm(b))
+        ),
+        arq!(
+            "pnpm",
+            "pnpm-lock.yaml",
+            "lockfileVersion: '6.0'\npackages:\n  /@a/b@1.0.0(c@1):\n    resolution: {integrity: sha512-x, tarball: https://h.invalid/b.tgz}\n    requiresBuild: true\n  c@1.0.0:\n    resolution: {type: git, repo: git://h.invalid/c, commit: x}\n",
+            |b| pacotes(cadeia::npm::ler_pnpm(b))
+        ),
+        arq!(
+            "cargo",
+            "Cargo.lock",
+            format!(
+                "[[package]]\nname = \"a\"\nversion = \"1\"\nsource = \"git+https://h.invalid/a#{commit}\"\n[metadata]\n\"checksum a 1 (x)\" = \"<none>\"\n"
+            ),
+            |b| pacotes(cadeia::outros::ler_cargo(b))
+        ),
+        arq!(
+            "composer",
+            "composer.lock",
+            "{\"packages\":[{\"name\":\"a/b\",\"dist\":{\"type\":\"zip\",\"url\":\"https://h.invalid/a.zip\",\"shasum\":\"\",\"reference\":\"x\"},\"source\":{\"type\":\"git\",\"url\":\"git@h.invalid:a/b.git\"}}],\"packages-dev\":[]}",
+            |b| pacotes(cadeia::outros::ler_composer(b))
+        ),
+        arq!(
+            "pip",
+            "requirements.txt",
+            "--index-url=https://u:${T}@h.invalid/s\n-r outro.txt\na[x]==1.0 ; python_version > \"3\" \\\n  --hash=sha256:00\nb @ git+https://h.invalid/b@v1#egg=b\n-e .\n--trusted-host h.invalid:80\n",
+            |b| pacotes(cadeia::outros::ler_requirements(b)) + cadeia::outros::inclusoes(b).len()
+        ),
+        arq!(
+            "gradle",
+            "build.gradle.kts",
+            "repositories {\n  maven { url = uri(\"https://u:$t@h.invalid/x\") ; isAllowInsecureProtocol = true }\n  maven(url = repo) /* c */\n  ivy { url '$rootDir/r' }\n}\npublishing.repositories.maven(\"x\")\n",
+            |b| cadeia::gradle::repositorios(&String::from_utf8_lossy(b)).len()
+        ),
+        arq!(
+            "wrapper",
+            "gradle/wrapper/gradle-wrapper.properties",
+            "# c\ndistributionUrl=https\\://u\\:s@h.invalid/g.zip\ndistribution\\u0053ha256Sum \\\n  00\n",
+            |b| usize::from(cadeia::gradle::ler_wrapper(&String::from_utf8_lossy(b)).is_ok())
+        ),
+        arq!(
+            "package.json",
+            "package.json",
+            "{\"scripts\":{\"postinstall\":\"node x.js\",\"test\":\"t\"}}",
+            |_| 0
+        ),
+    ]
+}
+
 /// Lê o artefato e devolve o que saiu dele.
 fn ler_artefato(b: &[u8], tipo: artefato::Tipo) -> usize {
     usize::from(artefato::ler(Cursor::new(b), b.len() as u64, tipo).leu_algo())
@@ -879,4 +949,5 @@ grupos!(
     metadados => grupo_metadados,
     texto_e_utf16 => grupo_texto,
     artefato => grupo_artefato,
+    cadeia_de_suprimentos => grupo_cadeia,
 );

@@ -1,0 +1,125 @@
+id: supply-chain
+category: security
+stacks: [universal]
+public_only: false
+status: active
+flavor: rust
+tools: []
+order: 45
+rules:
+  - id: supply-chain.insecure-source
+    level: high
+    public_only: false
+    title: "Dependency downloaded without encryption"
+    why: "Over http, ftp, svn or git without TLS, anyone on the network path can swap the code that gets installed."
+    how_to_fix: "Change the address to https or ssh in the manifest or configuration that declares it and generate the lockfile again. In Gradle, also remove allowInsecureProtocol."
+    how_to_verify: "repoguard scan --format json (filter rule `supply-chain.insecure-source`)"
+    sources:
+      - https://docs.gradle.org/current/userguide/declaring_repositories.html
+      - https://pip.pypa.io/en/stable/topics/secure-installs/
+      - https://github.com/ossf/package-manager-best-practices
+  - id: supply-chain.unknown-source
+    level: medium
+    public_only: false
+    title: "Dependency from a source that is not the official registry"
+    why: "Code from another address is not covered by the protections of the official registry, and a changed lockfile can point there unnoticed."
+    how_to_fix: "Check that the address is expected. A company mirror or a well-known extra repository is legitimate: accept it with `repoguard waiver add` for that file. Otherwise point back to the official registry and generate the lockfile again."
+    how_to_verify: "repoguard scan --format json (filter rule `supply-chain.unknown-source`)"
+    sources:
+      - https://docs.npmjs.com/cli/v11/configuring-npm/package-lock-json
+      - https://doc.rust-lang.org/cargo/reference/registries.html
+      - https://getcomposer.org/doc/05-repositories.md
+      - https://github.com/ossf/package-manager-best-practices
+  - id: supply-chain.unpinned-git
+    level: medium
+    public_only: false
+    title: "Git dependency not pinned to a commit"
+    why: "A branch or a tag can be moved, so the next install may bring different code."
+    how_to_fix: "Declare the dependency with the full commit id and generate the lockfile again."
+    how_to_verify: "repoguard scan --format json (filter rule `supply-chain.unpinned-git`)"
+    sources:
+      - https://docs.npmjs.com/cli/v11/configuring-npm/package-json
+      - https://pip.pypa.io/en/stable/topics/vcs-support/
+      - https://github.com/ossf/package-manager-best-practices
+  - id: supply-chain.missing-integrity
+    level: medium
+    public_only: false
+    title: "Dependency without a hash"
+    why: "Without a recorded hash, the package manager cannot tell that the download changed."
+    how_to_fix: "Generate the lockfile again with a current version of the package manager. For pip, use `pip-compile --generate-hashes` and install with `--require-hashes`."
+    how_to_verify: "repoguard scan --format json (filter rule `supply-chain.missing-integrity`)"
+    sources:
+      - https://pip.pypa.io/en/stable/topics/secure-installs/
+      - https://docs.npmjs.com/cli/v11/configuring-npm/package-lock-json
+      - https://doc.rust-lang.org/cargo/guide/cargo-toml-vs-cargo-lock.html
+  - id: supply-chain.wrapper-unverified
+    level: medium
+    public_only: false
+    title: "Gradle Wrapper distribution not verified"
+    why: "The wrapper downloads and runs a Gradle distribution; without its SHA-256, or from another host, a changed file runs as part of the build."
+    how_to_fix: "Use a distribution from services.gradle.org and record its checksum: `./gradlew wrapper --gradle-version <version> --gradle-distribution-sha256-sum <sha256>`, with the value published at gradle.org/release-checksums."
+    how_to_verify: "repoguard scan --format json (filter rule `supply-chain.wrapper-unverified`)"
+    sources:
+      - https://docs.gradle.org/current/userguide/gradle_wrapper.html
+      - https://gradle.org/release-checksums/
+  - id: supply-chain.install-script
+    level: low
+    public_only: false
+    title: "Script that runs on install"
+    why: "An install script runs on the machine of whoever installs, before any of the code is used."
+    how_to_fix: "Check that each script is needed. Where possible, install with `--ignore-scripts` or allow only the packages you reviewed."
+    how_to_verify: "repoguard scan --format json (filter rule `supply-chain.install-script`)"
+    sources:
+      - https://docs.npmjs.com/cli/v11/using-npm/scripts
+      - https://github.com/ossf/package-manager-best-practices
+
+messages:
+  supply-chain.evidence_insecure:
+    one: "{count} entry from {host} over a connection without encryption"
+    other: "{count} entries from {host} over a connection without encryption"
+  supply-chain.evidence_unknown:
+    one: "{count} entry from {host}"
+    other: "{count} entries from {host}"
+  supply-chain.evidence_unpinned:
+    one: "{count} Git dependency from {host} without a fixed commit"
+    other: "{count} Git dependencies from {host} without a fixed commit"
+  supply-chain.evidence_missing:
+    one: "{count} package without a hash"
+    other: "{count} packages without a hash"
+  supply-chain.evidence_scripts:
+    one: "{count} package runs a script on install: {names}"
+    other: "{count} packages run a script on install: {names}"
+  supply-chain.evidence_scripts_more:
+    one: "{count} package runs a script on install: {names} and {rest} more"
+    other: "{count} packages run a script on install: {names} and {rest} more"
+  supply-chain.evidence_own_scripts: "this package.json runs on install: {names}"
+  supply-chain.evidence_repo_insecure: "repository {host} over a connection without encryption"
+  supply-chain.evidence_repo_insecure_unnamed: "a repository that allows an insecure protocol"
+  supply-chain.evidence_repo_unknown: "repository {host}"
+  supply-chain.evidence_wrapper_insecure: "Gradle distribution from {host} over a connection without encryption"
+  supply-chain.evidence_wrapper_no_sha: "distribution from {host} without a valid distributionSha256Sum"
+  supply-chain.evidence_wrapper_no_sha_local: "distribution without a valid distributionSha256Sum"
+  supply-chain.evidence_wrapper_host: "Gradle distribution from {host}"
+  supply-chain.unreadable: "the file could not be read"
+  supply-chain.too_large: "the file is larger than the read limit"
+  supply-chain.invalid_lockfile: "the file is not in a lockfile format that this check can read"
+  supply-chain.unsupported_version: "this lockfile version is not read"
+  supply-chain.no_reader: "repo-guard does not check sources and hashes in this kind of file"
+  supply-chain.unknown_host:
+    one: "{count} dependency whose source host could not be read"
+    other: "{count} dependencies whose source host could not be read"
+  supply-chain.include_not_read: "included by a requirements file, but its name is not one that this check reads"
+  supply-chain.include_unresolved: "it includes a file that is not in the working tree"
+  supply-chain.gradle_url_unknown: "the repository address is not a literal"
+  supply-chain.gradle_too_complex: "the script is too complex to analyze"
+  supply-chain.wrapper_without_url: "the file has no distributionUrl"
+  supply-chain.wrapper_unknown_host: "the host of the distributionUrl could not be read"
+  supply-chain.invalid_package_json: "the package.json is not valid JSON"
+  supply-chain.pnpm_scripts_unknown: "pnpm 9 and later do not record in the lockfile which packages run install scripts"
+  supply-chain.too_many_findings:
+    one: "{count} more finding of this rule was not listed"
+    other: "{count} more findings of this rule were not listed"
+  supply-chain.fix_read_by_hand: "check by hand where its dependencies come from and whether they are verified"
+  supply-chain.fix_lockfile: "generate it again with a current version of the package manager, or check it by hand"
+  supply-chain.fix_gradle: "write the address as a literal, or check by hand where it points"
+  supply-chain.fix_include: "give it a name with `requirements` ending in .txt, or check it by hand"

@@ -1,0 +1,82 @@
+# Traducción al español. El inglés está en conector.yml (ver docs/connectors.md, "Translating").
+
+supply-chain.insecure-source:
+  title: "Dependencia descargada sin cifrado"
+  why: "Por http, ftp, svn o git sin TLS, cualquiera en el camino de la red puede cambiar el código que se instala."
+  how_to_fix: "Cambie la dirección a https o ssh en el manifiesto o la configuración que la declara y genere de nuevo el lockfile. En Gradle, quite también allowInsecureProtocol."
+
+supply-chain.unknown-source:
+  title: "Dependencia de un origen que no es el registro oficial"
+  why: "El código de otra dirección no tiene las protecciones del registro oficial, y un lockfile alterado puede apuntar allí sin que se note."
+  how_to_fix: "Compruebe que la dirección es la esperada. Un espejo de la empresa o un repositorio adicional conocido es legítimo: acéptelo con `repoguard waiver add` para ese archivo. Si no, vuelva al registro oficial y genere de nuevo el lockfile."
+
+supply-chain.unpinned-git:
+  title: "Dependencia Git sin commit fijo"
+  why: "Una rama o una etiqueta pueden moverse, y la próxima instalación puede traer otro código."
+  how_to_fix: "Declare la dependencia con el id completo del commit y genere de nuevo el lockfile."
+
+supply-chain.missing-integrity:
+  title: "Dependencia sin hash"
+  why: "Sin un hash registrado, el gestor de paquetes no nota que la descarga cambió."
+  how_to_fix: "Genere de nuevo el lockfile con una versión actual del gestor de paquetes. En pip, use `pip-compile --generate-hashes` e instale con `--require-hashes`."
+
+supply-chain.wrapper-unverified:
+  title: "Distribución del Gradle Wrapper sin verificar"
+  why: "El wrapper descarga y ejecuta una distribución de Gradle; sin su SHA-256, o desde otro host, un archivo cambiado se ejecuta como parte del build."
+  how_to_fix: "Use una distribución de services.gradle.org y registre su checksum: `./gradlew wrapper --gradle-version <versión> --gradle-distribution-sha256-sum <sha256>`, con el valor publicado en gradle.org/release-checksums."
+
+supply-chain.install-script:
+  title: "Script que se ejecuta al instalar"
+  why: "Un script de instalación se ejecuta en la máquina de quien instala, antes de usar el código."
+  how_to_fix: "Compruebe que cada script es necesario. Cuando se pueda, instale con `--ignore-scripts` o permita solo los paquetes que haya revisado."
+
+messages:
+  supply-chain.evidence_insecure:
+    one: "{count} entrada de {host} por una conexión sin cifrado"
+    other: "{count} entradas de {host} por una conexión sin cifrado"
+  supply-chain.evidence_unknown:
+    one: "{count} entrada de {host}"
+    other: "{count} entradas de {host}"
+  supply-chain.evidence_unpinned:
+    one: "{count} dependencia Git de {host} sin commit fijo"
+    other: "{count} dependencias Git de {host} sin commit fijo"
+  supply-chain.evidence_missing:
+    one: "{count} paquete sin hash"
+    other: "{count} paquetes sin hash"
+  supply-chain.evidence_scripts:
+    one: "{count} paquete ejecuta un script al instalar: {names}"
+    other: "{count} paquetes ejecutan un script al instalar: {names}"
+  supply-chain.evidence_scripts_more:
+    one: "{count} paquete ejecuta un script al instalar: {names} y {rest} más"
+    other: "{count} paquetes ejecutan un script al instalar: {names} y {rest} más"
+  supply-chain.evidence_own_scripts: "este package.json ejecuta al instalar: {names}"
+  supply-chain.evidence_repo_insecure: "repositorio {host} por una conexión sin cifrado"
+  supply-chain.evidence_repo_insecure_unnamed: "un repositorio que permite un protocolo inseguro"
+  supply-chain.evidence_repo_unknown: "repositorio {host}"
+  supply-chain.evidence_wrapper_insecure: "distribución de Gradle de {host} por una conexión sin cifrado"
+  supply-chain.evidence_wrapper_no_sha: "distribución de {host} sin un distributionSha256Sum válido"
+  supply-chain.evidence_wrapper_no_sha_local: "distribución sin un distributionSha256Sum válido"
+  supply-chain.evidence_wrapper_host: "distribución de Gradle de {host}"
+  supply-chain.unreadable: "el archivo no se pudo leer"
+  supply-chain.too_large: "el archivo supera el límite de lectura"
+  supply-chain.invalid_lockfile: "el archivo no tiene un formato de lockfile que esta comprobación lea"
+  supply-chain.unsupported_version: "esta versión de lockfile no se lee"
+  supply-chain.no_reader: "repo-guard no comprueba orígenes ni hashes en este tipo de archivo"
+  supply-chain.unknown_host:
+    one: "{count} dependencia cuyo host de origen no se pudo leer"
+    other: "{count} dependencias cuyo host de origen no se pudo leer"
+  supply-chain.include_not_read: "incluido por un requirements, pero su nombre no es uno que esta comprobación lea"
+  supply-chain.include_unresolved: "incluye un archivo que no está en el árbol de trabajo"
+  supply-chain.gradle_url_unknown: "la dirección del repositorio no es un literal"
+  supply-chain.gradle_too_complex: "el script es demasiado complejo para analizarlo"
+  supply-chain.wrapper_without_url: "el archivo no tiene distributionUrl"
+  supply-chain.wrapper_unknown_host: "el host de la distributionUrl no se pudo leer"
+  supply-chain.invalid_package_json: "el package.json no es un JSON válido"
+  supply-chain.pnpm_scripts_unknown: "pnpm 9 y posteriores no registran en el lockfile qué paquetes ejecutan scripts de instalación"
+  supply-chain.too_many_findings:
+    one: "{count} hallazgo más de esta regla no se listó"
+    other: "{count} hallazgos más de esta regla no se listaron"
+  supply-chain.fix_read_by_hand: "compruebe a mano de dónde vienen sus dependencias y si se verifican"
+  supply-chain.fix_lockfile: "genérelo de nuevo con una versión actual del gestor de paquetes, o compruébelo a mano"
+  supply-chain.fix_gradle: "escriba la dirección como literal, o compruebe a mano adónde apunta"
+  supply-chain.fix_include: "póngale un nombre con `requirements` terminado en .txt, o compruébelo a mano"
