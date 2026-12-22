@@ -696,6 +696,7 @@ pub fn planejar(arquivos: &[String], ler: &dyn Fn(&str) -> Option<Vec<u8>>) -> P
     // (pasta, gerenciador) dos lockfiles que travam manifestos; pastas com requirements fixado.
     let mut travas: BTreeSet<(&str, Gerenciador)> = BTreeSet::new();
     let mut pastas_requirements: BTreeSet<&str> = BTreeSet::new();
+    let mut incluidos_fora: BTreeSet<String> = BTreeSet::new();
     let mut pastas_locks_gradle: BTreeSet<&str> = BTreeSet::new();
     // (caminho, gerenciador) de cada manifesto, na ordem da lista.
     let mut manifestos: Vec<(&str, Gerenciador)> = Vec::new();
@@ -752,6 +753,14 @@ pub fn planejar(arquivos: &[String], ler: &dyn Fn(&str) -> Option<Vec<u8>>) -> P
                     if tem_requisito {
                         pastas_requirements.insert(pasta(caminho));
                     }
+                    // O OSV-Scanner recebe só os arquivos que lê pelo nome: um incluído com outro nome
+                    // (`-r deps.txt`) não vai, e os requisitos dele não são checados.
+                    incluidos_fora.extend(visitados.into_iter().filter(|c| {
+                        !e_requirements(c)
+                            && ler(c).is_none_or(|b| {
+                                ler_requisitos(&String::from_utf8_lossy(&b)).quantos > 0
+                            })
+                    }));
                 }
                 Fixado::Nao => plano.nao_verificados.push(nao_verificado(
                     caminho,
@@ -766,6 +775,13 @@ pub fn planejar(arquivos: &[String], ler: &dyn Fn(&str) -> Option<Vec<u8>>) -> P
         }
     }
 
+    for caminho in &incluidos_fora {
+        plano.nao_verificados.push(nao_verificado(
+            caminho,
+            msg::dependencies_lockfile_not_read(),
+            msg::dependencies_fix_lockfile_not_read(),
+        ));
+    }
     for (caminho, gerenciador) in manifestos {
         if !travado(caminho, gerenciador, &travas, &pastas_requirements)
             && !gradle_so_plugins_travado(caminho, &existentes, ler)

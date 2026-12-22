@@ -145,7 +145,11 @@ fn requirements_fixado_vai() {
             ("base.txt", "six==1.16.0\n"),
         ],
     );
-    assert!(p.nao_verificados.is_empty(), "{:?}", nvs(&p));
+    // O incluído não chega ao OSV-Scanner (o nome não tem `requirements`): não verificado.
+    assert_eq!(
+        nvs(&p),
+        [("base.txt".to_string(), "dependencies.lockfile_not_read")]
+    );
     assert_eq!(levados(&p), vec![("requirements.txt".to_string(), "PyPI")]);
     assert_eq!(p.ecossistemas.iter().copied().collect::<Vec<_>>(), ["PyPI"]);
 }
@@ -193,7 +197,12 @@ fn requirements_incluido_fixado_relativo_ao_arquivo_e_com_ciclo() {
             ("svc/extra.txt", "-r requirements.txt\nidna==3.7\n"),
         ],
     );
-    assert!(p.nao_verificados.is_empty(), "{:?}", nvs(&p));
+    // Fixados, mas o OSV-Scanner não os recebe: o nome não tem `requirements`.
+    assert_eq!(
+        nvs(&p),
+        ["common/pins.txt", "svc/extra.txt"]
+            .map(|c| (c.to_string(), "dependencies.lockfile_not_read"))
+    );
     assert_eq!(
         levados(&p),
         vec![("svc/requirements.txt".to_string(), "PyPI")]
@@ -228,7 +237,11 @@ fn requirements_vazio_ou_so_com_include_vai_mas_nao_trava_manifesto() {
             ("base.txt", "six==1.0\n"),
         ],
     );
-    assert!(p.nao_verificados.is_empty(), "{:?}", nvs(&p));
+    // O incluído não chega ao OSV-Scanner (o nome não tem `requirements`): não verificado.
+    assert_eq!(
+        nvs(&p),
+        [("base.txt".to_string(), "dependencies.lockfile_not_read")]
+    );
 }
 
 #[test]

@@ -821,7 +821,7 @@ cargo test --locked
 - 在 Unix 上，每个工具都在自己的进程组中运行，因此对 repo-guard 按 Ctrl+C 不会传到工具的进程：它们会继续运行，直到自行结束。
 - OSV 服务器没有为其数据库 zip 发布签名或校验和。`doctor` 只检查每个 zip 能否打开、每个条目能否通过 CRC32，因此只能发现损坏的下载，发现不了篡改。
 - 只扫描数据库所含 8 个生态的锁文件。其他生态（Conan、Pub、Hex 等）的锁文件会在覆盖范围中列为未扫描。
-- 在所在文件夹或上级文件夹中没有锁文件的清单（`package.json`、`pyproject.toml`、`Cargo.toml`、`Gemfile`、`composer.json`、`build.gradle`、`*.csproj`，或只有 `gradle/libs.versions.toml`）会显示为 `not_verified` 并附带说明。它绝不会是 `ok`，也绝不会按版本范围的最低版本去猜。此外，只声明插件的 `build.gradle` 或 `build.gradle.kts`（在 `buildscript { }` 和 `subprojects { }` 之外没有 `dependencies` 块），如果同一文件夹中有 `buildscript-gradle.lockfile`，就算已锁定。
+- 在所在文件夹或上级文件夹中没有锁文件的清单（`package.json`、`pyproject.toml`、`Cargo.toml`、`Gemfile`、`composer.json`、`build.gradle`、`*.csproj`、`*.fsproj`、`*.vbproj`，或只有 `gradle/libs.versions.toml`）会显示为 `not_verified` 并附带说明。它绝不会是 `ok`，也绝不会按版本范围的最低版本去猜。此外，只声明插件的 `build.gradle` 或 `build.gradle.kts`（在 `buildscript { }` 和 `subprojects { }` 之外没有 `dependencies` 块），如果同一文件夹中有 `buildscript-gradle.lockfile`，就算已锁定。
 - requirements 文件只有在每个依赖都用 `==` 固定时才会被扫描。带有 `-r` 或 `-c` 引用时，只有被引用的仓库内文件也全部固定，才算固定（引用链上限为深度 32 和 1000 个文件）。否则该文件不会发送给 OSV-Scanner，并显示为未验证。OSV-Scanner 只读取文件名中 `requirements` 和 `.txt` 都是小写的 requirements 文件，因此像 `Requirements.txt` 这样的文件也不会发送，并显示为未验证。
 - repo-guard 无法交给 OSV-Scanner 的锁文件（超过 5,000,000 字节、符号链接、无法读取或文件名不可移植），以及 OSV-Scanner 收到但没有读取的锁文件，都会显示为未验证，绝不会是 `ok`。OSV-Scanner 读取后没有找到任何包的锁文件会列在覆盖范围中。当 OSV-Scanner 以退出码 1 结束并写出 repo-guard 无法识别的错误行时，该连接器同样会部分未验证。
 - 从 `pom.xml` 中只读取带字面版本号的直接依赖，该文件会列在覆盖范围中。
