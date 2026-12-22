@@ -30,8 +30,13 @@ fn id_da_regra(regra: Regra) -> &'static str {
     }
 }
 
+/// (regra, arquivo, linha, caractere, quantidade) de um achado.
+type Chave = (&'static str, String, u32, &'static str, u32);
+
 #[derive(Default)]
 struct Acumulador {
+    /// Achados da árvore, inclusive os que passaram do limite da regra.
+    da_arvore: HashSet<Chave>,
     criticas: Vec<Critica>,
     por_regra: BTreeMap<&'static str, usize>,
     excedente: BTreeMap<&'static str, u64>,
@@ -43,6 +48,15 @@ impl Acumulador {
     fn texto(&mut self, texto: &str, local: &Local) {
         for a in detectar(texto) {
             let regra = id_da_regra(a.regra);
+            // Com `core.autocrlf`, o índice (LF) e o disco (CRLF) diferem nos bytes e não no achado.
+            if let Some(arquivo) = &local.arquivo {
+                let chave = (regra, arquivo.clone(), a.linha, a.caractere, a.quantidade);
+                if local.grupo != Grupo::Historico {
+                    self.da_arvore.insert(chave);
+                } else if self.da_arvore.contains(&chave) {
+                    continue;
+                }
+            }
             let n = self.por_regra.entry(regra).or_default();
             if *n >= LIMITE_POR_REGRA {
                 *self.excedente.entry(regra).or_default() += 1;

@@ -437,3 +437,45 @@ fn nulo_tardio_fora_de_utf8_e_binario() {
     assert_eq!(s.cobertura.itens_varridos, 1);
     assert!(s.cobertura.fora.is_empty());
 }
+
+/// Como o checkout com `core.autocrlf=true`: o índice em LF, o disco em CRLF.
+fn indice_lf_disco_crlf(r: &RepoTeste, arquivo: &str, indice: &str, disco: &str) {
+    r.escrever(arquivo, indice);
+    r.git(&["add", arquivo]);
+    r.escrever(arquivo, disco.replace('\n', "\r\n"));
+}
+
+#[test]
+fn achado_do_indice_igual_ao_do_disco_nao_se_repete() {
+    let r = RepoTeste::novo();
+    let texto = "um\n// \u{202E}\n";
+    indice_lf_disco_crlf(&r, "a.rs", texto, texto);
+    let s = rodar(&r);
+    assert_eq!(s.criticas.len(), 1, "{:?}", s.criticas);
+    assert!(do_indice(&s).is_empty());
+}
+
+#[test]
+fn achado_do_indice_diferente_do_disco_fica() {
+    let r = RepoTeste::novo();
+    indice_lf_disco_crlf(&r, "a.rs", "// \u{202E}\u{202C}\n", "// \u{202E}\n");
+    let s = rodar(&r);
+    assert_eq!(s.criticas.len(), 2, "{:?}", s.criticas);
+    assert_eq!(do_indice(&s).len(), 1);
+}
+
+#[test]
+fn repetido_do_indice_nao_conta_no_excedente() {
+    let r = RepoTeste::novo();
+    for i in 0..201 {
+        indice_lf_disco_crlf(&r, &format!("a{i}.txt"), "x\u{200B}\n", "x\u{200B}\n");
+    }
+    let s = rodar(&r);
+    assert_eq!(s.criticas.len(), 200);
+    assert!(do_indice(&s).is_empty());
+    assert_eq!(s.conferir_a_mao.len(), 1, "{:?}", s.conferir_a_mao);
+    assert_eq!(
+        s.conferir_a_mao[0].motivo,
+        repoguard::i18n::msg::hidden_text_too_many_findings(1)
+    );
+}
