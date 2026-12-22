@@ -1,23 +1,27 @@
 //! Validador `metadata` (§4.4, `metadados`): GPS, autor, serial de aparelho e caminho local nos metadados
-//! de `.png`, `.jpg`, `.jpeg`, `.webp` e `.pdf`, na árvore e nos blobs do histórico.
+//! de imagens (`.png`, `.jpg`, `.jpeg`, `.webp`, `.heic`, `.heif`, `.avif`), vídeos e áudios (`.mp4`,
+//! `.m4v`, `.mov`, `.m4a`) e PDF, na árvore e nos blobs do histórico. Ponteiro do Git LFS vale como
+//! lido quando o conteúdo que ele descreve está na pasta e foi lido.
 //!
 //! Só os metadados são lidos (`formatos`); nenhum valor sai daqui: a evidência é mascarada pelo tipo e
 //! o SHA-256 do valor serve só para deduplicar em memória. Em público, imagens em `docs/` ou ligadas
 //! pelo README da raiz geram um lembrete em `conferir_a_mao` para olhar o que aparece na tela.
 
+mod bmff;
 pub mod formatos;
 
-use crate::escopo::{Escopo, EstadoHistorico};
+use crate::escopo::{Escopo, EstadoHistorico, LIMITE_BLOB_BYTES};
 use crate::i18n::{Msg, msg};
 use crate::modelo::{
     Cobertura, ConferirAMao, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Texto,
     Visibilidade,
 };
 use crate::validador::{Contexto, SaidaValidador, Validador};
-use formatos::{Falha, Tipo, formato, ler};
+use formatos::{Achado, Falha, Formato, Tipo, formato, ler, ler_fluxo};
 use regex::Regex;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::ops::ControlFlow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::LazyLock;
@@ -27,6 +31,8 @@ const REGRA_GPS: &str = "metadata.gps";
 const REGRA_AUTOR: &str = "metadata.author-serial-or-path";
 const LIMITE_POR_REGRA: usize = 200;
 const LIMITE_LEMBRETES: usize = 50;
+/// Maior blob aceito como ponteiro do Git LFS.
+const LIMITE_PONTEIRO: u64 = 1024;
 
 pub struct Metadados;
 
@@ -36,6 +42,7 @@ fn regra_e_tipo(t: Tipo) -> (&'static str, &'static str) {
         Tipo::Autor => (REGRA_AUTOR, "author"),
         Tipo::Serial => (REGRA_AUTOR, "serial"),
         Tipo::Caminho => (REGRA_AUTOR, "user-path"),
+        Tipo::Aparelho => (REGRA_AUTOR, "device"),
     }
 }
 
@@ -50,28 +57,181 @@ struct Acumulador {
     da_arvore: HashSet<(&'static str, String)>,
     itens_varridos: u64,
     fora: Vec<ItemFora>,
+    /// Ponteiros do LFS cujo conteúdo não foi lido.
+    ponteiros: Vec<ItemFora>,
+    lfs: ConteudoLfs,
+}
+
+/// O que um ponteiro do Git LFS descreve.
+struct Ponteiro {
+    sha256: [u8; 32],
+    tamanho: u64,
+}
+
+fn ponteiro_lfs(bytes: &[u8]) -> Option<Ponteiro> {
+    if bytes.len() as u64 > LIMITE_PONTEIRO {
+        return None;
+    }
+    let mut linhas = std::str::from_utf8(bytes).ok()?.lines();
+    if linhas.next()? != "version https://git-lfs.github.com/spec/v1" {
+        return None;
+    }
+    let (mut sha256, mut tamanho) = (None, None);
+    for l in linhas {
+        if let Some(h) = l.strip_prefix("oid sha256:") {
+            if h.len() != 64 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
+            let mut v = [0u8; 32];
+            for (i, b) in v.iter_mut().enumerate() {
+                *b = u8::from_str_radix(h.get(2 * i..2 * i + 2)?, 16).ok()?;
+            }
+            sha256 = Some(v);
+        } else if let Some(n) = l.strip_prefix("size ") {
+            tamanho = n.parse().ok();
+        }
+    }
+    Some(Ponteiro {
+        sha256: sha256?,
+        tamanho: tamanho?,
+    })
+}
+
+/// Arquivos da pasta lidos sem falha, por formato e tamanho. O SHA-256 só é calculado quando um
+/// ponteiro tem o mesmo tamanho, uma vez por arquivo.
+#[derive(Default)]
+struct ConteudoLfs {
+    por_calcular: HashMap<(Formato, u64), Vec<String>>,
+    calculados: HashMap<(Formato, u64), HashSet<[u8; 32]>>,
+}
+
+impl ConteudoLfs {
+    fn cobre(&mut self, escopo: &Escopo, f: Formato, p: &Ponteiro) -> bool {
+        let chave = (f, p.tamanho);
+        let calculados = self.calculados.entry(chave).or_default();
+        for caminho in self.por_calcular.remove(&chave).unwrap_or_default() {
+            calculados.extend(sha256_do_arquivo(escopo, &caminho, p.tamanho));
+        }
+        calculados.contains(&p.sha256)
+    }
+}
+
+fn sha256_do_arquivo(escopo: &Escopo, caminho: &str, tamanho: u64) -> Option<[u8; 32]> {
+    let (mut arquivo, atual) = escopo.abrir(caminho)?;
+    if atual != tamanho {
+        return None;
+    }
+    let mut hash = Sha256::new();
+    let mut bloco = vec![0; 64 << 10];
+    loop {
+        match arquivo.read(&mut bloco).ok()? {
+            0 => return Some(hash.finalize().into()),
+            n => hash.update(&bloco[..n]),
+        }
+    }
 }
 
 impl Acumulador {
-    /// Lê um arquivo ou blob, se a extensão for de um formato conhecido.
-    fn arquivo(&mut self, caminho: &str, bytes: &[u8], local: Local, o_que: String) {
+    fn nao_lido(&mut self, o_que: String, motivo: Msg) {
+        self.fora.push(ItemFora {
+            o_que: Texto::literal(o_que),
+            motivo,
+        });
+    }
+
+    fn ponteiro_sem_conteudo(&mut self, o_que: String) {
+        self.ponteiros.push(ItemFora {
+            o_que: Texto::literal(o_que),
+            motivo: msg::metadata_lfs_pointer(),
+        });
+    }
+
+    /// Lê um blob do histórico, se a extensão for de um formato conhecido.
+    fn blob(&mut self, escopo: &Escopo, caminho: &str, bytes: &[u8], local: Local, o_que: String) {
         self.itens_varridos += 1;
         let Some(f) = formato(caminho) else {
             return;
         };
+        if let Some(p) = ponteiro_lfs(bytes) {
+            if !self.lfs.cobre(escopo, f, &p) {
+                self.ponteiro_sem_conteudo(o_que);
+            }
+            return;
+        }
         // Defesa extra: um pânico num leitor vira item não lido, não derruba o validador.
         let lido =
             catch_unwind(AssertUnwindSafe(|| ler(f, bytes))).unwrap_or(Err(Falha::Malformado));
+        self.registrar(caminho, lido, local, o_que);
+    }
+
+    /// Lê um arquivo da pasta, de formato conhecido, sem carregar o vídeo inteiro.
+    fn arquivo(&mut self, escopo: &Escopo, caminho: &str, f: Formato, local: Local) {
+        let o_que = caminho.to_string();
+        let Some((mut arquivo, tamanho)) = escopo.abrir(caminho) else {
+            self.nao_lido(o_que, msg::coverage_unreadable());
+            return;
+        };
+        if tamanho > f.limite() {
+            self.nao_lido(o_que, msg::coverage_too_large());
+            return;
+        }
+        self.itens_varridos += 1;
+        if tamanho <= LIMITE_PONTEIRO {
+            let mut bytes = Vec::new();
+            if (&mut arquivo)
+                .take(LIMITE_PONTEIRO)
+                .read_to_end(&mut bytes)
+                .and_then(|_| arquivo.seek(SeekFrom::Start(0)))
+                .is_err()
+            {
+                self.nao_lido(o_que, msg::coverage_unreadable());
+                return;
+            }
+            if ponteiro_lfs(&bytes).is_some() {
+                self.ponteiro_sem_conteudo(o_que);
+                return;
+            }
+            let lido = catch_unwind(AssertUnwindSafe(|| {
+                ler_fluxo(f, Cursor::new(&bytes), tamanho)
+            }));
+            self.lido_da_pasta(caminho, f, tamanho, lido, local);
+            return;
+        }
+        let lido = catch_unwind(AssertUnwindSafe(|| ler_fluxo(f, &mut arquivo, tamanho)));
+        self.lido_da_pasta(caminho, f, tamanho, lido, local);
+    }
+
+    fn lido_da_pasta(
+        &mut self,
+        caminho: &str,
+        f: Formato,
+        tamanho: u64,
+        lido: std::thread::Result<Result<Vec<Achado>, Falha>>,
+        local: Local,
+    ) {
+        let lido = lido.unwrap_or(Err(Falha::Malformado));
+        if lido.is_ok() {
+            let mesmos = self.lfs.por_calcular.entry((f, tamanho)).or_default();
+            mesmos.push(caminho.to_string());
+        }
+        self.registrar(caminho, lido, local, caminho.to_string());
+    }
+
+    fn registrar(
+        &mut self,
+        caminho: &str,
+        lido: Result<Vec<Achado>, Falha>,
+        local: Local,
+        o_que: String,
+    ) {
         let achados = match lido {
             Ok(a) => a,
             Err(falha) => {
-                self.fora.push(ItemFora {
-                    o_que: Texto::literal(o_que),
-                    motivo: match falha {
-                        Falha::Malformado => msg::metadata_malformed(),
-                        Falha::NaoSuportado => msg::metadata_unsupported(),
-                    },
-                });
+                let motivo = match falha {
+                    Falha::Malformado => msg::metadata_malformed(),
+                    Falha::NaoSuportado => msg::metadata_unsupported(),
+                };
+                self.nao_lido(o_que, motivo);
                 return;
             }
         };
@@ -120,15 +280,8 @@ fn varrer_arvore(escopo: &Escopo, acc: &mut Acumulador) {
     ];
     for (grupo, caminhos) in grupos {
         for caminho in caminhos {
-            if formato(caminho).is_none() {
+            let Some(f) = formato(caminho) else {
                 acc.itens_varridos += 1;
-                continue;
-            }
-            let Some(bytes) = escopo.ler(caminho) else {
-                acc.fora.push(ItemFora {
-                    o_que: Texto::literal(caminho.clone()),
-                    motivo: msg::coverage_unreadable(),
-                });
                 continue;
             };
             let local = Local {
@@ -137,7 +290,7 @@ fn varrer_arvore(escopo: &Escopo, acc: &mut Acumulador) {
                 linha: None,
                 commit: None,
             };
-            acc.arquivo(caminho, &bytes, local, caminho.clone());
+            acc.arquivo(escopo, caminho, f, local);
         }
     }
 }
@@ -161,7 +314,8 @@ fn varrer_historico(escopo: &Escopo, acc: &mut Acumulador, saida: &mut SaidaVali
         EstadoHistorico::Completo(h) => h,
     };
     acc.fora.extend(h.fora().iter().cloned());
-    let blobs = h.blobs_introduzidos(&mut |b| {
+    let limite = |c: &str| formato(c).map_or(LIMITE_BLOB_BYTES, Formato::limite);
+    let blobs = h.blobs_introduzidos_ate(&limite, &mut |b| {
         let o_que = format!("{}:{}", b.commit, b.caminho);
         let local = Local {
             grupo: Grupo::Historico,
@@ -169,7 +323,7 @@ fn varrer_historico(escopo: &Escopo, acc: &mut Acumulador, saida: &mut SaidaVali
             linha: None,
             commit: Some(b.commit),
         };
-        acc.arquivo(&b.caminho, &b.conteudo, local, o_que);
+        acc.blob(escopo, &b.caminho, &b.conteudo, local, o_que);
         ControlFlow::Continue(())
     });
     match blobs {
@@ -323,6 +477,15 @@ impl Validador for Metadados {
                 motivo: msg::coverage_unreadable(),
                 como_resolver: msg::metadata_fix_unread_items(),
             });
+        }
+        if !acc.ponteiros.is_empty() {
+            saida.nao_verificados.push(NaoVerificado {
+                validador: ID.to_string(),
+                o_que: Texto::Msg(msg::metadata_unread_items(acc.ponteiros.len() as u64)),
+                motivo: msg::metadata_lfs_pointer(),
+                como_resolver: msg::metadata_fix_unread_items(),
+            });
+            acc.fora.append(&mut acc.ponteiros);
         }
         if ctx.visibilidade == Visibilidade::Publica {
             lembretes(&ctx.escopo, &mut saida);

@@ -474,6 +474,15 @@ impl Historico {
         &self,
         f: &mut dyn FnMut(BlobIntroduzido) -> ControlFlow<()>,
     ) -> Result<Vec<ItemFora>, Msg> {
+        self.blobs_introduzidos_ate(&|_| LIMITE_BLOB_BYTES, f)
+    }
+
+    /// Como `blobs_introduzidos`, com o limite de tamanho escolhido por caminho.
+    pub fn blobs_introduzidos_ate(
+        &self,
+        limite: &dyn Fn(&str) -> u64,
+        f: &mut dyn FnMut(BlobIntroduzido) -> ControlFlow<()>,
+    ) -> Result<Vec<ItemFora>, Msg> {
         let repo = self.repo.to_thread_local();
         let mut fora = Vec::new();
         let mut fora_vistos: HashSet<String> = HashSet::new();
@@ -503,8 +512,17 @@ impl Historico {
                         continue;
                     }
                     orcamento.reter(caminho.len())?;
-                    let fluxo =
-                        entregar(&repo, e.id, origem, caminho, &mut fora, &mut fora_vistos, f)?;
+                    let teto = limite(&caminho);
+                    let fluxo = entregar(
+                        &repo,
+                        e.id,
+                        origem,
+                        caminho,
+                        teto,
+                        &mut fora,
+                        &mut fora_vistos,
+                        f,
+                    )?;
                     if fluxo.is_break() {
                         return Ok(ControlFlow::Break(()));
                     }
@@ -524,6 +542,7 @@ impl Historico {
                 *blob,
                 nome,
                 nome.clone(),
+                limite(nome),
                 &mut fora,
                 &mut fora_vistos,
                 f,
@@ -532,7 +551,14 @@ impl Historico {
                 return Ok(fora);
             }
         }
-        self.entregar_preparados(&repo, &mut pares_vistos, &mut fora, &mut fora_vistos, f)?;
+        self.entregar_preparados(
+            &repo,
+            limite,
+            &mut pares_vistos,
+            &mut fora,
+            &mut fora_vistos,
+            f,
+        )?;
         Ok(fora)
     }
 
@@ -546,6 +572,7 @@ impl Historico {
         let mut fora = Vec::new();
         self.entregar_preparados(
             &repo,
+            &|_| LIMITE_BLOB_BYTES,
             &mut HashSet::new(),
             &mut fora,
             &mut HashSet::new(),
@@ -558,6 +585,7 @@ impl Historico {
     fn entregar_preparados(
         &self,
         repo: &gix::Repository,
+        limite: &dyn Fn(&str) -> u64,
         pares_vistos: &mut HashSet<(ObjectId, String)>,
         fora: &mut Vec<ItemFora>,
         fora_vistos: &mut HashSet<String>,
@@ -573,6 +601,7 @@ impl Historico {
                 *blob,
                 ROTULO_INDICE,
                 caminho.clone(),
+                limite(caminho),
                 fora,
                 fora_vistos,
                 f,
@@ -729,11 +758,13 @@ impl Pontas {
 }
 
 /// Lê e entrega um blob, ou registra em `fora` (uma vez por caminho) se ausente ou grande demais.
+#[allow(clippy::too_many_arguments)]
 fn entregar(
     repo: &gix::Repository,
     id: ObjectId,
     commit: &str,
     caminho: String,
+    limite: u64,
     fora: &mut Vec<ItemFora>,
     fora_vistos: &mut HashSet<String>,
     f: &mut dyn FnMut(BlobIntroduzido) -> ControlFlow<()>,
@@ -743,7 +774,7 @@ fn entregar(
         .map_err(msg::history_err_read_blob)?;
     let motivo = match cabecalho {
         None => Some(msg::history_object_missing()),
-        Some(c) if c.size() > LIMITE_BLOB_BYTES => Some(msg::coverage_too_large()),
+        Some(c) if c.size() > limite => Some(msg::coverage_too_large()),
         Some(_) => None,
     };
     if let Some(motivo) = motivo {

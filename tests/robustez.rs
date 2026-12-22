@@ -9,6 +9,7 @@
 mod comum;
 
 use comum::android as a;
+use comum::midia as m;
 use repoguard::conectores::actions::workflow;
 use repoguard::conectores::android_artifact::{artefato, axml, der, manifesto, proto, versao};
 use repoguard::conectores::android_build::gradle;
@@ -653,7 +654,44 @@ fn grupo_metadados() -> Vec<Alvo> {
     pdf.extend(&objetos);
     pdf.extend(b"\nendstream\nendobj\ntrailer\n<< /Info 1 0 R >>\n%%EOF\n");
 
+    let filme = m::video(&[
+        m::pai(
+            b"udta",
+            &[
+                m::texto_udta(b"\xA9xyz", "-23.5505-046.6333/"),
+                m::texto_udta(b"\xA9ART", "Teste"),
+                m::caixa(
+                    b"loci",
+                    b"\0\0\0\0\x15\xC7a\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0",
+                ),
+                m::meta_iso(&[m::pai(b"ilst", &[m::item(b"\xA9mod", "Teste")])]),
+                vec![0; 4],
+            ],
+        ),
+        m::pai(
+            b"trak",
+            &[m::meta_chaves(&[("com.apple.quicktime.make", "Teste")])],
+        ),
+        m::uuid_xmp(XMP),
+    ]);
+    let mov = [
+        m::caixa(b"wide", &[]),
+        m::caixa_64(b"mdat", &[7; 16]),
+        filme.clone(),
+    ]
+    .concat();
+    let itens = [m::item_exif(&exif()), m::item_xmp(XMP)];
+
     vec![
+        alvo("mp4", filme.clone(), |b| metadado(b, "a.mp4")),
+        alvo("mov", mov, |b| metadado(b, "a.mov")),
+        alvo("m4a", filme, |b| metadado(b, "a.m4a")),
+        alvo("heic", m::heif(b"heic", &itens, 0), |b| {
+            metadado(b, "a.heic")
+        }),
+        alvo("avif", m::heif(b"avif", &itens, 1), |b| {
+            metadado(b, "a.avif")
+        }),
         alvo("png", png, |b| metadado(b, "a.png")),
         alvo("jpeg", jpeg, |b| metadado(b, "a.jpg")),
         alvo("webp", webp, |b| metadado(b, "a.webp")),

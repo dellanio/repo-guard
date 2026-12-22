@@ -33,7 +33,8 @@ messages:
     other: "{count} images or PDFs whose metadata could not be read"
   metadata.fix_unread_items: "check the files listed as outside the scan and inspect their metadata by hand (for example with `exiftool`)"
   metadata.malformed: "the file does not follow its format, so its metadata could not be read"
-  metadata.unsupported: "encrypted PDF, unknown compression or a file too large to unpack"
+  metadata.unsupported: "encrypted PDF, unknown compression or method, or a file too large or complex to read"
+  metadata.lfs_pointer: "Git LFS pointer without its content: run `git lfs pull` and scan again; objects of old versions that are not in the folder stay not verified"
   metadata.review_screenshot: "image shown in the README or in docs/: look at it for personal data visible on screen"
   metadata.too_many_screenshots:
     one: "{count} more image in the README or in docs/ to look at"

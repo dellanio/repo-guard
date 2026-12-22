@@ -1,15 +1,18 @@
-//! Leitores mínimos de metadados de PNG, JPEG, WebP e PDF. Só os metadados são lidos: pixels, `IDAT`,
-//! dados de varredura do JPEG e streams de conteúdo ou de imagem do PDF nunca são decodificados.
+//! Leitores mínimos de metadados de PNG, JPEG, WebP e PDF, e a entrada única de todos os formatos
+//! (vídeo, áudio e HEIF ficam em `bmff`). Só os metadados são lidos: pixels, `IDAT`, dados de
+//! varredura do JPEG e streams de conteúdo ou de imagem do PDF nunca são decodificados.
 //!
 //! Todo acesso a byte passa por `get` com limite; um arquivo que não segue o formato vira
 //! `Falha::Malformado` e o que o leitor não sabe abrir (PDF cifrado, filtro desconhecido, limite de
 //! descompressão) vira `Falha::NaoSuportado`. Nenhum dos dois pode entrar em pânico.
 
+use super::bmff;
 use crate::conectores::dados_pessoais::detectores::detectar_binario;
+use crate::escopo::LIMITE_BLOB_BYTES;
 use flate2::read::ZlibDecoder;
 use regex::bytes::Regex;
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
+use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::sync::LazyLock;
 
 /// Limite de bytes descomprimidos por stream ou chunk.
@@ -31,12 +34,38 @@ const LIMITE_REFERENCIAS: usize = 16;
 /// Limite de achados diferentes de um mesmo tipo por arquivo: os primeiros já reprovam o arquivo.
 const LIMITE_ACHADOS_POR_TIPO: usize = 64;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Formato {
     Png,
     Jpeg,
     Webp,
     Pdf,
+    /// MP4, M4V e MOV.
+    Video,
+    /// M4A: artista e autor são da música, não de quem publica.
+    Audio,
+    /// HEIC, HEIF e AVIF.
+    Heif,
+    /// Sem leitor: nenhuma extensão leva a estes três.
+    Ooxml,
+    OpenDocument,
+    Notebook,
+}
+
+impl Formato {
+    /// Tamanho máximo do arquivo que o leitor abre. Mídia e documentos vão até 100 MB, o maior
+    /// arquivo que um push comum aceita.
+    pub fn limite(self) -> u64 {
+        match self {
+            Formato::Png | Formato::Jpeg | Formato::Webp | Formato::Pdf => LIMITE_BLOB_BYTES,
+            Formato::Video
+            | Formato::Audio
+            | Formato::Heif
+            | Formato::Ooxml
+            | Formato::OpenDocument => 100 * 1024 * 1024,
+            Formato::Notebook => 32 * 1024 * 1024,
+        }
+    }
 }
 
 /// O formato pela extensão do nome do arquivo, sem diferenciar maiúsculas.
@@ -51,6 +80,9 @@ pub fn formato(caminho: &str) -> Option<Formato> {
         "jpg" | "jpeg" => Some(Formato::Jpeg),
         "webp" => Some(Formato::Webp),
         "pdf" => Some(Formato::Pdf),
+        "mp4" | "m4v" | "mov" => Some(Formato::Video),
+        "m4a" => Some(Formato::Audio),
+        "heic" | "heif" | "avif" => Some(Formato::Heif),
         _ => None,
     }
 }
@@ -71,6 +103,7 @@ pub enum Tipo {
     Autor,
     Serial,
     Caminho,
+    Aparelho,
 }
 
 /// Um metadado sensível. `valor` serve só para deduplicar (pelo SHA-256) e nunca sai do validador.
@@ -97,14 +130,50 @@ pub fn ler(formato: Formato, bytes: &[u8]) -> Result<Vec<Achado>, Falha> {
         Formato::Jpeg => jpeg(&mut c, bytes)?,
         Formato::Webp => webp(&mut c, bytes)?,
         Formato::Pdf => pdf(&mut c, bytes)?,
+        _ => return ler_fluxo(formato, Cursor::new(bytes), bytes.len() as u64),
     }
     Ok(c.achados)
+}
+
+/// Lê os metadados de um arquivo de `tamanho` bytes. Vídeo, áudio e HEIF são percorridos por saltos;
+/// imagens e PDF são lidos inteiros, dentro do limite do formato.
+pub fn ler_fluxo<R: Read + Seek>(
+    formato: Formato,
+    mut r: R,
+    tamanho: u64,
+) -> Result<Vec<Achado>, Falha> {
+    let limite = formato.limite();
+    if tamanho > limite {
+        return Err(Falha::NaoSuportado);
+    }
+    match formato {
+        Formato::Png | Formato::Jpeg | Formato::Webp | Formato::Pdf => {
+            let mut bytes = Vec::new();
+            r.seek(SeekFrom::Start(0))
+                .and_then(|_| r.take(limite + 1).read_to_end(&mut bytes))
+                .map_err(|_| Falha::Malformado)?;
+            if bytes.len() as u64 > limite {
+                return Err(Falha::NaoSuportado);
+            }
+            ler(formato, &bytes)
+        }
+        Formato::Video | Formato::Audio | Formato::Heif => {
+            let mut c = Coletor::default();
+            bmff::ler(&mut c, r, tamanho)?;
+            if formato == Formato::Audio {
+                c.achados
+                    .retain(|a| matches!(a.tipo, Tipo::Gps | Tipo::Caminho));
+            }
+            Ok(c.achados)
+        }
+        Formato::Ooxml | Formato::OpenDocument | Formato::Notebook => Err(Falha::NaoSuportado),
+    }
 }
 
 // ---- coletor -------------------------------------------------------------------------------------
 
 #[derive(Default)]
-struct Coletor {
+pub(super) struct Coletor {
     achados: Vec<Achado>,
     /// Valores já acusados, por tipo, e quantos há de cada tipo.
     vistos: HashSet<(Tipo, Vec<u8>)>,
@@ -113,7 +182,7 @@ struct Coletor {
     trabalho: u64,
 }
 
-fn aparar(v: &[u8]) -> &[u8] {
+pub(super) fn aparar(v: &[u8]) -> &[u8] {
     let ini = v
         .iter()
         .position(|b| !b.is_ascii_whitespace() && *b != 0)
@@ -126,7 +195,7 @@ fn aparar(v: &[u8]) -> &[u8] {
 }
 
 impl Coletor {
-    fn add(&mut self, tipo: Tipo, valor: &[u8]) {
+    pub(super) fn add(&mut self, tipo: Tipo, valor: &[u8]) {
         let n = self.por_tipo.entry(tipo).or_default();
         if *n >= LIMITE_ACHADOS_POR_TIPO || !self.vistos.insert((tipo, valor.to_vec())) {
             return;
@@ -139,7 +208,7 @@ impl Coletor {
     }
 
     /// Caminhos de usuário em qualquer texto de metadado (detector do `personal-data`).
-    fn caminhos(&mut self, texto: &[u8]) {
+    pub(super) fn caminhos(&mut self, texto: &[u8]) {
         for a in detectar_binario(texto) {
             if let Some(v) = texto.get(a.inicio..a.fim) {
                 self.add(Tipo::Caminho, v);
@@ -148,7 +217,7 @@ impl Coletor {
     }
 
     /// Valor de autor ou serial: acusa se não for vazio, e procura caminhos nele.
-    fn valor(&mut self, tipo: Tipo, valor: &[u8]) {
+    pub(super) fn valor(&mut self, tipo: Tipo, valor: &[u8]) {
         let v = aparar(valor);
         if !v.is_empty() {
             self.add(tipo, v);
@@ -386,7 +455,7 @@ fn exif(c: &mut Coletor, b: &[u8]) -> Result<(), Falha> {
 }
 
 /// EXIF com ou sem o prefixo `Exif\0\0`.
-fn exif_com_prefixo(c: &mut Coletor, b: &[u8]) -> Result<(), Falha> {
+pub(super) fn exif_com_prefixo(c: &mut Coletor, b: &[u8]) -> Result<(), Falha> {
     exif(c, b.strip_prefix(b"Exif\0\0").unwrap_or(b))
 }
 
@@ -432,7 +501,7 @@ fn valores(re: &(Regex, Regex), b: &[u8]) -> Vec<Vec<u8>> {
     v
 }
 
-fn xmp(c: &mut Coletor, b: &[u8]) {
+pub(super) fn xmp(c: &mut Coletor, b: &[u8]) {
     for v in valores(&XMP_GPS, b) {
         if v.iter().any(|x| (b'1'..=b'9').contains(x)) {
             c.add(Tipo::Gps, aparar(&v));
