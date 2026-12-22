@@ -98,6 +98,9 @@ messages:
   supply-chain.stopped_in_file: "o prazo acabou: parte do arquivo não foi lida"
   supply-chain.unknown_dependency: "há uma dependência cuja especificação e versão instalada esta verificação não sabe comparar"
   supply-chain.unknown_options: "define opções de download que esta verificação não entende"
+  supply-chain.evidence_other_name:
+    one: "{count} entrada instala um pacote com outro nome"
+    other: "{count} entradas instalam um pacote com outro nome"
   supply-chain.evidence_other_package:
     one: "{count} entrada de {host} com o endereço de outro pacote"
     other: "{count} entradas de {host} com o endereço de outro pacote"

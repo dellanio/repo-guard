@@ -141,6 +141,9 @@ messages:
   supply-chain.stopped_in_file: "time limit reached: part of the file was not read"
   supply-chain.unknown_dependency: "it has a dependency whose specifier and installed version this check cannot compare"
   supply-chain.unknown_options: "it sets download options that this check does not understand"
+  supply-chain.evidence_other_name:
+    one: "{count} entry installs a package with a different name"
+    other: "{count} entries install a package with a different name"
   supply-chain.evidence_other_package:
     one: "{count} entry from {host} with the address of another package"
     other: "{count} entries from {host} with the address of another package"

@@ -98,6 +98,9 @@ messages:
   supply-chain.stopped_in_file: "se agotó el plazo: parte del archivo no se leyó"
   supply-chain.unknown_dependency: "hay una dependencia cuya especificación y versión instalada esta comprobación no sabe comparar"
   supply-chain.unknown_options: "define opciones de descarga que esta comprobación no entiende"
+  supply-chain.evidence_other_name:
+    one: "{count} entrada instala un paquete con otro nombre"
+    other: "{count} entradas instalan un paquete con otro nombre"
   supply-chain.evidence_other_package:
     one: "{count} entrada de {host} con la dirección de otro paquete"
     other: "{count} entradas de {host} con la dirección de otro paquete"

@@ -1527,3 +1527,31 @@ fn prazo_dentro_do_leitor_do_gradle() {
         "supply-chain.stopped_in_file"
     );
 }
+
+#[test]
+fn outro_pacote_sem_endereco_nao_cita_host() {
+    let uma = |chave: &str| {
+        (
+            chave.to_string(),
+            format!("\"name\":\"mau\",\"integrity\":\"{}\"", sri()),
+        )
+    };
+    let evidencia = |chaves: &[&str]| {
+        let entradas: Vec<(String, String)> = chaves.iter().map(|c| uma(c)).collect();
+        let pares: Vec<(&str, String)> = entradas
+            .iter()
+            .map(|(c, v)| (c.as_str(), v.clone()))
+            .collect();
+        let t = npm("", &pares);
+        let s = rodar(&[(t[0].0, &t[0].1)]);
+        achados(&s)
+    };
+    assert_eq!(
+        evidencia(&["node_modules/a"]),
+        ["unknown-source: 1 entry installs a package with a different name"]
+    );
+    assert_eq!(
+        evidencia(&["node_modules/a", "node_modules/b"]),
+        ["unknown-source: 2 entries install a package with a different name"]
+    );
+}

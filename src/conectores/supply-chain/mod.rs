@@ -279,12 +279,13 @@ impl Acumulador {
             );
         }
         for (host, n) in alheios {
-            self.achado(
-                DESCONHECIDA,
-                onde,
-                None,
-                Evidencia::msg(msg::supply_chain_evidence_other_package(n, host)),
-            );
+            // Sem `resolved` não há host a citar: só o nome diz que é outro pacote.
+            let m = if host == "?" {
+                msg::supply_chain_evidence_other_name(n)
+            } else {
+                msg::supply_chain_evidence_other_package(n, host)
+            };
+            self.achado(DESCONHECIDA, onde, None, Evidencia::msg(m));
         }
         for (host, n) in soltos {
             self.achado(

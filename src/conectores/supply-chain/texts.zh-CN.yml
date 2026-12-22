@@ -86,6 +86,8 @@ messages:
   supply-chain.stopped_in_file: "时间已到：文件的一部分未读取"
   supply-chain.unknown_dependency: "存在本检查无法比较其声明与安装版本的依赖"
   supply-chain.unknown_options: "设置了本检查无法理解的下载选项"
+  supply-chain.evidence_other_name:
+    other: "{count} 个条目安装了名称不同的包"
   supply-chain.evidence_other_package:
     other: "来自 {host} 的 {count} 个条目使用了另一个包的地址"
   supply-chain.too_complex: "该文件包含的值过多，无法分析"
