@@ -171,7 +171,7 @@ Chaque constat a un identifiant de règle, une gravité, une explication (`why`)
 | [`authors`](#authors--auteurs-des-commits-sans-outil-externe) | E-mails personnels des auteurs, committers et taggers des commits | natif | dépôts publics uniquement (`--public`) | 1 |
 | [`ai-traces`](#ai-traces--conversations-avec-une-ia-et-traces-de-session-dagent-sans-outil-externe) | Transcriptions d'IA, enveloppes de prompt, liens de conversation, trailers d'agent | natif | toujours | 9 |
 | [`hidden-text`](#hidden-text--caractères-invisibles-et-bidirectionnels-sans-outil-externe) | Contrôles bidirectionnels, texte caché dans des caractères invisibles et caractères de largeur nulle | natif | toujours | 3 |
-| [`metadata`](#metadata--métadonnées-cachées-dans-les-images-et-les-pdf-sans-outil-externe) | GPS, noms d'auteur et chemins locaux cachés dans les images et les PDF | natif | toujours | 2 |
+| [`metadata`](#metadata--métadonnées-cachées-dans-les-images-les-vidéos-et-les-documents-sans-outil-externe) | GPS, noms d'auteur et chemins locaux cachés dans les images, les vidéos et les documents | natif | toujours | 2 |
 | [`privacy`](#privacy--politique-de-confidentialité-sans-outil-externe) | Politique de confidentialité absente | natif | toujours | 1 |
 | [`android-manifest`](#android-manifest-android-build-android-webview-et-android-pipeline--code-source-android-sans-outil-externe) | `debuggable`, trafic en clair, composants exportés, sauvegarde, permissions dangereuses | natif | pile Android détectée | 6 |
 | [`android-build`](#android-manifest-android-build-android-webview-et-android-pipeline--code-source-android-sans-outil-externe) | Mots de passe de signature dans Gradle, sans minification, `targetSdk` ancien | natif | pile Android détectée | 4 |
@@ -400,9 +400,20 @@ Lit en Rust l'arbre (fichiers suivis et non suivis), le contenu préparé avec `
 | `hidden-text.invisible-payload` | 🟠 | Texte caché dans des caractères d'étiquette ou dans 8 sélecteurs de variante ou plus à la suite. |
 | `hidden-text.zero-width` | 🟡 | U+200B, U+2060 ou U+FEFF au milieu d'un texte, et U+200C ou U+200D entre des lettres latines. |
 
-#### `metadata` : métadonnées cachées dans les images et les PDF (sans outil externe)
+#### `metadata` : métadonnées cachées dans les images, les vidéos et les documents (sans outil externe)
 
-Lit uniquement les métadonnées des fichiers `.png`, `.jpg`, `.jpeg`, `.webp` et `.pdf` de l'arbre et de l'historique (EXIF, XMP, chunks de texte PNG et dictionnaire Info du PDF), jamais les pixels. Les valeurs ne sont jamais affichées : la preuve est un type masqué, comme `[REDACTED:gps]`. Un fichier qui ne suit pas son format, un PDF chiffré ou une compression inconnue sont listés dans la couverture et rendent le connecteur partiellement `not_verified`. Dans les analyses publiques, les images sous `docs/` ou liées depuis le README vont dans `manual_review`, pour rappeler de regarder les captures elles-mêmes.
+Lit uniquement les métadonnées des fichiers ci-dessous, dans l'arbre et dans l'historique, jamais les pixels, le son ni le texte des documents. Les valeurs ne sont jamais affichées : la preuve est un type masqué, comme `[REDACTED:gps]`. Un fichier qui ne suit pas son format, qui est chiffré, ou dont une partie ne peut pas être ouverte par le lecteur ou dépasse une limite de lecture est listé dans la couverture et rend le connecteur partiellement `not_verified`. Dans les analyses publiques, les images sous `docs/` ou liées depuis le README vont dans `manual_review`, pour rappeler de regarder les captures elles-mêmes.
+
+| Fichiers | Ce qui est lu |
+|---|---|
+| `.png`, `.jpg`, `.jpeg`, `.webp` | EXIF, XMP, chunks de texte PNG et chemins locaux dans les autres blocs de métadonnées |
+| `.heic`, `.heif`, `.avif` | EXIF, XMP et la vidéo d'une photo animée stockée dans le fichier |
+| `.mp4`, `.m4v`, `.mov` | Position, auteur, fabricant, modèle et numéro de série de l'appareil, XMP |
+| `.m4a` | Position et chemins locaux seulement : l'artiste est celui de la musique |
+| `.pdf` | Dictionnaire Info, XMP non compressé et streams de métadonnées et d'objets compressés en Flate |
+| Office (`.docx`, `.xlsx`, `.pptx`, `.docm`, `.xlsm`, `.pptm`, `.ppsx`, `.ppsm`, `.dotx`, `.dotm`, `.xltx`, `.xltm`, `.potx`, `.potm`) | Auteurs, société, responsable, auteurs de commentaires et de modifications suivies, chemins dans les liens et les images contenues |
+| OpenDocument (`.odt`, `.ods`, `.odp`, `.odg`, `.ott`, `.ots`, `.otp`) | Auteurs, auteurs de commentaires et de modifications suivies, chemins dans les liens et les images contenues |
+| `.ipynb` (nbformat 4 ou plus récent) | Images et PDF en Base64 dans les sorties et les pièces jointes des cellules, `metadata.authors` et le nom d'utilisateur que Colab enregistre dans `executionInfo` |
 
 | Règle | Gravité | Objectif |
 |---|:---:|---|
@@ -819,7 +830,15 @@ Les tests qui exécutent les vrais outils (Gitleaks, Opengrep, Safe Anything, zi
 - `android-artifact` ne lit que `.apk` et `.aab` (ni `.apks`, ni `.xapk`, ni le fichier de signature v4), n'exécute pas MobSF et n'a pas encore de règle pour les composants exportés. La signature d'un AAB n'est jamais vérifiée cryptographiquement. Quand le manifeste donne `debuggable` ou `allowBackup` comme référence à une ressource, la valeur n'est pas résolue et l'élément est un `not_verified` partiel ; un `allowBackup` absent compte comme activé, comme sur la plateforme.
 - Le contenu qui n'existe que dans l'historique (gros binaires, configuration de client cloud) n'est pas encore évalué et apparaît dans `manual_review`.
 - `sast`, `patterns`, `actions` et la partie code de `secure-defaults` ne regardent que l'arbre de travail (fichiers suivis, et fichiers non suivis que Git n'ignore pas), pas l'historique. `secrets`, `forbidden-files`, `personal-data`, `authors`, `ai-traces` et `metadata` regardent bien l'historique.
-- `metadata` ne lit que PNG, JPEG, WebP et PDF. Dans un PDF, il lit le dictionnaire Info, le XMP non compressé et les streams de métadonnées et d'objets compressés en Flate ; un `/Author` stocké comme objet séparé et les autres formats d'image (HEIC, TIFF, GIF) ne sont pas lus.
+- `metadata` ne lit pas tout ce qui peut porter des métadonnées :
+  - Les fichiers de plus de 5 Mio (PNG, JPEG, WebP, PDF), 100 Mio (vidéo, audio, HEIC, AVIF, documents) ou 32 Mio (notebooks) ne sont pas vérifiés, pas plus que les pointeurs Git LFS sans leur contenu.
+  - Les pistes de télémétrie GoPro et `camm` et les boîtes propres à Canon sortent comme non vérifiées. Les autres pistes de métadonnées temporelles (certaines vidéos d'iPhone) ne sont ni lues ni signalées. Une vidéo ajoutée après la fin d'un JPEG (photo animée) n'est pas lue.
+  - Les anciens fichiers binaires d'Office (`.doc`, `.xls`, `.ppt`), `.xlsb`, les documents incorporés dans des documents, SVG, GIF et TIFF ne sont pas lus.
+  - Dans les notebooks, `metadata.widgets` et les adresses `data:` en Markdown ou HTML ne sont pas lus. Un notebook antérieur à nbformat 4 n'est pas vérifié.
+  - Dans un PDF, une valeur stockée comme objet séparé est suivie jusqu'à 16 fois ; une valeur impossible à suivre laisse le fichier non vérifié.
+  - Dans les documents et les notebooks, les noms d'auteur que les programmes écrivent d'eux-mêmes sont ignorés : `python-docx`, `openpyxl`, `Apache POI`, `Microsoft Office User` et `Unknown Author`.
+  - `personal-data`, `ai-traces` et `hidden-text` ne lisent toujours pas les fichiers de plus de 5 Mio : un tel fichier laisse donc l'analyse `not_verified`, même quand `metadata` l'a lu.
+  - `metadata` s'arrête après 100 secondes, garde ce qu'il a trouvé et signale le reste comme non vérifié.
 - `hidden-text` ne lit que l'arbre de travail, le contenu préparé dans l'index et les messages de commit et de tag annoté : il ne lit ni les fichiers des anciens commits ni les Git Notes, donc un caractère retiré par un commit ultérieur n'est pas signalé. Un fichier binaire (un octet nul dans les 8 premiers Ko, ou n'importe où dans un fichier qui n'est pas en UTF-8 valide ; l'UTF-16 avec BOM est lu) n'est pas vérifié, et les fichiers de plus de 5 Mio sortent comme non vérifiés. Les courtes suites de sélecteurs de variante (jusqu'à 7) et les liants hors des lettres latines ne sont pas signalés : on peut donc encore cacher des données de cette façon.
 - `ai-traces` ne signale une transcription JSON que dans les fichiers de données (`.json`, `.jsonl`, `.log`, `.txt`, `.md` et fichiers sans extension) qui contiennent les deux côtés de la conversation, pour ne pas signaler du code qui appelle une API d'IA. `privacy` reconnaît la section du README à son titre seulement, pas à son contenu.
 - Les fichiers qui configurent les outils ne leur parviennent jamais : `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `osv-scanner.toml`, `zizmor.yml`/`zizmor.yaml` et `actionlint.yml`/`actionlint.yaml`, dans n'importe quel dossier. Un workflow sous `.github/workflows/` fait exception : il n'est jamais retenu, même nommé `zizmor.yml` ou `actionlint.yml`, car zizmor et actionlint tournent avec leur propre configuration désactivée et auditent quand même ce fichier. Chaque fichier retenu est listé dans la couverture (`coverage.tool_config_withheld`), donc un dépôt ne peut pas masquer des constats en embarquant l'un d'eux.

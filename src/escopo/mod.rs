@@ -102,6 +102,15 @@ impl Escopo {
             .flatten()
     }
 
+    /// Abre um arquivo da árvore de trabalho, com o tamanho dele, para quem lê por saltos e escolhe o
+    /// próprio limite. Recusa o mesmo que `ler`, menos o tamanho.
+    pub fn abrir(&self, rel: &str) -> Option<(fs::File, u64)> {
+        if self.links.contains(rel) {
+            return None;
+        }
+        abrir_sem_seguir(&self.raiz, rel).ok().flatten()
+    }
+
     /// Metadados de um caminho da árvore de trabalho sem seguir link simbólico em **nenhum** componente
     /// (`symlink_metadata` em cada um). Um link no último componente volta como link; um link no meio do
     /// caminho, caminho inválido ou metadado ilegível voltam como `Err` com o motivo.
@@ -152,6 +161,26 @@ pub enum ErroLeitura {
 /// `limite` bytes. Ausente (o arquivo ou um diretório do caminho) devolve `Ok(None)`.
 /// `rel` é relativo à raiz, com `/`.
 pub fn ler_sem_seguir(raiz: &Path, rel: &str, limite: u64) -> Result<Option<Vec<u8>>, ErroLeitura> {
+    let Some((arquivo, tamanho)) = abrir_sem_seguir(raiz, rel)? else {
+        return Ok(None);
+    };
+    if tamanho > limite {
+        return Err(ErroLeitura::AcimaDoLimite);
+    }
+    let mut buf = Vec::new();
+    arquivo
+        .take(limite.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(ErroLeitura::Io)?;
+    if buf.len() as u64 > limite {
+        return Err(ErroLeitura::AcimaDoLimite);
+    }
+    Ok(Some(buf))
+}
+
+/// Abre um arquivo comum sem seguir link em nenhum componente e devolve o tamanho dado pelo próprio
+/// arquivo aberto.
+fn abrir_sem_seguir(raiz: &Path, rel: &str) -> Result<Option<(fs::File, u64)>, ErroLeitura> {
     let componentes = componentes_seguros(rel).ok_or(ErroLeitura::CaminhoInvalido)?;
     let mut atual = raiz.to_path_buf();
     let total = componentes.len();
@@ -169,23 +198,13 @@ pub fn ler_sem_seguir(raiz: &Path, rel: &str, limite: u64) -> Result<Option<Vec<
         if !ultimo && !meta.is_dir() {
             return Ok(None);
         }
-        if ultimo && meta.len() > limite {
-            return Err(ErroLeitura::AcimaDoLimite);
-        }
     }
     let arquivo = fs::File::open(&atual).map_err(ErroLeitura::Io)?;
-    if !arquivo.metadata().map_err(ErroLeitura::Io)?.is_file() {
+    let meta = arquivo.metadata().map_err(ErroLeitura::Io)?;
+    if !meta.is_file() {
         return Err(ErroLeitura::Link);
     }
-    let mut buf = Vec::new();
-    arquivo
-        .take(limite.saturating_add(1))
-        .read_to_end(&mut buf)
-        .map_err(ErroLeitura::Io)?;
-    if buf.len() as u64 > limite {
-        return Err(ErroLeitura::AcimaDoLimite);
-    }
-    Ok(Some(buf))
+    Ok(Some((arquivo, meta.len())))
 }
 
 fn metadados_sem_seguir(raiz: &Path, rel: &str) -> Result<fs::Metadata, ErroMetadados> {

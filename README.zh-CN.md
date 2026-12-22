@@ -171,7 +171,7 @@ repoguard 1.0.0 — 档位 standard，可见性：私有
 | [`authors`](#authors提交作者无需外部工具) | 提交作者、提交者和标签创建者的个人电子邮件 | 原生 | 仅公开仓库（`--public`） | 1 |
 | [`ai-traces`](#ai-tracesai-对话与智能体会话痕迹无需外部工具) | AI 对话记录、提示词封装、对话链接、智能体署名行 | 原生 | 始终运行 | 9 |
 | [`hidden-text`](#hidden-text不可见字符与双向字符无需外部工具) | 双向控制字符、藏在不可见字符中的文本和零宽字符 | 原生 | 始终运行 | 3 |
-| [`metadata`](#metadata图片和-pdf-中的隐藏元数据无需外部工具) | 隐藏在图片和 PDF 中的 GPS、作者名和本地路径 | 原生 | 始终运行 | 2 |
+| [`metadata`](#metadata图片视频和文档中的隐藏元数据无需外部工具) | 隐藏在图片、视频和文档中的 GPS、作者名和本地路径 | 原生 | 始终运行 | 2 |
 | [`privacy`](#privacy隐私政策无需外部工具) | 缺少隐私政策 | 原生 | 始终运行 | 1 |
 | [`android-manifest`](#android-manifestandroid-buildandroid-webview-和-android-pipelineandroid-源码无外部工具) | `debuggable`、明文流量、导出的组件、备份、危险权限 | 原生 | 检测到 Android 技术栈 | 6 |
 | [`android-build`](#android-manifestandroid-buildandroid-webview-和-android-pipelineandroid-源码无外部工具) | Gradle 中的签名密码、未启用代码压缩、过旧的 `targetSdk` | 原生 | 检测到 Android 技术栈 | 4 |
@@ -400,9 +400,20 @@ allowed_git_emails:
 | `hidden-text.invisible-payload` | 🟠 | 藏在标签字符或连续 8 个及以上变体选择符中的文本。 |
 | `hidden-text.zero-width` | 🟡 | 文本中间的 U+200B、U+2060 或 U+FEFF，以及拉丁字母之间的 U+200C 或 U+200D。 |
 
-#### `metadata`：图片和 PDF 中的隐藏元数据（无需外部工具）
+#### `metadata`：图片、视频和文档中的隐藏元数据（无需外部工具）
 
-只读取工作树和历史中 `.png`、`.jpg`、`.jpeg`、`.webp` 和 `.pdf` 文件的元数据（EXIF、XMP、PNG 文本块和 PDF 的 Info 字典），从不读取像素。数值从不输出：证据是遮盖后的类型，例如 `[REDACTED:gps]`。不符合格式的文件、加密的 PDF 或未知的压缩方式会列入覆盖范围，并使该连接器部分为 `not_verified`。在公开扫描中，`docs/` 下或 README 链接的图片会进入 `manual_review`，提醒你亲自查看截图。
+只读取工作树和历史中下列文件的元数据，从不读取像素、声音或文档正文。数值从不输出：证据是遮盖后的类型，例如 `[REDACTED:gps]`。不符合格式的文件、加密的文件，以及含有读取器无法打开或超出读取上限部分的文件，会列入覆盖范围，并使该连接器部分为 `not_verified`。在公开扫描中，`docs/` 下或 README 链接的图片会进入 `manual_review`，提醒你亲自查看截图。
+
+| 文件 | 读取内容 |
+|---|---|
+| `.png`、`.jpg`、`.jpeg`、`.webp` | EXIF、XMP、PNG 文本块以及其他元数据块中的本地路径 |
+| `.heic`、`.heif`、`.avif` | EXIF、XMP 以及文件内保存的动态照片视频 |
+| `.mp4`、`.m4v`、`.mov` | 位置、作者、设备厂商、型号和序列号、XMP |
+| `.m4a` | 仅位置和本地路径：艺术家属于音乐本身 |
+| `.pdf` | Info 字典、未压缩的 XMP，以及用 Flate 压缩的元数据流和对象流 |
+| Office（`.docx`、`.xlsx`、`.pptx`、`.docm`、`.xlsm`、`.pptm`、`.ppsx`、`.ppsm`、`.dotx`、`.dotm`、`.xltx`、`.xltm`、`.potx`、`.potm`） | 作者、公司、经理、批注和修订的作者、链接中的路径，以及内部图片 |
+| OpenDocument（`.odt`、`.ods`、`.odp`、`.odg`、`.ott`、`.ots`、`.otp`） | 作者、批注和修订的作者、链接中的路径，以及内部图片 |
+| `.ipynb`（nbformat 4 或更高） | 单元格输出和附件中 Base64 编码的图片和 PDF、`metadata.authors`，以及 Colab 记录在 `executionInfo` 中的用户名 |
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
@@ -819,7 +830,15 @@ cargo test --locked
 - `android-artifact` 只读取 `.apk` 和 `.aab`（不读取 `.apks`、`.xapk` 或 v4 签名文件），不运行 MobSF，目前也没有针对导出组件的规则。AAB 的签名从不进行密码学验证。当清单以资源引用的形式给出 `debuggable` 或 `allowBackup` 时，不解析其值，该项为部分 `not_verified`；缺少 `allowBackup` 时按开启处理，与平台一致。
 - 仅存在于历史中的内容（大型二进制文件、云客户端配置）暂不评估，会显示在 `manual_review` 中。
 - `sast`、`patterns`、`actions` 以及 `secure-defaults` 的代码部分只查看工作树（已跟踪的文件，以及 Git 没有忽略的未跟踪文件），不查看历史。`secrets`、`forbidden-files`、`personal-data`、`authors`、`ai-traces` 和 `metadata` 会查看历史。
-- `metadata` 只读取 PNG、JPEG、WebP 和 PDF。在 PDF 中，它读取 Info 字典、未压缩的 XMP 以及用 Flate 压缩的元数据流和对象流；以独立对象存放的 `/Author` 和其他图片格式（HEIC、TIFF、GIF）不会被读取。
+- `metadata` 并不读取所有可能带有元数据的内容：
+  - 超过 5 MiB（PNG、JPEG、WebP、PDF）、100 MiB（视频、音频、HEIC、AVIF、文档）或 32 MiB（notebook）的文件不做验证，缺少实际内容的 Git LFS 指针同样如此。
+  - GoPro 和 `camm` 遥测轨道以及 Canon 厂商 box 报告为未验证。其他定时元数据轨道（部分 iPhone 视频）不读取，也不报告。附加在 JPEG 结尾之后的视频（动态照片）不读取。
+  - 旧版二进制 Office 文件（`.doc`、`.xls`、`.ppt`）、`.xlsb`、文档中嵌入的文档、SVG、GIF 和 TIFF 不读取。
+  - 在 notebook 中，`metadata.widgets` 以及 Markdown 或 HTML 里的 `data:` URI 不读取。早于 nbformat 4 的 notebook 不做验证。
+  - 在 PDF 中，以独立对象存放的值最多跟踪 16 次；无法跟踪时，该文件视为未验证。
+  - 在文档和 notebook 中，忽略程序自行写入的作者名：`python-docx`、`openpyxl`、`Apache POI`、`Microsoft Office User` 和 `Unknown Author`。
+  - `personal-data`、`ai-traces` 和 `hidden-text` 仍不读取超过 5 MiB 的文件，因此即使 `metadata` 读过该文件，扫描仍为 `not_verified`。
+  - `metadata` 运行 100 秒后停止，保留已发现的内容，并将其余部分报告为未验证。
 - `hidden-text` 只读取工作树、暂存内容以及提交信息和附注标签信息：不读取历史提交中的文件，也不读取 Git Notes，因此在后续提交中删除的字符不会被报告。二进制文件（前 8 KB 中含空字节，或不是有效 UTF-8 的文件中任意位置含空字节；带 BOM 的 UTF-16 会被读取）不做检查，超过 5 MiB 的文件报告为未验证。较短的变体选择符序列（不超过 7 个）以及不在拉丁字母之间的连接符不会被报告，因此仍可能用这种方式隐藏数据。
 - `ai-traces` 只在同时包含对话双方的数据文件（`.json`、`.jsonl`、`.log`、`.txt`、`.md` 以及无扩展名的文件）中报告 JSON 对话记录，因此调用 AI API 的代码不会被标记。`privacy` 只根据标题识别 README 章节，不看其内容。
 - 用于配置工具的文件不会交给这些工具：`.gitignore`、`.semgrepignore`、`.safe-anything-ignore`、`osv-scanner.toml`、`zizmor.yml`/`zizmor.yaml` 和 `actionlint.yml`/`actionlint.yaml`，任何文件夹中的都一样。`.github/workflows/` 下的工作流是例外：即使名为 `zizmor.yml` 或 `actionlint.yml` 也从不扣留，因为 zizmor 和 actionlint 运行时已关闭自身配置，仍会审计这个文件。每个被扣留的文件都会列在覆盖范围中（`coverage.tool_config_withheld`），因此仓库无法靠附带其中之一来隐藏发现。

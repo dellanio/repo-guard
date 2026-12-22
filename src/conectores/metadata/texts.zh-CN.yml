@@ -3,7 +3,7 @@
 metadata.gps:
   title: "元数据中的 GPS 坐标"
   why: "带有 GPS 的照片和文件会泄露你居住或工作的地点。"
-  how_to_fix: "移除元数据（例如使用 `exiftool -all=`）并清理历史记录。"
+  how_to_fix: "移除元数据（图片和视频用 `exiftool -all=`；文档中的图片请替换为不含元数据的副本；notebook 清除单元格输出），并清理历史记录。"
 
 metadata.author-serial-or-path:
   title: "带有作者、序列号或路径的元数据"
@@ -14,10 +14,13 @@ messages:
   metadata.too_many_findings:
     other: "还有 {count} 条该规则的发现未列出"
   metadata.unread_items:
-    other: "{count} 个无法读取元数据的图片或 PDF"
-  metadata.fix_unread_items: "检查列为扫描范围之外的文件，并手动查看其元数据（例如使用 `exiftool`）"
+    other: "{count} 个无法读取元数据的图片、视频、文档或 notebook"
+  metadata.time_up:
+    other: "工作树中有 {count} 个文件以及历史记录未能在时间限制内读取"
+  metadata.fix_unread_items: "检查列为扫描范围之外的文件，并手动查看其元数据：图片和视频用 `exiftool`，文档用相应程序的文档检查器，notebook 查看单元格输出"
   metadata.malformed: "文件不符合其格式，因此无法读取其元数据"
-  metadata.unsupported: "PDF 已加密、压缩方式未知或文件过大无法解压"
+  metadata.unsupported: "PDF 或文档已加密、notebook 为旧格式、压缩方式或方法未知、视频或照片含有遥测轨道或未知 box，或文件过大或过于复杂而无法读取"
+  metadata.lfs_pointer: "Git LFS 指针缺少实际内容：请运行 `git lfs pull` 后重新扫描；文件夹中没有的旧版本对象仍视为未验证"
   metadata.review_screenshot: "README 或 docs/ 中展示的图片：请查看屏幕上是否出现个人数据"
   metadata.too_many_screenshots:
     other: "README 或 docs/ 中还有 {count} 张图片需要查看"

@@ -309,8 +309,9 @@ catalog and `repoguard explain <rule>` prints the full text of any rule, with it
   marker, never the conversation.
 - **Personal data** combines heuristics (tax ids, phone numbers, payment keys, private and Tailscale IPs,
   absolute machine paths, including in source maps and binary strings) with the private denylist.
-- **Metadata** reads EXIF, XMP, PNG text chunks and PDF info, never pixels; public scans add a reminder to look
-  at screenshots under `docs/` and in the README.
+- **Metadata** reads the metadata of images, videos and audio, PDF, Office and OpenDocument files and Jupyter
+  notebooks (including the images inside documents and notebooks), never pixels, sound or document text; public
+  scans add a reminder to look at screenshots under `docs/` and in the README.
 - **Authors** flags commit, committer and tagger e-mails that are not in `allowed_git_emails`.
 - **Licenses** recognizes the project license against SPDX texts embedded in the binary (word-bigram Dice
   coefficient, threshold 0.90) and reads dependency licenses from `package-lock.json`, `npm-shrinkwrap.json`
@@ -483,7 +484,9 @@ The README lists limitations per connector; the ones that shape the design are:
 - **GitHub.** Only `api.github.com` is supported (not GitHub Enterprise Server); the content of issues,
   comments and Actions logs is not scanned.
 - **Artifacts.** `.apk` and `.aab` only. An AAB signature is never verified cryptographically.
-- **Metadata** covers PNG, JPEG, WebP and PDF.
+- **Metadata** covers PNG, JPEG, WebP, HEIC, AVIF, MP4, MOV, M4V, M4A, PDF, OOXML, OpenDocument and Jupyter
+  notebooks. Old binary Office files, SVG, GIF, TIFF, documents embedded in documents and most timed metadata
+  tracks are not read.
 - **Translations** other than English were produced with AI assistance and accept corrections by pull request.
 - **Not a guarantee.** A `safe` verdict means no listed connector found a problem under the chosen profile. It
   does not prove the absence of vulnerabilities.

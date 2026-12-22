@@ -8,7 +8,10 @@
 
 mod comum;
 
+use base64::Engine as _;
 use comum::android as a;
+use comum::documentos as d;
+use comum::midia as m;
 use repoguard::conectores::actions::workflow;
 use repoguard::conectores::android_artifact::{artefato, axml, der, manifesto, proto, versao};
 use repoguard::conectores::android_build::gradle;
@@ -653,7 +656,102 @@ fn grupo_metadados() -> Vec<Alvo> {
     pdf.extend(&objetos);
     pdf.extend(b"\nendstream\nendobj\ntrailer\n<< /Info 1 0 R >>\n%%EOF\n");
 
+    let entrada = m::caixa(b"avc1", &[0; 8]);
+    let stsd = m::caixa(b"stsd", &[&[0, 0, 0, 0, 0, 0, 0, 1][..], &entrada].concat());
+    let sony = b"\0\0\0\0<Device modelName=\"a\" serialNo='1'/><Creator name=\"b\"/>";
+    let filme = m::video(&[
+        m::pai(
+            b"udta",
+            &[
+                m::texto_udta(b"\xA9xyz", "-23.5505-046.6333/"),
+                m::texto_udta(b"\xA9ART", "Teste"),
+                m::caixa(
+                    b"loci",
+                    b"\0\0\0\0\x15\xC7a\0\0\0\x01\0\0\0\x02\0\0\0\0\0\0",
+                ),
+                m::meta_iso(&[m::pai(b"ilst", &[m::item(b"\xA9mod", "Teste")])]),
+                vec![0; 4],
+            ],
+        ),
+        m::pai(
+            b"trak",
+            &[m::meta_chaves(&[("com.apple.quicktime.make", "Teste")])],
+        ),
+        m::uuid_xmp(XMP),
+        m::pai(
+            b"trak",
+            &[m::pai(
+                b"mdia",
+                &[m::pai(b"minf", &[m::pai(b"stbl", &[stsd])])],
+            )],
+        ),
+        m::meta_iso(&[m::caixa(b"xml ", sony)]),
+        m::pai(b"udta", &[m::caixa(b"auth", b"\0\0\0\0\x15\xC7Jo\0")]),
+    ]);
+    let mov = [
+        m::caixa(b"wide", &[]),
+        m::caixa_64(b"mdat", &[7; 16]),
+        filme.clone(),
+    ]
+    .concat();
+    let itens = [m::item_exif(&exif()), m::item_xmp(XMP)];
+    // Foto em movimento: o vídeo vai no `mpvd`, depois da foto.
+    let com_video = [m::heif(b"heic", &itens, 0), m::caixa(b"mpvd", &filme)].concat();
+
+    let casa = ["file:///ho", "me/maria/a"].concat();
+    let rels = format!(
+        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+         <Relationship Type=\"{}\" Target=\"word/document.xml\"/>\
+         <Relationship Type=\"a/metadata/core-properties\" Target=\"docProps/core.xml\"/>\
+         <Relationship Type=\"t\" Target=\"{casa}\"/></Relationships>",
+        d::REL_DOCUMENTO
+    );
+    let core = d::core("Teste", "Outra");
+    let comentarios = d::parte(d::NS_W, "<n:comment n:author=\"Teste\"/>");
+    let docx = d::ooxml(&[
+        ("_rels/.rels", &rels),
+        ("docProps/core.xml", &core),
+        ("word/comments.xml", &comentarios),
+    ]);
+    let autores = d::parte(d::NS_S, "<n:authors><n:author>Teste</n:author></n:authors>");
+    let xlsx = d::ooxml_bytes(
+        &[
+            ("xl/comments1.xml", autores.as_bytes()),
+            ("xl/media/a.png", &png),
+        ],
+        false,
+    );
+    let meta = d::odf_xml("<dc:creator>Teste</dc:creator>");
+    let conteudo = d::odf_xml(&format!("<text:a xlink:href=\"{casa}\">x</text:a>"));
+    let odt = d::odf(&[("meta.xml", &meta), ("content.xml", &conteudo)]);
+
+    // As imagens vão nas saídas e nos anexos, em Base64.
+    let b64 = |b: &[u8]| base64::engine::general_purpose::STANDARD.encode(b);
+    let ipynb = format!(
+        "{{\"cells\":[{{\"outputs\":[{{\"data\":{{\"image/png\":\"{}\",\"image/jpeg\":[\"{}\"]}}}}]}},\
+         {{\"attachments\":{{\"a\":{{\"application/pdf\":\"{}\"}}}}}}],\
+         \"metadata\":{{\"authors\":[{{\"name\":\"Teste\"}}]}},\"nbformat\":4}}",
+        b64(&png),
+        b64(&jpeg),
+        b64(&pdf)
+    )
+    .into_bytes();
+
     vec![
+        alvo("ipynb", ipynb, |b| metadado(b, "a.ipynb")),
+        alvo("mp4", filme.clone(), |b| metadado(b, "a.mp4")),
+        alvo("mov", mov, |b| metadado(b, "a.mov")),
+        alvo("m4a", filme, |b| metadado(b, "a.m4a")),
+        alvo("heic", m::heif(b"heic", &itens, 0), |b| {
+            metadado(b, "a.heic")
+        }),
+        alvo("avif", m::heif(b"avif", &itens, 1), |b| {
+            metadado(b, "a.avif")
+        }),
+        alvo("foto em movimento", com_video, |b| metadado(b, "a.heic")),
+        alvo("docx", docx, |b| metadado(b, "a.docx")),
+        alvo("xlsx", xlsx, |b| metadado(b, "a.xlsx")),
+        alvo("odt", odt, |b| metadado(b, "a.odt")),
         alvo("png", png, |b| metadado(b, "a.png")),
         alvo("jpeg", jpeg, |b| metadado(b, "a.jpg")),
         alvo("webp", webp, |b| metadado(b, "a.webp")),

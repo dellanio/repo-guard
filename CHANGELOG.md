@@ -13,6 +13,13 @@ Changes that matter to people who use repo-guard. The format follows
   differs from the file on disk and in commit and tag messages. The new rules are `hidden-text.bidi-control`
   (high), `hidden-text.invisible-payload` (high) and `hidden-text.zero-width` (medium), so a repository that
   passed before may now fail. Files of past commits and Git Notes are not read.
+- `metadata` now also reads videos and audio (`.mp4`, `.mov`, `.m4v`, `.m4a`), HEIC and AVIF images, Office
+  and OpenDocument files and the images inside Jupyter notebooks, besides PNG, JPEG, WebP and PDF. A
+  repository that passed before may now fail or become not verified.
+
+### Fixed
+
+- A line crafted with very many user paths no longer makes the scan take minutes.
 
 ## [1.1.1] - 2026-12-22
 
