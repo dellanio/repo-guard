@@ -392,3 +392,17 @@ fn muitas_pontes_com_this_nao_releem_o_arquivo() {
     assert!(en(p[2000]).contains("`B`"), "{}", en(p[2000]));
     assert!(tempo.as_secs() < 3, "{tempo:?}");
 }
+
+/// Um objeto diferente em cada ponte: a resolução da classe tem teto por arquivo, e o que passa dele
+/// continua acusado e vai para conferir à mão.
+#[test]
+fn muitos_objetos_distintos_na_ponte_tem_teto() {
+    let pontes: String = (0..1500)
+        .map(|i| format!("    w.§AJI(o{i}, \"a\")\n"))
+        .collect();
+    let codigo = format!("class A {{\n  fun f() {{\n{pontes}  }}\n}}\n");
+    let (s, tempo) = rodar_medindo(&[("app/src/main/java/a/A.kt", &codigo)]);
+    assert_eq!(regras(&s, PONTE).len(), 1500);
+    assert_eq!(s.conferir_a_mao.len(), 1500);
+    assert!(tempo.as_secs() < 3, "{tempo:?}");
+}

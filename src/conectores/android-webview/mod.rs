@@ -112,6 +112,10 @@ struct Fonte {
 /// Até onde os argumentos de uma chamada são lidos.
 const MAX_ARGUMENTOS: usize = 4096;
 
+/// Quantos objetos e quantas classes distintas são resolvidos por arquivo (cada um relê o arquivo). Além
+/// disso a ponte fica não resolvida: continua acusada e vai para conferir à mão.
+const MAX_RESOLUCOES: usize = 64;
+
 /// Janela lida depois de cada ocorrência da palavra-chave de um padrão.
 const JANELA: usize = 256;
 
@@ -333,12 +337,18 @@ impl Execucao<'_> {
                     let n = d.partition_point(|&(fim, _)| fim <= m_start);
                     return n.checked_sub(1).map(|i| d[i].1.clone());
                 }
+                if !classes.contains_key(x) && classes.len() >= MAX_RESOLUCOES {
+                    return None;
+                }
                 classes
                     .entry(x.clone())
                     .or_insert_with(|| classe_do_objeto(a, x))
                     .clone()
             });
             let metodos = classe.as_ref().and_then(|k| {
+                if !metodos_de.contains_key(k) && metodos_de.len() >= MAX_RESOLUCOES {
+                    return None;
+                }
                 metodos_de
                     .entry(k.clone())
                     .or_insert_with(|| {
