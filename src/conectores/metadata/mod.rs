@@ -4,6 +4,9 @@
 //! do Jupyter (`.ipynb`), na árvore e nos blobs do histórico. Ponteiro do Git LFS vale como lido quando o
 //! conteúdo que ele descreve está na pasta e foi lido.
 //!
+//! O conector tem prazo próprio, menor que o do executor: ao vencer, ele para, guarda o que achou e diz o
+//! que ficou de fora. Na árvore, os formatos mais baratos vêm primeiro.
+//!
 //! Só os metadados são lidos (`formatos`); nenhum valor sai daqui: a evidência é mascarada pelo tipo e
 //! o SHA-256 do valor serve só para deduplicar em memória. Em público, imagens em `docs/` ou ligadas
 //! pelo README da raiz geram um lembrete em `conferir_a_mao` para olhar o que aparece na tela.
@@ -28,12 +31,16 @@ use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::ops::ControlFlow;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 const ID: &str = "metadata";
 const REGRA_GPS: &str = "metadata.gps";
 const REGRA_AUTOR: &str = "metadata.author-serial-or-path";
 const LIMITE_POR_REGRA: usize = 200;
 const LIMITE_LEMBRETES: usize = 50;
+/// Prazo do conector, abaixo dos 120 s do executor, que descarta tudo o que um conector achou quando ele
+/// não termina. A folga cobre o arquivo começado um pouco antes do prazo.
+const ORCAMENTO: Duration = Duration::from_secs(100);
 /// Maior blob aceito como ponteiro do Git LFS.
 const LIMITE_PONTEIRO: u64 = 1024;
 
@@ -112,13 +119,23 @@ struct ConteudoLfs {
 }
 
 impl ConteudoLfs {
-    fn cobre(&mut self, escopo: &Escopo, f: Formato, p: &Ponteiro) -> bool {
+    /// Se o conteúdo do ponteiro foi lido; `None` se o prazo venceu antes de dar para saber.
+    fn cobre(
+        &mut self,
+        escopo: &Escopo,
+        f: Formato,
+        p: &Ponteiro,
+        vencido: &dyn Fn() -> bool,
+    ) -> Option<bool> {
         let chave = (f, p.tamanho);
         let calculados = self.calculados.entry(chave).or_default();
         for caminho in self.por_calcular.remove(&chave).unwrap_or_default() {
+            if vencido() {
+                return None;
+            }
             calculados.extend(sha256_do_arquivo(escopo, &caminho, p.tamanho));
         }
-        calculados.contains(&p.sha256)
+        Some(calculados.contains(&p.sha256))
     }
 }
 
@@ -152,17 +169,28 @@ impl Acumulador {
         });
     }
 
-    /// Lê um blob do histórico, se a extensão for de um formato conhecido.
-    fn blob(&mut self, escopo: &Escopo, caminho: &str, bytes: &[u8], local: Local, o_que: String) {
+    /// Lê um blob do histórico, se a extensão for de um formato conhecido. `Break` se o prazo venceu
+    /// no meio.
+    fn blob(
+        &mut self,
+        escopo: &Escopo,
+        caminho: &str,
+        bytes: &[u8],
+        local: Local,
+        o_que: String,
+        vencido: &dyn Fn() -> bool,
+    ) -> ControlFlow<()> {
         self.itens_varridos += 1;
         let Some(f) = formato(caminho) else {
-            return;
+            return ControlFlow::Continue(());
         };
         if let Some(p) = ponteiro_lfs(bytes) {
-            if !self.lfs.cobre(escopo, f, &p) {
-                self.ponteiro_sem_conteudo(o_que);
+            match self.lfs.cobre(escopo, f, &p, vencido) {
+                Some(true) => {}
+                Some(false) => self.ponteiro_sem_conteudo(o_que),
+                None => return ControlFlow::Break(()),
             }
-            return;
+            return ControlFlow::Continue(());
         }
         let lido = protegido(|| match f {
             // Lidos por saltos: o que foi achado antes de uma falha também conta.
@@ -178,6 +206,7 @@ impl Acumulador {
             },
         });
         self.registrar(caminho, lido, local, o_que);
+        ControlFlow::Continue(())
     }
 
     /// Lê um arquivo da pasta, de formato conhecido, sem carregar o vídeo inteiro.
@@ -282,49 +311,80 @@ fn nv_historico(motivo: Msg, como_resolver: Msg) -> NaoVerificado {
     }
 }
 
-fn varrer_arvore(escopo: &Escopo, acc: &mut Acumulador) {
+/// Lê os arquivos da pasta até o prazo vencer e devolve quantos ficaram sem ler.
+fn varrer_arvore(escopo: &Escopo, acc: &mut Acumulador, vencido: &dyn Fn() -> bool) -> u64 {
     let grupos = [
         (Grupo::Rastreado, &escopo.rastreados),
         (Grupo::NaoRastreado, &escopo.nao_rastreados),
     ];
+    let mut fila = Vec::new();
     for (grupo, caminhos) in grupos {
         for caminho in caminhos {
-            let Some(f) = formato(caminho) else {
-                acc.itens_varridos += 1;
-                continue;
-            };
-            let local = Local {
-                grupo,
-                arquivo: Some(caminho.clone()),
-                linha: None,
-                commit: None,
-            };
-            acc.arquivo(escopo, caminho, f, local);
+            match formato(caminho) {
+                Some(f) => fila.push((grupo, caminho, f)),
+                None => acc.itens_varridos += 1,
+            }
         }
     }
+    // Imagens e PDFs, que custam pouco, antes de vídeos, documentos e notebooks: se o prazo vencer, o
+    // que sobra é o caro. A ordem do relatório não depende desta.
+    fila.sort_by_key(|(_, _, f)| {
+        !matches!(
+            f,
+            Formato::Png | Formato::Jpeg | Formato::Webp | Formato::Pdf
+        )
+    });
+    for (i, &(grupo, caminho, f)) in fila.iter().enumerate() {
+        if vencido() {
+            return (fila.len() - i) as u64;
+        }
+        let local = Local {
+            grupo,
+            arquivo: Some(caminho.clone()),
+            linha: None,
+            commit: None,
+        };
+        acc.arquivo(escopo, caminho, f, local);
+    }
+    0
 }
 
-fn varrer_historico(escopo: &Escopo, acc: &mut Acumulador, saida: &mut SaidaValidador) {
+/// Lê os blobs do histórico até o prazo vencer; devolve se ele venceu antes do fim.
+fn varrer_historico(
+    escopo: &Escopo,
+    acc: &mut Acumulador,
+    saida: &mut SaidaValidador,
+    vencido: &dyn Fn() -> bool,
+) -> bool {
     let h = match &escopo.historico {
         EstadoHistorico::Raso => {
             saida.nao_verificados.push(nv_historico(
                 msg::history_shallow(),
                 msg::history_fix_shallow(),
             ));
-            return;
+            return false;
         }
         EstadoHistorico::SemGit => {
             saida.nao_verificados.push(nv_historico(
                 msg::history_no_git(),
                 msg::history_fix_no_git(),
             ));
-            return;
+            return false;
         }
         EstadoHistorico::Completo(h) => h,
     };
     acc.fora.extend(h.fora().iter().cloned());
+    // Vencido aqui, nem o percurso começa.
+    if vencido() {
+        return true;
+    }
+    let mut parado = false;
     let limite = |c: &str| formato(c).map_or(LIMITE_BLOB_BYTES, Formato::limite);
     let blobs = h.blobs_introduzidos_ate(&limite, &mut |b| {
+        if vencido() {
+            parado = true;
+            return ControlFlow::Break(());
+        }
         let o_que = format!("{}:{}", b.commit, b.caminho);
         let local = Local {
             grupo: Grupo::Historico,
@@ -332,8 +392,9 @@ fn varrer_historico(escopo: &Escopo, acc: &mut Acumulador, saida: &mut SaidaVali
             linha: None,
             commit: Some(b.commit),
         };
-        acc.blob(escopo, &b.caminho, &b.conteudo, local, o_que);
-        ControlFlow::Continue(())
+        let fluxo = acc.blob(escopo, &b.caminho, &b.conteudo, local, o_que, vencido);
+        parado |= fluxo.is_break();
+        fluxo
     });
     match blobs {
         // Blobs grandes demais só importam se forem de um formato lido aqui.
@@ -345,6 +406,7 @@ fn varrer_historico(escopo: &Escopo, acc: &mut Acumulador, saida: &mut SaidaVali
             .nao_verificados
             .push(nv_historico(e, msg::history_fix_cause())),
     }
+    parado
 }
 
 // ---- lembrete de prints --------------------------------------------------------------------------
@@ -464,47 +526,67 @@ impl Validador for Metadados {
     }
 
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
-        let mut saida = SaidaValidador::default();
-        let mut acc = Acumulador::default();
-
-        varrer_arvore(&ctx.escopo, &mut acc);
-        varrer_historico(&ctx.escopo, &mut acc, &mut saida);
-
-        for (regra, n) in &acc.excedente {
-            saida.conferir_a_mao.push(ConferirAMao {
-                validador: ID.to_string(),
-                o_que: Texto::literal(*regra),
-                motivo: msg::metadata_too_many_findings(*n),
-                arquivo: None,
-                linha: None,
-            });
-        }
-        if !acc.fora.is_empty() {
-            saida.nao_verificados.push(NaoVerificado {
-                validador: ID.to_string(),
-                o_que: Texto::Msg(msg::metadata_unread_items(acc.fora.len() as u64)),
-                motivo: msg::coverage_unreadable(),
-                como_resolver: msg::metadata_fix_unread_items(),
-            });
-        }
-        if !acc.ponteiros.is_empty() {
-            saida.nao_verificados.push(NaoVerificado {
-                validador: ID.to_string(),
-                o_que: Texto::Msg(msg::metadata_unread_items(acc.ponteiros.len() as u64)),
-                motivo: msg::metadata_lfs_pointer(),
-                como_resolver: msg::metadata_fix_unread_items(),
-            });
-            acc.fora.append(&mut acc.ponteiros);
-        }
-        if ctx.visibilidade == Visibilidade::Publica {
-            lembretes(&ctx.escopo, &mut saida);
-        }
-
-        saida.cobertura = Cobertura {
-            itens_varridos: acc.itens_varridos,
-            fora: acc.fora,
-        };
-        saida.criticas = acc.criticas;
-        Ok(saida)
+        let prazo = Instant::now() + ORCAMENTO;
+        Ok(varrer_com_prazo(ctx, &|| Instant::now() >= prazo))
     }
+}
+
+/// A varredura, que para quando `vencido` responde que o prazo acabou. Ele é conferido antes de cada
+/// arquivo da árvore, de cada blob do histórico e de cada SHA-256 de um conteúdo do Git LFS.
+pub fn varrer_com_prazo(ctx: &Contexto, vencido: &dyn Fn() -> bool) -> SaidaValidador {
+    let mut saida = SaidaValidador::default();
+    let mut acc = Acumulador::default();
+
+    let sem_ler = varrer_arvore(&ctx.escopo, &mut acc, vencido);
+    let parado = varrer_historico(&ctx.escopo, &mut acc, &mut saida, vencido);
+    let fora_do_prazo = if sem_ler > 0 {
+        Some(msg::metadata_time_up(sem_ler))
+    } else {
+        parado.then(msg::scan_history_check_timeout)
+    };
+    if let Some(o_que) = fora_do_prazo {
+        saida.nao_verificados.push(NaoVerificado {
+            validador: ID.to_string(),
+            o_que: Texto::Msg(o_que),
+            motivo: msg::validator_timeout(),
+            como_resolver: msg::scan_materialization_timeout_fix(),
+        });
+    }
+
+    for (regra, n) in &acc.excedente {
+        saida.conferir_a_mao.push(ConferirAMao {
+            validador: ID.to_string(),
+            o_que: Texto::literal(*regra),
+            motivo: msg::metadata_too_many_findings(*n),
+            arquivo: None,
+            linha: None,
+        });
+    }
+    if !acc.fora.is_empty() {
+        saida.nao_verificados.push(NaoVerificado {
+            validador: ID.to_string(),
+            o_que: Texto::Msg(msg::metadata_unread_items(acc.fora.len() as u64)),
+            motivo: msg::coverage_unreadable(),
+            como_resolver: msg::metadata_fix_unread_items(),
+        });
+    }
+    if !acc.ponteiros.is_empty() {
+        saida.nao_verificados.push(NaoVerificado {
+            validador: ID.to_string(),
+            o_que: Texto::Msg(msg::metadata_unread_items(acc.ponteiros.len() as u64)),
+            motivo: msg::metadata_lfs_pointer(),
+            como_resolver: msg::metadata_fix_unread_items(),
+        });
+        acc.fora.append(&mut acc.ponteiros);
+    }
+    if ctx.visibilidade == Visibilidade::Publica {
+        lembretes(&ctx.escopo, &mut saida);
+    }
+
+    saida.cobertura = Cobertura {
+        itens_varridos: acc.itens_varridos,
+        fora: acc.fora,
+    };
+    saida.criticas = acc.criticas;
+    saida
 }

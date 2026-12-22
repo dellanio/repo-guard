@@ -11,6 +11,7 @@ use repoguard::conectores::metadados::formatos::{
 };
 use repoguard::config::ConfigProjeto;
 use repoguard::escopo::montar_escopo;
+use repoguard::i18n::{Idioma, t};
 use repoguard::modelo::{Perfil, Visibilidade};
 use repoguard::stack;
 use repoguard::validador::{Contexto, SaidaValidador, Validador};
@@ -1392,4 +1393,119 @@ fn muitas_relacoes_principais_nao_custam_tempo_quadratico() {
     let inicio = std::time::Instant::now();
     assert_eq!(parcial("a.docx", &v), recusado);
     assert!(inicio.elapsed().as_secs() < 20, "{:?}", inicio.elapsed());
+}
+
+// ---- prazo do conector ---------------------------------------------------------------------------
+
+/// Roda o conector com o prazo vencendo depois de `n` conferências.
+fn com_prazo(r: &RepoTeste, n: usize) -> SaidaValidador {
+    let escopo = montar_escopo(r.caminho(), &[]).unwrap();
+    let ctx = Contexto {
+        stacks: stack::detectar(&escopo),
+        escopo,
+        perfil: Perfil::Padrao,
+        visibilidade: Visibilidade::Privada,
+        config: ConfigProjeto::default(),
+        denylist: None,
+    };
+    let feitas = std::cell::Cell::new(0);
+    repoguard::conectores::metadados::varrer_com_prazo(&ctx, &|| {
+        feitas.set(feitas.get() + 1);
+        feitas.get() > n
+    })
+}
+
+fn achados_de(s: &SaidaValidador) -> Vec<(String, String)> {
+    let mut v: Vec<_> = s
+        .criticas
+        .iter()
+        .map(|c| (c.regra.clone(), c.local.arquivo.clone().unwrap()))
+        .collect();
+    v.sort();
+    v
+}
+
+fn lacunas(s: &SaidaValidador) -> Vec<String> {
+    s.nao_verificados
+        .iter()
+        .map(|n| format!("{} | {}", n.o_que.em(Idioma::En), t(Idioma::En, &n.motivo)))
+        .collect()
+}
+
+#[test]
+fn prazo_vencido_guarda_os_achados_e_le_antes_os_formatos_antigos() {
+    let r = RepoTeste::novo();
+    // Os nomes põem os documentos antes da imagem, em ordem alfabética.
+    r.escrever("a.docx", ooxml(&[("docProps/core.xml", &so_core())]));
+    r.escrever("b.ods", odf(&[("meta.xml", &odf_xml(""))]));
+    r.commit("um");
+    r.escrever("z.jpg", jpeg_gps());
+    let s = com_prazo(&r, 1);
+    assert_eq!(
+        achados_de(&s),
+        [("metadata.gps".to_string(), "z.jpg".to_string())]
+    );
+    assert_eq!(
+        lacunas(&s),
+        [
+            "2 files of the working tree, and the history, not read within the time limit | timed out"
+        ]
+    );
+    assert_eq!(s.cobertura.itens_varridos, 1);
+}
+
+#[test]
+fn prazo_no_historico_guarda_os_achados() {
+    let r = RepoTeste::novo();
+    r.escrever("foto.jpg", jpeg_gps());
+    r.commit("um");
+    r.remover("foto.jpg");
+    r.escrever("a.docx", ooxml(&[("docProps/core.xml", &so_core())]));
+    r.commit("dois");
+    // A árvore e a entrada no histórico passam; o primeiro blob já não.
+    let s = com_prazo(&r, 2);
+    assert_eq!(achados_de(&s).len(), 1, "{:?}", s.criticas);
+    assert_eq!(
+        lacunas(&s),
+        ["history check not finished (timed out) | timed out"]
+    );
+    let inteiro = com_prazo(&r, usize::MAX);
+    assert_eq!(achados_de(&inteiro).len(), 2);
+    assert!(lacunas(&inteiro).is_empty());
+}
+
+#[test]
+fn prazo_em_qualquer_ponto_nao_inventa_nada() {
+    let r = RepoTeste::novo();
+    let foto = jpeg_gps();
+    let sha = {
+        use sha2::Digest as _;
+        sha2::Sha256::digest(&foto)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    };
+    // O histórico guarda o ponteiro do LFS; a pasta, o conteúdo dele.
+    let ponteiro = format!(
+        "version https://git-lfs.github.com/spec/v1\noid sha256:{sha}\nsize {}\n",
+        foto.len()
+    );
+    r.escrever("foto.jpg", ponteiro);
+    r.commit("ponteiro");
+    r.escrever("foto.jpg", &foto);
+    let inteiro = com_prazo(&r, usize::MAX);
+    assert!(lacunas(&inteiro).is_empty(), "{:?}", lacunas(&inteiro));
+    for n in 0..6 {
+        let s = com_prazo(&r, n);
+        let l = lacunas(&s);
+        assert!(!l.iter().any(|x| x.contains("LFS")), "{n}: {l:?}");
+        if l.is_empty() {
+            assert_eq!(achados_de(&s), achados_de(&inteiro), "{n}");
+        } else {
+            assert_eq!(l.len(), 1, "{n}: {l:?}");
+        }
+    }
+    // Uma conferência antes da árvore, uma antes do histórico, uma antes do blob e uma antes do SHA-256.
+    assert_eq!(lacunas(&com_prazo(&r, 3)).len(), 1);
+    assert!(lacunas(&com_prazo(&r, 4)).is_empty());
 }

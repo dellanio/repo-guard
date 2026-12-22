@@ -18,6 +18,9 @@ messages:
   metadata.unread_items:
     one: "{count} image, vidéo, document ou notebook dont les métadonnées n'ont pas pu être lues"
     other: "{count} images, vidéos, documents ou notebooks dont les métadonnées n'ont pas pu être lues"
+  metadata.time_up:
+    one: "{count} fichier de l'arbre de travail, et l'historique, non lu dans le délai"
+    other: "{count} fichiers de l'arbre de travail, et l'historique, non lus dans le délai"
   metadata.fix_unread_items: "vérifiez les fichiers listés comme hors analyse et examinez leurs métadonnées à la main (par exemple avec `exiftool`)"
   metadata.malformed: "le fichier ne suit pas son format, ses métadonnées n'ont donc pas pu être lues"
   metadata.unsupported: "PDF ou document chiffré, notebook dans un ancien format, compression ou méthode inconnue, piste de télémétrie ou boîte inconnue dans une vidéo ou une photo, ou fichier trop gros ou trop complexe pour être lu"

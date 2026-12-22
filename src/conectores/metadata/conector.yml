@@ -31,6 +31,9 @@ messages:
   metadata.unread_items:
     one: "{count} image, video, document or notebook whose metadata could not be read"
     other: "{count} images, videos, documents or notebooks whose metadata could not be read"
+  metadata.time_up:
+    one: "{count} file of the working tree, and the history, not read within the time limit"
+    other: "{count} files of the working tree, and the history, not read within the time limit"
   metadata.fix_unread_items: "check the files listed as outside the scan and inspect their metadata by hand (for example with `exiftool`)"
   metadata.malformed: "the file does not follow its format, so its metadata could not be read"
   metadata.unsupported: "encrypted PDF or document, notebook in an old format, unknown compression or method, camera telemetry track or unknown box in a video or photo, or a file too large or complex to read"
