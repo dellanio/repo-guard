@@ -124,7 +124,10 @@ impl<R: Read + Seek> Leitor<'_, R> {
         if self.lido > LIMITE_LIDO {
             return Err(Falha::NaoSuportado);
         }
-        let mut v = vec![0; usize::try_from(n).map_err(|_| Falha::NaoSuportado)?];
+        // Os vídeos guardados num documento dividem o orçamento dele.
+        let n = usize::try_from(n).map_err(|_| Falha::NaoSuportado)?;
+        self.c.gastar(n)?;
+        let mut v = vec![0; n];
         self.r
             .seek(SeekFrom::Start(pos))
             .and_then(|_| self.r.read_exact(&mut v))

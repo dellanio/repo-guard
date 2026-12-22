@@ -361,7 +361,10 @@ fn caminhos_de_usuario(l: &[u8], base: usize, saida: &mut Vec<Achado>) {
             .skip(1)
             .position(|b| *b == b'/')
             .map_or(0, |p| p + 2)..];
-        let dentro = cobertos.iter().any(|(a, b)| i >= *a && m.end() <= *b);
+        // `cobertos` está em ordem e sem sobreposição: só o último que começa até aqui pode conter.
+        // Percorrer todos custaria o quadrado numa linha cheia de caminhos.
+        let antes = cobertos.partition_point(|(a, _)| *a <= i);
+        let dentro = antes > 0 && m.end() <= cobertos[antes - 1].1;
         if inicio_ok && !dentro && !nome_generico(nome) {
             saida.push(achado(USER_PATH, base + i, base + m.end()));
         }

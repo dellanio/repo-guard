@@ -18,3 +18,4 @@ pub mod texto_utf16;
 pub mod validador;
 pub mod valor_externo;
 pub mod yaml;
+pub mod zip_seguro;

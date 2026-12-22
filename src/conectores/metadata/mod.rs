@@ -1,6 +1,6 @@
 //! Validador `metadata` (§4.4, `metadados`): GPS, autor, serial de aparelho e caminho local nos metadados
 //! de imagens (`.png`, `.jpg`, `.jpeg`, `.webp`, `.heic`, `.heif`, `.avif`), vídeos e áudios (`.mp4`,
-//! `.m4v`, `.mov`, `.m4a`) e PDF, na árvore e nos blobs do histórico. Ponteiro do Git LFS vale como
+//! `.m4v`, `.mov`, `.m4a`), PDF, Office (`.docx`, `.xlsx`, `.pptx` e variantes) e OpenDocument, na árvore e nos blobs do histórico. Ponteiro do Git LFS vale como
 //! lido quando o conteúdo que ele descreve está na pasta e foi lido.
 //!
 //! Só os metadados são lidos (`formatos`); nenhum valor sai daqui: a evidência é mascarada pelo tipo e
@@ -8,6 +8,7 @@
 //! pelo README da raiz geram um lembrete em `conferir_a_mao` para olhar o que aparece na tela.
 
 mod bmff;
+mod documentos;
 pub mod formatos;
 
 use crate::escopo::{Escopo, EstadoHistorico, LIMITE_BLOB_BYTES};
@@ -163,9 +164,11 @@ impl Acumulador {
         }
         let lido = protegido(|| match f {
             // Lidos por saltos: o que foi achado antes de uma falha também conta.
-            Formato::Video | Formato::Audio | Formato::Heif => {
-                ler_parcial(f, Cursor::new(bytes), bytes.len() as u64)
-            }
+            Formato::Video
+            | Formato::Audio
+            | Formato::Heif
+            | Formato::Ooxml
+            | Formato::OpenDocument => ler_parcial(f, Cursor::new(bytes), bytes.len() as u64),
             _ => match ler(f, bytes) {
                 Ok(achados) => (achados, None),
                 Err(falha) => (Vec::new(), Some(falha)),

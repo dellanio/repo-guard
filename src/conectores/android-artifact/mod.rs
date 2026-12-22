@@ -54,6 +54,17 @@ pub enum Falha {
     NaoSuportado(&'static str),
 }
 
+impl From<crate::zip_seguro::ErroZip> for Falha {
+    fn from(e: crate::zip_seguro::ErroZip) -> Falha {
+        use crate::zip_seguro::ErroZip;
+        match e {
+            ErroZip::Malformado(d) => Falha::Malformado(d),
+            ErroZip::Limite(d) => Falha::Limite(d),
+            ErroZip::NaoSuportado(d) => Falha::NaoSuportado(d),
+        }
+    }
+}
+
 impl Falha {
     fn detalhe(self) -> &'static str {
         match self {

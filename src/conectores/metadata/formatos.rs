@@ -1,12 +1,13 @@
 //! Leitores mínimos de metadados de PNG, JPEG, WebP e PDF, e a entrada única de todos os formatos
-//! (vídeo, áudio e HEIF ficam em `bmff`). Só os metadados são lidos: pixels, `IDAT`, dados de
-//! varredura do JPEG e streams de conteúdo ou de imagem do PDF nunca são decodificados.
+//! (vídeo, áudio e HEIF ficam em `bmff`; Office e OpenDocument, em `documentos`). Só os metadados são
+//! lidos: pixels, `IDAT`, dados de varredura do JPEG e streams de conteúdo ou de imagem do PDF nunca são
+//! decodificados.
 //!
 //! Todo acesso a byte passa por `get` com limite; um arquivo que não segue o formato vira
 //! `Falha::Malformado` e o que o leitor não sabe abrir (PDF cifrado, filtro desconhecido, limite de
 //! descompressão) vira `Falha::NaoSuportado`. Nenhum dos dois pode entrar em pânico.
 
-use super::bmff;
+use super::{bmff, documentos};
 use crate::conectores::dados_pessoais::detectores::detectar_binario;
 use crate::escopo::LIMITE_BLOB_BYTES;
 use flate2::read::ZlibDecoder;
@@ -46,9 +47,10 @@ pub enum Formato {
     Audio,
     /// HEIC, HEIF e AVIF.
     Heif,
-    /// Sem leitor: nenhuma extensão leva a estes três.
+    /// Word, Excel e PowerPoint (OOXML).
     Ooxml,
     OpenDocument,
+    /// Sem leitor: nenhuma extensão leva a ele.
     Notebook,
 }
 
@@ -83,6 +85,9 @@ pub fn formato(caminho: &str) -> Option<Formato> {
         "mp4" | "m4v" | "mov" => Some(Formato::Video),
         "m4a" => Some(Formato::Audio),
         "heic" | "heif" | "avif" => Some(Formato::Heif),
+        "docx" | "docm" | "dotx" | "dotm" | "xlsx" | "xlsm" | "xltx" | "xltm" | "pptx" | "pptm"
+        | "potx" | "potm" | "ppsx" | "ppsm" => Some(Formato::Ooxml),
+        "odt" | "ods" | "odp" | "odg" | "ott" | "ots" | "otp" => Some(Formato::OpenDocument),
         _ => None,
     }
 }
@@ -148,8 +153,8 @@ pub fn ler_fluxo<R: Read + Seek>(
     }
 }
 
-/// Como `ler_fluxo`, mas um vídeo, áudio ou HEIF lido só em parte devolve o que foi achado junto com a
-/// falha.
+/// Como `ler_fluxo`, mas um vídeo, áudio, HEIF ou documento lido só em parte devolve o que foi achado
+/// junto com a falha.
 pub fn ler_parcial<R: Read + Seek>(
     formato: Formato,
     r: R,
@@ -165,16 +170,46 @@ pub fn ler_parcial<R: Read + Seek>(
         },
         Formato::Video | Formato::Audio | Formato::Heif => {
             let mut c = Coletor::default();
-            let falha = bmff::ler(&mut c, r, tamanho).err();
-            if formato == Formato::Audio {
-                c.achados
-                    .retain(|a| matches!(a.tipo, Tipo::Gps | Tipo::Caminho));
-            }
+            let falha = midia(&mut c, formato, r, tamanho).err();
             (c.achados, falha)
         }
-        Formato::Ooxml | Formato::OpenDocument | Formato::Notebook => {
-            (Vec::new(), Some(Falha::NaoSuportado))
+        Formato::Ooxml | Formato::OpenDocument => {
+            let mut c = Coletor::default();
+            let falha = documentos::ler_documento(&mut c, formato, r).err();
+            (c.achados, falha)
         }
+        Formato::Notebook => (Vec::new(), Some(Falha::NaoSuportado)),
+    }
+}
+
+/// Vídeo, áudio ou HEIF. No áudio, autor e aparelho são da música, não de quem publica.
+fn midia<R: Read + Seek>(
+    c: &mut Coletor,
+    formato: Formato,
+    r: R,
+    tamanho: u64,
+) -> Result<(), Falha> {
+    let antes = c.achados.len();
+    let lido = bmff::ler(c, r, tamanho);
+    if formato == Formato::Audio {
+        c.manter_desde(antes, |t| matches!(t, Tipo::Gps | Tipo::Caminho));
+    }
+    lido
+}
+
+/// Uma imagem ou mídia guardada dentro de um documento: os mesmos leitores, no coletor do documento,
+/// que assim divide com ela os orçamentos de descompressão e de trabalho.
+pub(super) fn embutido(c: &mut Coletor, formato: Formato, bytes: &[u8]) -> Result<(), Falha> {
+    match formato {
+        Formato::Png => png(c, bytes),
+        Formato::Jpeg => jpeg(c, bytes),
+        Formato::Webp => webp(c, bytes),
+        Formato::Pdf => pdf(c, bytes),
+        Formato::Video | Formato::Audio | Formato::Heif => {
+            midia(c, formato, Cursor::new(bytes), bytes.len() as u64)
+        }
+        // Documento dentro de documento não é aberto.
+        Formato::Ooxml | Formato::OpenDocument | Formato::Notebook => Err(Falha::NaoSuportado),
     }
 }
 
@@ -216,6 +251,20 @@ pub(super) fn aparar(v: &[u8]) -> &[u8] {
 }
 
 impl Coletor {
+    /// Tira, dos achados a partir do `n`-ésimo, os de tipo que não interessa.
+    fn manter_desde(&mut self, n: usize, fica: impl Fn(Tipo) -> bool) {
+        for a in self.achados.split_off(n.min(self.achados.len())) {
+            if fica(a.tipo) {
+                self.achados.push(a);
+            } else {
+                self.vistos.remove(&(a.tipo, a.valor));
+                if let Some(total) = self.por_tipo.get_mut(&a.tipo) {
+                    *total -= 1;
+                }
+            }
+        }
+    }
+
     pub(super) fn add(&mut self, tipo: Tipo, valor: &[u8]) {
         let n = self.por_tipo.entry(tipo).or_default();
         if *n >= LIMITE_ACHADOS_POR_TIPO || !self.vistos.insert((tipo, valor.to_vec())) {
@@ -263,7 +312,7 @@ impl Coletor {
     }
 
     /// Desconta `n` bytes do orçamento de trabalho.
-    fn gastar(&mut self, n: usize) -> Result<(), Falha> {
+    pub(super) fn gastar(&mut self, n: usize) -> Result<(), Falha> {
         self.trabalho = self.trabalho.saturating_add(n as u64);
         if self.trabalho > LIMITE_TRABALHO {
             return Err(Falha::NaoSuportado);

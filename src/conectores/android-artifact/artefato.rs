@@ -3,11 +3,12 @@
 //! teto. Cada parte que não pôde ser lida vira uma falha com o motivo, e o resto continua.
 
 use super::Falha;
-use super::assinatura::{ler_bloco, nomes_do_diretorio};
+use super::assinatura::ler_bloco;
 use super::axml::ler_axml;
 use super::der::{Certificado, certificados_pkcs7, ler_certificado};
 use super::manifesto::{Manifesto, manifesto_de};
 use super::proto::ler_xml_proto;
+use crate::zip_seguro::{ler_entrada, nomes_do_diretorio};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -20,9 +21,7 @@ pub const MAX_MANIFESTO: u64 = 8 << 20;
 /// Maior arquivo de assinatura (`META-INF/*.RSA`).
 pub const MAX_CERTIFICADO: u64 = 1 << 20;
 /// Taxa de compressão acima da qual uma entrada grande é tratada como zip bomb.
-pub const MAX_TAXA: u64 = 200;
-/// Tamanho a partir do qual a taxa de compressão é conferida.
-const TAXA_A_PARTIR_DE: u64 = 1 << 20;
+pub use crate::zip_seguro::MAX_TAXA;
 /// Maior número de arquivos de assinatura v1 lidos.
 const MAX_ASSINATURAS_V1: usize = 8;
 
@@ -168,7 +167,7 @@ pub fn ler<R: Read + Seek>(mut r: R, tamanho: u64, tipo: Tipo) -> Leitura {
             }
         }
         Err(f) => {
-            l.falhas.push((Parte::Arquivo, f));
+            l.falhas.push((Parte::Arquivo, f.into()));
             return l;
         }
     }
@@ -243,7 +242,7 @@ pub fn ler<R: Read + Seek>(mut r: R, tamanho: u64, tipo: Tipo) -> Leitura {
                     Err(f) => l.falhas.push((Parte::Manifesto, f)),
                 }
             }
-            Err(f) => l.falhas.push((Parte::Manifesto, f)),
+            Err(f) => l.falhas.push((Parte::Manifesto, f.into())),
         },
         _ => l
             .falhas
@@ -254,7 +253,10 @@ pub fn ler<R: Read + Seek>(mut r: R, tamanho: u64, tipo: Tipo) -> Leitura {
     let ler_v1 = tipo == Tipo::Aab || (!l.v2 && !l.v3);
     let indices_v1 = if ler_v1 { indices_v1 } else { vec![] };
     for &i in indices_v1.iter().take(MAX_ASSINATURAS_V1) {
-        match ler_entrada(&mut z, i, MAX_CERTIFICADO).and_then(|b| certificados_pkcs7(&b)) {
+        match ler_entrada(&mut z, i, MAX_CERTIFICADO)
+            .map_err(Falha::from)
+            .and_then(|b| certificados_pkcs7(&b))
+        {
             Ok(certs) if certs.is_empty() => l.falhas.push((
                 Parte::Certificado,
                 Falha::Malformado("pkcs7: no certificate"),
@@ -276,31 +278,4 @@ fn e_assinatura_v1(nome: &str) -> bool {
     };
     let n = arquivo.to_ascii_uppercase();
     !arquivo.contains('/') && (n.ends_with(".RSA") || n.ends_with(".DSA") || n.ends_with(".EC"))
-}
-
-/// Lê a entrada `i` inteira, com teto de tamanho e de taxa de compressão.
-fn ler_entrada<R: Read + Seek>(
-    z: &mut zip::ZipArchive<R>,
-    i: usize,
-    limite: u64,
-) -> Result<Vec<u8>, Falha> {
-    let e = z
-        .by_index(i)
-        .map_err(|_| Falha::NaoSuportado("zip: entry compression"))?;
-    let declarado = e.size();
-    let comprimido = e.compressed_size().max(1);
-    if declarado > limite {
-        return Err(Falha::Limite("zip: entry larger than the limit"));
-    }
-    if declarado > TAXA_A_PARTIR_DE && declarado / comprimido > MAX_TAXA {
-        return Err(Falha::Limite("zip: compression ratio"));
-    }
-    let mut v = Vec::new();
-    e.take(limite + 1)
-        .read_to_end(&mut v)
-        .map_err(|_| Falha::Malformado("zip: entry data"))?;
-    if v.len() as u64 > limite {
-        return Err(Falha::Limite("zip: entry larger than the limit"));
-    }
-    Ok(v)
 }

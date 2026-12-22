@@ -9,6 +9,7 @@
 mod comum;
 
 use comum::android as a;
+use comum::documentos as d;
 use comum::midia as m;
 use repoguard::conectores::actions::workflow;
 use repoguard::conectores::android_artifact::{artefato, axml, der, manifesto, proto, versao};
@@ -693,6 +694,34 @@ fn grupo_metadados() -> Vec<Alvo> {
     ]
     .concat();
     let itens = [m::item_exif(&exif()), m::item_xmp(XMP)];
+    // Foto em movimento: o vídeo vai no `mpvd`, depois da foto.
+    let com_video = [m::heif(b"heic", &itens, 0), m::caixa(b"mpvd", &filme)].concat();
+
+    let casa = ["file:///ho", "me/maria/a"].concat();
+    let rels = format!(
+        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+         <Relationship Type=\"a/metadata/core-properties\" Target=\"docProps/core.xml\"/>\
+         <Relationship Type=\"t\" Target=\"{casa}\"/></Relationships>"
+    );
+    let core = d::core("Teste", "Outra");
+    let comentarios = d::parte(d::NS_W, "<n:comment n:author=\"Teste\"/>");
+    let docx = d::ooxml(&[
+        ("_rels/.rels", &rels),
+        ("docProps/core.xml", &core),
+        ("word/comments.xml", &comentarios),
+    ]);
+    let autores = d::parte(d::NS_S, "<n:authors><n:author>Teste</n:author></n:authors>");
+    let xlsx = d::pacote_com(
+        &[
+            ("[Content_Types].xml", b"<Types/>"),
+            ("xl/comments1.xml", autores.as_bytes()),
+            ("xl/media/a.png", &png),
+        ],
+        false,
+    );
+    let meta = d::odf_xml("<dc:creator>Teste</dc:creator>");
+    let conteudo = d::odf_xml(&format!("<text:a xlink:href=\"{casa}\">x</text:a>"));
+    let odt = d::odf(&[("meta.xml", &meta), ("content.xml", &conteudo)]);
 
     vec![
         alvo("mp4", filme.clone(), |b| metadado(b, "a.mp4")),
@@ -704,6 +733,10 @@ fn grupo_metadados() -> Vec<Alvo> {
         alvo("avif", m::heif(b"avif", &itens, 1), |b| {
             metadado(b, "a.avif")
         }),
+        alvo("foto em movimento", com_video, |b| metadado(b, "a.heic")),
+        alvo("docx", docx, |b| metadado(b, "a.docx")),
+        alvo("xlsx", xlsx, |b| metadado(b, "a.xlsx")),
+        alvo("odt", odt, |b| metadado(b, "a.odt")),
         alvo("png", png, |b| metadado(b, "a.png")),
         alvo("jpeg", jpeg, |b| metadado(b, "a.jpg")),
         alvo("webp", webp, |b| metadado(b, "a.webp")),
