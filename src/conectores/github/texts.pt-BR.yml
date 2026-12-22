@@ -81,6 +81,31 @@ github.human-review:
   why: "Sem revisão obrigatória, quem tem escrita mescla sem segunda leitura."
   how_to_fix: "Exija ao menos uma aprovação de PR na regra de proteção da branch."
 
+github.code-scanning-disabled:
+  title: "Sem code scanning ativo"
+  why: "Sem code scanning, falhas que uma análise do código pegaria chegam ao repositório publicado sem aviso."
+  how_to_fix: "Em Settings > Advanced Security, em CodeQL analysis, escolha Set up > Default, ou adicione um workflow de code scanning que rode na branch padrão."
+
+github.deploy-key-write:
+  title: "Chave de deploy com escrita"
+  why: "A chave de deploy não expira e não está ligada a uma pessoa: quem a copiar pode fazer push no repositório."
+  how_to_fix: "Em Settings > Deploy keys, apague a chave e adicione-a de novo sem Allow write access, ou remova-a."
+
+github.insecure-webhook:
+  title: "Webhook inseguro"
+  why: "Por http ou sem verificação TLS, alguém pode ler a entrega no caminho; sem segredo, qualquer um que conheça o endereço pode enviar uma forjada."
+  how_to_fix: "Em Settings > Webhooks, edite o webhook: use uma URL https, mantenha a verificação SSL ligada e defina um segredo que o receptor confira."
+
+github.sha-pinning-not-required:
+  title: "Actions sem exigência de SHA"
+  why: "Uma tag ou branch de uma action pode ser movida para outro código; um SHA de commit completo, não."
+  how_to_fix: "Em Settings > Actions > General, ligue Require actions to be pinned to a full-length commit SHA."
+
+github.outside-collaborators:
+  title: "Colaboradores externos com escrita"
+  why: "Pessoas de fora da organização, ou além do dono num repositório pessoal, podem alterar o código."
+  how_to_fix: "Em Settings > Collaborators (Collaborators & teams em repositório de organização), remova o acesso que não for mais necessário."
+
 github.history-outside-git:
   title: "Histórico fora do Git ficaria exposto"
   why: "Tornar o repositório público expõe issues, PRs, comentários e logs de Actions que o Git não guarda."
@@ -169,3 +194,27 @@ messages:
   github.area_count: "contagem de {endpoint}"
   github.ev_plan_unknown: "repositório privado: o GitHub diz que o plano dele não aplica proteção nem rulesets"
   github.fix_after_publish: "rode `repoguard github check --public` de novo logo depois que o repositório ficar público"
+  github.area_code_scanning: "configuração padrão do code scanning"
+  github.area_code_scanning_analyses: "análises de code scanning da branch {branch}"
+  github.area_languages: "linguagens do repositório"
+  github.area_deploy_keys: "chaves de deploy"
+  github.area_webhooks: "webhooks do repositório"
+  github.area_actions_permissions: "permissões das Actions (fixação por SHA)"
+  github.area_collaborators: "colaboradores com acesso de escrita"
+  github.area_commit_email: "o ajuste Keep my email addresses private da sua conta"
+  github.commit_email_public: "sem ele, merges feitos pelo site podem gravar o seu e-mail pessoal no histórico público; o repo-guard não consegue ler esse ajuste: ligue-o em https://github.com/settings/emails"
+  github.field_unreadable: "a API devolveu {field} num formato que o repo-guard não consegue ler"
+  github.ev_code_scanning_none: "{branch}: configuração padrão não ativada e nenhuma análise de code scanning bem-sucedida nos últimos {days} dias"
+  github.ev_code_scanning_old: "{branch}: configuração padrão não ativada; última análise de code scanning bem-sucedida em {date}"
+  github.ev_deploy_key: "a chave de deploy {id} tem acesso de escrita"
+  github.ev_collaborators: "colaboradores externos com acesso de escrita: {count}"
+  github.ev_collaborators_min: "colaboradores externos com acesso de escrita: pelo menos {count}"
+  github.ev_webhook: "webhook {id}: {reasons}"
+  github.ev_sha_pinning: "sha_pinning_required: false"
+  github.analyses_truncated: "há mais análises do que cabe numa página, e nenhuma das lidas teve sucesso"
+  github.area_deploy_key: "chave de deploy {id}"
+  github.area_webhook: "webhook {id} do repositório"
+  github.sso_required: "o GitHub respondeu {status} em {endpoint}: a organização exige login único (SSO) para este token"
+  github.fix_sso: "autorize o token para a organização (SSO)"
+  github.fix_collaborators: "o usuário do token precisa de acesso de escrita ao repositório; dê a um token fine-grained `Metadata: read`, ou a um token clássico os escopos `repo` e `read:org`; em repositório de organização, o usuário precisa ser membro da organização"
+  github.limit_code_security: "o GitHub só oferece code scanning neste repositório privado com o Code Security, que não está ligado; confira de novo logo depois de publicar"

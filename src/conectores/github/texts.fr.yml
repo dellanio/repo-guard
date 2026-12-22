@@ -81,6 +81,31 @@ github.human-review:
   why: "Sans relecture obligatoire, toute personne avec accès en écriture fusionne sans seconde lecture."
   how_to_fix: "Exigez au moins une approbation de PR dans la règle de protection de la branche."
 
+github.code-scanning-disabled:
+  title: "Aucun code scanning actif"
+  why: "Sans code scanning, des failles qu'une analyse du code détecterait arrivent sans alerte dans le dépôt publié."
+  how_to_fix: "Dans Settings > Advanced Security, sous CodeQL analysis, choisissez Set up > Default, ou ajoutez un workflow code scanning qui s'exécute sur la branche par défaut."
+
+github.deploy-key-write:
+  title: "Clé de déploiement avec accès en écriture"
+  why: "Une clé de déploiement n'expire pas et n'est liée à personne : quiconque la copie peut pousser dans le dépôt."
+  how_to_fix: "Dans Settings > Deploy keys, supprimez la clé et ajoutez-la de nouveau sans Allow write access, ou retirez-la."
+
+github.insecure-webhook:
+  title: "Webhook non sécurisé"
+  why: "En http ou sans vérification TLS, quelqu'un peut lire la livraison en chemin ; sans secret, quiconque connaît l'adresse peut en envoyer une falsifiée."
+  how_to_fix: "Dans Settings > Webhooks, modifiez le webhook : utilisez une URL https, gardez la vérification SSL activée et définissez un secret que le destinataire vérifie."
+
+github.sha-pinning-not-required:
+  title: "Actions sans obligation de SHA"
+  why: "Un tag ou une branche d'une action peut être déplacé vers un autre code ; un SHA de commit complet ne le peut pas."
+  how_to_fix: "Dans Settings > Actions > General, activez Require actions to be pinned to a full-length commit SHA."
+
+github.outside-collaborators:
+  title: "Collaborateurs externes avec accès en écriture"
+  why: "Des personnes extérieures à l'organisation, ou autres que le propriétaire d'un dépôt personnel, peuvent modifier le code."
+  how_to_fix: "Dans Settings > Collaborators (Collaborators & teams pour un dépôt d'organisation), retirez les accès devenus inutiles."
+
 github.history-outside-git:
   title: "L'historique hors de Git serait exposé"
   why: "Rendre le dépôt public expose les issues, PR, commentaires et logs d'Actions que Git ne stocke pas."
@@ -169,3 +194,27 @@ messages:
   github.area_count: "décompte de {endpoint}"
   github.ev_plan_unknown: "dépôt privé : GitHub indique que son offre n'applique ni protection ni rulesets"
   github.fix_after_publish: "relancez `repoguard github check --public` juste après que le dépôt devient public"
+  github.area_code_scanning: "configuration par défaut de code scanning"
+  github.area_code_scanning_analyses: "analyses code scanning de la branche {branch}"
+  github.area_languages: "langages du dépôt"
+  github.area_deploy_keys: "clés de déploiement"
+  github.area_webhooks: "webhooks du dépôt"
+  github.area_actions_permissions: "autorisations des Actions (épinglage par SHA)"
+  github.area_collaborators: "collaborateurs avec accès en écriture"
+  github.area_commit_email: "le réglage Keep my email addresses private de votre compte"
+  github.commit_email_public: "sans lui, les fusions faites sur le site peuvent enregistrer votre adresse personnelle dans l'historique public ; repo-guard ne peut pas lire ce réglage : activez-le sur https://github.com/settings/emails"
+  github.field_unreadable: "l'API a renvoyé {field} sous une forme que repo-guard ne sait pas lire"
+  github.ev_code_scanning_none: "{branch} : configuration par défaut non activée et aucune analyse code scanning réussie au cours des {days} derniers jours"
+  github.ev_code_scanning_old: "{branch} : configuration par défaut non activée ; dernière analyse code scanning réussie le {date}"
+  github.ev_deploy_key: "la clé de déploiement {id} a un accès en écriture"
+  github.ev_collaborators: "collaborateurs externes avec accès en écriture : {count}"
+  github.ev_collaborators_min: "collaborateurs externes avec accès en écriture : au moins {count}"
+  github.ev_webhook: "webhook {id}: {reasons}"
+  github.ev_sha_pinning: "sha_pinning_required: false"
+  github.analyses_truncated: "il y a plus d'analyses que n'en tient une page, et aucune de celles lues n'a réussi"
+  github.area_deploy_key: "clé de déploiement {id}"
+  github.area_webhook: "webhook {id} du dépôt"
+  github.sso_required: "GitHub a répondu {status} sur {endpoint} : l'organisation exige l'authentification unique (SSO) pour ce jeton"
+  github.fix_sso: "autorisez le jeton pour l'organisation (SSO)"
+  github.fix_collaborators: "l'utilisateur du jeton doit avoir un accès en écriture au dépôt ; donnez à un jeton fine-grained `Metadata: read`, ou à un jeton classique les portées `repo` et `read:org` ; sur le dépôt d'une organisation, l'utilisateur doit être membre de l'organisation"
+  github.limit_code_security: "GitHub ne propose le code scanning sur ce dépôt privé qu'avec Code Security, qui n'est pas activé ; revérifiez juste après la publication"

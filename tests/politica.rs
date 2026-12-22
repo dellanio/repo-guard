@@ -1336,3 +1336,34 @@ fn waiver_com_id_scope_e_valido() {
     let w = waiver_escopo(AlcanceWaiver::Repositorio);
     assert!(situacao_waiver(&w, hoje()) == SituacaoWaiver::Valido);
 }
+
+#[test]
+fn so_o_lembrete_do_email_nao_impede_seguro() {
+    let veredito = |validador: &str, motivo: repoguard::i18n::Msg| {
+        let item = repoguard::modelo::ConferirAMao {
+            validador: validador.to_string(),
+            o_que: Texto::Msg(msg::github_area_commit_email()),
+            motivo,
+            arquivo: None,
+            linha: None,
+        };
+        let r = com_mao(validador, item);
+        aval(&r, Perfil::Padrao, Visibilidade::Publica, &cfg()).veredito
+    };
+    assert_eq!(
+        veredito("github", msg::github_commit_email_public()),
+        Veredito::Seguro
+    );
+    for motivo in [
+        msg::github_immutable_unknown(),
+        msg::github_org_runners_unlisted(),
+    ] {
+        assert_eq!(veredito("github", motivo), Veredito::ComRessalvas);
+    }
+    for validador in ["secrets", "supply-chain"] {
+        assert_eq!(
+            veredito(validador, msg::github_immutable_unknown()),
+            Veredito::ComRessalvas
+        );
+    }
+}

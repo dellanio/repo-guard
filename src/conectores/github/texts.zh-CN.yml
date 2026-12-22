@@ -80,6 +80,31 @@ github.human-review:
   why: "没有必需的审查时，任何有写权限的人都可以在没有第二人审阅的情况下合并。"
   how_to_fix: "在分支保护规则中要求至少一个 PR 批准。"
 
+github.code-scanning-disabled:
+  title: "没有启用的 code scanning"
+  why: "没有 code scanning 时，代码分析本可发现的缺陷会毫无提示地进入公开的仓库。"
+  how_to_fix: "在 Settings > Advanced Security 的 CodeQL analysis 处选择 Set up > Default，或添加一个在默认分支上运行的 code scanning 工作流。"
+
+github.deploy-key-write:
+  title: "有写入权限的部署密钥"
+  why: "部署密钥不会过期，也不绑定到某个人：复制到它的人都可以向仓库推送。"
+  how_to_fix: "在 Settings > Deploy keys 中删除该密钥，并在不勾选 Allow write access 的情况下重新添加，或直接移除。"
+
+github.insecure-webhook:
+  title: "不安全的 webhook"
+  why: "使用 http 或不验证 TLS 时，投递内容可能在途中被读取；没有密钥时，任何知道该地址的人都可以发送伪造的投递。"
+  how_to_fix: "在 Settings > Webhooks 中编辑该 webhook：使用 https URL，保持 SSL 验证开启，并设置由接收方校验的密钥。"
+
+github.sha-pinning-not-required:
+  title: "未要求将 actions 固定到 SHA"
+  why: "action 的标签或分支可以被移到别的代码上；完整长度的提交 SHA 不会。"
+  how_to_fix: "在 Settings > Actions > General 中开启 Require actions to be pinned to a full-length commit SHA。"
+
+github.outside-collaborators:
+  title: "有写入权限的外部协作者"
+  why: "组织之外的人，或个人仓库中所有者以外的人，可以修改代码。"
+  how_to_fix: "在 Settings > Collaborators（组织仓库为 Collaborators & teams）中移除不再需要的访问权限。"
+
 github.history-outside-git:
   title: "Git 之外的历史记录将被暴露"
   why: "将仓库设为公开会暴露 issue、PR、评论和 Actions 日志，而这些内容不存储在 Git 中。"
@@ -168,3 +193,27 @@ messages:
   github.area_count: "{endpoint} 的计数"
   github.ev_plan_unknown: "私有仓库：GitHub 表示其套餐不强制执行保护或 rulesets"
   github.fix_after_publish: "仓库公开后立即再次运行 `repoguard github check --public`"
+  github.area_code_scanning: "code scanning 默认设置"
+  github.area_code_scanning_analyses: "分支 {branch} 的 code scanning 分析"
+  github.area_languages: "仓库的编程语言"
+  github.area_deploy_keys: "部署密钥"
+  github.area_webhooks: "仓库 webhook"
+  github.area_actions_permissions: "Actions 权限（SHA 固定）"
+  github.area_collaborators: "有写入权限的协作者"
+  github.area_commit_email: "你账户的 Keep my email addresses private 设置"
+  github.commit_email_public: "未开启时，在网页上进行的合并可能把你的个人邮箱写入公开历史；repo-guard 无法读取此设置：请在 https://github.com/settings/emails 开启"
+  github.field_unreadable: "API 返回的 {field} 格式 repo-guard 无法读取"
+  github.ev_code_scanning_none: "{branch}：未配置默认设置，且最近 {days} 天内没有成功的 code scanning 分析"
+  github.ev_code_scanning_old: "{branch}：未配置默认设置；上一次成功的 code scanning 分析日期为 {date}"
+  github.ev_deploy_key: "部署密钥 {id} 有写入权限"
+  github.ev_collaborators: "有写入权限的外部协作者：{count}"
+  github.ev_collaborators_min: "有写入权限的外部协作者：至少 {count}"
+  github.ev_webhook: "webhook {id}: {reasons}"
+  github.ev_sha_pinning: "sha_pinning_required: false"
+  github.analyses_truncated: "分析记录超过一页，且已读取的记录中没有一条成功"
+  github.area_deploy_key: "部署密钥 {id}"
+  github.area_webhook: "仓库 webhook {id}"
+  github.sso_required: "GitHub 对 {endpoint} 返回 {status}：组织要求此令牌通过单点登录（SSO）"
+  github.fix_sso: "为组织授权该令牌（SSO）"
+  github.fix_collaborators: "令牌的用户需要对仓库有写入权限；为 fine-grained 令牌授予 `Metadata: read`，或为经典令牌授予 `repo` 和 `read:org` 范围；组织仓库还要求该用户是组织成员"
+  github.limit_code_security: "GitHub 只在启用 Code Security 时为此私有仓库提供 code scanning，而它未启用；请在公开后立即再次检查"

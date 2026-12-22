@@ -568,12 +568,14 @@ pub fn avaliar_com_ignorados(
     };
 
     // Item de `conferir_a_mao` de validador de segurança impede `seguro`. A linha do núcleo
-    // (validador "scope") não entra nessa regra.
+    // (validador "scope") não entra nessa regra, nem o lembrete do e-mail de commit, que vale para a
+    // conta de quem publica e não diz nada do repositório.
     let conferir_de_seguranca = resultados
         .iter()
         .flat_map(|r| r.conferir_a_mao.iter())
         .any(|c| {
             c.validador != VALIDADOR_ESCOPO
+                && c.motivo.chave() != msg::github_commit_email_public().chave()
                 && categoria_do_validador(&c.validador) == Categoria::Seguranca
         });
 
