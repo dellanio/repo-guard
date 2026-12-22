@@ -4,7 +4,7 @@
 
 # repo-guard (repoguard)
 
-**面向 Git 仓库的本地发布前安全与隐私关口：密钥与历史记录、禁止提交的文件、安全默认值、有风险的代码模式、GitHub Actions、依赖与许可证、个人数据、作者与 AI 痕迹、隐藏元数据、隐私政策、Android 源码与已发布的 APK/AAB，以及 GitHub 仓库设置，汇总为一个结论**
+**面向 Git 仓库的本地发布前安全与隐私关口：密钥与历史记录、禁止提交的文件、安全默认值、有风险的代码模式、GitHub Actions、依赖与许可证、个人数据、作者与 AI 痕迹、不可见字符、隐藏元数据、隐私政策、Android 源码与已发布的 APK/AAB，以及 GitHub 仓库设置，汇总为一个结论**
 
 [![Release](https://img.shields.io/github/v/release/dellanio/repo-guard?style=flat)](https://github.com/dellanio/repo-guard/releases)
 [![CI](https://github.com/dellanio/repo-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/dellanio/repo-guard/actions/workflows/ci.yml)
@@ -14,7 +14,7 @@
 [![Binary](https://img.shields.io/badge/Binary-Single%20executable-success.svg?style=flat)](#-下载与快速开始)
 [![Scan](https://img.shields.io/badge/Scan-100%25%20offline-blue.svg?style=flat)](#-安全与隐私模型)
 [![License](https://img.shields.io/badge/License-Apache--2.0-green.svg?style=flat)](LICENSE)
-[![Checks](https://img.shields.io/badge/Checks-115%20rules%20%C2%B7%2022%20connectors-6f42c1.svg?style=flat)](#概览)
+[![Checks](https://img.shields.io/badge/Checks-118%20rules%20%C2%B7%2023%20connectors-6f42c1.svg?style=flat)](#概览)
 
 *在推送之前、仓库公开之前或在 CI 中运行它。repo-guard 只读取仓库，从不运行仓库中的任何内容，并告诉你是否可以安全发布。*
 
@@ -45,7 +45,7 @@
 
 **repo-guard**（`repoguard`）是一个单文件命令行程序，它对仓库运行一组检查，并回答一个问题：**这个仓库可以发布吗？**
 
-repo-guard 提供 **22 个连接器和 115 条规则**，通过三个命令使用：`repoguard scan`（仓库本身，离线）、`repoguard github check`（GitHub 上的仓库设置）和 `repoguard artifact check`（已发布的 APK 和 AAB 文件）。
+repo-guard 提供 **23 个连接器和 118 条规则**，通过三个命令使用：`repoguard scan`（仓库本身，离线）、`repoguard github check`（GitHub 上的仓库设置）和 `repoguard artifact check`（已发布的 APK 和 AAB 文件）。
 
 1. **检查 Git 保存的一切内容：** 当前工作树、历史中的每一次提交以及 Git Notes。
 2. **运行原生检查和固定版本的外部扫描器**（Gitleaks、Opengrep、Safe Anything、zizmor、actionlint 和 OSV-Scanner），每个都相互隔离、离线运行并有时间限制。
@@ -170,6 +170,7 @@ repoguard 1.0.0 — 档位 standard，可见性：私有
 | [`personal-data`](#personal-data个人数据与基础设施痕迹无需外部工具) | 税号、电子邮件、电话、私有 IP、用户路径和私有黑名单词条 | 原生 | 始终运行 | 8 |
 | [`authors`](#authors提交作者无需外部工具) | 提交作者、提交者和标签创建者的个人电子邮件 | 原生 | 仅公开仓库（`--public`） | 1 |
 | [`ai-traces`](#ai-tracesai-对话与智能体会话痕迹无需外部工具) | AI 对话记录、提示词封装、对话链接、智能体署名行 | 原生 | 始终运行 | 9 |
+| [`hidden-text`](#hidden-text不可见字符与双向字符无需外部工具) | 双向控制字符、藏在不可见字符中的文本和零宽字符 | 原生 | 始终运行 | 3 |
 | [`metadata`](#metadata图片和-pdf-中的隐藏元数据无需外部工具) | 隐藏在图片和 PDF 中的 GPS、作者名和本地路径 | 原生 | 始终运行 | 2 |
 | [`privacy`](#privacy隐私政策无需外部工具) | 缺少隐私政策 | 原生 | 始终运行 | 1 |
 | [`android-manifest`](#android-manifestandroid-buildandroid-webview-和-android-pipelineandroid-源码无外部工具) | `debuggable`、明文流量、导出的组件、备份、危险权限 | 原生 | 检测到 Android 技术栈 | 6 |
@@ -179,7 +180,7 @@ repoguard 1.0.0 — 档位 standard，可见性：私有
 | [`github`](#githubgithub-仓库设置github-rest-api) | 分支保护、密钥扫描、Dependabot、Actions 令牌、规则集、清单 | 原生（GitHub REST API） | `github check`、`scan --github` | 18 |
 | [`android-artifact`](#android-artifact已发布的-apk-和-aab无外部工具apksigner-可选) | 已发布的 APK 和 AAB 中的调试证书、debuggable 标志和薄弱的签名 | 原生（`apksigner` 可选） | `artifact check`、`scan --github` | 6 |
 
-**合计：22 个连接器，115 条规则。**
+**合计：23 个连接器，118 条规则。**
 
 `actions.zizmor.*`、`patterns.*` 和 `dependencies.cve` 是规则族：具体的规则 id 来自外部工具（zizmor、Safe Anything、OSV-Scanner），因此上面的数量把每个规则族只算一次。`github.inventory.*` 也是一个规则族。
 
@@ -388,6 +389,16 @@ allowed_git_emails:
 | `ai-traces.commit-message` | 🟡 | 带有对话摘录的提交信息。 |
 | `ai-traces.agent-trailer` | 🟡 🌐 | 公开提交中的 AI `Co-Authored-By` 和 `Generated with ...` 尾注。 |
 | `ai-traces.conversation-note` | 🟡 🌐 | 诸如“在对话中决定”之类的内部备注。 |
+
+#### `hidden-text`：不可见字符与双向字符（无需外部工具）
+
+用 Rust 读取工作树（已跟踪和未跟踪的文件）、用 `git add` 暂存且与磁盘文件不同的内容，以及提交信息和附注标签信息，不使用外部工具，也不联网。不读取历史提交中的文件，也不读取 Git Notes。证据只有字符名称和出现次数，绝不包含该行文本。文件开头的 BOM、用 U+200D 连接的表情符号、由标签字符组成的地区旗帜，以及不在拉丁字母之间的 U+200C 或 U+200D 不算发现。合法的从右到左译文可能使用方向控制字符：请对该文件设置豁免。
+
+| 规则 | 严重级别 | 目标 |
+|---|:---:|---|
+| `hidden-text.bidi-control` | 🟠 | 双向控制字符（U+202A 至 U+202E、U+2066 至 U+2069），使屏幕上的代码与实际执行的代码不一致。 |
+| `hidden-text.invisible-payload` | 🟠 | 藏在标签字符或连续 8 个及以上变体选择符中的文本。 |
+| `hidden-text.zero-width` | 🟡 | 文本中间的 U+200B、U+2060 或 U+FEFF，以及拉丁字母之间的 U+200C 或 U+200D。 |
 
 #### `metadata`：图片和 PDF 中的隐藏元数据（无需外部工具）
 
@@ -809,6 +820,7 @@ cargo test --locked
 - 仅存在于历史中的内容（大型二进制文件、云客户端配置）暂不评估，会显示在 `manual_review` 中。
 - `sast`、`patterns`、`actions` 以及 `secure-defaults` 的代码部分只查看工作树（已跟踪的文件，以及 Git 没有忽略的未跟踪文件），不查看历史。`secrets`、`forbidden-files`、`personal-data`、`authors`、`ai-traces` 和 `metadata` 会查看历史。
 - `metadata` 只读取 PNG、JPEG、WebP 和 PDF。在 PDF 中，它读取 Info 字典、未压缩的 XMP 以及用 Flate 压缩的元数据流和对象流；以独立对象存放的 `/Author` 和其他图片格式（HEIC、TIFF、GIF）不会被读取。
+- `hidden-text` 只读取工作树、暂存内容以及提交信息和附注标签信息：不读取历史提交中的文件，也不读取 Git Notes，因此在后续提交中删除的字符不会被报告。二进制文件（前 8 KB 中含空字节，或不是有效 UTF-8 的文件中任意位置含空字节；带 BOM 的 UTF-16 会被读取）不做检查，超过 5 MiB 的文件报告为未验证。较短的变体选择符序列（不超过 7 个）以及不在拉丁字母之间的连接符不会被报告，因此仍可能用这种方式隐藏数据。
 - `ai-traces` 只在同时包含对话双方的数据文件（`.json`、`.jsonl`、`.log`、`.txt`、`.md` 以及无扩展名的文件）中报告 JSON 对话记录，因此调用 AI API 的代码不会被标记。`privacy` 只根据标题识别 README 章节，不看其内容。
 - 用于配置工具的文件不会交给这些工具：`.gitignore`、`.semgrepignore`、`.safe-anything-ignore`、`osv-scanner.toml`、`zizmor.yml`/`zizmor.yaml` 和 `actionlint.yml`/`actionlint.yaml`，任何文件夹中的都一样。`.github/workflows/` 下的工作流是例外：即使名为 `zizmor.yml` 或 `actionlint.yml` 也从不扣留，因为 zizmor 和 actionlint 运行时已关闭自身配置，仍会审计这个文件。每个被扣留的文件都会列在覆盖范围中（`coverage.tool_config_withheld`），因此仓库无法靠附带其中之一来隐藏发现。
 - Opengrep 运行时关闭了默认的忽略列表，因此 `tests/`、`vendor/` 等文件夹也会被扫描。Opengrep 始终跳过 `*.min.js` 文件，它们会列在覆盖范围中（`coverage.tool_skipped`）。

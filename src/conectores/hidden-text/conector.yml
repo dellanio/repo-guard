@@ -1,0 +1,48 @@
+id: hidden-text
+category: security
+stacks: [universal]
+public_only: false
+status: active
+flavor: rust
+tools: []
+order: 57
+rules:
+  - id: hidden-text.bidi-control
+    level: high
+    public_only: false
+    title: "Bidirectional control character"
+    why: "Directional controls make the code shown on screen differ from the code that the compiler reads (Trojan Source)."
+    how_to_fix: "Remove the character. A legitimate right-to-left translation can be accepted with a waiver for that file."
+    how_to_verify: "repoguard scan --format json (filter rule `hidden-text.bidi-control`)"
+    sources:
+      - https://nvd.nist.gov/vuln/detail/CVE-2021-42574
+      - https://www.unicode.org/reports/tr55/
+      - https://github.blog/changelog/2021-10-31-warning-about-bidirectional-unicode-text/
+  - id: hidden-text.invisible-payload
+    level: high
+    public_only: false
+    title: "Hidden text in invisible characters"
+    why: "Tag characters and long runs of variation selectors carry text that no one sees, but that programs and AI agents read."
+    how_to_fix: "Delete the invisible characters and check what they spelled before trusting the file."
+    how_to_verify: "repoguard scan --format json (filter rule `hidden-text.invisible-payload`)"
+    sources:
+      - https://www.unicode.org/reports/tr51/
+      - https://github.blog/changelog/2025-05-01-github-now-provides-a-warning-about-hidden-unicode-text
+  - id: hidden-text.zero-width
+    level: medium
+    public_only: false
+    title: "Zero-width character"
+    why: "Zero-width characters make two names or strings look equal when they are not."
+    how_to_fix: "Remove the character, or write it as an escape where the program really needs it."
+    how_to_verify: "repoguard scan --format json (filter rule `hidden-text.zero-width`)"
+    sources:
+      - https://www.unicode.org/reports/tr55/
+
+messages:
+  hidden-text.too_many_findings:
+    one: "{count} more finding of this rule was not listed"
+    other: "{count} more findings of this rule were not listed"
+  hidden-text.unread_items:
+    one: "{count} item that could not be read"
+    other: "{count} items that could not be read"
+  hidden-text.fix_unread_items: "check the items listed as outside the scan and read them by hand"

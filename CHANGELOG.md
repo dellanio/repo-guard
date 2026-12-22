@@ -4,6 +4,16 @@ Changes that matter to people who use repo-guard. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- New `hidden-text` connector: finds bidirectional control characters (Trojan Source), text hidden in tag
+  characters or variation selectors, and zero-width characters, in the working tree, in staged content that
+  differs from the file on disk and in commit and tag messages. The new rules are `hidden-text.bidi-control`
+  (high), `hidden-text.invisible-payload` (high) and `hidden-text.zero-width` (medium), so a repository that
+  passed before may now fail. Files of past commits and Git Notes are not read.
+
 ## [1.1.1] - 2026-12-22
 
 ### Security
@@ -77,6 +87,7 @@ Earlier versions could approve a repository that they should not have.
 - Reports in text, JSON and Markdown, in English, Portuguese, Spanish, French and Simplified Chinese.
 - Binaries for Windows x64, Linux x64 and Linux ARM64, with `SHA256SUMS`, an SBOM and build provenance.
 
+[Unreleased]: https://github.com/dellanio/repo-guard/compare/v1.1.1...HEAD
 [1.1.1]: https://github.com/dellanio/repo-guard/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/dellanio/repo-guard/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/dellanio/repo-guard/compare/v1.0.0...v1.0.1

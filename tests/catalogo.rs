@@ -656,11 +656,29 @@ const ESPERADO: &[(&str, Nivel, Categoria, bool)] = &[
         Categoria::Administrativa,
         false,
     ),
+    (
+        "hidden-text.bidi-control",
+        Nivel::Alto,
+        Categoria::Seguranca,
+        false,
+    ),
+    (
+        "hidden-text.invisible-payload",
+        Nivel::Alto,
+        Categoria::Seguranca,
+        false,
+    ),
+    (
+        "hidden-text.zero-width",
+        Nivel::Medio,
+        Categoria::Seguranca,
+        false,
+    ),
 ];
 
 #[test]
 fn catalogo_bate_com_a_especificacao() {
-    assert_eq!(ESPERADO.len(), 112);
+    assert_eq!(ESPERADO.len(), 115);
     for (id, nivel, categoria, so_publico) in ESPERADO {
         let regra = buscar(id).unwrap_or_else(|| panic!("regra ausente no catálogo: {id}"));
         assert_eq!(regra.nivel, NivelRegra::Fixo(*nivel), "nível de {id}");

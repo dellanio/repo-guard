@@ -18,7 +18,7 @@ use repoguard::conectores::metadados::formatos;
 use repoguard::conectores::{
     AndroidBuild, AndroidManifesto, AndroidPipeline, AndroidWebview, ArquivosProibidos,
     DadosPessoais, Higiene, IgnoresSoltos, Licenses, Metadados, PadraoSeguro, Privacidade,
-    RastroIa,
+    RastroIa, TextoInvisivel,
 };
 use repoguard::config::{self, ConfigProjeto};
 use repoguard::escopo::Escopo;
@@ -673,6 +673,7 @@ fn validar_texto(bytes: &[u8], rel: &'static str) -> usize {
             &Higiene,
             &ArquivosProibidos,
             &IgnoresSoltos,
+            &TextoInvisivel,
         ],
     )
 }
@@ -685,7 +686,9 @@ fn grupo_texto() -> Vec<Alvo> {
             .flat_map(|u| if le { u.to_le_bytes() } else { u.to_be_bytes() })
             .collect()
     };
+    let invisivel = "a\u{202E}b\u{200D}c \u{1F3F4}\u{E0067}\u{E0062}\u{E007F} x\u{FE00}\u{FE01}\n";
     vec![
+        alvo("invisiveis", invisivel, |b| validar_texto(b, "a.rs")),
         alvo("utf-8", frase, |b| validar_texto(b, "a.txt")),
         alvo("utf-16 le", utf16(true), |b| validar_texto(b, "a.txt")),
         alvo("utf-16 be", utf16(false), |b| validar_texto(b, "a.ps1")),

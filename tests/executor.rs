@@ -472,7 +472,7 @@ fn ordem_esperados_depois_extras_por_id() {
 
 #[test]
 fn tabela_de_esperados() {
-    assert_eq!(VALIDADORES_ESPERADOS.len(), 20);
+    assert_eq!(VALIDADORES_ESPERADOS.len(), 21);
     let a = esperado("authors").unwrap();
     assert!(a.so_publico);
     assert_eq!(a.categoria, Categoria::Publicacao);

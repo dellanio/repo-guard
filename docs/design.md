@@ -199,17 +199,17 @@ The connectors implemented in 1.x are listed below.
 
 | Group | Connectors |
 |---|---|
-| Universal, security | `secrets`, `forbidden-files`, `patterns`, `dependencies`, `sast`, `secure-defaults`, `actions`, `loose-suppressions` |
+| Universal, security | `secrets`, `forbidden-files`, `patterns`, `dependencies`, `sast`, `secure-defaults`, `actions`, `loose-suppressions`, `hidden-text` |
 | Universal, publication | `personal-data`, `metadata`, `authors`, `licenses`, `privacy` |
 | Universal, administrative | `ai-traces`, `hygiene`, `waivers` |
 | Android | `android-manifest`, `android-build`, `android-webview`, `android-pipeline`, `android-artifact` |
 | GitHub | `github` (repository settings through the REST API) |
 
 Several connectors are written in Rust with no external tool: `forbidden-files`, `personal-data`, `metadata`,
-`authors`, `licenses`, `privacy`, `ai-traces`, `hygiene`, `loose-suppressions`, `secure-defaults` (configuration
-part), `actions` (own rules), and all Android source connectors. The Android artifact reader parses APK and AAB
-files (binary manifest, protobuf manifest, signing block, signing certificate) inside repo-guard, with caps on
-size, entries, depth and compression ratio, and without Java.
+`authors`, `licenses`, `privacy`, `ai-traces`, `hidden-text`, `hygiene`, `loose-suppressions`,
+`secure-defaults` (configuration part), `actions` (own rules), and all Android source connectors. The Android
+artifact reader parses APK and AAB files (binary manifest, protobuf manifest, signing block, signing
+certificate) inside repo-guard, with caps on size, entries, depth and compression ratio, and without Java.
 
 ## 6. Verdicts, statuses, profiles and exit codes
 
@@ -464,7 +464,7 @@ The README lists limitations per connector; the ones that shape the design are:
   manifests or reusable workflows; such cases are `not_verified` or `manual_review`, never `ok`.
 - **Working tree only for some tools.** `sast`, `patterns`, `actions` and the code part of `secure-defaults`
   scan the working tree, not history. `secrets`, `forbidden-files`, `personal-data`, `authors`, `ai-traces` and
-  `metadata` do read history.
+  `metadata` do read history; `hidden-text` reads only staged content and commit and tag messages.
 - **Stacks.** Android has stack-specific connectors. Other stacks are detected and listed as partial
   evaluation; the universal connectors still cover their code.
 - **Two tools may call `git` themselves.** Safe Anything runs `git ls-files`, and Opengrep may call `git`.

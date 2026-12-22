@@ -61,6 +61,9 @@ pub mod rastro_ia;
 /// Público para os testes do parser e do mapeamento do relatório do Gitleaks.
 #[path = "secrets/mod.rs"]
 pub mod segredos;
+/// Público para os testes do detector puro de caracteres invisíveis.
+#[path = "hidden-text/mod.rs"]
+pub mod texto_invisivel;
 
 /// O modelo só compila nos testes, para não envelhecer sem aviso; nunca é registrado.
 #[cfg(test)]
@@ -86,6 +89,7 @@ pub use padroes::Padroes;
 pub use privacidade::Privacidade;
 pub use rastro_ia::RastroIa;
 pub use segredos::Segredos;
+pub use texto_invisivel::TextoInvisivel;
 
 use crate::validador::Validador;
 
@@ -118,6 +122,7 @@ pub fn todos() -> Vec<Box<dyn Validador>> {
         Box::new(Privacidade),
         Box::new(RastroIa),
         Box::new(Segredos),
+        Box::new(TextoInvisivel),
     ];
     for d in declarativo::DECLARATIVOS {
         v.push(Box::new(declarativo::ValidadorDeclarativo(d)));
