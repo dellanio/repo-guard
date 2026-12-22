@@ -23,7 +23,7 @@ rules:
     public_only: false
     title: "Dependency from a source that is not the official registry"
     why: "Code from another address is not covered by the protections of the official registry, and a changed lockfile can point there unnoticed."
-    how_to_fix: "Check that the address is expected. A company mirror or a well-known extra repository is legitimate: accept that host with `repoguard waiver add --rule supply-chain.unknown-source --host <host>` with a scope, a reason and an expiry date; it covers every package of that host in that scope and no other host. An official registry address of another package cannot be waived: fix the file. Otherwise point back to the official registry and generate the lockfile again."
+    how_to_fix: "Check that the address is expected. A company mirror or a well-known extra repository is legitimate: accept that host with `repoguard waiver add --rule supply-chain.unknown-source --host <host>` with a scope, a reason and an expiry date; it covers every package of that host in that scope and no other host. An official registry address of another package cannot be waived: fix the file. If the other package is intended, declare it as `npm:<name>@<version>`. Otherwise point back to the official registry and generate the lockfile again."
     how_to_verify: "repoguard scan --format json (filter rule `supply-chain.unknown-source`)"
     sources:
       - https://docs.npmjs.com/cli/v11/configuring-npm/package-lock-json
@@ -117,8 +117,17 @@ messages:
   supply-chain.invalid_package_json: "the package.json is not valid JSON"
   supply-chain.pnpm_scripts_unknown: "pnpm 9 and later do not record in the lockfile which packages run install scripts"
   supply-chain.too_many_findings:
-    one: "{count} more finding of this rule was not listed"
-    other: "{count} more findings of this rule were not listed"
+    one: "{count} more finding was not listed"
+    other: "{count} more findings were not listed"
+  supply-chain.dist_and_source_differ:
+    one: "{count} package downloads from one repository and declares its source on another host: {names}"
+    other: "{count} packages download from one repository and declare their source on another host: {names}"
+  supply-chain.evidence_no_verification:
+    one: "{count} entry turns off certificate verification"
+    other: "{count} entries turn off certificate verification"
+  supply-chain.stopped_in_file: "time limit reached: part of the file was not read"
+  supply-chain.unknown_dependency: "it has a dependency whose specifier and installed version this check cannot compare"
+  supply-chain.unknown_options: "it sets download options that this check does not understand"
   supply-chain.evidence_other_package:
     one: "{count} entry from {host} with the address of another package"
     other: "{count} entries from {host} with the address of another package"

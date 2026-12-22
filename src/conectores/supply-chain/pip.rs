@@ -3,7 +3,8 @@
 //! que depende de algo de fora, sai como não verificado.
 
 use super::pacote::{
-    Lido, Pacote, Via, digesto_hex, e_commit, esquema, host_de, inseguro, nome_seguro,
+    Lido, Pacote, Prazo, Via, arquivo_de_rede, digesto_hex, e_commit, esquema, host_de, inseguro,
+    nome_seguro,
 };
 use crate::i18n::{Msg, msg};
 use crate::texto_utf16::para_utf8;
@@ -305,7 +306,9 @@ fn direta(nome: &str, url: &str, com_hash: bool) -> Pacote {
     };
     let esquema = esquema(url).unwrap_or_default();
     let host = host_de(url);
-    let via = if url.starts_with("file:") || esquema.ends_with("+file") || !url.contains("://") {
+    let via = if !arquivo_de_rede(url)
+        && (url.starts_with("file:") || esquema.ends_with("+file") || !url.contains("://"))
+    {
         Via::Local
     } else if ["git", "hg+", "svn", "bzr"]
         .iter()
@@ -410,7 +413,9 @@ fn requisito(texto: &str, editavel: bool, com_hash: bool, lido: &mut Lido) {
             || primeiro.starts_with('.')
             || primeiro.contains(['/', '\\'])
             || caminho_de_arquivo(primeiro));
-    if so_marcador(sobra) && (e_url(primeiro) || local && !primeiro.is_empty()) {
+    if arquivo_de_rede(primeiro) {
+        lido.duvida(msg::supply_chain_unknown_line());
+    } else if so_marcador(sobra) && (e_url(primeiro) || local && !primeiro.is_empty()) {
         lido.pacotes.push(direta("", primeiro, com_hash));
     } else {
         lido.duvida(msg::supply_chain_unknown_line());
@@ -419,7 +424,9 @@ fn requisito(texto: &str, editavel: bool, com_hash: bool, lido: &mut Lido) {
 
 /// Um índice, links ou `-f`: URL ou caminho no disco.
 fn indice(valor: &str, lido: &mut Lido) {
-    if e_url(valor) {
+    if arquivo_de_rede(valor) {
+        lido.duvida(msg::supply_chain_unknown_line());
+    } else if e_url(valor) {
         if !valor.starts_with("file:") {
             lido.pacotes.push(fonte(host_de(valor), inseguro(valor)));
         }
@@ -469,11 +476,14 @@ fn linha(linha: &str, lido: &mut Lido, inclusoes: &mut Vec<String>) {
 }
 
 /// O que o arquivo pede e os `-r`/`-c`, como escritos.
-pub(super) fn ler(b: &[u8]) -> Result<(Lido, Vec<String>), Msg> {
+pub(super) fn ler(b: &[u8], prazo: Prazo) -> Result<(Lido, Vec<String>), Msg> {
     let texto = decodificar(b).ok_or_else(msg::supply_chain_unknown_encoding)?;
     let mut lido = Lido::default();
     let mut inclusoes = Vec::new();
-    for l in linhas_logicas(&texto) {
+    for (i, l) in linhas_logicas(&texto).into_iter().enumerate() {
+        if lido.vencido(i, prazo) {
+            break;
+        }
         linha(&l, &mut lido, &mut inclusoes);
     }
     Ok((lido, inclusoes))
@@ -483,10 +493,10 @@ pub(super) fn ler(b: &[u8]) -> Result<(Lido, Vec<String>), Msg> {
 /// que não está fixado fica de fora (o `dependencies` já o acusa); os `-r`/`-c` são lidos como arquivos
 /// próprios.
 pub fn ler_requirements(b: &[u8]) -> Result<Vec<Pacote>, Msg> {
-    ler(b)?.0.inteiro()
+    ler(b, &|| false)?.0.inteiro()
 }
 
 /// Os alvos dos `-r` e `-c`, como escritos.
 pub fn inclusoes(b: &[u8]) -> Vec<String> {
-    ler(b).map(|(_, i)| i).unwrap_or_default()
+    ler(b, &|| false).map(|(_, i)| i).unwrap_or_default()
 }

@@ -51,6 +51,10 @@ pub struct Pacote {
 pub struct Lido {
     pub pacotes: Vec<Pacote>,
     pub duvidas: Vec<Msg>,
+    /// Pacotes cujo `dist` e `source` estão em casas de Git diferentes.
+    pub mudou_de_casa: Vec<String>,
+    /// Entradas que desligam a verificação da conexão.
+    pub sem_verificacao: u64,
 }
 
 impl Lido {
@@ -59,6 +63,15 @@ impl Lido {
         if !self.duvidas.iter().any(|d| d.chave() == motivo.chave()) {
             self.duvidas.push(motivo);
         }
+    }
+
+    /// `true`, com o motivo guardado, se o prazo acabou antes da entrada `i`.
+    pub(super) fn vencido(&mut self, i: usize, prazo: Prazo) -> bool {
+        let acabou = i % PASSO_DO_PRAZO == PASSO_DO_PRAZO - 1 && prazo();
+        if acabou {
+            self.duvida(msg::supply_chain_stopped_in_file());
+        }
+        acabou
     }
 
     /// Os pacotes, só se o arquivo foi entendido inteiro.
@@ -110,27 +123,40 @@ pub fn inseguro(url: &str) -> bool {
     })
 }
 
-/// O host da URL, em minúsculas, sem usuário, senha, porta, ponto final nem caminho. Aceita também a
-/// forma `usuario@host:caminho` do Git. `None` se não há um host que dê para ler.
-///
-/// A autoridade acaba no primeiro `/`, `\`, `?` ou `#`, e o usuário no último `@` dela: é o que impede
-/// `https://outro\@registry.npmjs.org` de passar pelo registro oficial.
+/// Só ASCII visível e sem `\`: o resto cada leitor de URL divide de um jeito.
+fn sem_ambiguidade(url: &str) -> bool {
+    url.bytes().all(|c| c.is_ascii_graphic() && c != b'\\')
+}
+
+/// A autoridade tem no máximo um `@` e nenhum `%`; devolve o que vem depois do `@`.
+fn sem_usuario(autoridade: &str) -> Option<&str> {
+    if autoridade.contains('%') || autoridade.matches('@').count() > 1 {
+        return None;
+    }
+    Some(autoridade.rsplit('@').next().unwrap_or(autoridade))
+}
+
+/// O host da URL, em minúsculas, sem usuário, senha, porta, ponto final nem caminho. A forma aceita é
+/// `esquema://[usuario@]host[:porta]caminho`, além da `usuario@host:caminho` do Git. `None` para tudo o que
+/// outro leitor poderia dividir de outro jeito.
 pub fn host_de(url: &str) -> Option<String> {
-    let (autoridade, com_porta) = match url.split_once("://") {
+    if !sem_ambiguidade(url) {
+        return None;
+    }
+    let (h, com_porta) = match url.split_once("://") {
         Some((_, resto)) => {
             esquema(url)?;
-            let fim = resto.find(['/', '\\', '?', '#']).unwrap_or(resto.len());
-            (&resto[..fim], true)
+            let fim = resto.find(['/', '?', '#']).unwrap_or(resto.len());
+            (sem_usuario(&resto[..fim])?, true)
         }
         None => {
             let (antes, _) = url.split_once(':')?;
-            if !antes.contains('@') || antes.contains(['/', '\\']) {
+            if !antes.contains('@') || antes.contains('/') {
                 return None;
             }
-            (antes, false)
+            (sem_usuario(antes)?, false)
         }
     };
-    let h = autoridade.rsplit('@').next().unwrap_or(autoridade);
     let h = if h.starts_with('[') {
         let fim = h.find(']')?;
         let porta = &h[fim + 1..];
@@ -160,6 +186,79 @@ pub fn host_de(url: &str) -> Option<String> {
             .all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'-');
     ok.then_some(h)
 }
+
+/// `true` se o caminho quer dizer uma coisa só: sem segmento vazio, `.` ou `..`, nem ponto, barra ou barra
+/// invertida codificados. Uma barra no começo e uma no fim valem.
+fn caminho_exato(caminho: &str) -> bool {
+    let c = caminho.strip_prefix('/').unwrap_or(caminho);
+    let c = c.strip_suffix('/').unwrap_or(c);
+    if c.contains('\\') {
+        return false;
+    }
+    if c.contains('%') {
+        let m = c.to_ascii_lowercase();
+        if ["%2e", "%2f", "%5c"].iter().any(|x| m.contains(x)) {
+            return false;
+        }
+    }
+    c.split('/').all(|s| !matches!(s, "" | "." | ".."))
+}
+
+/// `true` para um caminho que sai da máquina: `//host/…`, `\\host\…` e `file://host/…`.
+pub(super) fn arquivo_de_rede(u: &str) -> bool {
+    let u = u.strip_prefix("git+").unwrap_or(u);
+    let r = match u.get(..5) {
+        Some(p) if p.eq_ignore_ascii_case("file:") => &u[5..],
+        _ => u,
+    };
+    let duas = |s: &str| {
+        let b = s.as_bytes();
+        b.len() >= 2 && matches!(b[0], b'/' | b'\\') && matches!(b[1], b'/' | b'\\')
+    };
+    if !duas(r) {
+        return false;
+    }
+    if r.len() == u.len() {
+        return true;
+    }
+    let depois = &r[2..];
+    let fim = depois.find(['/', '\\']).unwrap_or(depois.len());
+    let host = &depois[..fim];
+    !(host.is_empty() || host.eq_ignore_ascii_case("localhost")) || duas(&depois[fim..])
+}
+
+/// `1.2.3`, com ou sem pré-lançamento e metadados.
+pub(super) fn versao_simples(v: &str) -> bool {
+    let fim = v.find(['-', '+']).unwrap_or(v.len());
+    let (nucleo, resto) = v.split_at(fim);
+    let numero = |n: &str| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit());
+    nucleo.split('.').count() == 3
+        && nucleo.split('.').all(numero)
+        && resto
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b".+-".contains(&c))
+}
+
+/// `nome` ou `@escopo/nome`, sem nada que mude o caminho de um endereço.
+pub(super) fn nome_de_pacote(n: &str) -> bool {
+    let parte = |p: &str| {
+        !p.is_empty()
+            && !p.starts_with('.')
+            && p.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"._-~!*'()".contains(&c))
+    };
+    n.len() <= MAX_NOME
+        && match n.strip_prefix('@') {
+            Some(r) => r.split_once('/').is_some_and(|(e, p)| parte(e) && parte(p)),
+            None => parte(n),
+        }
+}
+
+/// O prazo do conector, perguntado dentro dos leitores.
+pub type Prazo<'a> = &'a dyn Fn() -> bool;
+
+/// Entradas lidas entre uma pergunta e outra pelo prazo.
+const PASSO_DO_PRAZO: usize = 1024;
 
 /// Vazio ou `:` seguido só de dígitos.
 fn porta_valida(p: &str) -> bool {
@@ -250,7 +349,9 @@ fn repositorio_em(host: &str, caminho: &str) -> Option<Repositorio> {
     let caminho = caminho.trim_matches('/');
     let caminho = caminho.strip_suffix(".git").unwrap_or(caminho);
     let host = host.strip_prefix("www.").unwrap_or(host);
-    (!caminho.is_empty()).then(|| (host.to_string(), caminho.to_ascii_lowercase()))
+    let inteiro = caminho.replace("%2F", "/").replace("%2f", "/");
+    (!caminho.is_empty() && caminho_exato(&inteiro))
+        .then(|| (host.to_string(), caminho.to_ascii_lowercase()))
 }
 
 /// O repositório de um endereço: URL, `usuario@host:caminho` ou o pacote compactado que uma casa de Git
@@ -282,6 +383,21 @@ pub fn repositorio_da_url(url: &str) -> Option<Repositorio> {
         None => url.split_once(':')?.1,
     };
     let resto = resto.split(['#', '?']).next().unwrap_or(resto);
+    // Na API do GitLab o projeto vai como `grupo%2Fprojeto`, e só ali a barra codificada vale.
+    let api = resto
+        .strip_prefix("/api/v4/projects/")
+        .filter(|_| host == "gitlab.com");
+    let normal = match api {
+        Some(c) => {
+            let (projeto, depois) = c.split_at(c.find('/').unwrap_or(c.len()));
+            let projeto = projeto.replace("%2F", "/").replace("%2f", "/");
+            format!("/api/v4/projects/{projeto}{depois}")
+        }
+        None => resto.to_string(),
+    };
+    if !caminho_exato(&normal) {
+        return None;
+    }
     let caminho = resto.trim_start_matches('/');
     let dois = |c: &str| c.match_indices('/').nth(1).map_or(c.len(), |(i, _)| i);
     match host.as_str() {
@@ -344,18 +460,47 @@ pub fn repositorio_da_spec(spec: &str) -> Option<Repositorio> {
         .flatten()
 }
 
-/// `true` se a URL é a do arquivo deste pacote num registro npm: `/<nome>/-/<arquivo>`.
-pub(super) fn caminho_do_pacote(url: &str, nome: &str) -> bool {
+/// `true` se a URL é a do arquivo deste pacote num registro npm: `/<nome>/-/<arquivo>`, ou o escopo na
+/// forma `@escopo%2fnome`. Com `oficial`, nada vem antes do nome; num espelho pode vir o caminho dele.
+pub(super) fn caminho_do_pacote(url: &str, nome: &str, oficial: bool) -> bool {
+    if !sem_ambiguidade(url) {
+        return false;
+    }
+    let url = url.split(['?', '#']).next().unwrap_or(url);
     let Some((_, resto)) = url.split_once("://") else {
         return false;
     };
     let Some((_, caminho)) = resto.split_once('/') else {
         return false;
     };
-    caminho
-        .strip_prefix(nome)
-        .and_then(|c| c.strip_prefix("/-/"))
-        .is_some_and(|a| !a.is_empty() && !a.contains(['/', '\\', '%', '?', '#']) && a != "..")
+    let Some((antes, arquivo)) = caminho.rsplit_once("/-/") else {
+        return false;
+    };
+    if arquivo.is_empty() || arquivo.contains(['/', '%']) || arquivo == ".." {
+        return false;
+    }
+    let mut antes = antes.to_string();
+    if let Some((escopo, simples)) = nome.split_once('/') {
+        for barra in ["%2f", "%2F"] {
+            let codificado = format!("{escopo}{barra}{simples}");
+            if antes.ends_with(&codificado) {
+                antes.truncate(antes.len() - codificado.len());
+                antes.push_str(nome);
+            }
+        }
+    }
+    let Some(prefixo) = antes.strip_suffix(nome) else {
+        return false;
+    };
+    if prefixo.is_empty() {
+        return true;
+    }
+    // `/@outro/x` não é o `x` sem escopo.
+    let ultimo = prefixo.trim_end_matches('/').rsplit('/').next();
+    !oficial
+        && prefixo.ends_with('/')
+        && caminho_exato(prefixo)
+        && (nome.starts_with('@') || !ultimo.is_some_and(|s| s.starts_with('@')))
 }
 
 /// `true` para um id de commit inteiro (SHA-1 ou SHA-256).

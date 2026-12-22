@@ -8,7 +8,7 @@ supply-chain.insecure-source:
 supply-chain.unknown-source:
   title: "Dépendance d'une source qui n'est pas le registre officiel"
   why: "Le code venant d'une autre adresse n'a pas les protections du registre officiel, et un lockfile modifié peut y pointer sans qu'on le remarque."
-  how_to_fix: "Vérifiez que l'adresse est attendue. Un miroir de l'entreprise ou un dépôt supplémentaire connu est légitime : acceptez cet hôte avec `repoguard waiver add --rule supply-chain.unknown-source --host <hôte>` avec une portée, un motif et une échéance ; il couvre tous les paquets de cet hôte dans cette portée, et aucun autre hôte. L'adresse d'un autre paquet sur le registre officiel n'admet pas de waiver : corrigez le fichier. Sinon, revenez au registre officiel et régénérez le lockfile."
+  how_to_fix: "Vérifiez que l'adresse est attendue. Un miroir de l'entreprise ou un dépôt supplémentaire connu est légitime : acceptez cet hôte avec `repoguard waiver add --rule supply-chain.unknown-source --host <hôte>` avec une portée, un motif et une échéance ; il couvre tous les paquets de cet hôte dans cette portée, et aucun autre hôte. L'adresse d'un autre paquet sur le registre officiel n'admet pas de waiver : corrigez le fichier. Si cet autre paquet est voulu, déclarez-le avec `npm:<nom>@<version>`. Sinon, revenez au registre officiel et régénérez le lockfile."
 
 supply-chain.unpinned-git:
   title: "Dépendance Git sans commit fixe"
@@ -74,8 +74,17 @@ messages:
   supply-chain.invalid_package_json: "le package.json n'est pas un JSON valide"
   supply-chain.pnpm_scripts_unknown: "pnpm 9 et les versions suivantes n'indiquent pas dans le lockfile quels paquets exécutent des scripts d'installation"
   supply-chain.too_many_findings:
-    one: "{count} résultat de plus de cette règle n'a pas été listé"
-    other: "{count} résultats de plus de cette règle n'ont pas été listés"
+    one: "{count} autre constat n’a pas été listé"
+    other: "{count} autres constats n’ont pas été listés"
+  supply-chain.dist_and_source_differ:
+    one: "{count} paquet se télécharge depuis un dépôt et déclare sa source sur un autre hôte : {names}"
+    other: "{count} paquets se téléchargent depuis un dépôt et déclarent leur source sur un autre hôte : {names}"
+  supply-chain.evidence_no_verification:
+    one: "{count} entrée désactive la vérification du certificat"
+    other: "{count} entrées désactivent la vérification du certificat"
+  supply-chain.stopped_in_file: "délai dépassé : une partie du fichier n’a pas été lue"
+  supply-chain.unknown_dependency: "une dépendance a une spécification et une version installée que ce contrôle ne sait pas comparer"
+  supply-chain.unknown_options: "il définit des options de téléchargement que ce contrôle ne comprend pas"
   supply-chain.evidence_other_package:
     one: "{count} entrée de {host} avec l'adresse d'un autre paquet"
     other: "{count} entrées de {host} avec l'adresse d'un autre paquet"

@@ -5,6 +5,7 @@
 //! A evidência é o host, a contagem e nomes de pacotes: a URL nunca sai daqui.
 
 pub mod gradle;
+mod gradle_mascara;
 pub mod npm;
 pub mod outros;
 pub mod pacote;
@@ -21,8 +22,8 @@ use crate::modelo::{
     Cobertura, ConferirAMao, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Texto,
 };
 use crate::validador::{Contexto, SaidaValidador, Validador};
-use pacote::{Ecossistema, Lido, Pacote, Pares, Via, casa_de_git, decodificar, oficial};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use pacote::{Ecossistema, Lido, Pacote, Pares, Prazo, Via, casa_de_git, decodificar, oficial};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read;
 use std::time::{Duration, Instant};
 
@@ -34,7 +35,10 @@ const SEM_HASH: &str = "supply-chain.missing-integrity";
 const WRAPPER: &str = "supply-chain.wrapper-unverified";
 const SCRIPT: &str = "supply-chain.install-script";
 
+/// Achados de uma regra num host só (ou sem host).
 const LIMITE_POR_REGRA: usize = 200;
+/// Hosts diferentes com achado numa regra.
+const LIMITE_DE_HOSTS: usize = 200;
 /// Um lockfile real passa fácil do limite geral de leitura.
 const LIMITE_LOCKFILE: u64 = 32 << 20;
 /// Nomes listados na evidência de scripts de instalação.
@@ -124,8 +128,8 @@ struct Onde<'a> {
 #[derive(Default)]
 struct Acumulador {
     saida: SaidaValidador,
-    por_regra: BTreeMap<&'static str, usize>,
-    excedente: BTreeMap<&'static str, u64>,
+    por_regra: HashMap<&'static str, HashMap<String, usize>>,
+    excedente: u64,
     itens_varridos: u64,
     inclusoes_avisadas: HashSet<String>,
 }
@@ -146,6 +150,8 @@ struct Projeto<'a> {
 }
 
 impl Acumulador {
+    /// Todo host guarda os seus primeiros achados: um waiver de um host não esconde o que veio depois em
+    /// outro. O que passa dos tetos sai como não verificado.
     fn achado(
         &mut self,
         regra: &'static str,
@@ -153,12 +159,25 @@ impl Acumulador {
         linha: Option<u32>,
         evidencia: Evidencia,
     ) {
-        let n = self.por_regra.entry(regra).or_default();
-        if *n >= LIMITE_POR_REGRA {
-            *self.excedente.entry(regra).or_default() += 1;
+        let hosts = self.por_regra.entry(regra).or_default();
+        let host = evidencia.do_host().unwrap_or("");
+        let com_folga = hosts.len() < LIMITE_DE_HOSTS;
+        let cheio = match hosts.get_mut(host) {
+            Some(n) if *n < LIMITE_POR_REGRA => {
+                *n += 1;
+                false
+            }
+            Some(_) => true,
+            None if com_folga => {
+                hosts.insert(host.to_string(), 1);
+                false
+            }
+            None => true,
+        };
+        if cheio {
+            self.excedente += 1;
             return;
         }
-        *n += 1;
         self.saida.criticas.push(Critica {
             regra: regra.to_string(),
             nivel_origem: None,
@@ -211,21 +230,21 @@ impl Acumulador {
             if host.is_none() && p.via != Via::Registro {
                 sem_host += 1;
             }
+            // Outro pacote no lugar deste não depende de onde veio: sai à parte, sem host para aceitar.
+            if p.alheio {
+                *alheios.entry(host.unwrap_or("?")).or_default() += 1;
+            }
             if p.inseguro {
                 *inseguros.entry(host.unwrap_or("?")).or_default() += 1;
             } else if let Some(h) = host {
-                if p.alheio {
-                    *alheios.entry(h).or_default() += 1;
-                } else {
-                    let desconhecido = match p.via {
-                        Via::Registro | Via::Url => !oficial(eco, h),
-                        // Um commit só identifica o código numa casa conhecida.
-                        Via::Git { fixo } => fixo && !casa_de_git(h),
-                        Via::Local => false,
-                    };
-                    if desconhecido {
-                        *desconhecidos.entry(h).or_default() += 1;
-                    }
+                let desconhecido = match p.via {
+                    Via::Registro | Via::Url => !oficial(eco, h),
+                    // Um commit só identifica o código numa casa conhecida.
+                    Via::Git { fixo } => fixo && !casa_de_git(h),
+                    Via::Local => false,
+                };
+                if desconhecido {
+                    *desconhecidos.entry(h).or_default() += 1;
                 }
             }
             match p.via {
@@ -300,6 +319,22 @@ impl Acumulador {
             Ok(lido) => {
                 // O que foi lido vale mesmo quando outra parte do arquivo não foi entendida.
                 self.pacotes(onde, eco, &lido.pacotes);
+                if !lido.mudou_de_casa.is_empty() {
+                    let total = lido.mudou_de_casa.len() as u64;
+                    let mut nomes = lido.mudou_de_casa;
+                    nomes.truncate(MAX_NOMES);
+                    self.saida.conferir_a_mao.push(ConferirAMao {
+                        validador: ID.to_string(),
+                        o_que: Texto::literal(onde.caminho),
+                        motivo: msg::supply_chain_dist_and_source_differ(total, nomes.join(", ")),
+                        arquivo: Some(onde.caminho.to_string()),
+                        linha: None,
+                    });
+                }
+                if lido.sem_verificacao > 0 {
+                    let m = msg::supply_chain_evidence_no_verification(lido.sem_verificacao);
+                    self.achado(INSEGURA, onde, None, Evidencia::msg(m));
+                }
                 if lido.duvidas.is_empty() {
                     self.itens_varridos += 1;
                 }
@@ -312,7 +347,7 @@ impl Acumulador {
     }
 
     fn gradle(&mut self, onde: &Onde, texto: &str) {
-        let Some(repositorios) = gradle::analisar(texto) else {
+        let Some(repositorios) = gradle::analisar(texto, onde.caminho.ends_with(".kts")) else {
             self.fora(
                 onde.caminho,
                 msg::supply_chain_gradle_too_complex(),
@@ -461,7 +496,7 @@ impl Acumulador {
         }
     }
 
-    fn arquivo(&mut self, projeto: &Projeto, onde: &Onde, t: Tipo) {
+    fn arquivo(&mut self, projeto: &Projeto, onde: &Onde, t: Tipo, prazo: Prazo) {
         if t == Tipo::SemLeitor {
             self.fora(
                 onde.caminho,
@@ -501,10 +536,10 @@ impl Acumulador {
                 } else {
                     HashSet::new()
                 };
-                self.lockfile(onde, Ecossistema::Npm, npm::ler(&bytes, &apelidos));
+                self.lockfile(onde, Ecossistema::Npm, npm::ler(&bytes, &apelidos, prazo));
             }
             Tipo::Pnpm => {
-                let lido = pnpm::ler(&bytes);
+                let lido = pnpm::ler(&bytes, prazo);
                 if lido
                     .as_ref()
                     .is_ok_and(|l| l.pacotes.iter().any(|p| p.script.is_none()))
@@ -524,7 +559,7 @@ impl Acumulador {
                 Ecossistema::Cargo,
                 outros::ler_cargo(&bytes).map(|pacotes| Lido {
                     pacotes,
-                    duvidas: Vec::new(),
+                    ..Lido::default()
                 }),
             ),
             Tipo::Composer => {
@@ -538,10 +573,10 @@ impl Acumulador {
                 } else {
                     HashSet::new()
                 };
-                let lido = outros::ler_composer_com(&bytes, Some(&declarados));
+                let lido = outros::ler_composer_com(&bytes, Some(&declarados), prazo);
                 self.lockfile(onde, Ecossistema::Composer, lido);
             }
-            Tipo::Pip => match pip::ler(&bytes) {
+            Tipo::Pip => match pip::ler(&bytes, prazo) {
                 Ok((lido, alvos)) => {
                     self.lockfile(onde, Ecossistema::PyPi, Ok(lido));
                     self.inclusoes(onde, &alvos, &projeto.existentes);
@@ -573,7 +608,8 @@ impl Validador for CadeiaDeSuprimentos {
     }
 }
 
-/// A varredura, que para quando `vencido` responde que o prazo acabou, conferido antes de cada arquivo:
+/// A varredura, que para quando `vencido` responde que o prazo acabou, conferido antes de cada arquivo e
+/// dentro dos leitores:
 /// o que foi achado fica, e o resto é declarado.
 pub fn varrer_com_prazo(ctx: &Contexto, vencido: &dyn Fn() -> bool) -> SaidaValidador {
     let projeto = Projeto {
@@ -591,7 +627,7 @@ pub fn varrer_com_prazo(ctx: &Contexto, vencido: &dyn Fn() -> bool) -> SaidaVali
             continue;
         }
         let onde = Onde { grupo, caminho };
-        acc.arquivo(&projeto, &onde, t);
+        acc.arquivo(&projeto, &onde, t, vencido);
     }
     if sem_ler > 0 {
         acc.saida.nao_verificados.push(NaoVerificado {
@@ -607,13 +643,12 @@ pub fn varrer_com_prazo(ctx: &Contexto, vencido: &dyn Fn() -> bool) -> SaidaVali
         itens_varridos,
         ..
     } = acc;
-    for (regra, n) in excedente {
-        saida.conferir_a_mao.push(ConferirAMao {
+    if excedente > 0 {
+        saida.nao_verificados.push(NaoVerificado {
             validador: ID.to_string(),
-            o_que: Texto::literal(regra),
-            motivo: msg::supply_chain_too_many_findings(n),
-            arquivo: None,
-            linha: None,
+            o_que: Texto::literal(ID),
+            motivo: msg::supply_chain_too_many_findings(excedente),
+            como_resolver: msg::supply_chain_fix_read_by_hand(),
         });
     }
     saida.cobertura = Cobertura {

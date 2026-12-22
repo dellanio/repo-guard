@@ -8,7 +8,7 @@ supply-chain.insecure-source:
 supply-chain.unknown-source:
   title: "依赖来自非官方注册表的来源"
   why: "来自其他地址的代码没有官方注册表的保护，被改动的锁文件可以悄悄指向那里。"
-  how_to_fix: "确认该地址是预期的。公司镜像或知名的附加仓库是正当的：可用 `repoguard waiver add --rule supply-chain.unknown-source --host <主机>` 接受该主机，并给出范围、理由和到期日；豁免覆盖该范围内该主机的所有包，不覆盖其他主机。指向官方注册表中另一个包的地址不能豁免：请修改文件。否则改回官方注册表并重新生成锁文件。"
+  how_to_fix: "确认该地址是预期的。公司镜像或知名的附加仓库是正当的：可用 `repoguard waiver add --rule supply-chain.unknown-source --host <主机>` 接受该主机，并给出范围、理由和到期日；豁免覆盖该范围内该主机的所有包，不覆盖其他主机。指向官方注册表中另一个包的地址不能豁免：请修改文件。如果确实需要另一个包，请用 `npm:<名称>@<版本>` 声明。否则改回官方注册表并重新生成锁文件。"
 
 supply-chain.unpinned-git:
   title: "Git 依赖未固定到提交"
@@ -67,7 +67,14 @@ messages:
   supply-chain.invalid_package_json: "package.json 不是有效的 JSON"
   supply-chain.pnpm_scripts_unknown: "pnpm 9 及更高版本不在锁文件中记录哪些包运行安装脚本"
   supply-chain.too_many_findings:
-    other: "该规则另有 {count} 项发现未列出"
+    other: "另有 {count} 个发现未列出"
+  supply-chain.dist_and_source_differ:
+    other: "{count} 个包的下载仓库与其声明的源码仓库位于不同主机：{names}"
+  supply-chain.evidence_no_verification:
+    other: "{count} 个条目关闭了证书验证"
+  supply-chain.stopped_in_file: "时间已到：文件的一部分未读取"
+  supply-chain.unknown_dependency: "存在本检查无法比较其声明与安装版本的依赖"
+  supply-chain.unknown_options: "设置了本检查无法理解的下载选项"
   supply-chain.evidence_other_package:
     other: "来自 {host} 的 {count} 个条目使用了另一个包的地址"
   supply-chain.too_complex: "该文件包含的值过多，无法分析"

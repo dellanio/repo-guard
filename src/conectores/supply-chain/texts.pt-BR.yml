@@ -8,7 +8,7 @@ supply-chain.insecure-source:
 supply-chain.unknown-source:
   title: "Dependência de origem que não é o registro oficial"
   why: "Código de outro endereço não tem as proteções do registro oficial, e um lockfile alterado pode apontar para lá sem que se note."
-  how_to_fix: "Confira se o endereço é esperado. Um espelho da empresa ou um repositório extra conhecido é legítimo: aceite esse host com `repoguard waiver add --rule supply-chain.unknown-source --host <host>` com um alcance, um motivo e um prazo; ele cobre todos os pacotes desse host nesse alcance, e nenhum outro host. O endereço de outro pacote no registro oficial não aceita waiver: corrija o arquivo. Senão, volte ao registro oficial e gere o lockfile de novo."
+  how_to_fix: "Confira se o endereço é esperado. Um espelho da empresa ou um repositório extra conhecido é legítimo: aceite esse host com `repoguard waiver add --rule supply-chain.unknown-source --host <host>` com um alcance, um motivo e um prazo; ele cobre todos os pacotes desse host nesse alcance, e nenhum outro host. O endereço de outro pacote no registro oficial não aceita waiver: corrija o arquivo. Se o outro pacote é o desejado, declare-o como `npm:<nome>@<versão>`. Senão, volte ao registro oficial e gere o lockfile de novo."
 
 supply-chain.unpinned-git:
   title: "Dependência Git sem commit fixo"
@@ -74,8 +74,17 @@ messages:
   supply-chain.invalid_package_json: "o package.json não é um JSON válido"
   supply-chain.pnpm_scripts_unknown: "o pnpm 9 e os posteriores não registram no lockfile quais pacotes rodam script de instalação"
   supply-chain.too_many_findings:
-    one: "{count} ocorrência a mais desta regra não foi listada"
-    other: "{count} ocorrências a mais desta regra não foram listadas"
+    one: "mais {count} achado não foi listado"
+    other: "mais {count} achados não foram listados"
+  supply-chain.dist_and_source_differ:
+    one: "{count} pacote baixa de um repositório e declara o código-fonte em outro host: {names}"
+    other: "{count} pacotes baixam de um repositório e declaram o código-fonte em outro host: {names}"
+  supply-chain.evidence_no_verification:
+    one: "{count} entrada desliga a conferência do certificado"
+    other: "{count} entradas desligam a conferência do certificado"
+  supply-chain.stopped_in_file: "o prazo acabou: parte do arquivo não foi lida"
+  supply-chain.unknown_dependency: "há uma dependência cuja especificação e versão instalada esta verificação não sabe comparar"
+  supply-chain.unknown_options: "define opções de download que esta verificação não entende"
   supply-chain.evidence_other_package:
     one: "{count} entrada de {host} com o endereço de outro pacote"
     other: "{count} entradas de {host} com o endereço de outro pacote"

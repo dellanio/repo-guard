@@ -4,6 +4,7 @@
 //! Só vale o que está dentro de um `repositories { }` que não é de publicação. Repositório local fica de
 //! fora; o que não é literal volta sem host, para sair como não verificado.
 
+use super::gradle_mascara::mascarar;
 use super::pacote::{esquema, host_de, inseguro};
 use crate::conectores::android_build::gradle::Arquivo;
 use crate::i18n::{Msg, msg};
@@ -26,7 +27,7 @@ const MAX_EXPRESSAO: usize = 4096;
 
 /// Os repositórios do script. Vazio também quando ele é complexo demais; ver [`analisar`].
 pub fn repositorios(texto: &str) -> Vec<Repositorio> {
-    analisar(texto).unwrap_or_default()
+    analisar(texto, false).unwrap_or_default()
 }
 
 /// Sem `://`: um `:` só vale em `file:` e na letra de um disco, e uma interpolação sem pasta antes dela
@@ -327,8 +328,14 @@ impl<'a> Leitor<'a> {
         if !depois.is_empty() {
             return remoto;
         }
+        // Uma interpolação no caminho pode ter espaços: para o host, vale o que vem antes dela.
+        let fim = literal
+            .find("://")
+            .and_then(|i| literal[i + 3..].find('/').map(|j| i + 3 + j))
+            .and_then(|k| literal[k..].find('$').map(|l| k + l))
+            .unwrap_or(literal.len());
         Destino::Remoto {
-            host: host_de(literal),
+            host: host_de(&literal[..fim]),
             inseguro: inseguro(literal),
         }
     }
@@ -377,22 +384,9 @@ impl<'a> Leitor<'a> {
         (self.b.get(i) == Some(&b'{')).then_some(i)
     }
 
-    fn de_publicacao(&self, pos: usize) -> bool {
-        self.a
-            .ancestrais(pos)
-            .iter()
-            .any(|n| n.contains("ublish") || n.contains("ublication"))
-    }
-
-    /// Dentro de um `maven { }` ou `ivy { }` fora de `repositories` e de publicação.
-    fn de_repositorio_solto(&self, pos: usize) -> bool {
-        matches!(self.a.ancestrais(pos).last(), Some(&("maven" | "ivy")))
-            && !self.de_publicacao(pos)
-    }
-
-    /// `true` se `pos` está num `repositories` que não é de publicação, contando o prefixo pontuado
-    /// (`publishing.repositories.maven(…)`).
-    fn de_repositorio(&self, pos: usize) -> bool {
+    /// Os blocos e o prefixo pontuado (`publishing.repositories.maven(…)`) em volta de `pos`, de fora
+    /// para dentro.
+    fn nomes_em_volta(&self, pos: usize) -> Vec<&'a str> {
         let mut ini = pos;
         while ini > 0
             && pos - ini < MAX_EXPRESSAO
@@ -403,7 +397,55 @@ impl<'a> Leitor<'a> {
         let prefixo = self.texto(ini, pos);
         let mut nomes = self.a.ancestrais(pos);
         nomes.extend(prefixo.split('.'));
-        nomes.contains(&"repositories") && !nomes.contains(&"publishing")
+        nomes
+    }
+
+    /// Só conta como publicação o bloco que está fora de `repositories`: dentro dele, uma chamada com esse
+    /// nome não tira o repositório da resolução.
+    fn de_publicacao(&self, pos: usize) -> bool {
+        self.nomes_em_volta(pos)
+            .iter()
+            .take_while(|n| **n != "repositories")
+            .any(|n| n.contains("ublish") || n.contains("ublication"))
+    }
+
+    /// Dentro de um `maven { }` ou `ivy { }` fora de `repositories` e de publicação.
+    fn de_repositorio_solto(&self, pos: usize) -> bool {
+        matches!(self.a.ancestrais(pos).last(), Some(&("maven" | "ivy")))
+            && !self.de_publicacao(pos)
+    }
+
+    /// `true` se `pos` está num `repositories` que não é de publicação.
+    fn de_repositorio(&self, pos: usize) -> bool {
+        let nomes = self.nomes_em_volta(pos);
+        let fora = nomes.iter().take_while(|n| **n != "repositories");
+        let mut publicacao = false;
+        let n = fora.inspect(|n| publicacao |= **n == "publishing").count();
+        n < nomes.len() && !publicacao
+    }
+
+    /// Uma cadeia no lugar do nome de um método, num `repositories`: `"maven" { }`, `'x'(…)`.
+    fn metodo_entre_aspas(&self, ini: usize) -> bool {
+        let aspa = self.b[ini];
+        let antes = self.b[..ini]
+            .iter()
+            .rev()
+            .find(|c| !matches!(c, b' ' | b'\t' | b'\r'));
+        if !matches!(antes, None | Some(b'{' | b'}' | b';' | b'\n' | b'.')) {
+            return false;
+        }
+        let teto = (ini + MAX_EXPRESSAO).min(self.b.len());
+        let Some(fim) = (ini + 1..teto).find(|&i| self.b[i] == aspa && !self.a.em_codigo(i)) else {
+            // A aspa que fecha é marcada como código pelo leitor de blocos.
+            return (ini + 1..teto)
+                .find(|&i| self.b[i] == aspa)
+                .is_some_and(|f| self.abre_chamada(f));
+        };
+        self.abre_chamada(fim)
+    }
+
+    fn abre_chamada(&self, fim: usize) -> bool {
+        matches!(self.b.get(self.pular(fim + 1, false)), Some(b'{' | b'('))
     }
 }
 
@@ -493,8 +535,9 @@ fn ler_url(
 }
 
 /// Como [`repositorios`], mas `None` quando o script é complexo demais para dizer que foi lido.
-pub(super) fn analisar(texto: &str) -> Option<Vec<Repositorio>> {
-    let a = Arquivo::novo(texto);
+pub(super) fn analisar(texto: &str, kotlin: bool) -> Option<Vec<Repositorio>> {
+    let mascarado = mascarar(texto, kotlin)?;
+    let a = Arquivo::novo(&mascarado);
     let l = Leitor {
         a: &a,
         b: a.limpo().as_bytes(),
@@ -555,6 +598,28 @@ pub(super) fn analisar(texto: &str) -> Option<Vec<Repositorio>> {
         }
     }
 
+    let mut fim_da_cadeia = 0;
+    for (k, &c) in b.iter().enumerate() {
+        if k < fim_da_cadeia || !matches!(c, b'"' | b'\'') || !a.em_codigo(k) {
+            continue;
+        }
+        fim_da_cadeia = (k + 1..b.len())
+            .find(|&i| b[i] == c || b[i] == b'\n')
+            .map_or(b.len(), |i| i + 1);
+        let nome = a.limpo().get(k + 1..fim_da_cadeia.saturating_sub(1));
+        // As formas de `url` entre aspas já foram lidas acima.
+        if nome.is_some_and(|n| n.ends_with("rl") || n.ends_with("Urls")) {
+            continue;
+        }
+        if l.metodo_entre_aspas(k) && l.de_repositorio(k) {
+            candidatos += 1;
+            if candidatos > MAX_CANDIDATOS {
+                return None;
+            }
+            achados.push((sem_host(a.linha(k)), None));
+        }
+    }
+
     let mut i = 0;
     while i < b.len() {
         if !(b[i].is_ascii_alphabetic() || b[i] == b'_') || (i > 0 && eh_ident(b[i - 1])) {
@@ -592,6 +657,17 @@ pub(super) fn analisar(texto: &str) -> Option<Vec<Repositorio>> {
                 if candidatos > MAX_CANDIDATOS {
                     return None;
                 }
+            }
+            "maven" | "ivy"
+                if b.get(j) != Some(&b'(')
+                    && b.get(l.pular(i, true)) != Some(&b'{')
+                    && l.de_repositorio(ini) =>
+            {
+                candidatos += 1;
+                if candidatos > MAX_CANDIDATOS {
+                    return None;
+                }
+                achados.push((sem_host(a.linha(ini)), None));
             }
             "maven" | "ivy" if b.get(j) == Some(&b'(') => {
                 candidatos += 1;

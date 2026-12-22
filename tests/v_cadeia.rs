@@ -40,11 +40,9 @@ fn achar<'a>(v: &'a [Pacote], nome: &str) -> &'a Pacote {
 fn host_nunca_traz_credencial() {
     for (url, host) in [
         ("https://user:tok@h.exemplo:8443/x?k=1", Some("h.exemplo")),
-        ("https://a@b:c@H.Exemplo./x", Some("h.exemplo")),
-        (
-            "https://evil.exemplo\\@registry.npmjs.org/x",
-            Some("evil.exemplo"),
-        ),
+        ("https://a@b:c@H.Exemplo./x", None),
+        ("https://b:c@H.Exemplo./x", Some("h.exemplo")),
+        ("https://evil.exemplo\\@registry.npmjs.org/x", None),
         (
             "https://evil.exemplo?@registry.npmjs.org",
             Some("evil.exemplo"),
@@ -162,7 +160,8 @@ fn npm_sem_resolved_empacotado_apelido_e_script() {
     let v = npm(r#"{"":{"dependencies":{"apelido":"npm:real@^1"}},
             "node_modules/a":{"integrity":"sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="},
             "node_modules/b":{"version":"1.0.0"},
-            "node_modules/a/node_modules/c":{"version":"1.0.0","inBundle":true},
+            "node_modules/d":{"bundleDependencies":["c"]},
+            "node_modules/d/node_modules/c":{"version":"1.0.0","inBundle":true},
             "node_modules/apelido":{"name":"real","resolved":"https://registry.npmjs.org/real/-/real-1.tgz","integrity":"sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==","hasInstallScript":true},
             "node_modules/@x/y":{"integrity":"sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}"#);
     let a = achar(&v, "a");
@@ -234,7 +233,7 @@ fn pnpm_v6_diz_quem_roda_script_e_v9_nao() {
 #[test]
 fn pnpm_tarball_de_outro_host_git_e_local() {
     let v = pnpm(&format!(
-        "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      r:\n        specifier: github:u/r\n        version: x\n      g:\n        specifier: git://h.exemplo/g\n        version: x\n      s:\n        specifier: gitlab:u/s\n        version: x\npackages:\n  a@1.0.0:\n    resolution: {{integrity: sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==, tarball: https://mau.exemplo/a.tgz}}\n  r@https://codeload.github.com/u/r/tar.gz/{SHA}:\n    resolution: {{tarball: https://codeload.github.com/u/r/tar.gz/{SHA}}}\n    version: 1.0.0\n  g@1.0.0:\n    resolution: {{type: git, repo: git://h.exemplo/g, commit: {SHA}}}\n  d@file:d:\n    resolution: {{directory: d, type: directory}}\n  l@file:l.tgz:\n    resolution: {{integrity: sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==, tarball: file:l.tgz}}\n  s@1.0.0:\n    resolution: {{tarball: https://gitlab.com/u/s/-/archive/{SHA}/s-{SHA}.tar.gz}}\n"
+        "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      r:\n        specifier: github:u/r\n        version: r@https://codeload.github.com/u/r/tar.gz/{SHA}\n      g:\n        specifier: git://h.exemplo/g\n        version: g@git://h.exemplo/g#{SHA}\n      s:\n        specifier: gitlab:u/s\n        version: s@https://gitlab.com/u/s/-/archive/{SHA}/s-{SHA}.tar.gz\npackages:\n  a@1.0.0:\n    resolution: {{integrity: sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==, tarball: https://mau.exemplo/a.tgz}}\n  r@https://codeload.github.com/u/r/tar.gz/{SHA}:\n    resolution: {{tarball: https://codeload.github.com/u/r/tar.gz/{SHA}}}\n    version: 1.0.0\n  g@1.0.0:\n    resolution: {{type: git, repo: git://h.exemplo/g, commit: {SHA}}}\n  d@file:d:\n    resolution: {{directory: d, type: directory}}\n  l@file:l.tgz:\n    resolution: {{integrity: sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==, tarball: file:l.tgz}}\n  s@1.0.0:\n    resolution: {{tarball: https://gitlab.com/u/s/-/archive/{SHA}/s-{SHA}.tar.gz}}\n"
     ));
     let a = achar(&v, "a");
     assert_eq!(
@@ -722,7 +721,11 @@ fn cada_regra_tem_caso_que_falha_e_caso_limpo() {
             Nivel::Alto,
             (
                 "package-lock.json",
-                lock_npm(&pacote_npm("a", &http("registry.npmjs.org/a.tgz"), "")),
+                lock_npm(&pacote_npm(
+                    "a",
+                    &http("registry.npmjs.org/a/-/a-1.tgz"),
+                    "",
+                )),
             ),
             ("package-lock.json", limpo_npm()),
         ),
@@ -818,7 +821,8 @@ fn achados_tem_teto_com_aviso() {
         .collect();
     let s = rodar(&repo(&[("package-lock.json", &lock_npm(&p.join(",")))]));
     assert_eq!(s.criticas.len(), 200);
-    assert_eq!(s.conferir_a_mao.len(), 1, "{:?}", s.conferir_a_mao);
+    assert!(s.conferir_a_mao.is_empty(), "{:?}", s.conferir_a_mao);
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", nvs(&s));
 }
 
 #[test]

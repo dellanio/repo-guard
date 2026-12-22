@@ -2,8 +2,9 @@
 //! [`super::pnpm`].
 
 use super::pacote::{
-    Ecossistema, Lido, Pacote, Pares, Repositorio, Via, caminho_do_pacote, e_commit, host_de,
-    inseguro, integridade_sri, json, nome_seguro, oficial, repositorio_da_spec, repositorio_da_url,
+    Ecossistema, Lido, Pacote, Pares, Prazo, Repositorio, Via, arquivo_de_rede, caminho_do_pacote,
+    e_commit, host_de, inseguro, integridade_sri, json, nome_seguro, oficial, repositorio_da_spec,
+    repositorio_da_url, versao_simples,
 };
 pub use super::pnpm::ler_pnpm;
 use crate::i18n::{Msg, msg};
@@ -23,6 +24,9 @@ struct LockNpm {
 #[serde(default, rename_all = "camelCase")]
 struct EntradaNpm {
     name: Option<String>,
+    version: Especificacao,
+    #[serde(alias = "bundledDependencies")]
+    bundle_dependencies: serde_json::Value,
     resolved: Option<String>,
     integrity: Option<String>,
     link: bool,
@@ -35,6 +39,7 @@ struct EntradaNpm {
 }
 
 /// O valor de uma dependência: só o texto interessa, e nada mais é guardado.
+#[derive(Default)]
 struct Especificacao(Option<String>);
 
 impl<'de> Deserialize<'de> for Especificacao {
@@ -86,6 +91,15 @@ impl<'de> Deserialize<'de> for Especificacao {
 }
 
 impl EntradaNpm {
+    /// Traz outros pacotes dentro do próprio arquivo.
+    fn empacota(&self) -> bool {
+        match &self.bundle_dependencies {
+            serde_json::Value::Bool(b) => *b,
+            serde_json::Value::Array(a) => !a.is_empty(),
+            _ => false,
+        }
+    }
+
     fn dependencias(&self) -> impl Iterator<Item = (&str, &str)> {
         [
             &self.dependencies,
@@ -100,13 +114,16 @@ impl EntradaNpm {
 }
 
 /// A origem pela URL em `resolved`. Git só vale se a raiz ou um workspace pede o mesmo repositório.
-fn origem_npm(url: &str, pedidos: &[&Repositorio]) -> (Via, Option<String>) {
+fn origem_npm(url: &str, pedido: impl Fn(&Repositorio) -> bool) -> (Via, Option<String>) {
+    if arquivo_de_rede(url) {
+        return (Via::Url, None);
+    }
     if url.starts_with("file:") || url.starts_with("git+file:") {
         return (Via::Local, None);
     }
     let host = host_de(url);
     if url.starts_with("git") {
-        let declarado = repositorio_da_url(url).is_some_and(|r| pedidos.contains(&&r));
+        let declarado = repositorio_da_url(url).is_some_and(|r| pedido(&r));
         let via = match url.split_once('#') {
             _ if !declarado => Via::Url,
             Some((_, r)) => Via::Git { fixo: e_commit(r) },
@@ -135,27 +152,73 @@ fn alvo_npm(spec: &str) -> Option<&str> {
 }
 
 pub fn ler_npm(b: &[u8]) -> Result<Vec<Pacote>, Msg> {
-    ler(b, &HashSet::new())?.inteiro()
+    ler(b, &HashSet::new(), &|| false)?.inteiro()
+}
+
+/// `(nome da dependência, pacote que ela pede)`.
+pub(super) type Apelidos = HashSet<(String, String)>;
+
+/// O nome de uma chave de `overrides`, sem a faixa (`a@^1`).
+fn sem_faixa(chave: &str) -> &str {
+    let fim = chave
+        .char_indices()
+        .skip(1)
+        .find(|(_, x)| *x == '@')
+        .map_or(chave.len(), |(i, _)| i);
+    &chave[..fim]
 }
 
 /// Os pacotes que os `overrides` de um `package.json` pedem por apelido `npm:`.
-pub(super) fn apelidos_dos_overrides(b: &[u8]) -> HashSet<String> {
-    let mut nomes = HashSet::new();
+pub(super) fn apelidos_dos_overrides(b: &[u8]) -> Apelidos {
+    let mut apelidos = Apelidos::new();
     let Ok(v) = json::<serde_json::Value>(b) else {
-        return nomes;
+        return apelidos;
     };
-    let mut fila: Vec<&serde_json::Value> = v.get("overrides").into_iter().collect();
-    while let Some(v) = fila.pop() {
-        match v {
-            serde_json::Value::String(s) => nomes.extend(alvo_npm(s).map(str::to_string)),
-            serde_json::Value::Object(o) => fila.extend(o.values()),
+    // `$nome` repete o que a raiz pede para `nome`.
+    let da_raiz = |nome: &str| {
+        ["dependencies", "devDependencies", "optionalDependencies"]
+            .iter()
+            .find_map(|g| v.get(g)?.get(nome)?.as_str())
+    };
+    let mut fila: Vec<(&str, &serde_json::Value)> = v
+        .get("overrides")
+        .and_then(serde_json::Value::as_object)
+        .into_iter()
+        .flatten()
+        .map(|(k, v)| (sem_faixa(k), v))
+        .collect();
+    while let Some((nome, valor)) = fila.pop() {
+        match valor {
+            serde_json::Value::String(s) => {
+                let s = s
+                    .strip_prefix('$')
+                    .map_or(Some(s.as_str()), &da_raiz)
+                    .and_then(alvo_npm);
+                apelidos.extend(s.map(|alvo| (nome.to_string(), alvo.to_string())));
+            }
+            serde_json::Value::Object(o) => fila.extend(o.iter().map(|(k, v)| {
+                // `.` é o próprio pacote do nível de cima.
+                (if k == "." { nome } else { sem_faixa(k) }, v)
+            })),
             _ => {}
         }
     }
-    nomes
+    apelidos
 }
 
-pub(super) fn ler(b: &[u8], extras: &HashSet<String>) -> Result<Lido, Msg> {
+/// Pastas aninhadas, no máximo, ao procurar quem empacota uma entrada.
+const MAX_ANINHAMENTO: usize = 64;
+
+/// `true` se um pacote acima, ou a raiz, diz que traz outros dentro de si.
+fn dentro_de_um_pacote(chave: &str, empacotam: &HashSet<&str>) -> bool {
+    empacotam.contains("")
+        || chave
+            .match_indices("/node_modules/")
+            .take(MAX_ANINHAMENTO)
+            .any(|(i, _)| empacotam.contains(&chave[..i]))
+}
+
+pub(super) fn ler(b: &[u8], extras: &Apelidos, prazo: Prazo) -> Result<Lido, Msg> {
     let lock: LockNpm = json(b)?;
     if !matches!(lock.versao, 2 | 3) {
         return Err(msg::supply_chain_unsupported_version());
@@ -166,20 +229,30 @@ pub(super) fn ler(b: &[u8], extras: &HashSet<String>) -> Result<Lido, Msg> {
         .0;
 
     // Git declarado: só o que a raiz e os workspaces (chaves fora de `node_modules/`) pedem.
-    let mut git: HashMap<&str, Vec<Repositorio>> = HashMap::new();
-    let mut apelidos: HashSet<&str> = extras.iter().map(String::as_str).collect();
+    let mut git: HashMap<&str, HashSet<Repositorio>> = HashMap::new();
+    let mut apelidos: HashSet<(&str, &str)> = extras
+        .iter()
+        .map(|(n, a)| (n.as_str(), a.as_str()))
+        .collect();
+    let mut empacotam: HashSet<&str> = HashSet::new();
     for (chave, e) in &entradas {
         let do_projeto = !chave.contains("node_modules/");
+        if e.empacota() {
+            empacotam.insert(chave);
+        }
         for (nome, spec) in e.dependencias() {
-            apelidos.extend(alvo_npm(spec));
+            apelidos.extend(alvo_npm(spec).map(|alvo| (nome, alvo)));
             if do_projeto && let Some(r) = repositorio_da_spec(spec) {
-                git.entry(nome).or_default().push(r);
+                git.entry(nome).or_default().insert(r);
             }
         }
     }
 
     let mut lido = Lido::default();
-    for (chave, e) in &entradas {
+    for (i, (chave, e)) in entradas.iter().enumerate() {
+        if lido.vencido(i, prazo) {
+            break;
+        }
         if chave.is_empty() {
             continue;
         }
@@ -195,35 +268,39 @@ pub(super) fn ler(b: &[u8], extras: &HashSet<String>) -> Result<Lido, Msg> {
             .or(pasta)
             .unwrap_or_else(|| chave.rsplit('/').next().unwrap_or(chave));
         // Um pacote que veio dentro de outro não tem origem nem hash próprios.
-        let empacotado = e.in_bundle && e.resolved.is_none() && e.integrity.is_none();
-        let resolved_local = e.resolved.as_deref().is_none_or(|u| !u.contains("://"));
+        let empacotado = e.in_bundle
+            && e.resolved.is_none()
+            && e.integrity.is_none()
+            && dentro_de_um_pacote(chave, &empacotam);
+        let resolved_local = e
+            .resolved
+            .as_deref()
+            .is_none_or(|u| !u.contains("://") && !arquivo_de_rede(u));
         let local = empacotado || resolved_local && (pasta.is_none() || e.link);
         let (via, host) = if local {
             (Via::Local, None)
         } else {
             match &e.resolved {
-                Some(url) => {
-                    let pedidos: Vec<&Repositorio> = [Some(nome), pasta]
+                Some(url) => origem_npm(url, |r| {
+                    [Some(nome), pasta]
                         .into_iter()
                         .flatten()
-                        .filter_map(|n| git.get(n))
-                        .flatten()
-                        .collect();
-                    origem_npm(url, &pedidos)
-                }
-                None => (Via::Registro, None),
+                        .any(|n| git.get(n).is_some_and(|g| g.contains(r)))
+                }),
+                // Sem `resolved`, o npm baixa `nome@versão`: a versão só pode ser um número.
+                None if e.version.0.as_deref().is_none_or(versao_simples) => (Via::Registro, None),
+                None => (Via::Url, None),
             }
         };
-        // No registro oficial, o caminho diz qual pacote vem: tem de ser este, ou o alvo de um
-        // apelido que alguém pede.
+        // O nome da pasta, o `name` e o do endereço têm de ser o mesmo, ou um apelido que alguém pede.
+        let oficial = host
+            .as_deref()
+            .is_some_and(|h| oficial(Ecossistema::Npm, h));
         let alheio = via == Via::Registro
-            && host
-                .as_deref()
-                .is_some_and(|h| oficial(Ecossistema::Npm, h))
-            && e.resolved.as_deref().is_some_and(|u| {
-                let trocado = pasta.is_some_and(|p| p != nome) && !apelidos.contains(nome);
-                trocado || !caminho_do_pacote(u, nome)
-            });
+            && (pasta.is_some_and(|p| p != nome && !apelidos.contains(&(p, nome)))
+                || e.resolved.as_deref().is_some_and(|u| {
+                    (oficial || u.contains("/-/")) && !caminho_do_pacote(u, nome, oficial)
+                }));
         lido.pacotes.push(Pacote {
             nome: nome_seguro(nome),
             via,

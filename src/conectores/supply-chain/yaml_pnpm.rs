@@ -13,7 +13,7 @@ const MAX_BLOCOS: usize = 16;
 /// Coleções `{}` e `[]` aninhadas, no máximo.
 const MAX_FLUXO: usize = 10;
 /// Nós no arquivo inteiro (um real com 20 mil pacotes tem menos de um milhão).
-const MAX_NOS: usize = 3_000_000;
+const MAX_NOS: usize = 1_500_000;
 
 pub enum No<'a> {
     Texto(Cow<'a, str>),

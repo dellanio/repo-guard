@@ -1,8 +1,8 @@
 //! `Cargo.lock`, `composer.lock` e os `requirements*.txt` do pip.
 
 use super::pacote::{
-    Lido, Pacote, Repositorio, Via, decodificar, e_commit, esquema, hexadecimal, host_de, inseguro,
-    json, nome_seguro, repositorio_da_url,
+    Lido, Pacote, Prazo, Repositorio, Via, arquivo_de_rede, decodificar, e_commit, esquema,
+    hexadecimal, host_de, inseguro, json, nome_seguro, repositorio_da_url,
 };
 pub use super::pip::{inclusoes, ler_requirements};
 use crate::i18n::{Msg, msg};
@@ -188,6 +188,8 @@ struct PacoteComposer {
     source: Option<Referencia>,
     #[serde(rename = "notification-url")]
     notificacao: Option<String>,
+    #[serde(rename = "transport-options")]
+    transporte: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -236,12 +238,69 @@ fn endereco(nome: &str, url: &str) -> Pacote {
     }
 }
 
+/// Valores que o PHP trata como falso.
+fn falso(v: &serde_json::Value) -> bool {
+    use serde_json::Value::{Array, Bool, Null, Number, Object, String};
+    match v {
+        Null => true,
+        Bool(b) => !b,
+        Number(n) => n.as_f64() == Some(0.0),
+        String(s) => s.is_empty() || s == "0",
+        Array(a) => a.is_empty(),
+        Object(o) => o.is_empty(),
+    }
+}
+
+/// `true` se, em qualquer nível, as opções desligam a conferência do certificado.
+fn desliga_a_verificacao(v: &serde_json::Value) -> bool {
+    match v {
+        serde_json::Value::Object(o) => o.iter().any(|(k, v)| match k.as_str() {
+            "verify_peer" | "verify_peer_name" => falso(v),
+            "allow_self_signed" => !falso(v),
+            _ => desliga_a_verificacao(v),
+        }),
+        serde_json::Value::Array(a) => a.iter().any(desliga_a_verificacao),
+        _ => false,
+    }
+}
+
+/// `transport-options` vai para o `curl` do Composer (cabeçalhos, certificados, verificação). Do que o
+/// Packagist e os pacotes de pasta gravam, só `relative` e `symlink` não mexem no download.
+fn transporte(p: &PacoteComposer, lido: &mut Lido) {
+    let Some(v) = &p.transporte else {
+        return;
+    };
+    let entendido = match v {
+        serde_json::Value::Object(o) => o
+            .iter()
+            .all(|(k, v)| matches!(k.as_str(), "relative" | "symlink") && v.is_boolean()),
+        outro => falso(outro),
+    };
+    if desliga_a_verificacao(v) {
+        lido.sem_verificacao += 1;
+    } else if !entendido {
+        lido.duvida(msg::supply_chain_unknown_options());
+    }
+}
+
+/// Os campos de outros nomes que o Composer troca no endereço antes de baixar.
+fn com_modelo(url: &str) -> bool {
+    [
+        "%package%",
+        "%version%",
+        "%reference%",
+        "%type%",
+        "%prettyVersion%",
+        "%normalizedUrl%",
+    ]
+    .iter()
+    .any(|m| url.contains(m))
+}
+
 /// `declarados`: os repositórios que o `composer.json` ao lado pede; `None`: não há como conferir.
-fn pacote_composer(
-    p: &PacoteComposer,
-    declarados: Option<&HashSet<Repositorio>>,
-    saida: &mut Vec<Pacote>,
-) {
+fn pacote_composer(p: &PacoteComposer, declarados: Option<&HashSet<Repositorio>>, lido: &mut Lido) {
+    transporte(p, lido);
+    let saida = &mut lido.pacotes;
     if p.dist.is_none() && p.source.is_none() && p.r#type.as_deref() == Some("metapackage") {
         return;
     }
@@ -267,7 +326,9 @@ fn pacote_composer(
     // O `dist` é o que se instala; o `source` só decide quando não há `dist`.
     let principal = dist.or(source);
     let de_pasta = |r: &Option<Referencia>| {
-        tipo(r, "path") && url(r).is_some_and(|u| !u.contains("://") && host_de(u).is_none())
+        tipo(r, "path")
+            && url(r)
+                .is_some_and(|u| !u.contains("://") && host_de(u).is_none() && !arquivo_de_rede(u))
     };
     let local = if p.dist.is_some() {
         de_pasta(&p.dist)
@@ -300,11 +361,18 @@ fn pacote_composer(
         let onde = principal.or(p.notificacao.as_deref());
         (Via::Url, onde.and_then(host_de))
     };
+    // Num endereço sem criptografia, o host que interessa é o dele.
+    let sem_cripto = via != Via::Local && principal.is_some_and(inseguro);
+    let host = if sem_cripto {
+        principal.and_then(host_de)
+    } else {
+        host
+    };
     saida.push(Pacote {
         nome: nome_seguro(&p.name),
         via,
-        host: host.clone(),
-        inseguro: via != Via::Local && principal.is_some_and(inseguro),
+        host,
+        inseguro: sem_cripto,
         hash: shasum || referencia,
         script: None,
         alheio: false,
@@ -324,7 +392,8 @@ fn pacote_composer(
         .filter_map(|r| r.as_ref()?.mirrors.as_ref())
         .flatten()
         .filter_map(|e| e.url.as_deref());
-    for e in espelhos {
+    let espelhos: Vec<&str> = espelhos.collect();
+    for e in &espelhos {
         let outro = if notificacao_oficial {
             !casa(e)
         } else {
@@ -334,20 +403,63 @@ fn pacote_composer(
             saida.push(endereco(&p.name, e));
         }
     }
+
+    // Numa casa de Git, `dist`, `source` e espelhos são o mesmo repositório. Sem o Packagist, qualquer
+    // diferença é outro código. Num pacote dele, o projeto pode ter mudado de casa e o `dist` continuar na
+    // antiga: isso vai para conferir à mão.
+    let nas_casas: Vec<&str> = [dist, source]
+        .into_iter()
+        .flatten()
+        .chain(espelhos)
+        .filter(|u| casa(u))
+        .collect();
+    let base = source
+        .filter(|u| casa(u))
+        .or_else(|| nas_casas.first().copied())
+        .and_then(repositorio_da_url);
+    let (mut outro, mut mudou_de_casa) = (None, false);
+    for u in &nas_casas {
+        match (&base, repositorio_da_url(u)) {
+            (Some(b), Some(r)) if *b == r => {}
+            (Some(b), Some(r)) if b.0 != r.0 && notificacao_oficial => mudou_de_casa = true,
+            _ => outro = Some(*u),
+        }
+    }
+    if let Some(u) = outro {
+        saida.push(Pacote {
+            via: Via::Git { fixo: true },
+            alheio: true,
+            inseguro: false,
+            ..endereco(&p.name, u)
+        });
+    } else if mudou_de_casa {
+        lido.mudou_de_casa.push(nome_seguro(&p.name));
+    }
+    if [dist, source]
+        .into_iter()
+        .flatten()
+        .any(|u| (casa(u) || oficial) && com_modelo(u))
+    {
+        lido.duvida(msg::supply_chain_unknown_options());
+    }
 }
 
 pub fn ler_composer(b: &[u8]) -> Result<Vec<Pacote>, Msg> {
-    ler_composer_com(b, None)?.inteiro()
+    ler_composer_com(b, None, &|| false)?.inteiro()
 }
 
 pub(super) fn ler_composer_com(
     b: &[u8],
     declarados: Option<&HashSet<Repositorio>>,
+    prazo: Prazo,
 ) -> Result<Lido, Msg> {
     let lock: LockComposer = json(b)?;
     let mut lido = Lido::default();
-    for p in lock.packages.iter().chain(&lock.packages_dev) {
-        pacote_composer(p, declarados, &mut lido.pacotes);
+    for (i, p) in lock.packages.iter().chain(&lock.packages_dev).enumerate() {
+        if lido.vencido(i, prazo) {
+            break;
+        }
+        pacote_composer(p, declarados, &mut lido);
     }
     Ok(lido)
 }
