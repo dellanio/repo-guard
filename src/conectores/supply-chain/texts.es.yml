@@ -76,6 +76,17 @@ messages:
   supply-chain.too_many_findings:
     one: "{count} hallazgo más de esta regla no se listó"
     other: "{count} hallazgos más de esta regla no se listaron"
+  supply-chain.evidence_other_package:
+    one: "{count} entrada de {host} con la dirección de otro paquete"
+    other: "{count} entradas de {host} con la dirección de otro paquete"
+  supply-chain.too_complex: "el archivo tiene demasiados valores para analizarlo"
+  supply-chain.unknown_line: "hay una línea que esta comprobación no entiende como la lee el gestor de paquetes"
+  supply-chain.unknown_encoding: "la codificación del archivo no es una que esta comprobación lea"
+  supply-chain.time_up:
+    one: "se agotó el plazo: {count} archivo no se leyó"
+    other: "se agotó el plazo: {count} archivos no se leyeron"
+  supply-chain.remaining_files: "archivos de dependencias restantes"
+  supply-chain.fix_time_up: "ejecute el análisis en una carpeta más pequeña, o compruebe esos archivos a mano"
   supply-chain.fix_read_by_hand: "compruebe a mano de dónde vienen sus dependencias y si se verifican"
   supply-chain.fix_lockfile: "genérelo de nuevo con una versión actual del gestor de paquetes, o compruébelo a mano"
   supply-chain.fix_gradle: "escriba la dirección como literal, o compruebe a mano adónde apunta"

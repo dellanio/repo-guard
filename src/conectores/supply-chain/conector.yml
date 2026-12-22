@@ -119,6 +119,17 @@ messages:
   supply-chain.too_many_findings:
     one: "{count} more finding of this rule was not listed"
     other: "{count} more findings of this rule were not listed"
+  supply-chain.evidence_other_package:
+    one: "{count} entry from {host} with the address of another package"
+    other: "{count} entries from {host} with the address of another package"
+  supply-chain.too_complex: "the file has too many values to analyze"
+  supply-chain.unknown_line: "it has a line that this check does not understand the way the package manager reads it"
+  supply-chain.unknown_encoding: "the text encoding of the file is not one that this check reads"
+  supply-chain.time_up:
+    one: "time limit reached: {count} file was not read"
+    other: "time limit reached: {count} files were not read"
+  supply-chain.remaining_files: "remaining dependency files"
+  supply-chain.fix_time_up: "run the scan on a smaller folder, or check these files by hand"
   supply-chain.fix_read_by_hand: "check by hand where its dependencies come from and whether they are verified"
   supply-chain.fix_lockfile: "generate it again with a current version of the package manager, or check it by hand"
   supply-chain.fix_gradle: "write the address as a literal, or check by hand where it points"

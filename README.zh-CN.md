@@ -322,7 +322,11 @@ waivers:
 
 #### `supply-chain`：依赖来自哪里（无需外部工具）
 
-不联网、不执行任何内容，读取 npm（`package-lock.json` 和 `npm-shrinkwrap.json` v2 与 v3、`pnpm-lock.yaml` 5、6 和 9）、Cargo（`Cargo.lock`）、Composer（`composer.lock`）和 pip（`requirements*.txt`）的锁文件，`build.gradle(.kts)` 与 `settings.gradle(.kts)` 中声明的仓库、Gradle Wrapper 以及项目的 `package.json`。只读取工作区。证据是主机名、数量和包名，绝不包含 URL。发现会合并：不安全和未知来源按文件与主机各一条，缺失哈希值和安装脚本按文件各一条。无法读取的内容（其他锁文件格式、没有可读主机名的来源、不是字面量的 Gradle 地址）记为 `not_verified`，因此使用这些内容的仓库以退出码 2 结束。公司镜像或 JitPack 这类附加仓库是正当的：可以对该文件设置豁免。
+不联网、不执行任何内容，读取 npm（`package-lock.json` 和 `npm-shrinkwrap.json` v2 与 v3、`pnpm-lock.yaml` 5、6 和 9）、Cargo（`Cargo.lock`）、Composer（`composer.lock`）和 pip（`requirements*.txt`）的锁文件，`build.gradle(.kts)` 与 `settings.gradle(.kts)` 中声明的仓库、Gradle Wrapper 以及项目的 `package.json`。只读取工作区。证据是主机名、数量和包名，绝不包含 URL。发现会合并：不安全和未知来源按文件与主机各一条，缺失哈希值和安装脚本按文件各一条。本检查无法按包管理器的读法理解的内容（其他锁文件格式、不认识的行或字段、YAML 锚点或合并键、没有可读主机名的来源、不是字面量的 Gradle 地址、超过大小限制的文件，`Cargo.lock` 的限制为 8 MiB）记为 `not_verified`，因此使用这些内容的仓库以退出码 2 结束。
+
+局限：不会将版本与清单文件比较；当锁文件本身声明了指向官方注册表中另一个包的别名时，该别名会被接受；对于 Composer，不会将下载地址的路径与包名比较；npm v2 锁文件中的旧版 `dependencies` 部分不会读取；对于 Gradle，不会跟踪以参数接收地址的辅助函数（`addRepo("…")`）。
+
+公司镜像或 JitPack 这类附加仓库是正当的：可以对该文件设置豁免。
 
 | 规则 | 严重程度 | 说明 |
 |---|:---:|---|

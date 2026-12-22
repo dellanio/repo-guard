@@ -68,6 +68,15 @@ messages:
   supply-chain.pnpm_scripts_unknown: "pnpm 9 及更高版本不在锁文件中记录哪些包运行安装脚本"
   supply-chain.too_many_findings:
     other: "该规则另有 {count} 项发现未列出"
+  supply-chain.evidence_other_package:
+    other: "来自 {host} 的 {count} 个条目使用了另一个包的地址"
+  supply-chain.too_complex: "该文件包含的值过多，无法分析"
+  supply-chain.unknown_line: "其中有一行，本检查无法按包管理器的读法理解"
+  supply-chain.unknown_encoding: "本检查不读取该文件的文本编码"
+  supply-chain.time_up:
+    other: "时间用尽：有 {count} 个文件未读取"
+  supply-chain.remaining_files: "其余依赖文件"
+  supply-chain.fix_time_up: "请对较小的文件夹运行扫描，或手动检查这些文件"
   supply-chain.fix_read_by_hand: "请手动检查其依赖来自何处以及是否经过校验"
   supply-chain.fix_lockfile: "用当前版本的包管理器重新生成，或手动检查"
   supply-chain.fix_gradle: "把地址写成字面量，或手动检查它指向何处"

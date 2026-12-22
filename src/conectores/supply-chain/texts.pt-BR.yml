@@ -76,6 +76,17 @@ messages:
   supply-chain.too_many_findings:
     one: "{count} ocorrência a mais desta regra não foi listada"
     other: "{count} ocorrências a mais desta regra não foram listadas"
+  supply-chain.evidence_other_package:
+    one: "{count} entrada de {host} com o endereço de outro pacote"
+    other: "{count} entradas de {host} com o endereço de outro pacote"
+  supply-chain.too_complex: "o arquivo tem valores demais para ser analisado"
+  supply-chain.unknown_line: "há uma linha que esta checagem não entende como o gerenciador de pacotes a lê"
+  supply-chain.unknown_encoding: "a codificação do arquivo não é uma que esta checagem leia"
+  supply-chain.time_up:
+    one: "o prazo venceu: {count} arquivo não foi lido"
+    other: "o prazo venceu: {count} arquivos não foram lidos"
+  supply-chain.remaining_files: "arquivos de dependências restantes"
+  supply-chain.fix_time_up: "rode a varredura numa pasta menor, ou confira esses arquivos à mão"
   supply-chain.fix_read_by_hand: "confira à mão de onde vêm as dependências dele e se são verificadas"
   supply-chain.fix_lockfile: "gere-o de novo com uma versão atual do gerenciador de pacotes, ou confira-o à mão"
   supply-chain.fix_gradle: "escreva o endereço como literal, ou confira à mão para onde ele aponta"

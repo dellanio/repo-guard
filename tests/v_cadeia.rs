@@ -93,7 +93,7 @@ fn npm(pacotes: &str) -> Vec<Pacote> {
 #[test]
 fn npm_pacote_normal_e_formas_inseguras_ou_desconhecidas() {
     let p = um(npm(
-        r#"{"":{"name":"a"},"node_modules/b":{"version":"1.0.0","resolved":"https://registry.npmjs.org/b/-/b-1.0.0.tgz","integrity":"sha512-x"}}"#,
+        r#"{"":{"name":"a"},"node_modules/b":{"version":"1.0.0","resolved":"https://registry.npmjs.org/b/-/b-1.0.0.tgz","integrity":"sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}"#,
     ));
     assert_eq!(p.nome, "b");
     assert_eq!(p.via, Via::Registro);
@@ -102,13 +102,13 @@ fn npm_pacote_normal_e_formas_inseguras_ou_desconhecidas() {
     assert_eq!(p.script, Some(false));
 
     let p = um(npm(&format!(
-        r#"{{"node_modules/b":{{"resolved":"{}","integrity":"sha1-x"}}}}"#,
+        r#"{{"node_modules/b":{{"resolved":"{}","integrity":"sha1-AAAAAAAAAAAAAAAAAAAAAAAAAAA="}}}}"#,
         http("registry.npmjs.org/b/-/b-1.tgz")
     )));
     assert!(p.inseguro && p.hash);
 
     let p = um(npm(
-        r#"{"node_modules/b":{"resolved":"https://mirror.exemplo/b/-/b-1.tgz","integrity":"sha512-x"}}"#,
+        r#"{"node_modules/b":{"resolved":"https://mirror.exemplo/b/-/b-1.tgz","integrity":"sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}"#,
     ));
     assert_eq!(p.host.as_deref(), Some("mirror.exemplo"));
 }
@@ -159,11 +159,12 @@ fn npm_git_sem_commit_git_inseguro_e_link() {
 
 #[test]
 fn npm_sem_resolved_empacotado_apelido_e_script() {
-    let v = npm(r#"{"node_modules/a":{"integrity":"sha512-x"},
+    let v = npm(r#"{"":{"dependencies":{"apelido":"npm:real@^1"}},
+            "node_modules/a":{"integrity":"sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="},
             "node_modules/b":{"version":"1.0.0"},
             "node_modules/a/node_modules/c":{"version":"1.0.0","inBundle":true},
-            "node_modules/apelido":{"name":"real","resolved":"https://registry.npmjs.org/real/-/real-1.tgz","integrity":"sha512-x","hasInstallScript":true},
-            "node_modules/@x/y":{"integrity":"sha512-x"}}"#);
+            "node_modules/apelido":{"name":"real","resolved":"https://registry.npmjs.org/real/-/real-1.tgz","integrity":"sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==","hasInstallScript":true},
+            "node_modules/@x/y":{"integrity":"sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=="}}"#);
     let a = achar(&v, "a");
     assert_eq!(
         (a.via, a.host.as_deref(), a.hash),
@@ -212,19 +213,19 @@ fn pnpm(t: &str) -> Vec<Pacote> {
 #[test]
 fn pnpm_v6_diz_quem_roda_script_e_v9_nao() {
     let v = pnpm(
-        "lockfileVersion: '6.0'\n\npackages:\n\n  /a@1.0.0:\n    resolution: {integrity: sha512-x}\n    requiresBuild: true\n    dev: false\n\n  /@x/y@2.0.0(a@1.0.0):\n    resolution: {integrity: sha512-x}\n",
+        "lockfileVersion: '6.0'\n\npackages:\n\n  /a@1.0.0:\n    resolution: {integrity: sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==}\n    requiresBuild: true\n    dev: false\n\n  /@x/y@2.0.0(a@1.0.0):\n    resolution: {integrity: sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==}\n",
     );
     let a = achar(&v, "a");
     assert_eq!((a.via, a.hash, a.script), (Via::Registro, true, Some(true)));
     assert_eq!(achar(&v, "@x/y").script, Some(false));
 
     let v = pnpm(
-        "lockfileVersion: 5.4\npackages:\n  /a/1.0.0:\n    resolution: {integrity: sha512-x}\n    requiresBuild: true\n",
+        "lockfileVersion: 5.4\npackages:\n  /a/1.0.0:\n    resolution: {integrity: sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==}\n    requiresBuild: true\n",
     );
     assert_eq!(um(v).nome, "a");
 
     let v = pnpm(
-        "lockfileVersion: '9.0'\nsettings:\n  autoInstallPeers: true\npackages:\n  '@x/y@2.0.0':\n    resolution: {integrity: sha512-x}\nsnapshots:\n  '@x/y@2.0.0': {}\n",
+        "lockfileVersion: '9.0'\nsettings:\n  autoInstallPeers: true\npackages:\n  '@x/y@2.0.0':\n    resolution: {integrity: sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==}\nsnapshots:\n  '@x/y@2.0.0': {}\n",
     );
     let p = um(v);
     assert_eq!((p.nome.as_str(), p.script), ("@x/y", None));
@@ -233,7 +234,7 @@ fn pnpm_v6_diz_quem_roda_script_e_v9_nao() {
 #[test]
 fn pnpm_tarball_de_outro_host_git_e_local() {
     let v = pnpm(&format!(
-        "lockfileVersion: '9.0'\npackages:\n  a@1.0.0:\n    resolution: {{integrity: sha512-x, tarball: https://mau.exemplo/a.tgz}}\n  r@https://codeload.github.com/u/r/tar.gz/{SHA}:\n    resolution: {{tarball: https://codeload.github.com/u/r/tar.gz/{SHA}}}\n    version: 1.0.0\n  g@1.0.0:\n    resolution: {{type: git, repo: git://h.exemplo/g, commit: {SHA}}}\n  d@file:d:\n    resolution: {{directory: d, type: directory}}\n  l@file:l.tgz:\n    resolution: {{integrity: sha512-x, tarball: file:l.tgz}}\n  s@1.0.0:\n    resolution: {{tarball: https://gitlab.com/u/s/-/archive/{SHA}/s-{SHA}.tar.gz}}\n"
+        "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      r:\n        specifier: github:u/r\n        version: x\n      g:\n        specifier: git://h.exemplo/g\n        version: x\n      s:\n        specifier: gitlab:u/s\n        version: x\npackages:\n  a@1.0.0:\n    resolution: {{integrity: sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==, tarball: https://mau.exemplo/a.tgz}}\n  r@https://codeload.github.com/u/r/tar.gz/{SHA}:\n    resolution: {{tarball: https://codeload.github.com/u/r/tar.gz/{SHA}}}\n    version: 1.0.0\n  g@1.0.0:\n    resolution: {{type: git, repo: git://h.exemplo/g, commit: {SHA}}}\n  d@file:d:\n    resolution: {{directory: d, type: directory}}\n  l@file:l.tgz:\n    resolution: {{integrity: sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==, tarball: file:l.tgz}}\n  s@1.0.0:\n    resolution: {{tarball: https://gitlab.com/u/s/-/archive/{SHA}/s-{SHA}.tar.gz}}\n"
     ));
     let a = achar(&v, "a");
     assert_eq!(
@@ -255,9 +256,7 @@ fn pnpm_o_que_nao_da_para_ler_e_recusado() {
         "lockfileVersion: '4.0'\npackages: {}\n",
         "packages: {}\n",
         "lockfileVersion: '9.0'\npackages:\n  a@1: {}\npackages:\n  b@1: {}\n",
-        "lockfileVersion: '9.0'\n\"packages\":\n  a@1: {}\n",
         "lockfileVersion: '9.0'\n? packages\n: {a@1: {}}\n",
-        "lockfileVersion: '9.0'\npackages: {a@1: {}}\n",
         "lockfileVersion: '9.0'\npackages:\n    a@1: {}\n  b@1: {}\n",
         "lockfileVersion: '9.0'\rpackages:\r  a@1: {}\r",
         "lockfileVersion: '9.0'\u{2028}packages:\u{2028}  a@1: {}\n",
@@ -265,15 +264,23 @@ fn pnpm_o_que_nao_da_para_ler_e_recusado() {
     ] {
         assert!(ler_pnpm(t.as_bytes()).is_err(), "{t:?}");
     }
+    // Entre aspas ou entre chaves, `packages` é lido do mesmo jeito.
+    for t in [
+        "lockfileVersion: '9.0'\n\"packages\":\n  a@1: {}\n",
+        "lockfileVersion: '9.0'\npackages: {a@1: {}}\n",
+    ] {
+        assert_eq!(pnpm(t).len(), 1, "{t:?}");
+    }
     assert!(pnpm("lockfileVersion: '9.0'\npackages: {}\n").is_empty());
     assert!(pnpm("lockfileVersion: '9.0'\r\n").is_empty());
 }
 
 #[test]
 fn pnpm_com_dois_documentos_le_os_dois() {
-    let doc =
-        "lockfileVersion: '9.0'\npackages:\n  a@1.0.0:\n    resolution: {integrity: sha512-x}\n";
-    let v = pnpm(&format!("---\n{doc}---\n{}", doc.replace("a@", "b@")));
+    // A forma que o pnpm 11 grava: primeiro o do próprio gerenciador, depois o do projeto.
+    let ambiente = "lockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    configDependencies: {}\n    packageManagerDependencies:\n      pnpm:\n        specifier: ^11.0.0\n        version: 11.0.0\n\npackages:\n\n  pnpm@11.0.0:\n    resolution: {integrity: sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==}\n";
+    let projeto = "lockfileVersion: '9.0'\npackages:\n  b@1.0.0:\n    resolution: {integrity: sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==}\n";
+    let v = pnpm(&format!("---\n{ambiente}\n---\n{projeto}"));
     assert_eq!(v.len(), 2);
 }
 
@@ -282,7 +289,7 @@ fn pnpm_grande_e_lido_e_aninhamento_hostil_e_recusado() {
     let mut t = String::from("lockfileVersion: '9.0'\npackages:\n");
     for i in 0..20_000 {
         t.push_str(&format!(
-            "\n  p{i}@1.0.0:\n    resolution: {{integrity: sha512-x}}\n    engines: {{node: '>=8'}}\n    cpu: [x64]\n"
+            "\n  p{i}@1.0.0:\n    resolution: {{integrity: sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==}}\n    engines: {{node: '>=8'}}\n    cpu: [x64]\n"
         ));
     }
     let ini = std::time::Instant::now();
@@ -439,8 +446,8 @@ fn requirements_indices_e_host_confiavel() {
     );
     assert!(v.last().unwrap().inseguro);
     assert!(v.iter().all(|p| p.hash));
-    let p = um(pip("--index-url ${PIP_INDEX}\n"));
-    assert_eq!((p.via, p.host), (Via::Url, None));
+    // Uma variável no lugar do endereço: não dá para saber para onde aponta.
+    assert!(ler_requirements(b"--index-url ${PIP_INDEX}\n").is_err());
 }
 
 #[test]
@@ -628,7 +635,7 @@ fn wrapper_segue_as_regras_do_properties_do_java() {
     let t = "# c\ndistributionUrl=https\\://services.gradle.org/g.zip\n  distribution\\u0055rl https\\://mau\\\n    .exemplo/g.zip\n";
     assert_eq!(ler_wrapper(t).unwrap().host.as_deref(), Some("mau.exemplo"));
     let t = "distributionUrl=x\rdistributionUrl\\\n=https\\://h.exemplo/g.zip";
-    assert!(ler_wrapper(t).is_ok());
+    assert_eq!(ler_wrapper(t).unwrap().host.as_deref(), Some("h.exemplo"));
 }
 
 // ---- conector --------------------------------------------------------------------------------
@@ -682,7 +689,9 @@ fn lock_npm(pacotes: &str) -> String {
 }
 
 fn pacote_npm(nome: &str, url: &str, resto: &str) -> String {
-    format!("\"node_modules/{nome}\":{{\"resolved\":\"{url}\",\"integrity\":\"sha512-x\"{resto}}}")
+    format!(
+        "\"node_modules/{nome}\":{{\"resolved\":\"{url}\",\"integrity\":\"sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\"{resto}}}"
+    )
 }
 
 fn limpo_npm() -> String {
@@ -760,7 +769,7 @@ fn cada_regra_tem_caso_que_falha_e_caso_limpo() {
                 "package-lock.json",
                 lock_npm(&pacote_npm(
                     "a",
-                    "https://registry.npmjs.org/a.tgz",
+                    "https://registry.npmjs.org/a/-/a-1.tgz",
                     ",\"hasInstallScript\":true",
                 )),
             ),
@@ -818,7 +827,7 @@ fn script_de_instalacao_lista_ate_20_nomes() {
         .map(|i| {
             pacote_npm(
                 &format!("p{i:02}"),
-                "https://registry.npmjs.org/a.tgz",
+                &format!("https://registry.npmjs.org/p{i:02}/-/p.tgz"),
                 ",\"hasInstallScript\":true",
             )
         })
@@ -912,8 +921,7 @@ fn aninhamento_hostil_vira_erro_sem_estourar_a_pilha() {
 
 #[test]
 fn pnpm_9_vira_item_para_conferir() {
-    let t =
-        "lockfileVersion: '9.0'\npackages:\n  a@1.0.0:\n    resolution: {integrity: sha512-x}\n";
+    let t = "lockfileVersion: '9.0'\npackages:\n  a@1.0.0:\n    resolution: {integrity: sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==}\n";
     let s = rodar(&repo(&[("pnpm-lock.yaml", t)]));
     assert_eq!(s.conferir_a_mao.len(), 1, "{:?}", s.conferir_a_mao);
     assert!(s.nao_verificados.is_empty() && s.criticas.is_empty());

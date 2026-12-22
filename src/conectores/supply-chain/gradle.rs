@@ -29,6 +29,138 @@ pub fn repositorios(texto: &str) -> Vec<Repositorio> {
     analisar(texto).unwrap_or_default()
 }
 
+/// Sem `://`: um `:` só vale em `file:` e na letra de um disco, e uma interpolação sem pasta antes dela
+/// pode ser o endereço inteiro (as que começam o texto são conferidas à parte).
+fn caminho_no_disco(p: &str) -> bool {
+    let disco = p.len() > 1 && p.as_bytes()[1] == b':' && p.as_bytes()[0].is_ascii_alphabetic();
+    let resto = if disco { &p[2..] } else { p };
+    let interpolado_solto = p
+        .find('$')
+        .is_some_and(|i| i > 0 && !p[..i].contains(['/', '\\']));
+    p.starts_with("file:")
+        || !resto.starts_with('$') && !resto.contains(':') && !interpolado_solto
+        || p.starts_with('$')
+}
+
+/// Membros de arquivo que não trocam o lugar para onde ele aponta.
+const MEMBROS_SEGUROS: &[&str] = &[
+    "toURI",
+    "toURL",
+    "toUri",
+    "get",
+    "asFile",
+    "absolutePath",
+    "getAbsolutePath",
+    "canonicalPath",
+    "path",
+    "toString",
+    "dir",
+    "file",
+    "buildDirectory",
+    "projectDirectory",
+    "rootDirectory",
+    "layout",
+    "rootDir",
+    "projectDir",
+    "buildDir",
+    "settingsDir",
+    "parentFile",
+    "parent",
+];
+
+/// O que sobra depois do `)` ou `]` que fecha o que abre no começo de `s`, saltando cadeias.
+fn depois_do_grupo(s: &str) -> Option<&str> {
+    let mut prof = 0usize;
+    let mut aspa = None;
+    let mut escapado = false;
+    for (i, c) in s.char_indices() {
+        if let Some(a) = aspa {
+            if c == a && !escapado {
+                aspa = None;
+            }
+            escapado = c == '\\' && !escapado;
+            continue;
+        }
+        match c {
+            '"' | '\'' => aspa = Some(c),
+            '(' | '[' => prof += 1,
+            ')' | ']' => {
+                prof = prof.checked_sub(1)?;
+                if prof == 0 {
+                    return Some(&s[i + 1..]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn identificador(s: &str) -> (&str, &str) {
+    let fim = s.bytes().position(|c| !eh_ident(c)).unwrap_or(s.len());
+    s.split_at(fim)
+}
+
+/// `.membro`, `.membro(…)`, …: só os que não mudam o endereço.
+fn so_membros_seguros(mut s: &str) -> bool {
+    loop {
+        s = s.trim_start();
+        if s.is_empty() {
+            return true;
+        }
+        let Some(r) = s.strip_prefix("?.").or_else(|| s.strip_prefix('.')) else {
+            return false;
+        };
+        let (nome, r) = identificador(r.trim_start());
+        if !MEMBROS_SEGUROS.contains(&nome) {
+            return false;
+        }
+        s = if r.starts_with('(') {
+            match depois_do_grupo(r) {
+                Some(d) => d,
+                None => return false,
+            }
+        } else {
+            r
+        };
+    }
+}
+
+/// `true` para `file(…)`, `new File(…)`, `rootDir`, `layout.…` e afins, com até `niveis` `uri(…)` em volta.
+fn monta_arquivo(expr: &str, niveis: u8) -> bool {
+    let mut s = expr.trim();
+    for p in ["new ", "rootProject.", "project.", "java.io."] {
+        s = s.strip_prefix(p).unwrap_or(s);
+    }
+    let (nome, resto) = identificador(s);
+    if matches!(nome, "uri" | "URI") && resto.starts_with('(') {
+        let Some(depois) = depois_do_grupo(resto) else {
+            return false;
+        };
+        let dentro = &resto[1..resto.len() - depois.len() - 1];
+        return niveis > 0 && so_membros_seguros(depois) && monta_arquivo(dentro, niveis - 1);
+    }
+    let raiz = matches!(
+        nome,
+        "file"
+            | "File"
+            | "files"
+            | "layout"
+            | "rootDir"
+            | "projectDir"
+            | "buildDir"
+            | "settingsDir"
+    );
+    if !raiz {
+        return false;
+    }
+    if resto.starts_with('(') {
+        depois_do_grupo(resto).is_some_and(so_membros_seguros)
+    } else {
+        so_membros_seguros(resto)
+    }
+}
+
 /// A expressão que segue um `$`: o miolo de `${…}` ou a cadeia de nomes.
 fn interpolado(depois: &str) -> &str {
     match depois.strip_prefix('{') {
@@ -53,6 +185,18 @@ fn e_pasta_do_projeto(expr: &str) -> bool {
         .iter()
         .any(|p| palavra(p))
         || expr.contains("layout.")
+}
+
+/// `true` se há um `\u000a`, `\u000d`, `\u0022` ou `\u0027`.
+fn escape_estrutural(texto: &str) -> bool {
+    texto.match_indices("\\u").any(|(i, _)| {
+        let r = texto[i + 1..].trim_start_matches('u');
+        r.get(..4).is_some_and(|h| {
+            ["000a", "000d", "0022", "0027"]
+                .iter()
+                .any(|x| h.eq_ignore_ascii_case(x))
+        })
+    })
 }
 
 fn eh_ident(c: u8) -> bool {
@@ -113,10 +257,16 @@ impl<'a> Leitor<'a> {
         t.get(ini..fim).unwrap_or("")
     }
 
-    /// O destino da expressão em `[ini, fim)`.
+    /// O destino da expressão em `[ini, fim)`: só uma cadeia literal inteira, numa linha, com ou sem
+    /// `uri(…)`, ou uma das formas que montam um arquivo do disco.
     fn destino(&self, ini: usize, fim: usize) -> Destino {
+        let remoto = Destino::Remoto {
+            host: None,
+            inseguro: false,
+        };
         let expr = self.texto(ini, fim).trim();
         let mut resto = expr;
+        let mut abertos = 0usize;
         for _ in 0..4 {
             let sem = ["new ", "project.", "rootProject.", "java.net."]
                 .iter()
@@ -130,7 +280,10 @@ impl<'a> Leitor<'a> {
                 .iter()
                 .find_map(|p| sem.strip_prefix(p));
             match dentro {
-                Some(d) => resto = d.trim_start(),
+                Some(d) => {
+                    resto = d.trim_start();
+                    abertos += 1;
+                }
                 None => break,
             }
         }
@@ -138,41 +291,50 @@ impl<'a> Leitor<'a> {
         let Some(aspa) = aspa else {
             return self.destino_sem_literal(expr);
         };
+        if resto.starts_with("\"\"\"") || resto.starts_with("'''") {
+            return remoto;
+        }
         let corpo = &resto[1..];
         let Some(n) = corpo.find(aspa) else {
-            return Destino::Remoto {
-                host: None,
-                inseguro: false,
-            };
+            return remoto;
         };
         let literal = &corpo[..n];
-        let depois = corpo[n + 1..].trim_start_matches([')', ' ', '\t']);
-        if let Some((_, caminho)) = literal.split_once("://") {
-            let e = esquema(literal);
-            if e.as_deref().is_some_and(|e| e.ends_with("file")) {
-                return Destino::Local;
-            }
-            // `"https://h" + x`: o host pode continuar no que vem depois.
-            let cortado = depois.starts_with('+') && !caminho.contains('/');
-            return Destino::Remoto {
-                host: host_de(literal).filter(|_| !cortado),
-                inseguro: inseguro(literal),
+        if literal.contains(['\\', '\n']) {
+            return remoto;
+        }
+        // Depois da cadeia, só os `)` dos `uri(` abertos.
+        let mut depois = corpo[n + 1..].trim();
+        for _ in 0..abertos {
+            let Some(d) = depois.strip_prefix(')') else {
+                return remoto;
+            };
+            depois = d.trim_start();
+        }
+        let local = match literal.split_once("://") {
+            Some(_) => esquema(literal).is_some_and(|e| e.ends_with("file")),
+            None => caminho_no_disco(literal),
+        };
+        if local {
+            // Um caminho no disco, que só um membro seguro pode converter.
+            let pasta = literal.strip_prefix('$').map(interpolado);
+            let de_fora = pasta.is_some_and(|v| !e_pasta_do_projeto(v));
+            return if !de_fora && (depois.is_empty() || so_membros_seguros(depois)) {
+                Destino::Local
+            } else {
+                remoto
             };
         }
-        // Começando por variável, só é caminho se a variável for uma pasta do projeto.
-        if let Some(variavel) = literal.strip_prefix('$')
-            && !e_pasta_do_projeto(interpolado(variavel))
-        {
-            return Destino::Remoto {
-                host: None,
-                inseguro: false,
-            };
+        if !depois.is_empty() {
+            return remoto;
         }
-        // Sem esquema é um caminho.
-        Destino::Local
+        Destino::Remoto {
+            host: host_de(literal),
+            inseguro: inseguro(literal),
+        }
     }
 
-    /// Uma expressão que não começa por uma cadeia: local se monta um arquivo do disco.
+    /// Uma expressão que não começa por uma cadeia: local se monta um arquivo do disco e nada depois
+    /// disso muda o endereço.
     fn destino_sem_literal(&self, expr: &str) -> Destino {
         let remoto = Destino::Remoto {
             host: None,
@@ -185,17 +347,47 @@ impl<'a> Leitor<'a> {
         {
             return remoto;
         }
-        let local = e_pasta_do_projeto(expr)
-            || ["file(", "File(", "files(", "file:"]
-                .iter()
-                .any(|p| expr.contains(p));
-        if local { Destino::Local } else { remoto }
+        if monta_arquivo(expr, 4) {
+            Destino::Local
+        } else {
+            remoto
+        }
+    }
+
+    /// `true` se o que vem depois da expressão a continua: um método, um ternário, um operador.
+    fn continua(&self, fim: usize) -> bool {
+        let mut i = self.pular(fim, true);
+        // `maven("x")` e `url("x")`: o que importa é o que vem depois do `)`.
+        if self.b.get(i) == Some(&b')') {
+            i = self.pular(i + 1, true);
+        }
+        matches!(
+            self.b.get(i),
+            Some(b'.' | b'?' | b':' | b'+' | b'-' | b'*' | b'&' | b'|' | b',')
+        ) || self.b.get(fim) == Some(&b')')
+            && self
+                .b
+                .get(self.pular(fim + 1, false))
+                .is_some_and(|&c| !matches!(c, b'\n' | b'\r' | b';' | b'}' | b'{' | b')'))
     }
 
     /// O `{` que vem logo depois do `)` em `fecha`.
     fn bloco_depois(&self, fecha: usize) -> Option<usize> {
         let i = self.pular(fecha + 1, true);
         (self.b.get(i) == Some(&b'{')).then_some(i)
+    }
+
+    fn de_publicacao(&self, pos: usize) -> bool {
+        self.a
+            .ancestrais(pos)
+            .iter()
+            .any(|n| n.contains("ublish") || n.contains("ublication"))
+    }
+
+    /// Dentro de um `maven { }` ou `ivy { }` fora de `repositories` e de publicação.
+    fn de_repositorio_solto(&self, pos: usize) -> bool {
+        matches!(self.a.ancestrais(pos).last(), Some(&("maven" | "ivy")))
+            && !self.de_publicacao(pos)
     }
 
     /// `true` se `pos` está num `repositories` que não é de publicação, contando o prefixo pontuado
@@ -215,6 +407,91 @@ impl<'a> Leitor<'a> {
     }
 }
 
+/// Um repositório cujo endereço não se sabe.
+fn sem_host(linha: u32) -> Repositorio {
+    Repositorio {
+        host: None,
+        inseguro: false,
+        linha,
+    }
+}
+
+/// O que segue `url`, `setUrl` ou `artifactUrls` (o nome vai de `ini` a `depois`). `Some(true)`: era
+/// uma declaração.
+fn ler_url(
+    l: &Leitor,
+    ini: usize,
+    depois: usize,
+    achados: &mut Vec<(Repositorio, Option<usize>)>,
+    locais: &mut HashSet<usize>,
+) -> Option<bool> {
+    let b = l.b;
+    let linha = l.a.linha(ini);
+    let mut j = l.pular(depois, false);
+    // O Groovy aceita o `=` e o `.` na linha seguinte.
+    let adiante = l.pular(depois, true);
+    if matches!(b.get(adiante), Some(b'=' | b'.')) {
+        j = adiante;
+    }
+    // `url.set(x)`, `url.value(x)`, `url.convention(x)`.
+    let por_metodo = [".set(", ".value(", ".convention("]
+        .iter()
+        .find(|m| b[j..].starts_with(m.as_bytes()));
+    // `url += x`, `artifactUrls.add(x)`: acrescenta a algo que não se vê.
+    let acrescenta = ["+=", "<<", ".add(", ".addAll(", ".from(", ".setFrom("]
+        .iter()
+        .any(|m| b[j..].starts_with(m.as_bytes()));
+    if acrescenta {
+        if l.de_repositorio(ini) {
+            achados.push((sem_host(linha), None));
+        }
+        return Some(true);
+    }
+    let comeco = match (b.get(j), por_metodo) {
+        (_, Some(m)) => l.pular(j + m.len(), true),
+        (Some(b'='), _) if b.get(j + 1) != Some(&b'=') => l.pular(j + 1, true),
+        // `artifactUrls: x`, o argumento nomeado do Groovy.
+        (Some(b':'), _) => l.pular(j + 1, true),
+        (Some(b'('), _) => {
+            j = l.pular(j + 1, true);
+            j
+        }
+        // Groovy: `url 'x'`, `url'x'`, `url uri(x)`.
+        (Some(&c), _) if c == b'"' || c == b'\'' || j > depois && (eh_ident(c) || c == b'[') => j,
+        _ => return Some(false),
+    };
+    if !l.de_repositorio(ini) {
+        // Só dentro de um `maven`/`ivy` solto (numa função auxiliar) é um repositório; `pom` e
+        // publicação não são.
+        if l.de_repositorio_solto(ini) {
+            achados.push((sem_host(linha), None));
+        }
+        return Some(true);
+    }
+    let (fim, _) = l.fim_da_expressao(comeco);
+    let bloco = l.a.abertura_interna(ini);
+    let destino = if b.get(fim) == Some(&b',') || l.continua(fim) {
+        Destino::Remoto {
+            host: None,
+            inseguro: false,
+        }
+    } else {
+        l.destino(comeco, fim)
+    };
+    match destino {
+        Destino::Local => locais.extend(bloco),
+        Destino::Remoto { host, inseguro } => achados.push((
+            Repositorio {
+                host,
+                inseguro,
+                linha,
+            },
+            bloco,
+        )),
+    }
+    Some(true)
+}
+
 /// Como [`repositorios`], mas `None` quando o script é complexo demais para dizer que foi lido.
 pub(super) fn analisar(texto: &str) -> Option<Vec<Repositorio>> {
     let a = Arquivo::novo(texto);
@@ -223,6 +500,12 @@ pub(super) fn analisar(texto: &str) -> Option<Vec<Repositorio>> {
         b: a.limpo().as_bytes(),
     };
     let b = l.b;
+
+    // O Groovy e o Java desfazem `\uXXXX` antes de ler: um fim de linha ou uma aspa escritos assim mudam o
+    // que é comentário e cadeia.
+    if escape_estrutural(texto) {
+        return None;
+    }
 
     let mut prof = 0usize;
     for (i, &c) in b.iter().enumerate() {
@@ -245,6 +528,32 @@ pub(super) fn analisar(texto: &str) -> Option<Vec<Repositorio>> {
     let mut liberados: Vec<(usize, Option<usize>)> = Vec::new();
     let mut lidas: HashSet<usize> = HashSet::new();
     let mut candidatos = 0;
+
+    // `'url' 'x'`, `"setUrl"(x)`, `` `url` = x `` e `setProperty('url', x)`: o nome entre aspas.
+    for nome in ["url", "setUrl", "artifactUrls", "setArtifactUrls"] {
+        for (ini, _) in a.limpo().match_indices(nome) {
+            let aspa = ini.checked_sub(1).map(|k| (k, b[k]));
+            let Some((k, q @ (b'\'' | b'"' | b'`'))) = aspa else {
+                continue;
+            };
+            let fim = ini + nome.len();
+            if b.get(fim) != Some(&q) || !l.de_repositorio(k) {
+                continue;
+            }
+            if q != b'`' && !a.em_codigo(k) {
+                continue;
+            }
+            candidatos += 1;
+            if candidatos > MAX_CANDIDATOS {
+                return None;
+            }
+            if b.get(l.pular(fim + 1, false)) == Some(&b',') {
+                achados.push((sem_host(a.linha(k)), None));
+            } else {
+                ler_url(&l, k, fim + 1, &mut achados, &mut locais)?;
+            }
+        }
+    }
 
     let mut i = 0;
     while i < b.len() {
@@ -278,34 +587,10 @@ pub(super) fn analisar(texto: &str) -> Option<Vec<Repositorio>> {
                     }
                 }
             }
-            "url" | "setUrl" | "artifactUrls" => {
-                let (comeco, _) = match b.get(j) {
-                    Some(b'=') if b.get(j + 1) != Some(&b'=') => (l.pular(j + 1, true), false),
-                    Some(b'(') => (l.pular(j + 1, true), true),
-                    _ if b[j..].starts_with(b".set(") => (l.pular(j + 5, true), true),
-                    // Groovy: `url 'x'`, `url uri(x)`.
-                    Some(&c) if j > i && (c == b'"' || c == b'\'' || eh_ident(c)) => (j, false),
-                    _ => continue,
-                };
-                candidatos += 1;
+            "url" | "setUrl" | "artifactUrls" | "setArtifactUrls" => {
+                candidatos += usize::from(ler_url(&l, ini, i, &mut achados, &mut locais)?);
                 if candidatos > MAX_CANDIDATOS {
                     return None;
-                }
-                if !l.de_repositorio(ini) {
-                    continue;
-                }
-                let (fim, _) = l.fim_da_expressao(comeco);
-                let bloco = a.abertura_interna(ini);
-                match l.destino(comeco, fim) {
-                    Destino::Local => locais.extend(bloco),
-                    Destino::Remoto { host, inseguro } => achados.push((
-                        Repositorio {
-                            host,
-                            inseguro,
-                            linha: a.linha(ini),
-                        },
-                        bloco,
-                    )),
                 }
             }
             "maven" | "ivy" if b.get(j) == Some(&b'(') => {
@@ -327,15 +612,29 @@ pub(super) fn analisar(texto: &str) -> Option<Vec<Repositorio>> {
                     lidas.insert(comeco);
                     comeco = l.pular(igual + 1, true);
                 }
-                if !l.de_repositorio(ini) {
-                    continue;
-                }
                 let (fim, fecha) = l.fim_da_expressao(comeco);
                 if fim == comeco {
                     continue;
                 }
+                if !l.de_repositorio(ini) {
+                    // Numa função auxiliar: o endereço vale, mas não se sabe onde entra.
+                    if !l.de_publicacao(ini) && l.texto(comeco, fim).contains("://") {
+                        achados.push((sem_host(a.linha(ini)), None));
+                    }
+                    continue;
+                }
                 let bloco = fecha.and_then(|f| l.bloco_depois(f));
-                match l.destino(comeco, fim) {
+                // `maven("x", acao)` ou `maven("x" …)` que continua: não é só um literal.
+                let inteiro = fecha.is_some() || !l.continua(fim);
+                let destino = if inteiro && b.get(fim) != Some(&b',') {
+                    l.destino(comeco, fim)
+                } else {
+                    Destino::Remoto {
+                        host: None,
+                        inseguro: false,
+                    }
+                };
+                match destino {
                     Destino::Local => locais.extend(bloco),
                     Destino::Remoto { host, inseguro } => achados.push((
                         Repositorio {
@@ -433,6 +732,8 @@ pub fn ler_wrapper(texto: &str) -> Result<Wrapper, Msg> {
     let mut url = None;
     let mut sha = None;
     let mut logica = String::new();
+    // `\r\n` e `\r` terminam a linha como `\n`, também no meio de uma continuação.
+    let texto = texto.replace("\r\n", "\n");
     let linhas = texto
         .split(['\n', '\r'])
         .map(|l| l.trim_start_matches([' ', '\t', '\u{c}']))

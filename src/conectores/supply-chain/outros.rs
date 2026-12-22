@@ -1,11 +1,13 @@
 //! `Cargo.lock`, `composer.lock` e os `requirements*.txt` do pip.
 
 use super::pacote::{
-    Pacote, Via, decodificar, e_commit, esquema, host_de, inseguro, json, nome_seguro,
+    Lido, Pacote, Repositorio, Via, decodificar, e_commit, esquema, hexadecimal, host_de, inseguro,
+    json, nome_seguro, repositorio_da_url,
 };
+pub use super::pip::{inclusoes, ler_requirements};
 use crate::i18n::{Msg, msg};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 // ---- Cargo -----------------------------------------------------------------------------------
 
@@ -24,6 +26,80 @@ struct CrateLock {
     version: String,
     source: Option<String>,
     checksum: Option<String>,
+}
+
+/// Um lockfile do Cargo maior que isto não é lido: o leitor de TOML gasta muitas vezes o tamanho.
+pub(super) const LIMITE_CARGO: u64 = 8 << 20;
+
+/// Os cabeçalhos que o Cargo grava.
+const CABECALHOS: &[&str] = &["[[package]]", "[metadata]", "[root]", "[[patch.unused]]"];
+
+/// O resto de uma cadeia `"…"` numa linha.
+fn depois_da_cadeia(s: &str) -> Option<&str> {
+    let c = s.strip_prefix('"')?;
+    let mut escapado = false;
+    for (i, x) in c.char_indices() {
+        if x == '"' && !escapado {
+            return Some(&c[i + 1..]);
+        }
+        escapado = x == '\\' && !escapado;
+    }
+    None
+}
+
+/// `"a", "b"` (vírgula final permitida).
+fn cadeias(mut s: &str) -> bool {
+    loop {
+        s = s.trim_start();
+        if s.is_empty() {
+            return true;
+        }
+        let Some(resto) = depois_da_cadeia(s) else {
+            return false;
+        };
+        let resto = resto.trim_start();
+        if resto.is_empty() {
+            return true;
+        }
+        let Some(resto) = resto.strip_prefix(',') else {
+            return false;
+        };
+        s = resto;
+    }
+}
+
+/// `true` se toda linha tem a forma que o Cargo grava. É a conferência barata antes do leitor de TOML, que
+/// com chaves pontilhadas e tabelas aninhadas gasta gigabytes.
+fn forma_do_cargo(texto: &str) -> bool {
+    texto.lines().all(|linha| {
+        let l = linha.trim();
+        if l.is_empty() || l.starts_with('#') || l == "]" || CABECALHOS.contains(&l) {
+            return true;
+        }
+        if l.starts_with('"') && cadeias(l) {
+            return true;
+        }
+        let chave_e_valor = if l.starts_with('"') {
+            depois_da_cadeia(l).and_then(|r| r.trim_start().strip_prefix('='))
+        } else {
+            l.split_once('=').and_then(|(c, v)| {
+                let c = c.trim_end();
+                let simples = !c.is_empty()
+                    && c.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+                simples.then_some(v)
+            })
+        };
+        chave_e_valor.is_some_and(|v| {
+            let v = v.trim();
+            v == "["
+                || !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit())
+                || v.starts_with('"') && depois_da_cadeia(v) == Some("")
+                || v.strip_prefix('[')
+                    .and_then(|v| v.strip_suffix(']'))
+                    .is_some_and(cadeias)
+        })
+    })
 }
 
 /// `true` para o índice do crates.io: o do GitHub vale pelo host **e** pelo caminho.
@@ -67,17 +143,20 @@ pub fn ler_cargo(b: &[u8]) -> Result<Vec<Pacote>, Msg> {
     let invalido = msg::supply_chain_invalid_lockfile;
     let bytes = decodificar(b);
     let texto = std::str::from_utf8(&bytes).map_err(|_| invalido())?;
+    if !forma_do_cargo(texto) {
+        return Err(invalido());
+    }
     let lock: LockCargo = toml::from_str(texto).map_err(|_| invalido())?;
     Ok(lock
         .package
         .iter()
         .map(|p| {
             let (via, host, inseguro) = origem_cargo(p.source.as_deref());
-            let hash = p.checksum.is_some()
+            let hash = p.checksum.as_deref().is_some_and(|c| hexadecimal(c, 64))
                 || p.source.as_deref().is_some_and(|s| {
                     lock.metadata
                         .get(&format!("checksum {} {} ({s})", p.name, p.version))
-                        .is_some_and(|v| v != "<none>")
+                        .is_some_and(|v| hexadecimal(v, 64))
                 });
             Pacote {
                 nome: nome_seguro(&p.name),
@@ -86,6 +165,7 @@ pub fn ler_cargo(b: &[u8]) -> Result<Vec<Pacote>, Msg> {
                 inseguro,
                 hash,
                 script: None,
+                alheio: false,
             }
         })
         .collect())
@@ -116,26 +196,62 @@ struct Referencia {
     url: Option<String>,
     shasum: Option<String>,
     reference: Option<String>,
+    mirrors: Option<Vec<Espelho>>,
 }
 
-/// As casas de Git de onde o Composer baixa o código e o zip de um commit.
-const CASAS_GIT: &[&str] = &[
-    "github.com",
+#[derive(Deserialize)]
+struct Espelho {
+    url: Option<String>,
+}
+
+/// De onde o Packagist manda baixar o código.
+const CASAS_DO_PACKAGIST: &[&str] = &[
     "api.github.com",
     "codeload.github.com",
+    "github.com",
     "gitlab.com",
     "bitbucket.org",
+    "codeberg.org",
 ];
 
-fn pacote_composer(p: &PacoteComposer) -> Option<Pacote> {
-    if p.dist.is_none() && p.source.is_none() && p.r#type.as_deref() == Some("metapackage") {
-        return None;
+fn casa(u: &str) -> bool {
+    host_de(u).is_some_and(|h| CASAS_DO_PACKAGIST.contains(&h.as_str()))
+}
+
+/// Um endereço a mais (espelho, `source`) que aponta para outro lugar.
+fn endereco(nome: &str, url: &str) -> Pacote {
+    let host = host_de(url);
+    Pacote {
+        nome: nome_seguro(nome),
+        via: if host.is_some() {
+            Via::Registro
+        } else {
+            Via::Url
+        },
+        host,
+        inseguro: inseguro(url),
+        hash: true,
+        script: None,
+        alheio: false,
     }
-    let url = |r: &Option<Referencia>| r.as_ref().and_then(|r| r.url.clone());
+}
+
+/// `declarados`: os repositórios que o `composer.json` ao lado pede; `None`: não há como conferir.
+fn pacote_composer(
+    p: &PacoteComposer,
+    declarados: Option<&HashSet<Repositorio>>,
+    saida: &mut Vec<Pacote>,
+) {
+    if p.dist.is_none() && p.source.is_none() && p.r#type.as_deref() == Some("metapackage") {
+        return;
+    }
+    fn url(r: &Option<Referencia>) -> Option<&str> {
+        r.as_ref().and_then(|r| r.url.as_deref())
+    }
     let (dist, source) = (url(&p.dist), url(&p.source));
     let tipo =
         |r: &Option<Referencia>, t: &str| r.as_ref().and_then(|r| r.r#type.as_deref()) == Some(t);
-    let commit = [&p.dist, &p.source]
+    let referencia = [&p.dist, &p.source]
         .iter()
         .filter_map(|r| r.as_ref()?.reference.as_deref())
         .any(e_commit);
@@ -143,321 +259,124 @@ fn pacote_composer(p: &PacoteComposer) -> Option<Pacote> {
         .dist
         .as_ref()
         .and_then(|d| d.shasum.as_deref())
-        .is_some_and(|s| !s.is_empty());
+        .is_some_and(|s| hexadecimal(s, 40));
 
     let notificacao_oficial = p.notificacao.as_deref().is_some_and(|n| {
         esquema(n).as_deref() == Some("https") && host_de(n).as_deref() == Some("packagist.org")
     });
-    let casa = |u: &String| host_de(u).is_some_and(|h| CASAS_GIT.contains(&h.as_str()));
+    // O `dist` é o que se instala; o `source` só decide quando não há `dist`.
+    let principal = dist.or(source);
+    let de_pasta = |r: &Option<Referencia>| {
+        tipo(r, "path") && url(r).is_some_and(|u| !u.contains("://") && host_de(u).is_none())
+    };
+    let local = if p.dist.is_some() {
+        de_pasta(&p.dist)
+    } else {
+        de_pasta(&p.source)
+    };
 
-    let (via, host) = if tipo(&p.dist, "path") || tipo(&p.source, "path") {
+    let oficial = notificacao_oficial && principal.is_some_and(casa);
+    let (via, host) = if local {
         (Via::Local, None)
-    } else if notificacao_oficial {
+    } else if oficial {
         (Via::Registro, Some("packagist.org".to_string()))
     } else if p.notificacao.is_none()
         && tipo(&p.source, "git")
-        && source.as_ref().is_some_and(casa)
-        && dist.as_ref().is_none_or(casa)
+        && source.is_some_and(casa)
+        && dist.is_none_or(casa)
+        && declarados.is_none_or(|d| {
+            source
+                .and_then(repositorio_da_url)
+                .is_some_and(|r| d.contains(&r))
+        })
     {
         let fixo = p
             .source
             .as_ref()
             .and_then(|s| s.reference.as_deref())
             .is_some_and(e_commit);
-        (Via::Git { fixo }, source.as_deref().and_then(host_de))
+        (Via::Git { fixo }, source.and_then(host_de))
     } else {
-        let onde = dist
-            .as_deref()
-            .or(source.as_deref())
-            .or(p.notificacao.as_deref());
+        let onde = principal.or(p.notificacao.as_deref());
         (Via::Url, onde.and_then(host_de))
     };
-    Some(Pacote {
+    saida.push(Pacote {
         nome: nome_seguro(&p.name),
         via,
-        host,
-        inseguro: via != Via::Local
-            && [&dist, &source]
-                .iter()
-                .any(|u| u.as_deref().is_some_and(inseguro)),
-        hash: shasum || commit,
+        host: host.clone(),
+        inseguro: via != Via::Local && principal.is_some_and(inseguro),
+        hash: shasum || referencia,
         script: None,
-    })
+        alheio: false,
+    });
+
+    // O `source` (com `--prefer-source`) e os espelhos também instalam.
+    let principal_host = principal.and_then(host_de);
+    if let Some(s) = source
+        && Some(s) != principal
+        && !(via == Via::Local && !s.contains("://"))
+        && (inseguro(s) || (oficial && !casa(s)))
+    {
+        saida.push(endereco(&p.name, s));
+    }
+    let espelhos = [&p.dist, &p.source]
+        .into_iter()
+        .filter_map(|r| r.as_ref()?.mirrors.as_ref())
+        .flatten()
+        .filter_map(|e| e.url.as_deref());
+    for e in espelhos {
+        let outro = if notificacao_oficial {
+            !casa(e)
+        } else {
+            host_de(e) != principal_host
+        };
+        if !e.starts_with("file:") && (inseguro(e) || outro) {
+            saida.push(endereco(&p.name, e));
+        }
+    }
 }
 
 pub fn ler_composer(b: &[u8]) -> Result<Vec<Pacote>, Msg> {
+    ler_composer_com(b, None)?.inteiro()
+}
+
+pub(super) fn ler_composer_com(
+    b: &[u8],
+    declarados: Option<&HashSet<Repositorio>>,
+) -> Result<Lido, Msg> {
     let lock: LockComposer = json(b)?;
-    Ok(lock
-        .packages
-        .iter()
-        .chain(&lock.packages_dev)
-        .filter_map(pacote_composer)
-        .collect())
-}
-
-// ---- pip -------------------------------------------------------------------------------------
-
-/// As linhas lógicas, sem comentários: `\` junta com a seguinte (não em comentário, como o pip).
-fn linhas_logicas(b: &[u8]) -> Vec<String> {
-    let bytes = decodificar(b);
-    let texto = String::from_utf8_lossy(&bytes);
-    let mut logicas = Vec::new();
-    let mut acumulada = String::new();
-    for linha in texto.lines() {
-        if linha.trim_start().starts_with('#') && acumulada.is_empty() {
-            continue;
-        }
-        match linha.strip_suffix('\\') {
-            Some(resto) => {
-                acumulada.push_str(resto);
-                acumulada.push(' ');
-            }
-            None => {
-                acumulada.push_str(linha);
-                logicas.push(std::mem::take(&mut acumulada));
-            }
-        }
+    let mut lido = Lido::default();
+    for p in lock.packages.iter().chain(&lock.packages_dev) {
+        pacote_composer(p, declarados, &mut lido.pacotes);
     }
-    logicas.push(acumulada);
-    logicas
+    Ok(lido)
 }
 
-/// Os pedaços da linha até o comentário, sem as aspas em volta.
-fn pedacos(linha: &str) -> Vec<&str> {
-    linha
-        .split_whitespace()
-        .take_while(|p| !p.starts_with('#'))
-        .map(|p| p.trim_matches(['"', '\'']))
-        .filter(|p| !p.is_empty())
+#[derive(Deserialize)]
+struct Manifesto {
+    #[serde(default)]
+    repositories: serde_json::Value,
+}
+
+/// Os repositórios Git que o `composer.json` declara. Vazio se ele não dá para ler.
+pub(super) fn repositorios_do_composer(b: &[u8]) -> HashSet<Repositorio> {
+    let Ok(m) = json::<Manifesto>(b) else {
+        return HashSet::new();
+    };
+    let itens: Vec<&serde_json::Value> = match &m.repositories {
+        serde_json::Value::Array(a) => a.iter().collect(),
+        serde_json::Value::Object(o) => o.values().collect(),
+        _ => Vec::new(),
+    };
+    itens
+        .iter()
+        .flat_map(|r| {
+            [
+                r.pointer("/url"),
+                r.pointer("/package/source/url"),
+                r.pointer("/package/dist/url"),
+            ]
+        })
+        .filter_map(|u| repositorio_da_url(u?.as_str()?))
         .collect()
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Opcao {
-    Indice,
-    Confiavel,
-    Editavel,
-    Inclusao,
-    Outra,
-}
-
-/// A opção do pip num pedaço que começa com `-`, e o valor colado nele (`--x=v`, `-iv`). O pip aceita a
-/// opção longa abreviada.
-fn opcao(p: &str) -> (Opcao, Option<&str>) {
-    if let Some(longa) = p.strip_prefix("--") {
-        let (nome, valor) = match longa.split_once('=') {
-            Some((n, v)) => (n, Some(v)),
-            None => (longa, None),
-        };
-        const LONGAS: &[(&str, Opcao)] = &[
-            ("index-url", Opcao::Indice),
-            ("extra-index-url", Opcao::Indice),
-            ("find-links", Opcao::Indice),
-            ("trusted-host", Opcao::Confiavel),
-            ("editable", Opcao::Editavel),
-            ("requirement", Opcao::Inclusao),
-            ("constraint", Opcao::Inclusao),
-        ];
-        let o = LONGAS
-            .iter()
-            .find(|(l, _)| nome.len() >= 4 && l.starts_with(nome))
-            .map_or(Opcao::Outra, |(_, o)| *o);
-        return (o, valor);
-    }
-    let o = match p.get(..2) {
-        Some("-i" | "-f") => Opcao::Indice,
-        Some("-e") => Opcao::Editavel,
-        Some("-r" | "-c") => Opcao::Inclusao,
-        _ => Opcao::Outra,
-    };
-    let colado = p
-        .get(2..)
-        .map(|v| v.trim_start_matches('='))
-        .filter(|v| !v.is_empty());
-    (o, colado)
-}
-
-/// Uma linha que aponta o pip para um lugar: índice, links ou host em que confiar.
-fn fonte(host: Option<String>, inseguro: bool) -> Pacote {
-    Pacote {
-        nome: "?".to_string(),
-        via: if host.is_some() {
-            Via::Registro
-        } else {
-            Via::Url
-        },
-        host,
-        inseguro,
-        hash: true,
-        script: None,
-    }
-}
-
-/// `true` se o pedaço é um caminho no disco, não um nome de pacote.
-fn caminho_local(p: &str) -> bool {
-    p.starts_with('.')
-        || p.starts_with('/')
-        || p.starts_with("file:")
-        || p.contains(['/', '\\'])
-        || [".whl", ".tar.gz", ".zip"].iter().any(|s| p.ends_with(s))
-}
-
-/// O nome no começo de `nome[extra]==1.0`.
-fn nome_do_requisito(p: &str) -> &str {
-    let fim = p
-        .find(|c: char| !(c.is_ascii_alphanumeric() || "._-".contains(c)))
-        .unwrap_or(p.len());
-    &p[..fim]
-}
-
-/// Uma dependência por URL: repositório (`git+…`) ou arquivo.
-fn direta(nome: &str, url: &str, com_hash: bool) -> Pacote {
-    let egg = url
-        .split_once("#egg=")
-        .map(|(_, e)| e.split('&').next().unwrap_or(e));
-    let nome = if nome.is_empty() {
-        egg.unwrap_or("")
-    } else {
-        nome
-    };
-    let esquema = esquema(url).unwrap_or_default();
-    let host = host_de(url);
-    let via = if url.starts_with("file:") || esquema.ends_with("+file") || !url.contains("://") {
-        Via::Local
-    } else if ["git", "hg+", "svn", "bzr"]
-        .iter()
-        .any(|v| esquema.starts_with(v))
-    {
-        // A revisão vem depois do `@` do caminho (o da autoridade é o usuário).
-        let sem_fragmento = url.split('#').next().unwrap_or(url);
-        let caminho = sem_fragmento
-            .split_once("://")
-            .and_then(|(_, r)| r.split_once('/'))
-            .map_or("", |(_, c)| c);
-        let fixo = caminho.rsplit_once('@').is_some_and(|(_, r)| e_commit(r));
-        Via::Git { fixo }
-    } else {
-        Via::Url
-    };
-    let digesto = url.split_once('#').is_some_and(|(_, f)| {
-        ["sha256=", "sha384=", "sha512="]
-            .iter()
-            .any(|a| f.split('&').any(|x| x.starts_with(a)))
-    });
-    Pacote {
-        nome: nome_seguro(nome),
-        via,
-        host,
-        inseguro: via != Via::Local && inseguro(url),
-        hash: com_hash || digesto,
-        script: None,
-    }
-}
-
-fn e_url(p: &str) -> bool {
-    p.contains("://") || p.starts_with("file:")
-}
-
-fn linha_de_requisito(linha: &str, saida: &mut Vec<Pacote>) {
-    let pedacos = pedacos(linha);
-    let com_hash = pedacos.iter().any(|p| p.starts_with("--hash"));
-    let mut requisito: Vec<&str> = Vec::new();
-    let mut editavel: Option<&str> = None;
-    let mut i = 0;
-    while i < pedacos.len() {
-        let p = pedacos[i];
-        i += 1;
-        if !p.starts_with('-') {
-            requisito.push(p);
-            continue;
-        }
-        let (o, colado) = opcao(p);
-        if o == Opcao::Outra {
-            continue;
-        }
-        let Some(valor) = colado.or_else(|| {
-            let v = pedacos.get(i).copied();
-            i += 1;
-            v
-        }) else {
-            continue;
-        };
-        match o {
-            Opcao::Indice if e_url(valor) && !valor.starts_with("file:") => {
-                saida.push(fonte(host_de(valor), inseguro(valor)));
-            }
-            // Uma variável no lugar da URL inteira: não dá para saber para onde aponta.
-            Opcao::Indice if valor.starts_with('$') => saida.push(fonte(None, false)),
-            Opcao::Confiavel => saida.push(fonte(host_de(&format!("https://{valor}")), true)),
-            Opcao::Editavel => editavel = Some(valor),
-            _ => {}
-        }
-    }
-    if let Some(alvo) = editavel {
-        saida.push(direta("", alvo, com_hash));
-        return;
-    }
-    // O marcador de ambiente vem depois de um `;` separado (ou colado à versão).
-    let fim = requisito
-        .iter()
-        .position(|p| p.starts_with(';'))
-        .unwrap_or(requisito.len());
-    let requisito = &requisito[..fim];
-    let Some(primeiro) = requisito.first() else {
-        return;
-    };
-    if e_url(primeiro) {
-        saida.push(direta("", primeiro, com_hash));
-        return;
-    }
-    let junto = requisito.concat();
-    let junto = junto.split(';').next().unwrap_or(&junto);
-    if let Some((nome, url)) = junto.split_once('@')
-        && e_url(url)
-    {
-        saida.push(direta(nome_do_requisito(nome), url, com_hash));
-    } else if let Some((_, versao)) = junto.split_once("==") {
-        if !versao.contains('*') {
-            saida.push(Pacote {
-                nome: nome_seguro(nome_do_requisito(junto)),
-                via: Via::Registro,
-                host: None,
-                inseguro: false,
-                hash: com_hash,
-                script: None,
-            });
-        }
-    } else if caminho_local(primeiro) && requisito.len() == 1 {
-        saida.push(direta("", primeiro, com_hash));
-    }
-}
-
-/// Os pacotes fixados com `==`, as dependências por URL e os lugares para onde o arquivo aponta o pip. O
-/// que não está fixado fica de fora (o `dependencies` já o acusa); os `-r`/`-c` são lidos como arquivos
-/// próprios.
-pub fn ler_requirements(b: &[u8]) -> Result<Vec<Pacote>, Msg> {
-    let mut saida = Vec::new();
-    for linha in linhas_logicas(b) {
-        linha_de_requisito(&linha, &mut saida);
-    }
-    Ok(saida)
-}
-
-/// Os alvos dos `-r` e `-c`, como escritos.
-pub fn inclusoes(b: &[u8]) -> Vec<String> {
-    let mut saida = Vec::new();
-    for linha in linhas_logicas(b) {
-        let pedacos = pedacos(&linha);
-        for (i, p) in pedacos.iter().enumerate() {
-            if !p.starts_with('-') {
-                continue;
-            }
-            if let (Opcao::Inclusao, colado) = opcao(p)
-                && let Some(v) = colado.or_else(|| pedacos.get(i + 1).copied())
-            {
-                saida.push(v.to_string());
-            }
-        }
-    }
-    saida
 }

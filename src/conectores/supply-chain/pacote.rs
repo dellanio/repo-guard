@@ -41,7 +41,37 @@ pub struct Pacote {
     pub hash: bool,
     /// Roda script na instalação; `None`: o lockfile não informa.
     pub script: Option<bool>,
+    /// O endereço é o de outro pacote.
+    pub alheio: bool,
 }
+
+/// O que um leitor tirou do arquivo. `duvidas`: o que ele não entendeu; o arquivo sai como não
+/// verificado por isso, e o que foi lido continua valendo.
+#[derive(Default)]
+pub struct Lido {
+    pub pacotes: Vec<Pacote>,
+    pub duvidas: Vec<Msg>,
+}
+
+impl Lido {
+    /// Guarda o motivo uma vez.
+    pub(super) fn duvida(&mut self, motivo: Msg) {
+        if !self.duvidas.iter().any(|d| d.chave() == motivo.chave()) {
+            self.duvidas.push(motivo);
+        }
+    }
+
+    /// Os pacotes, só se o arquivo foi entendido inteiro.
+    pub fn inteiro(mut self) -> Result<Vec<Pacote>, Msg> {
+        match self.duvidas.pop() {
+            Some(motivo) => Err(motivo),
+            None => Ok(self.pacotes),
+        }
+    }
+}
+
+/// Valores e coleções num lockfile JSON, no máximo (um real grande tem centenas de milhares).
+const MAX_VALORES_JSON: usize = 1_500_000;
 
 /// Tamanho máximo do nome de um pacote no npm; os outros ecossistemas ficam bem abaixo.
 const MAX_NOME: usize = 214;
@@ -157,6 +187,177 @@ pub fn oficial(e: Ecossistema, host: &str) -> bool {
     oficiais.contains(&host)
 }
 
+/// As casas de Git em que um commit identifica o código de um repositório.
+const CASAS_GIT: &[&str] = &[
+    "github.com",
+    "www.github.com",
+    "codeload.github.com",
+    "api.github.com",
+    "ssh.github.com",
+    "gitlab.com",
+    "altssh.gitlab.com",
+    "bitbucket.org",
+    "codeberg.org",
+];
+
+pub fn casa_de_git(host: &str) -> bool {
+    CASAS_GIT.contains(&host)
+}
+
+/// `true` para `n` dígitos hexadecimais.
+pub fn hexadecimal(s: &str, n: usize) -> bool {
+    s.len() == n && s.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Tamanho do digesto em hexadecimal, pelo nome do algoritmo.
+pub(super) fn digesto_hex(algoritmo: &str, valor: &str) -> bool {
+    match algoritmo {
+        "sha256" => hexadecimal(valor, 64),
+        "sha384" => hexadecimal(valor, 96),
+        "sha512" => hexadecimal(valor, 128),
+        _ => false,
+    }
+}
+
+/// `true` para um `integrity` do npm e do pnpm: itens `algoritmo-base64` separados por espaço, cada um
+/// com o tamanho exato do digesto.
+pub fn integridade_sri(s: &str) -> bool {
+    let item = |i: &str| {
+        let Some((algoritmo, valor)) = i.split_once('-') else {
+            return false;
+        };
+        let (tamanho, enchimento) = match algoritmo {
+            "sha1" => (28, 1),
+            "sha256" => (44, 1),
+            "sha384" => (64, 0),
+            "sha512" => (88, 2),
+            _ => return false,
+        };
+        let digitos = valor.trim_end_matches('=');
+        valor.len() == tamanho
+            && valor.len() - digitos.len() == enchimento
+            && digitos
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'+' || c == b'/')
+    };
+    s.split_ascii_whitespace().next().is_some() && s.split_ascii_whitespace().all(item)
+}
+
+/// Um repositório Git: host e caminho, comparáveis entre as formas de escrever o mesmo endereço.
+pub type Repositorio = (String, String);
+
+fn repositorio_em(host: &str, caminho: &str) -> Option<Repositorio> {
+    let caminho = caminho.trim_matches('/');
+    let caminho = caminho.strip_suffix(".git").unwrap_or(caminho);
+    let host = host.strip_prefix("www.").unwrap_or(host);
+    (!caminho.is_empty()).then(|| (host.to_string(), caminho.to_ascii_lowercase()))
+}
+
+/// O repositório de um endereço: URL, `usuario@host:caminho` ou o pacote compactado que uma casa de Git
+/// gera de um commit.
+pub fn repositorio_da_url(url: &str) -> Option<Repositorio> {
+    let host = host_de(url)?;
+    let resto = match url.split_once("://") {
+        Some((_, r)) => {
+            let i = r.find(['/', ':']).unwrap_or(r.len());
+            let (autoridade, mut caminho) = r.split_at(i);
+            // `ssh://git@host:usuario/repo`, como o npm grava, ou uma porta.
+            if let Some(depois) = caminho.strip_prefix(':') {
+                let fim = depois.find('/').unwrap_or(depois.len());
+                if depois[..fim].bytes().all(|c| c.is_ascii_digit()) {
+                    caminho = &depois[fim..];
+                } else {
+                    caminho = depois;
+                }
+            }
+            // O usuário pode trazer `:` antes do `@`.
+            match caminho.split_once('@') {
+                Some((_, depois)) if !autoridade.contains('@') && !caminho.starts_with('/') => {
+                    let j = depois.find(['/', ':']).unwrap_or(depois.len());
+                    depois.get(j + 1..).unwrap_or("")
+                }
+                _ => caminho,
+            }
+        }
+        None => url.split_once(':')?.1,
+    };
+    let resto = resto.split(['#', '?']).next().unwrap_or(resto);
+    let caminho = resto.trim_start_matches('/');
+    let dois = |c: &str| c.match_indices('/').nth(1).map_or(c.len(), |(i, _)| i);
+    match host.as_str() {
+        "codeload.github.com" => repositorio_em("github.com", &caminho[..dois(caminho)]),
+        "api.github.com" => {
+            let c = caminho.strip_prefix("repos/")?;
+            repositorio_em("github.com", &c[..dois(c)])
+        }
+        "gitlab.com" => {
+            if let Some(c) = caminho.strip_prefix("api/v4/projects/") {
+                let projeto = c.split('/').next().unwrap_or(c);
+                return repositorio_em(&host, &projeto.replace("%2F", "/").replace("%2f", "/"));
+            }
+            let c = ["/-/archive/", "/repository/archive"]
+                .iter()
+                .find_map(|m| caminho.split_once(m))
+                .map_or(caminho, |(p, _)| p);
+            repositorio_em(&host, c)
+        }
+        "bitbucket.org" => {
+            let c = caminho.split_once("/get/").map_or(caminho, |(p, _)| p);
+            repositorio_em(&host, c)
+        }
+        _ => repositorio_em(&host, caminho),
+    }
+}
+
+/// O repositório que uma especificação de dependência, como escrita no manifesto, pede: `git+…`, `git://`,
+/// `ssh://`, `git@host:…`, `github:` e afins, a página de um repositório ou o atalho `usuario/repo`.
+/// `None` se não é uma dependência Git.
+pub fn repositorio_da_spec(spec: &str) -> Option<Repositorio> {
+    let sem_ref = spec.split('#').next().unwrap_or(spec);
+    for (prefixo, host) in [
+        ("github:", "github.com"),
+        ("gitlab:", "gitlab.com"),
+        ("bitbucket:", "bitbucket.org"),
+        ("gist:", "gist.github.com"),
+    ] {
+        if let Some(c) = sem_ref.strip_prefix(prefixo) {
+            return repositorio_em(host, c);
+        }
+    }
+    if ["git+", "git://", "ssh://", "git@"]
+        .iter()
+        .any(|p| sem_ref.starts_with(p))
+    {
+        return repositorio_da_url(sem_ref);
+    }
+    if let Some(c) = sem_ref.strip_prefix("https://") {
+        let (host, caminho) = c.split_once('/')?;
+        let pagina = matches!(host, "github.com" | "gitlab.com" | "bitbucket.org")
+            && caminho.trim_end_matches('/').split('/').count() == 2;
+        return pagina.then(|| repositorio_em(host, caminho)).flatten();
+    }
+    let atalho = !sem_ref.contains([':', ' '])
+        && !sem_ref.starts_with(['.', '/', '~', '@'])
+        && sem_ref.matches('/').count() == 1;
+    atalho
+        .then(|| repositorio_em("github.com", sem_ref))
+        .flatten()
+}
+
+/// `true` se a URL é a do arquivo deste pacote num registro npm: `/<nome>/-/<arquivo>`.
+pub(super) fn caminho_do_pacote(url: &str, nome: &str) -> bool {
+    let Some((_, resto)) = url.split_once("://") else {
+        return false;
+    };
+    let Some((_, caminho)) = resto.split_once('/') else {
+        return false;
+    };
+    caminho
+        .strip_prefix(nome)
+        .and_then(|c| c.strip_prefix("/-/"))
+        .is_some_and(|a| !a.is_empty() && !a.contains(['/', '\\', '%', '?', '#']) && a != "..")
+}
+
 /// `true` para um id de commit inteiro (SHA-1 ou SHA-256).
 pub fn e_commit(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.bytes().all(|c| c.is_ascii_hexdigit())
@@ -172,7 +373,12 @@ pub fn decodificar(b: &[u8]) -> Cow<'_, [u8]> {
 
 /// Lê um lockfile JSON decodificado. Um campo conhecido repetido é erro, não é o último que vence.
 pub(super) fn json<T: serde::de::DeserializeOwned>(b: &[u8]) -> Result<T, Msg> {
-    serde_json::from_slice(&decodificar(b)).map_err(|_| msg::supply_chain_invalid_lockfile())
+    let b = decodificar(b);
+    // Contagem barata antes de montar qualquer coisa: milhões de entradas vazias custariam gigabytes.
+    if b.iter().filter(|c| matches!(c, b',' | b'{' | b'[')).count() > MAX_VALORES_JSON {
+        return Err(msg::supply_chain_too_complex());
+    }
+    serde_json::from_slice(&b).map_err(|_| msg::supply_chain_invalid_lockfile())
 }
 
 /// Um mapa lido como lista de pares: todas as ocorrências de uma chave repetida são lidas, para que a

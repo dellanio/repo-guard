@@ -76,6 +76,17 @@ messages:
   supply-chain.too_many_findings:
     one: "{count} résultat de plus de cette règle n'a pas été listé"
     other: "{count} résultats de plus de cette règle n'ont pas été listés"
+  supply-chain.evidence_other_package:
+    one: "{count} entrée de {host} avec l'adresse d'un autre paquet"
+    other: "{count} entrées de {host} avec l'adresse d'un autre paquet"
+  supply-chain.too_complex: "le fichier a trop de valeurs pour être analysé"
+  supply-chain.unknown_line: "une ligne n'est pas comprise par cette vérification comme le gestionnaire de paquets la lit"
+  supply-chain.unknown_encoding: "l'encodage du fichier n'est pas de ceux que cette vérification lit"
+  supply-chain.time_up:
+    one: "délai dépassé : {count} fichier n'a pas été lu"
+    other: "délai dépassé : {count} fichiers n'ont pas été lus"
+  supply-chain.remaining_files: "fichiers de dépendances restants"
+  supply-chain.fix_time_up: "lancez l'analyse sur un dossier plus petit, ou vérifiez ces fichiers à la main"
   supply-chain.fix_read_by_hand: "vérifiez à la main d'où viennent ses dépendances et si elles sont contrôlées"
   supply-chain.fix_lockfile: "régénérez-le avec une version actuelle du gestionnaire de paquets, ou vérifiez-le à la main"
   supply-chain.fix_gradle: "écrivez l'adresse comme un littéral, ou vérifiez à la main où elle pointe"

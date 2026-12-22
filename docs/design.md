@@ -334,7 +334,8 @@ catalog and `repoguard explain <rule>` prints the full text of any rule, with it
   files. It reports sources without encryption or outside the official registry, unpinned Git dependencies,
   missing hashes, an unverified wrapper and install scripts, grouped by file and host. Evidence is the host, a
   count and package names, never the URL. A lockfile with no reader, a source with no readable host and a
-  Gradle address that is not a literal are `not_verified`.
+  Gradle address that is not a literal are `not_verified`, and so is anything a reader does not understand the
+  way the package manager reads it.
 - **Secure defaults** reports only an explicit regression from a secure runtime default (TLS verification
   turned off, legacy TLS, a fixed key-exchange group list that excludes every hybrid post-quantum group, a Go
   `godebug` that weakens defaults, `rustls` without a post-quantum provider). No configuration means the
@@ -487,7 +488,10 @@ The README lists limitations per connector; the ones that shape the design are:
   an unsupported format. A requirements file is scanned only when every requirement is pinned.
 - **Supply chain.** Only the lockfiles of npm, pnpm, Cargo, Composer and pip are read; the other lockfiles
   are `not_verified`. Version catalogs, other Gradle scripts and the files that redirect a registry (`.npmrc`,
-  `pip.conf`, `.cargo/config.toml`) are not read.
+  `pip.conf`, `.cargo/config.toml`) are not read. Versions are not compared with the manifest, an alias
+  declared by the lockfile itself is accepted, the path of a Composer download address is not compared with the
+  package name, the legacy `dependencies` section of npm v2 lockfiles is not read and a Gradle helper function
+  that receives the address as an argument is not followed.
 - **Licenses.** Dependency licenses are read from npm and Composer lockfiles and, for Gradle, Maven (direct
   dependencies only) and Cargo, from the local caches of the package managers, so they depend on what the
   machine has cached.
