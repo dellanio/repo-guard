@@ -1,9 +1,9 @@
 //! Configuração do projeto (`.repoguard.yml`) e denylist privada do dono.
 
-use crate::yaml::ErroYaml;
 use crate::escopo::{ErroLeitura, LIMITE_BLOB_BYTES, ler_sem_seguir};
 use crate::i18n::{Idioma, Msg, msg, t};
 use crate::modelo::{Perfil, Visibilidade};
+use crate::yaml::ErroYaml;
 use chrono::NaiveDate;
 use globset::Glob;
 use serde::{Deserialize, Serialize};

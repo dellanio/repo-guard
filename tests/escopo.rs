@@ -574,27 +574,6 @@ fn juncao_para_fora_nao_e_seguida() {
     );
 }
 
-/// `core.excludesFile` é o mecanismo do excludes global; aqui ele vem da config local do repositório,
-/// porque os testes não podem mudar variáveis de ambiente do próprio processo.
-#[test]
-fn excludes_file_da_config_vale() {
-    let r = RepoTeste::novo();
-    r.escrever("a.txt", "a");
-    r.commit("um");
-    let externo = tempfile::tempdir().unwrap();
-    let arquivo = externo.path().join("ignore-global");
-    fs::write(&arquivo, "*.tmp\n").unwrap();
-    r.git(&[
-        "config",
-        "core.excludesFile",
-        &arquivo.to_string_lossy().replace('\\', "/"),
-    ]);
-    r.escrever("x.tmp", "t");
-    r.escrever("y.txt", "y");
-    let e = sem_ignorados(r.caminho());
-    assert_eq!(e.nao_rastreados, vec!["y.txt"]);
-}
-
 #[test]
 fn ignorado_so_no_historico_tambem_aparece() {
     let r = RepoTeste::novo();
@@ -1028,12 +1007,7 @@ fn do_indice(e: &Escopo) -> Vec<(String, String)> {
         .0
         .into_iter()
         .filter(|b| b.commit == "index")
-        .map(|b| {
-            (
-                b.caminho,
-                String::from_utf8_lossy(&b.conteudo).into_owned(),
-            )
-        })
+        .map(|b| (b.caminho, String::from_utf8_lossy(&b.conteudo).into_owned()))
         .collect()
 }
 
@@ -1101,7 +1075,11 @@ fn indice_respeita_ignorados_e_limite() {
     r.escrever("grande.bin", "pequeno");
     let e = montar_escopo(r.caminho(), &["fora/**".to_string()]).unwrap();
     let (blobs, fora) = todos_blobs(historico(&e));
-    assert!(blobs.is_empty(), "{:?}", blobs.iter().map(|b| &b.caminho).collect::<Vec<_>>());
+    assert!(
+        blobs.is_empty(),
+        "{:?}",
+        blobs.iter().map(|b| &b.caminho).collect::<Vec<_>>()
+    );
     assert!(
         fora.iter()
             .any(|f| f.o_que == Texto::Literal("grande.bin".to_string()))
@@ -1114,7 +1092,12 @@ fn blob_do_indice_ausente_vai_para_fora() {
     r.escrever("a.txt", "a");
     r.commit("base");
     let falso = "0123456789012345678901234567890123456789";
-    r.git(&["update-index", "--add", "--cacheinfo", &format!("100644,{falso},sumiu.txt")]);
+    r.git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("100644,{falso},sumiu.txt"),
+    ]);
     r.escrever("intencao.txt", "x");
     r.git(&["add", "-N", "intencao.txt"]);
     let e = sem_ignorados(r.caminho());
@@ -1235,7 +1218,10 @@ fn bomba_de_arvores_nas_notas_vira_nao_verificado() {
     let commit = r.git(&["commit-tree", &arvore, "-m", "notas"]);
     r.git(&["update-ref", "refs/notes/commits", &commit]);
     let e = montar_escopo_com_limite(r.caminho(), &[], limite_de_teste()).unwrap();
-    assert_eq!(historico(&e).notas().unwrap_err(), msg::history_tree_limit());
+    assert_eq!(
+        historico(&e).notas().unwrap_err(),
+        msg::history_tree_limit()
+    );
     assert!(e.fora.iter().any(|f| f.motivo == msg::history_tree_limit()));
 }
 
@@ -1290,4 +1276,22 @@ fn worktree_ligada_e_submodulo_continuam_valendo() {
     ]);
     let e = sem_ignorados(&r.caminho().join("mod"));
     assert_eq!(canon(&e.raiz), canon(&r.caminho().join("mod")));
+}
+
+#[test]
+fn excludes_file_do_proprio_repositorio_nao_esconde_arquivos() {
+    let t = tempfile::tempdir().unwrap();
+    let lista = t.path().join("esconder");
+    fs::write(&lista, "*\n").unwrap();
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "a");
+    r.commit("base");
+    r.git(&[
+        "config",
+        "core.excludesFile",
+        &lista.to_string_lossy().replace('\\', "/"),
+    ]);
+    r.escrever("segredo.txt", "x");
+    let e = sem_ignorados(r.caminho());
+    assert_eq!(e.nao_rastreados, vec!["segredo.txt"]);
 }

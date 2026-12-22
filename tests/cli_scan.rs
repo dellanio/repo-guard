@@ -1617,3 +1617,33 @@ fn out_segue_link_de_quem_roda_fora_do_repositorio() {
         .assert()
         .success();
 }
+
+#[test]
+fn excludes_de_quem_roda_continua_valendo_com_o_do_repositorio() {
+    let casa = tempfile::tempdir().unwrap();
+    let barra = |p: &Path| p.to_string_lossy().replace('\\', "/");
+    let meu = casa.path().join("meu-excludes");
+    let dele = casa.path().join("dele-excludes");
+    std::fs::write(&meu, "meu.jks\n").unwrap();
+    std::fs::write(&dele, "dele.jks\n").unwrap();
+    std::fs::write(
+        casa.path().join(".gitconfig"),
+        format!("[core]\n\texcludesFile = {}\n", barra(&meu)),
+    )
+    .unwrap();
+    let r = repo(true);
+    r.git(&["config", "core.excludesFile", &barra(&dele)]);
+    r.escrever("meu.jks", "x");
+    r.escrever("dele.jks", "x");
+    let saida = rg(r.caminho())
+        .env("HOME", casa.path())
+        .env("USERPROFILE", casa.path())
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("GIT_CONFIG_GLOBAL")
+        .args(["scan", "--format", "json"])
+        .output()
+        .unwrap();
+    let texto = String::from_utf8_lossy(&saida.stdout);
+    assert!(texto.contains("dele.jks"), "{texto}");
+    assert!(!texto.contains("meu.jks"), "{texto}");
+}

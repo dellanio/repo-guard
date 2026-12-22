@@ -863,5 +863,8 @@ fn conteudo_preparado_no_indice_e_materializado() {
         .expect("o blob do índice é materializado");
     assert_eq!(origem.local.grupo, Grupo::Historico);
     assert_eq!(origem.local.arquivo.as_deref(), Some("secret.txt"));
-    assert_eq!(conteudo(&m, &origem.relativo_na_pasta), b"SEGREDO preparado");
+    assert_eq!(
+        conteudo(&m, &origem.relativo_na_pasta),
+        b"SEGREDO preparado"
+    );
 }

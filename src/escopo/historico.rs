@@ -56,7 +56,7 @@ pub struct Historico {
     /// Em caixa: o repositório ocupa mais de 1 KiB e deixaria `EstadoHistorico` desbalanceado.
     repo: Box<gix::ThreadSafeRepository>,
     /// Em caixa pelo mesmo motivo de `repo`.
-    filtro: Box<FiltroIgnorados>,
+    ajustes: Box<Ajustes>,
     /// Commits alcançáveis por todas as refs (menos `refs/notes/*`) e pelo HEAD, pais antes dos filhos.
     ordem: Vec<ObjectId>,
     contagem: ContagemHistorico,
@@ -66,10 +66,6 @@ pub struct Historico {
     /// Blobs apontados diretamente por refs, com o nome da ref. São entregues por `blobs_introduzidos`
     /// com `commit` e `caminho` iguais ao nome da ref.
     blobs_soltos: Vec<(String, ObjectId)>,
-    /// Entradas do índice cujo conteúdo difere do disco: `(caminho, id)`, entregues por
-    /// `blobs_introduzidos` com `commit` = `ROTULO_INDICE`.
-    preparados: Vec<(String, ObjectId)>,
-    limite: LimiteArvores,
     /// Lacunas encontradas ao montar o histórico (refs quebradas, notas não lidas).
     fora: Vec<ItemFora>,
     /// Todos os caminhos que já existiram, sem aplicar `ignorados`; calculado na primeira necessidade.
@@ -179,6 +175,15 @@ impl Orcamento {
 /// Árvore por percorrer: `(id, caminho, nível)`.
 type Pendente = (ObjectId, String, usize);
 
+/// O que quem monta o escopo escolhe para a leitura do histórico.
+struct Ajustes {
+    filtro: FiltroIgnorados,
+    limite: LimiteArvores,
+    /// Entradas do índice cujo conteúdo difere do disco: `(caminho, id)`, entregues por
+    /// `blobs_introduzidos` com `commit` = `ROTULO_INDICE`.
+    preparados: Vec<(String, ObjectId)>,
+}
+
 /// Visita de uma raiz de travessia: `(origem, id da árvore)`.
 type VisitaRaiz<'a> = dyn FnMut(&str, ObjectId) -> Result<ControlFlow<()>, Msg> + 'a;
 
@@ -258,7 +263,11 @@ impl Historico {
         let ordem = ordenar_commits(&local, pontas.commits)?;
         let mut h = Self {
             repo: Box::new(repo),
-            filtro: Box::new(filtro),
+            ajustes: Box::new(Ajustes {
+                filtro,
+                limite,
+                preparados,
+            }),
             contagem: ContagemHistorico {
                 commits: ordem.len() as u64,
                 refs,
@@ -267,8 +276,6 @@ impl Historico {
             ordem,
             arvores_soltas: pontas.arvores,
             blobs_soltos: pontas.blobs,
-            preparados,
-            limite,
             fora,
             caminhos: OnceLock::new(),
         };
@@ -370,7 +377,7 @@ impl Historico {
         Ok(self
             .caminhos_brutos()?
             .iter()
-            .filter(|c| !self.filtro.remove(c))
+            .filter(|c| !self.ajustes.filtro.remove(c))
             .cloned()
             .collect())
     }
@@ -386,7 +393,7 @@ impl Historico {
         let repo = self.repo.to_thread_local();
         let mut caminhos = BTreeSet::new();
         let mut arvores_vistas: HashSet<(ObjectId, String)> = HashSet::new();
-        let mut orcamento = Orcamento::novo(self.limite);
+        let mut orcamento = Orcamento::novo(self.ajustes.limite);
         // A visita nunca pede parada, então o `ControlFlow` devolvido não interessa.
         let _ = self.para_cada_raiz(&repo, &mut |_, arvore| {
             let mut pilha = Vec::new();
@@ -450,7 +457,7 @@ impl Historico {
         if self.caminhos_brutos().err() == Some(grande.clone()) {
             return Err(grande);
         }
-        let mut orcamento = Orcamento::novo(self.limite);
+        let mut orcamento = Orcamento::novo(self.ajustes.limite);
         let fluxo = self.para_cada_raiz(&repo, &mut |origem, arvore| {
             let mut pilha = Vec::new();
             orcamento.empilhar(&mut pilha, &mut arvores_vistas, arvore, String::new(), 0)?;
@@ -462,7 +469,7 @@ impl Historico {
                         orcamento.empilhar(&mut pilha, vistas, e.id, caminho, nivel + 1)?;
                         continue;
                     }
-                    if !e.modo.is_blob() || self.filtro.remove(&caminho) {
+                    if !e.modo.is_blob() || self.ajustes.filtro.remove(&caminho) {
                         continue;
                     }
                     if !pares_vistos.insert((e.id, caminho.clone())) {
@@ -498,8 +505,9 @@ impl Historico {
                 return Ok(fora);
             }
         }
-        for (caminho, blob) in &self.preparados {
-            if self.filtro.remove(caminho) || !pares_vistos.insert((*blob, caminho.clone())) {
+        for (caminho, blob) in &self.ajustes.preparados {
+            if self.ajustes.filtro.remove(caminho) || !pares_vistos.insert((*blob, caminho.clone()))
+            {
                 continue;
             }
             let fluxo = entregar(
@@ -533,7 +541,7 @@ impl Historico {
         let prefixadas = plataforma
             .prefixed(PREFIXO_NOTAS)
             .map_err(msg::history_err_read_notes_refs)?;
-        let mut orcamento = Orcamento::novo(self.limite);
+        let mut orcamento = Orcamento::novo(self.ajustes.limite);
         for r in prefixadas {
             let mut r = match r {
                 Ok(r) => r,

@@ -343,14 +343,72 @@ fn sem_repositorio(e: &gix::Error) -> bool {
 }
 
 fn abrir_repositorio(pedido: &Path) -> Result<gix::ThreadSafeRepository, Msg> {
-    let repo = descobrir_com_gix(pedido)?;
+    let mut repo = descobrir_com_gix(pedido, None)?;
+    if let Some(excludes) = excludes_sem_o_do_repo(&repo.to_thread_local()) {
+        repo = descobrir_com_gix(pedido, Some(excludes))?;
+    }
     conferir_workdir(&repo.to_thread_local(), pedido)?;
     Ok(repo)
 }
 
-fn descobrir_com_gix(pedido: &Path) -> Result<gix::ThreadSafeRepository, Msg> {
+/// Um `core.excludesFile` da configuração do próprio repositório esconderia os arquivos não rastreados
+/// sem rastro no relatório. Devolve então o valor que o substitui: o da configuração de quem roda ou, sem
+/// ela, o arquivo padrão do Git. `None` se o repositório não define a chave.
+fn excludes_sem_o_do_repo(repo: &gix::Repository) -> Option<String> {
+    use gix::config::Source;
+    let config = repo.config_snapshot();
+    let mut do_repo = false;
+    let mut de_quem_roda = None;
+    for secao in config
+        .plumbing()
+        .sections_by_name("core")
+        .into_iter()
+        .flatten()
+    {
+        if secao.header().subsection_name().is_some() {
+            continue;
+        }
+        let Some(valor) = secao.value("excludesFile") else {
+            continue;
+        };
+        if matches!(secao.meta().source, Source::Local | Source::Worktree) {
+            do_repo = true;
+        } else {
+            de_quem_roda = Some(valor.to_string());
+        }
+    }
+    do_repo.then(|| de_quem_roda.unwrap_or_else(excludes_padrao))
+}
+
+/// `$XDG_CONFIG_HOME/git/ignore` ou `~/.config/git/ignore`; sem pasta pessoal, um arquivo vazio.
+fn excludes_padrao() -> String {
+    let variavel = |nome| {
+        std::env::var_os(nome)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    variavel("XDG_CONFIG_HOME")
+        .or_else(|| {
+            variavel("HOME")
+                .or_else(|| variavel("USERPROFILE"))
+                .map(|casa| casa.join(".config"))
+        })
+        .map(|pasta| {
+            pasta
+                .join("git")
+                .join("ignore")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .unwrap_or_else(|| if cfg!(windows) { "NUL" } else { "/dev/null" }.to_string())
+}
+
+fn descobrir_com_gix(
+    pedido: &Path,
+    excludes: Option<String>,
+) -> Result<gix::ThreadSafeRepository, Msg> {
     gix::ThreadSafeRepository::discover_opts(pedido, Default::default(), |opcoes, _confianca| {
-        opcoes_de_abertura(opcoes)
+        opcoes_de_abertura(opcoes, excludes.as_deref())
     })
     .map_err(msg::scope_git_open_failed)
 }
@@ -382,14 +440,20 @@ fn conferir_workdir(repo: &gix::Repository, pedido: &Path) -> Result<(), Msg> {
 ///   `git`, então essas fontes ficam de fora.
 /// - `git_binary` continua `false` (é o padrão; fica explícito aqui).
 /// - Ficam ligadas a configuração global (`~/.gitconfig`, `$XDG_CONFIG_HOME/git/config`) e a do
-///   repositório, que trazem `core.excludesFile` e os excludes locais usados pelo dirwalk.
+///   repositório. O `core.excludesFile` só vale o de quem roda (`excludes_sem_o_do_repo`, que passa o
+///   valor em `excludes`); os excludes locais (`.git/info/exclude`) continuam valendo.
 /// - Substituições (`refs/replace`) desligadas: o histórico é lido como foi gravado, sem máscara.
-fn opcoes_de_abertura(mut opcoes: gix::open::Options) -> gix::open::Options {
+fn opcoes_de_abertura(
+    mut opcoes: gix::open::Options,
+    excludes: Option<&str>,
+) -> gix::open::Options {
     opcoes.permissions.config.system = false;
     opcoes.permissions.config.git_binary = false;
     opcoes.permissions.attributes.system = false;
     opcoes.permissions.attributes.git_binary = false;
-    opcoes.config_overrides(["core.useReplaceRefs=false"])
+    let mut trocas = vec!["core.useReplaceRefs=false".to_string()];
+    trocas.extend(excludes.map(|v| format!("core.excludesFile={v}")));
+    opcoes.config_overrides(trocas)
 }
 
 fn montar_com_git(
@@ -865,7 +929,7 @@ mod testes {
 
     #[test]
     fn abertura_nao_usa_config_do_sistema_nem_binario_git() {
-        let o = opcoes_de_abertura(gix::open::Options::default());
+        let o = opcoes_de_abertura(gix::open::Options::default(), None);
         assert!(!o.permissions.config.system);
         assert!(!o.permissions.config.git_binary);
         assert!(!o.permissions.attributes.system);

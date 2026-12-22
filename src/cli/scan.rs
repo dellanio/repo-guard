@@ -1,8 +1,8 @@
 use super::{PerfilArg, erro, erro_texto, visibilidade_da_flag};
 use clap::{ArgGroup, Args, ValueEnum};
+use repoguard::escopo::descobrir_raiz;
 use repoguard::ferramentas::checagem::aviso;
 use repoguard::i18n::{Idioma, msg, t};
-use repoguard::escopo::descobrir_raiz;
 use repoguard::modelo::Nivel;
 use repoguard::politica::LimiteFalha;
 use repoguard::relatorio::{Formato, Relatorio, renderizar, resumo};
@@ -137,7 +137,8 @@ pub fn imprimir(
 /// o próprio destino, ou uma pasta do caminho que leva para fora dele. Links de quem roda, fora do
 /// repositório (como `/dev/stdout`), continuam valendo.
 fn passa_por_link_do_repo(destino: &Path, raiz: &Path) -> bool {
-    let (Ok(raiz), Ok(destino)) = (std::fs::canonicalize(raiz), std::path::absolute(destino)) else {
+    let (Ok(raiz), Ok(destino)) = (std::fs::canonicalize(raiz), std::path::absolute(destino))
+    else {
         return true;
     };
     destino.ancestors().any(|parte| {
