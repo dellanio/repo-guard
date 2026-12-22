@@ -13,7 +13,8 @@ Changes that matter to people who use repo-guard. The format follows
   their text files, and the job logs of the newest Actions runs, 50 by default, `--runs`), searches it with
   Gitleaks and for the terms of the private list, reports links and never values, and deletes what it
   downloaded. The new rules are `github-content.secret` (critical) and `github-content.private-term` (high).
-  What a limit, the time or an error leaves out is `not_verified`. In a public report, `github check` now adds
+  What a limit, the time or an error leaves out is `not_verified`; a waiver with `id: github-content`
+  accepts only what a limit left out and lists cut at the page limit. In a public report, `github check` now adds
   a `manual_review` line pointing to the command when the repository has runs, issues, pull requests or
   comments; the line does not change the verdict.
 - New `hidden-text` connector: finds bidirectional control characters (Trojan Source), text hidden in tag

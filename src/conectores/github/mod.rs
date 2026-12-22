@@ -32,6 +32,7 @@ pub(crate) const METADATA: &str = "Metadata: read";
 pub(crate) const ISSUES: &str = "Issues: read";
 pub(crate) const PULLS: &str = "Pull requests: read";
 pub(crate) const ACTIONS: &str = "Actions: read";
+pub(crate) const CONTENTS: &str = "Contents: read";
 
 /// Teto de rulesets de tag lidos em detalhe.
 const MAX_RULESETS: usize = 20;

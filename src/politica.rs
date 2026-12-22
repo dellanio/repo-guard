@@ -249,6 +249,17 @@ fn waiver_de_validador_casa(w: &Waiver, nv: &NaoVerificado, presentes: &[&str]) 
     if !id_de_validador || w.id != nv.validador {
         return false;
     }
+    // No `github content` o waiver aceita só o que um limite deixou de fora e a lista cortada no teto:
+    // o que falhou, ou a ferramenta e a lista que faltam, não.
+    if nv.validador == conteudo_github::ID
+        && ![
+            msg::github_content_left_out_reason("").chave(),
+            msg::github_list_truncated(0).chave(),
+        ]
+        .contains(&nv.motivo.chave())
+    {
+        return false;
+    }
     // Só o escopo do repositório cobre um validador inteiro; arquivo e pasta não se aplicam.
     match w.alcance {
         AlcanceWaiver::Repositorio => true,

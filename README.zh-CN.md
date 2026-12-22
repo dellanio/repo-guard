@@ -487,7 +487,7 @@ allowed_git_emails:
 
 #### `github`：GitHub 仓库设置（GitHub REST API）
 
-只有在你指定仓库时才运行：`repoguard github check OWNER/REPO` 或 `repoguard scan --github OWNER/REPO`（`.repoguard.yml` 中的 `github.repo` 只是 `github check` 的默认目标）。它读取默认分支的经典保护及其生效的 rulesets、`security_and_analysis`（包括非提供商模式和有效性检查）、Dependabot 警报、Actions 令牌的默认权限、fork pull request 的审批策略、self-hosted runner、`v*` 发布标签的 rulesets Immutable Releases、部署密钥、仓库 webhook、是否要求将 actions 固定到 SHA，以及有写入权限的外部协作者。在公开报告中，它还会检查默认分支上的 code scanning。使用 `--public` 时，它还会列出发布前清单；当 GitHub 仍显示仓库为私有时，会查找会随仓库一同公开的 issue、已关闭的 pull request、评论和旧的 Actions 运行记录。在公开报告中，当存在 Actions 运行、议题、拉取请求或评论时，它还会在 `manual_review` 中提醒运行 `repoguard github content`；该提醒不改变结论。
+只有在你指定仓库时才运行：`repoguard github check OWNER/REPO` 或 `repoguard scan --github OWNER/REPO`（`.repoguard.yml` 中的 `github.repo` 只是 `github check` 和 `github content` 的默认目标）。它读取默认分支的经典保护及其生效的 rulesets、`security_and_analysis`（包括非提供商模式和有效性检查）、Dependabot 警报、Actions 令牌的默认权限、fork pull request 的审批策略、self-hosted runner、`v*` 发布标签的 rulesets Immutable Releases、部署密钥、仓库 webhook、是否要求将 actions 固定到 SHA，以及有写入权限的外部协作者。在公开报告中，它还会检查默认分支上的 code scanning。使用 `--public` 时，它还会列出发布前清单；当 GitHub 仍显示仓库为私有时，会查找会随仓库一同公开的 issue、已关闭的 pull request、评论和旧的 Actions 运行记录。在公开报告中，当存在 Actions 运行、议题、拉取请求或评论时，它还会在 `manual_review` 中提醒运行 `repoguard github content`；该提醒不改变结论。
 
 - **令牌：** 依次为 `GH_TOKEN`、`GITHUB_TOKEN`、`gh auth token` 的输出（`gh` 二进制在时间限制内运行，不经过 shell）。大多数检查（经典保护、Dependabot 警报、Actions 权限与 SHA 固定、fork 审批、runner、Immutable Releases、`security_and_analysis`、code scanning 默认设置和部署密钥）需要 `Administration: read`（fine-grained 令牌）、`repo` 范围（经典令牌）或管理员权限。code scanning 分析需要 `Code scanning alerts: read`，webhook 需要 `Webhooks: read`（经典令牌：`repo`），协作者列表需要对仓库的写入权限（fine-grained 令牌：`Metadata: read`；经典令牌：`repo` 和 `read:org`）；组织仓库还要求令牌的用户是组织成员。rulesets、仓库的编程语言、issue、pull request 和 Actions 运行记录用读取权限即可。令牌绝不会出现在日志、错误或报告中。
 - **没有令牌或没有权限：** 每个无法读取的设置都会成为部分 `not_verified`，并写明缺少的权限，绝不会是 `ok`。在 `production` 下它影响结论，在 `--public` 下影响 `can_publish`；在 `standard` 下，只有完全无法读取的仓库才会让结论变为 `not_verified`。
@@ -532,10 +532,11 @@ allowed_git_emails:
 通过 `repoguard github content OWNER/REPO` 运行（`.repoguard.yml` 中的 `github.repo` 是默认目标）。它把仓库在 Git 之外公开的内容下载到临时文件夹，用 Gitleaks 搜索密钥并搜索私有列表中的词语，然后删除该文件夹。发现项给出条目类型、链接、密钥类型和行数，绝不给出密钥值、词语或正文。
 
 - **读取的内容：** 议题和拉取请求（标题和正文）及其评论、审查评论、审查和提交评论，Release（名称、正文、标签、附件名称和标注，以及文本附件的内容），以及最新的 Actions 运行的作业日志。
-- **不读取的内容：** Discussions、wiki、Projects、工作流构件、作业摘要和注解、编辑历史、已删除的条目、压缩文件内部和图片。压缩和二进制的 Release 文件合并计入一个 `manual_review` 条目，最多列出其中 20 个（名称或 id，以及大小）。
+- **不读取的内容：** Discussions、wiki、Projects、工作流构件、作业摘要和注解、编辑历史、已删除的条目、标签（labels）、里程碑、运行标题、作业名称、分支名称、压缩文件内部和图片。压缩和二进制的 Release 文件合并计入一个 `manual_review` 条目，最多列出其中 20 个（名称或 id，以及大小）；由于这些文件未被读取，安全摘要此时最多为 `safe_with_remarks`，仅此一项时退出码仍为 `0`。
 - **令牌：** 来源与 `github check` 相同，只发送到 `api.github.com`；日志下载会重定向到 GitHub 的日志存储主机，不带令牌。细粒度令牌需要 `Metadata: read`、`Issues: read`、`Pull requests: read`、`Contents: read` 和 `Actions: read`；经典令牌读公开仓库不需要任何权限范围，读私有仓库需要 `repo`。只有能写入仓库的令牌才能看到草稿 Release。没有令牌时，GitHub 每小时只允许 60 次请求，且不提供日志。
 - **请求数和时间：** 仓库本身一次，每个列表每 100 个条目一次，每个拉取请求一次（审查），每次 Actions 运行一次（作业），每个作业一次（日志），每个 Release 文件一次。下载在 8 分钟后停止，整个检查在 10 分钟后停止。
-- **限制：** 每个列表最多 100 页，`--runs` 次运行（默认 50），`public_releases` 个 Release（默认 20，最多 100），每个日志或 Release 文件 100 MB，每次执行共 1 GiB。因限制、时间或错误而未读取的内容为 `not_verified`，绝不为 `ok`：由一个条目按类型计数，在所有配置档中都计入结论，带 `id: github-content` 和 `scope: repository` 的豁免可接受它。无法读取的列表另有自己的 `not_verified` 条目。因此，运行次数超过 `--runs` 的仓库会以 `2` 退出，直到调高该值或添加豁免。
+- **限制：** 每个列表最多 100 页，`--runs` 次运行（默认 50），`public_releases` 个 Release（默认 20，最多 100），每个日志或 Release 文件 100 MB，每次执行共 1 GiB。未读取的内容为 `not_verified`，绝不为 `ok`，并在所有配置档中计入结论。因限制而未读取的内容在一个条目中按类型计数（未查看的运行记为 `actions-run`，日志记为 `actions-log`），在页数上限处被截断的列表另有自己的条目。带 `id: github-content` 和 `scope: repository` 的豁免只接受这两类。它不接受因时间、API 速率限制或错误而未读取的内容、无法读取或被拒绝的列表、无法搜索的文本，也不接受缺少 Gitleaks 或私有列表。因此，运行次数超过 `--runs` 的仓库会以 `2` 退出，直到调高该值或添加豁免。
+- **分批搜索：** Gitleaks 分批扫描下载的文本。某一批失败（例如匹配过多）时，会报告为未搜索密钥的条目，其他批次的结果照常有效。
 - **缺少工具或列表：** 没有 Gitleaks 时，密钥搜索为 `not_verified`。没有私有列表时，公开仓库在发布方面为 `not_verified`，私有仓库则在 `manual_review` 中得到一个条目。
 - **豁免：** `file:` 填写发现项中显示的位置，例如 `issues/12#issuecomment-34`，只覆盖该条目。
 
@@ -888,7 +889,7 @@ cargo test --locked
 - `secrets` 扫描的是范围的扁平化临时副本，因此 Gitleaks 默认的文件夹排除规则（如 `node_modules/` 和 `vendor/`）不会生效。这可能增加发现，但绝不会隐藏发现。超过 5,000,000 字节的文件会被跳过，并连同原因列在覆盖范围中。
 - 检测到但没有专属连接器的技术栈，评估结果为部分评估。
 - `github` 只与 `api.github.com` 通信（不支持 GitHub Enterprise Server），并且不跟随重定向，因此重命名的仓库需要使用新名称。Dependabot 警报和 Immutable Releases 端点返回的 404 只有在令牌拥有仓库管理员权限时才算“已关闭”；否则记为 `not_verified` 或 `manual_review` 项。组织共享的 runner 不会出现在仓库端点中，会归入 `manual_review`。列表最多读取 10 页和 20 个标签 ruleset。不读取组织的 webhook 和组织的 secrets。CodeQL 对工作流文件的分析不算作一种语言。没有默认设置时，没有推送的仓库需要定时分析才能保持在 90 天之内，已归档的仓库也不例外。待接受的邀请不计为协作者；对 code scanning 而言，任意工具的分析都算数，无论它覆盖了什么。`github check` 不扫描议题、评论和 Actions 日志的内容：那是 `github content` 的工作。
-- `github content` 不读取 Discussions、wiki、Projects、工作流构件、作业摘要和注解、编辑历史、已删除的条目、压缩文件内部和图片；没有令牌时每小时限 60 次请求，且不读取日志。
+- `github content` 不读取 Discussions、wiki、Projects、工作流构件、作业摘要和注解、编辑历史、已删除的条目、标签（labels）、里程碑、运行标题、作业名称、分支名称、压缩文件内部和图片；没有令牌时每小时限 60 次请求，且不读取日志。
 - `android-artifact` 只读取 `.apk` 和 `.aab`（不读取 `.apks`、`.xapk` 或 v4 签名文件），不运行 MobSF，目前也没有针对导出组件的规则。AAB 的签名从不进行密码学验证。当清单以资源引用的形式给出 `debuggable` 或 `allowBackup` 时，不解析其值，该项为部分 `not_verified`；缺少 `allowBackup` 时按开启处理，与平台一致。
 - 仅存在于历史中的内容（大型二进制文件、云客户端配置）暂不评估，会显示在 `manual_review` 中。
 - `sast`、`patterns`、`actions` 以及 `secure-defaults` 的代码部分只查看工作树（已跟踪的文件，以及 Git 没有忽略的未跟踪文件），不查看历史。`secrets`、`forbidden-files`、`personal-data`、`authors`、`ai-traces` 和 `metadata` 会查看历史。

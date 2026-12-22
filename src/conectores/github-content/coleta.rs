@@ -12,24 +12,34 @@ use crate::conectores::github::alvo::Alvo;
 use crate::conectores::github::api::{Api, Falha, Fim, Lido};
 use crate::conectores::github::http::{ErroDownload, ErroHttp};
 use crate::conectores::github::{
-    ACTIONS, ISSUES, METADATA, PULLS, motivo_da_falha, motivo_da_recusa,
+    ACTIONS, CONTENTS, ISSUES, PULLS, motivo_da_falha, motivo_da_recusa,
 };
 use crate::i18n::{Msg, msg};
 use crate::modelo::{NaoVerificado, Texto};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
-use std::io::{Read, Seek};
+use std::io::{Cursor, Read, Seek};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Teto de páginas de cada lista.
 pub const PAGINAS: u32 = 100;
 
 /// O começo de um arquivo de Release que decide se ele é texto.
 const AMOSTRA: usize = 8 << 10;
+
+/// Quantas partes vão em cada subpasta de `txt`: cada uma é uma chamada do Gitleaks. 150 partes são ~14 MB: um
+/// lote cheio de segredos gasta ~1,3 GB no Gitleaks (com 700 gastava 5 GB) e esconde menos dos outros.
+const POR_LOTE: u64 = 150;
+
+/// Extensões de arquivo compactado: há formatos sem assinatura no começo.
+const COMPACTADOS: &[&str] = &[
+    "7z", "aab", "apk", "br", "bz2", "cab", "crate", "deb", "dmg", "gz", "jar", "lz4", "lzma",
+    "msi", "nupkg", "rar", "rpm", "tbz2", "tgz", "txz", "whl", "xz", "zip", "zst",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TipoItem {
@@ -40,6 +50,7 @@ pub enum TipoItem {
     ComentarioDeCommit,
     Release,
     ArquivoDeRelease,
+    Run,
     Log,
 }
 
@@ -54,6 +65,7 @@ impl TipoItem {
             TipoItem::ComentarioDeCommit => "commit-comment",
             TipoItem::Release => "release",
             TipoItem::ArquivoDeRelease => "release-file",
+            TipoItem::Run => "actions-run",
             TipoItem::Log => "actions-log",
         }
     }
@@ -74,6 +86,8 @@ pub struct Parte {
     /// Quantas linhas do texto do item vêm antes desta parte.
     pub linha_base: u64,
     pub nome: Option<Nome>,
+    /// Onde esta parte começa no texto dela; zero abre um texto.
+    pub inicio: u64,
 }
 
 /// `local`: parte do link depois do repositório, como `issues/12#issuecomment-34`. Vai para `Local.arquivo`.
@@ -120,7 +134,10 @@ pub struct Limites {
 pub struct Coleta {
     pub itens: Vec<Item>,
     pub listas_lidas: u32,
+    /// Tudo o que ficou de fora, por tipo.
     pub de_fora: BTreeMap<TipoItem, u64>,
+    /// A parte de `de_fora` que um limite (de quantidade ou de tamanho) deixou.
+    pub por_limite: BTreeMap<TipoItem, u64>,
     pub falhas: Vec<NaoVerificado>,
     pub compactados: Vec<Compactado>,
 }
@@ -129,7 +146,8 @@ pub struct Coleta {
 struct Arquivo {
     id: u64,
     nome: String,
-    tamanho: u64,
+    /// O tamanho anunciado, se veio.
+    tamanho: Option<u64>,
     link: String,
     sem_tag: Option<(u64, String, String)>,
 }
@@ -186,7 +204,9 @@ fn falha_de_download(e: ErroDownload) -> (Msg, Msg) {
         ErroDownload::Redirecionamento => msg::github_content_redirect_refused(),
         ErroDownload::Rede(ErroHttp::TempoEsgotado) => msg::github_timeout(),
         ErroDownload::Rede(ErroHttp::Conexao) => msg::github_network_failed(),
-        ErroDownload::Status(s) | ErroDownload::Limite(s) => msg::github_unexpected_status(s),
+        ErroDownload::Status(s) | ErroDownload::Limite(s) | ErroDownload::Armazenamento(s) => {
+            msg::github_unexpected_status(s)
+        }
         ErroDownload::Gravacao => msg::github_content_download_failed("cannot write the file"),
         ErroDownload::AcimaDoLimite => msg::github_content_download_failed("over the size limit"),
         ErroDownload::Cancelado => msg::github_content_deadline(),
@@ -211,11 +231,25 @@ fn e_binario(inicio: &[u8]) -> bool {
         b"\xff\xd8\xff",
         b"GIF8",
     ];
-    ASSINATURAS.iter().any(|a| inicio.starts_with(a)) || inicio.contains(&0)
+    let invalidos: usize = inicio.utf8_chunks().map(|c| c.invalid().len()).sum();
+    ASSINATURAS.iter().any(|a| inicio.starts_with(a))
+        || inicio.contains(&0)
+        // Latin-1 tem poucos bytes fora do UTF-8; dados sem assinatura, muitos.
+        || invalidos * 10 > inicio.len() * 3
+}
+
+fn extensao_compactada(nome: &str) -> bool {
+    nome.rsplit_once('.')
+        .is_some_and(|(_, e)| COMPACTADOS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 impl<'a> Coletor<'a> {
     /// Por que não se faz mais um pedido caro: a rede parou, ou o prazo acabou.
+    /// Quanto um download ainda pode durar.
+    fn resta(&self) -> Duration {
+        self.l.prazo.saturating_duration_since(Instant::now())
+    }
+
     fn parado(&self) -> Option<(Msg, Msg)> {
         self.parada
             .clone()
@@ -237,6 +271,14 @@ impl<'a> Coletor<'a> {
     fn fora(&mut self, tipo: TipoItem, n: u64) {
         if n > 0 {
             *self.c.de_fora.entry(tipo).or_default() += n;
+        }
+    }
+
+    /// Como [`Coletor::fora`], quando foi um limite de quantidade ou de tamanho.
+    fn limite(&mut self, tipo: TipoItem, n: u64) {
+        if n > 0 {
+            *self.c.por_limite.entry(tipo).or_default() += n;
+            self.fora(tipo, n);
         }
     }
 
@@ -315,40 +357,56 @@ impl<'a> Coletor<'a> {
     }
 
     /// Grava em partes o texto de `leitor`. `None` quando não há como gravar.
-    fn partes(
+    fn partes<L: Read + Seek>(
         &mut self,
-        leitor: &mut dyn Read,
+        leitor: &mut L,
         codificacao: Codificacao,
         nome: Option<Nome>,
     ) -> Option<(Vec<Parte>, bool)> {
+        // Criada no começo da coleta: se sumiu, o orquestrador a apagou, e nada é recriado.
         let pasta = self.area.pasta.join("txt");
-        std::fs::create_dir_all(&pasta).ok()?;
-        let n = &mut self.n;
         let area = self.area;
         let prazo = self.l.prazo;
-        let (gravadas, completo) = partir(
-            leitor,
-            codificacao,
-            &mut || Coletor::novo_caminho(n, &pasta, "txt"),
-            // Um texto curto é sempre gravado inteiro; o prazo só corta o que é grande.
-            &{
-                let pedacos = std::cell::Cell::new(0u32);
-                move || {
-                    pedacos.set(pedacos.get() + 1);
-                    pedacos.get() <= 4 || (!area.cancelada() && Instant::now() < prazo)
-                }
-            },
-        )
-        .ok()?;
-        let partes = gravadas
-            .into_iter()
-            .map(|g| Parte {
+        let mut partes = Vec::new();
+        let mut completo = true;
+        let mut preservar = false;
+        loop {
+            leitor.rewind().ok()?;
+            let n = &mut self.n;
+            let lido = partir(
+                leitor,
+                codificacao,
+                preservar,
+                &mut || {
+                    let lote = pasta.join(format!("{:04}", (*n + 1) / POR_LOTE));
+                    if !lote.is_dir() {
+                        // A falha aparece ao gravar o arquivo.
+                        let _ = std::fs::create_dir(&lote);
+                    }
+                    Coletor::novo_caminho(n, &lote, "txt")
+                },
+                // Um texto curto é sempre gravado inteiro; o prazo só corta o que é grande.
+                &{
+                    let pedacos = std::cell::Cell::new(0u32);
+                    move || {
+                        pedacos.set(pedacos.get() + 1);
+                        pedacos.get() <= 4 || (!area.cancelada() && Instant::now() < prazo)
+                    }
+                },
+            )
+            .ok()?;
+            completo &= lido.completo;
+            partes.extend(lido.partes.into_iter().map(|g| Parte {
                 arquivo: g.arquivo,
                 linha_base: g.linha_base,
+                inicio: g.inicio,
                 nome,
-            })
-            .collect();
-        Some((partes, completo))
+            }));
+            if preservar || !lido.ambiguo {
+                return Some((partes, completo));
+            }
+            preservar = true;
+        }
     }
 
     /// Um item cujo texto veio na resposta da API. `nomes` são gravados cada um na sua parte.
@@ -363,7 +421,7 @@ impl<'a> Coletor<'a> {
     ) {
         let tamanho = texto.len() as u64 + nomes.iter().map(|(_, n)| n.len() as u64).sum::<u64>();
         if tamanho > self.l.total.saturating_sub(self.baixado) {
-            self.fora(tipo, 1);
+            self.limite(tipo, 1);
             return;
         }
         self.baixado += tamanho;
@@ -374,7 +432,7 @@ impl<'a> Coletor<'a> {
             .map(|(n, t)| (Some(*n), *t))
             .chain([(None, texto)])
         {
-            match self.partes(&mut t.as_bytes(), Codificacao::Bytes, nome) {
+            match self.partes(&mut Cursor::new(t.as_bytes()), Codificacao::Bytes, nome) {
                 Some((p, completo)) => {
                     partes.extend(p);
                     inteiro &= completo;
@@ -411,14 +469,20 @@ impl<'a> Coletor<'a> {
             "releases",
             "/releases?per_page=100",
             None,
-            METADATA,
+            CONTENTS,
             &mut |c, r| {
                 vistos += 1;
                 let assets = r["assets"].as_array().map(Vec::as_slice).unwrap_or(&[]);
                 let id = r["id"].as_u64();
                 let Some(id) = id.filter(|_| vistos <= maximo) else {
-                    c.fora(TipoItem::Release, 1);
-                    c.fora(TipoItem::ArquivoDeRelease, assets.len() as u64);
+                    // Id ilegível é erro; além do pedido é limite.
+                    if id.is_some() {
+                        c.limite(TipoItem::Release, 1);
+                        c.limite(TipoItem::ArquivoDeRelease, assets.len() as u64);
+                    } else {
+                        c.fora(TipoItem::Release, 1);
+                        c.fora(TipoItem::ArquivoDeRelease, assets.len() as u64);
+                    }
                     return;
                 };
                 c.release(id, r, assets);
@@ -453,8 +517,7 @@ impl<'a> Coletor<'a> {
             self.arquivos.push(Arquivo {
                 id: asset,
                 nome: nome.to_string(),
-                // Sem tamanho anunciado, o limite do download decide.
-                tamanho: a["size"].as_u64().unwrap_or(0),
+                tamanho: a["size"].as_u64(),
                 link: link.clone(),
                 sem_tag: sem_tag.clone(),
             });
@@ -538,7 +601,8 @@ impl<'a> Coletor<'a> {
             });
             match fim {
                 Ok(Fim::Completa) => self.c.listas_lidas += 1,
-                Ok(Fim::Truncada | Fim::Interrompida) => self.fora(TipoItem::Revisao, 1),
+                Ok(Fim::Truncada) => self.limite(TipoItem::Revisao, 1),
+                Ok(Fim::Interrompida) => self.fora(TipoItem::Revisao, 1),
                 Ok(Fim::Recusada(l)) => {
                     // A recusa vale para todos os PRs: uma falha, e o resto contado.
                     let mut m = self.recusa(&l, PULLS);
@@ -570,6 +634,8 @@ impl<'a> Coletor<'a> {
         let api = self.api;
         let caminho = format!("/repos/{}/actions/runs?per_page={por_pagina}", self.alvo);
         let mut lidos = 0u64;
+        // A lista se desloca quando um run novo entra entre as páginas.
+        let mut vistos: HashSet<u64> = HashSet::new();
         let fim = api.percorrer(&caminho, PAGINAS, &mut |json| {
             let itens = json["workflow_runs"]
                 .as_array()
@@ -579,13 +645,17 @@ impl<'a> Coletor<'a> {
                 if runs.len() == maximo {
                     break;
                 }
-                lidos += 1;
-                if let Some(id) = r["id"].as_u64() {
-                    runs.push(id);
+                match r["id"].as_u64() {
+                    Some(id) if !vistos.insert(id) => continue,
+                    Some(id) => runs.push(id),
+                    None => {}
                 }
+                lidos += 1;
             }
             Ok(runs.len() < maximo)
         });
+        // O que passa de `--runs`, ou do teto de páginas, é limite; o resto, erro.
+        let por_limite = runs.len() == maximo || matches!(fim, Ok(Fim::Truncada));
         match fim {
             Ok(Fim::Recusada(l)) => {
                 let m = self.recusa(&l, ACTIONS);
@@ -601,17 +671,19 @@ impl<'a> Coletor<'a> {
             return;
         };
         self.c.listas_lidas += 1;
-        // Os runs que ficaram de fora do pedido (ou cujo id não se lê).
-        self.fora(
-            TipoItem::Log,
-            total.max(lidos).saturating_sub(runs.len() as u64),
-        );
+        let alem = total.saturating_sub(lidos);
+        if por_limite {
+            self.limite(TipoItem::Run, alem);
+        } else {
+            self.fora(TipoItem::Run, alem);
+        }
+        self.fora(TipoItem::Run, lidos - runs.len() as u64);
         if runs.is_empty() {
             return;
         }
         if !self.api.tem_token() {
             // Os logs exigem token até em repositório público.
-            self.fora(TipoItem::Log, runs.len() as u64);
+            self.fora(TipoItem::Run, runs.len() as u64);
             self.falha(
                 "actions/runs",
                 (msg::github_needs_token(ACTIONS), msg::github_fix_token()),
@@ -621,12 +693,12 @@ impl<'a> Coletor<'a> {
         for (i, &run) in runs.iter().enumerate() {
             let resto = (runs.len() - i) as u64;
             if let Some(p) = self.parado() {
-                self.fora(TipoItem::Log, resto);
+                self.fora(TipoItem::Run, resto);
                 self.falha("actions/runs", p);
                 return;
             }
             if !self.run(run) {
-                self.fora(TipoItem::Log, resto - 1);
+                self.fora(TipoItem::Run, resto - 1);
                 return;
             }
         }
@@ -640,29 +712,53 @@ impl<'a> Coletor<'a> {
             self.alvo
         );
         let mut jobs: Vec<Value> = Vec::new();
+        let mut ids: HashSet<u64> = HashSet::new();
+        let mut total = 0u64;
         let fim = api.percorrer(&caminho, PAGINAS, &mut |json| {
             let itens = json["jobs"].as_array().ok_or(Falha::JsonInvalido)?;
-            jobs.extend(itens.iter().map(|j| {
-                serde_json::json!({
-                    "id": j["id"], "status": j["status"],
-                    "conclusion": j["conclusion"], "started_at": j["started_at"],
-                })
-            }));
+            total = total.max(json["total_count"].as_u64().unwrap_or(0));
+            for j in itens {
+                if j["id"].as_u64().is_some_and(|id| !ids.insert(id)) {
+                    continue;
+                }
+                jobs.push(serde_json::json!({
+                    "id": j["id"], "status": j["status"], "conclusion": j["conclusion"],
+                    // Um job cancelado assim nunca rodou.
+                    "nao_rodou": j["steps"].as_array().is_some_and(Vec::is_empty)
+                        || j.get("runner_id").is_some_and(|r| r.as_u64().unwrap_or(0) == 0),
+                }));
+            }
             Ok(self.parado().is_none())
         });
+        let faltam = total.saturating_sub(jobs.len() as u64);
         match fim {
-            Ok(Fim::Completa) => self.c.listas_lidas += 1,
-            Ok(Fim::Truncada | Fim::Interrompida) => self.fora(TipoItem::Log, 1),
+            Ok(Fim::Completa) => {
+                self.c.listas_lidas += 1;
+                self.fora(TipoItem::Log, faltam);
+            }
+            Ok(Fim::Truncada) => {
+                if faltam > 0 {
+                    self.limite(TipoItem::Log, faltam);
+                } else {
+                    self.limite(TipoItem::Run, 1);
+                }
+            }
+            Ok(Fim::Interrompida) => self.fora(TipoItem::Run, 1),
+            // O run sumiu entre a lista e este pedido: os outros seguem.
+            Ok(Fim::Recusada(l)) if l.status == 404 => {
+                self.fora(TipoItem::Run, 1);
+                return true;
+            }
             Ok(Fim::Recusada(l)) => {
                 let m = self.recusa(&l, ACTIONS);
                 self.falha("actions/jobs", m);
-                self.fora(TipoItem::Log, 1);
+                self.fora(TipoItem::Run, 1);
                 return false;
             }
             Err(f) => {
                 let m = self.da_api(&f);
                 self.falha("actions/jobs", m);
-                self.fora(TipoItem::Log, 1);
+                self.fora(TipoItem::Run, 1);
                 return true;
             }
         }
@@ -696,14 +792,15 @@ impl<'a> Coletor<'a> {
             .por_arquivo
             .min(self.l.total - self.baixado.min(self.l.total));
         if limite == 0 {
-            self.fora(TipoItem::Log, 1);
+            self.limite(TipoItem::Log, 1);
             return true;
         }
         let destino = Coletor::novo_caminho(&mut self.n, &self.area.pasta, "log");
         let caminho = format!("/repos/{}/actions/jobs/{id}/logs", self.alvo);
+        let resta = self.resta();
         match self
             .api
-            .baixar_log(&caminho, &destino, limite, &self.area.cancelar)
+            .baixar_log(&caminho, &destino, limite, &self.area.cancelar, resta)
         {
             Ok(n) => {
                 self.baixado += n;
@@ -716,9 +813,11 @@ impl<'a> Coletor<'a> {
             }
             // Expirado: já não está público.
             Err(ErroDownload::Status(410)) => {}
-            // Um job pulado, ou que nunca começou, não tem log.
+            // Um job pulado, ou cancelado antes de rodar, não tem log.
             Err(ErroDownload::Status(404))
-                if j["conclusion"] == "skipped" || j["started_at"].is_null() => {}
+                if j["conclusion"] == "skipped"
+                    || (j["conclusion"] == "cancelled" && j["nao_rodou"] == true) => {}
+            Err(ErroDownload::AcimaDoLimite) => self.limite(TipoItem::Log, 1),
             Err(ErroDownload::Status(403)) => {
                 self.falha(
                     "actions/logs",
@@ -736,7 +835,10 @@ impl<'a> Coletor<'a> {
                 return false;
             }
             Err(e) => {
-                if matches!(e, ErroDownload::Redirecionamento) {
+                if matches!(
+                    e,
+                    ErroDownload::Redirecionamento | ErroDownload::Armazenamento(403)
+                ) {
                     self.falha("actions/logs", falha_de_download(e));
                 }
                 self.fora(TipoItem::Log, 1);
@@ -756,19 +858,16 @@ impl<'a> Coletor<'a> {
         sem_tag: Option<(u64, String, String)>,
         mut arquivo: std::fs::File,
     ) {
-        let mut inicio = [0u8; 2];
-        let utf16 = arquivo
-            .read_exact(&mut inicio)
+        let mut inicio = Vec::new();
+        let convertido = (&mut arquivo)
+            .take(4)
+            .read_to_end(&mut inicio)
             .ok()
-            .and_then(|()| Codificacao::utf16(&inicio));
+            .and_then(|_| Codificacao::do_bom(&inicio));
         let mut partes = Vec::new();
         let mut inteiro = true;
-        for codificacao in [Some(Codificacao::Bytes), utf16].into_iter().flatten() {
-            let lido = arquivo
-                .rewind()
-                .ok()
-                .and_then(|()| self.partes(&mut arquivo, codificacao, None));
-            match lido {
+        for codificacao in [Some(Codificacao::Bytes), convertido].into_iter().flatten() {
+            match self.partes(&mut arquivo, codificacao, None) {
                 Some((p, completo)) => {
                     partes.extend(p);
                     inteiro &= completo;
@@ -798,20 +897,27 @@ impl<'a> Coletor<'a> {
             }
             let cabe = self.l.total.saturating_sub(self.baixado);
             let limite = self.l.por_arquivo.min(cabe);
-            if a.tamanho > limite || limite == 0 {
-                self.fora(TipoItem::ArquivoDeRelease, 1);
+            if a.tamanho.is_some_and(|t| t > limite) || limite == 0 {
+                self.limite(TipoItem::ArquivoDeRelease, 1);
                 continue;
             }
             let destino = Coletor::novo_caminho(&mut self.n, &self.area.pasta, "asset");
             let caminho = format!("/repos/{}/releases/assets/{}", self.alvo, a.id);
+            let resta = self.resta();
             match self
                 .api
-                .baixar(&caminho, &destino, limite, &self.area.cancelar)
+                .baixar_ate(&caminho, &destino, limite, &self.area.cancelar, resta)
             {
                 Ok(n) => {
                     self.baixado += n;
-                    self.arquivo_baixado(a, &destino);
+                    if a.tamanho.is_some_and(|t| t != n) {
+                        // Não veio o arquivo anunciado.
+                        self.fora(TipoItem::ArquivoDeRelease, 1);
+                    } else {
+                        self.arquivo_baixado(a, n, &destino);
+                    }
                 }
+                Err(ErroDownload::AcimaDoLimite) => self.limite(TipoItem::ArquivoDeRelease, 1),
                 Err(ErroDownload::Limite(_)) => {
                     let p = motivo_da_falha(&Falha::Limite);
                     self.parada = Some(p);
@@ -831,7 +937,7 @@ impl<'a> Coletor<'a> {
         }
     }
 
-    fn arquivo_baixado(&mut self, a: &Arquivo, destino: &std::path::Path) {
+    fn arquivo_baixado(&mut self, a: &Arquivo, tamanho: u64, destino: &std::path::Path) {
         let mut inicio = Vec::new();
         let aberto = std::fs::File::open(destino).and_then(|mut f| {
             (&mut f).take(AMOSTRA as u64).read_to_end(&mut inicio)?;
@@ -842,11 +948,13 @@ impl<'a> Coletor<'a> {
             self.fora(TipoItem::ArquivoDeRelease, 1);
             return;
         };
-        if Codificacao::utf16(&inicio).is_none() && e_binario(&inicio) {
+        if extensao_compactada(&a.nome)
+            || (Codificacao::do_bom(&inicio).is_none() && e_binario(&inicio))
+        {
             self.c.compactados.push(Compactado {
                 id: a.id,
                 nome: a.nome.clone(),
-                tamanho: a.tamanho,
+                tamanho,
             });
             return;
         }
@@ -890,6 +998,8 @@ pub fn coletar(api: &Api, alvo: &Alvo, area: &AreaDeDownload, l: &Limites) -> Co
         e_pr: HashSet::new(),
         arquivos: Vec::new(),
     };
+    // Uma vez só, e sem recriar a área: depois de apagada pelo orquestrador nada volta a existir.
+    let _ = std::fs::create_dir(area.pasta.join("txt"));
     c.releases();
     c.issues();
     c.comentarios(
@@ -920,7 +1030,7 @@ pub fn coletar(api: &Api, alvo: &Alvo, area: &AreaDeDownload, l: &Limites) -> Co
     c.comentarios(
         "comments",
         "/comments?per_page=100",
-        METADATA,
+        CONTENTS,
         TipoItem::ComentarioDeCommit,
         |_, id, v| {
             let sha = v["commit_id"].as_str()?;

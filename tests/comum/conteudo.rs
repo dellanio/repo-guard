@@ -4,7 +4,7 @@ use repoguard::conectores::github::http::{ClienteHttp, ErroDownload, ErroHttp, R
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -41,6 +41,8 @@ pub type Pedidos = Vec<(String, Option<String>)>;
 pub struct Registro {
     pub pedidos: Arc<Mutex<Pedidos>>,
     pub destinos: Arc<Mutex<Vec<PathBuf>>>,
+    /// Quanto cada download podia durar.
+    pub tempos: Arc<Mutex<Vec<Duration>>>,
 }
 
 impl Registro {
@@ -58,6 +60,8 @@ pub struct Falso {
     pausas: HashMap<String, Duration>,
     /// Caminho que derruba quem o pede.
     panico: Option<String>,
+    /// Caminho que, pedido, liga o sinal de parada.
+    cancela: Option<(String, Arc<AtomicBool>)>,
     pub registro: Registro,
 }
 
@@ -119,7 +123,15 @@ impl Falso {
         self
     }
 
+    pub fn cancela(mut self, resto: &str, sinal: Arc<AtomicBool>) -> Falso {
+        self.cancela = Some((format!("{R}{resto}"), sinal));
+        self
+    }
+
     fn anotar(&self, caminho: &str, token: Option<&Token>) {
+        if let Some((_, sinal)) = self.cancela.as_ref().filter(|c| c.0 == caminho) {
+            sinal.store(true, Ordering::Relaxed);
+        }
         self.registro
             .pedidos
             .lock()
@@ -182,6 +194,19 @@ impl ClienteHttp for Falso {
         self.entregar(caminho, token, destino, limite)
     }
 
+    fn baixar_ate(
+        &self,
+        caminho: &str,
+        token: Option<&Token>,
+        destino: &Path,
+        limite: u64,
+        cancelar: &AtomicBool,
+        tempo: Duration,
+    ) -> Result<u64, ErroDownload> {
+        self.registro.tempos.lock().unwrap().push(tempo);
+        self.baixar(caminho, token, destino, limite, cancelar)
+    }
+
     fn baixar_log(
         &self,
         caminho: &str,
@@ -189,8 +214,10 @@ impl ClienteHttp for Falso {
         destino: &Path,
         limite: u64,
         _: &AtomicBool,
+        tempo: Duration,
     ) -> Result<u64, ErroDownload> {
         assert!(caminho.contains("/actions/jobs/"), "{caminho}");
+        self.registro.tempos.lock().unwrap().push(tempo);
         self.entregar(caminho, token, destino, limite)
     }
 }
@@ -250,7 +277,7 @@ pub fn um_de_cada(marca: &str) -> Falso {
                 5,
                 "v1.0",
                 marca,
-                json!([arquivo(9, "SHA256SUMS", 20)])
+                json!([arquivo(9, "SHA256SUMS", marca.len() as u64 + 1)])
             )]),
         )
         .com(

@@ -5,6 +5,7 @@ use super::http::{BASE_API, ClienteHttp, ErroDownload, ErroHttp, Token};
 use serde_json::Value;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 /// Teto de páginas lidas numa lista.
 pub const MAX_PAGINAS: usize = 10;
@@ -229,6 +230,19 @@ impl<'a> Api<'a> {
             .baixar(caminho, self.token, destino, limite, cancelar)
     }
 
+    /// Como [`Api::baixar`], sem durar mais que `tempo`.
+    pub fn baixar_ate(
+        &self,
+        caminho: &str,
+        destino: &Path,
+        limite: u64,
+        cancelar: &AtomicBool,
+        tempo: Duration,
+    ) -> Result<u64, ErroDownload> {
+        self.cliente
+            .baixar_ate(caminho, self.token, destino, limite, cancelar, tempo)
+    }
+
     /// O log de um job em `destino` ([`ClienteHttp::baixar_log`]).
     pub fn baixar_log(
         &self,
@@ -236,9 +250,10 @@ impl<'a> Api<'a> {
         destino: &Path,
         limite: u64,
         cancelar: &AtomicBool,
+        tempo: Duration,
     ) -> Result<u64, ErroDownload> {
         self.cliente
-            .baixar_log(caminho, self.token, destino, limite, cancelar)
+            .baixar_log(caminho, self.token, destino, limite, cancelar, tempo)
     }
 
     /// Conta os itens de uma lista pedida com `per_page=1`: a página de `rel="last"`; sem ela e com

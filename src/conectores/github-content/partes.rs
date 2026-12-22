@@ -5,10 +5,15 @@
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
-/// Maior conteúdo de uma parte. O Gitleaks roda com limite de 5 MB por arquivo.
-pub const MAXIMO: usize = 4_000_000;
+/// Maior conteúdo de uma parte. O Gitleaks (v8.30.1, `sources/file.go`) lê o arquivo em blocos de
+/// `defaultBufferSize` = 100.000 bytes e só estende o bloco até uma linha em branco: um segredo na borda
+/// de um bloco, em texto sem linha em branco, se perde. A primeira leitura de um arquivo comum traz o
+/// arquivo todo quando ele cabe no bloco, então cada parte, com a linha neutra, fica abaixo disso.
+pub const MAXIMO: usize = 96_000;
 /// Quanto uma parte repete do fim da anterior: o que cruza o corte é achado inteiro numa delas.
-pub const SOBREPOSICAO: usize = 64 << 10;
+pub const SOBREPOSICAO: usize = 16 << 10;
+/// Até quanto a retomada recua além disso para começar no começo de uma linha.
+const JANELA: usize = 4 << 10;
 /// A primeira linha de cada parte. O Gitleaks pula sem avisar o arquivo que parece binário pelos
 /// primeiros bytes (e há assinaturas em deslocamentos como o 257 do `tar`).
 const NEUTRA: usize = 600;
@@ -22,6 +27,18 @@ pub struct Gravada {
     pub arquivo: PathBuf,
     /// Quantas linhas do texto vêm antes da primeira linha desta parte.
     pub linha_base: u64,
+    /// Onde o conteúdo desta parte começa no texto filtrado, em bytes; zero abre um texto.
+    pub inicio: u64,
+}
+
+/// O que [`partir`] fez.
+pub struct Partido {
+    pub partes: Vec<Gravada>,
+    /// `false`: o texto não foi lido inteiro.
+    pub completo: bool,
+    /// Uma sequência de escape sem parâmetro comeu uma letra grudada no que vem depois: o texto precisa
+    /// ser lido também com a letra.
+    pub ambiguo: bool,
 }
 
 /// Como o texto de entrada é lido.
@@ -31,12 +48,17 @@ pub enum Codificacao {
     Bytes,
     /// UTF-16 com BOM, convertido para UTF-8.
     Utf16 { le: bool },
+    /// UTF-32 com BOM, convertido para UTF-8.
+    Utf32 { le: bool },
 }
 
 impl Codificacao {
-    /// A codificação que o começo do conteúdo declara, para a conversão.
-    pub fn utf16(inicio: &[u8]) -> Option<Codificacao> {
+    /// A codificação que o BOM no começo do conteúdo declara, quando ele pede conversão.
+    pub fn do_bom(inicio: &[u8]) -> Option<Codificacao> {
         match inicio {
+            // Antes do UTF-16 LE, que é o começo dele.
+            [0xFF, 0xFE, 0, 0, ..] => Some(Codificacao::Utf32 { le: true }),
+            [0, 0, 0xFE, 0xFF, ..] => Some(Codificacao::Utf32 { le: false }),
             [0xFF, 0xFE, ..] => Some(Codificacao::Utf16 { le: true }),
             [0xFE, 0xFF, ..] => Some(Codificacao::Utf16 { le: false }),
             _ => None,
@@ -45,33 +67,70 @@ impl Codificacao {
 }
 
 #[derive(Clone, Copy, Default)]
-enum Ansi {
+enum Estado {
     #[default]
     Fora,
     Escape(usize),
     Csi(usize),
 }
 
+/// Retira as sequências de escape; o estado vale entre chamadas.
+#[derive(Default)]
+struct Ansi {
+    estado: Estado,
+    /// Deixa no texto a letra que fecha uma sequência sem parâmetro.
+    preservar: bool,
+    /// Uma letra foi retirada e o próximo byte do texto ainda não veio.
+    pendente: bool,
+    ambiguo: bool,
+}
+
 impl Ansi {
-    /// Copia `entrada` para `saida` sem as sequências de escape. O estado vale entre chamadas.
+    fn texto(&mut self, b: u8, saida: &mut Vec<u8>) {
+        self.ambiguo |= self.pendente && (b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'));
+        self.pendente = false;
+        saida.push(b);
+    }
+
+    fn fim_sem_parametro(&mut self, b: u8, saida: &mut Vec<u8>) {
+        if b.is_ascii_alphabetic() {
+            if self.preservar {
+                saida.push(b);
+            } else {
+                self.pendente = true;
+            }
+        }
+    }
+
+    /// Copia `entrada` para `saida` sem as sequências de escape.
     fn filtrar(&mut self, entrada: &[u8], saida: &mut Vec<u8>) {
         for &b in entrada {
-            *self = match (*self, b) {
-                (Ansi::Fora, 0x1B) => Ansi::Escape(0),
-                (Ansi::Fora, _) => {
-                    saida.push(b);
-                    Ansi::Fora
+            self.estado = match (self.estado, b) {
+                (Estado::Fora, 0x1B) => Estado::Escape(0),
+                (Estado::Fora, _) => {
+                    self.texto(b, saida);
+                    Estado::Fora
                 }
-                (Ansi::Escape(_), b'[') => Ansi::Csi(0),
-                (Ansi::Escape(n), 0x20..=0x2F) if n < MAXIMO_ANSI => Ansi::Escape(n + 1),
-                (Ansi::Escape(_), 0x30..=0x7E) => Ansi::Fora,
-                (Ansi::Csi(n), 0x20..=0x3F) if n < MAXIMO_ANSI => Ansi::Csi(n + 1),
-                (Ansi::Csi(_), 0x40..=0x7E) => Ansi::Fora,
+                (Estado::Escape(_), b'[') => Estado::Csi(0),
+                (Estado::Escape(n), 0x20..=0x2F) if n < MAXIMO_ANSI => Estado::Escape(n + 1),
+                (Estado::Escape(n), 0x30..=0x7E) => {
+                    if n == 0 {
+                        self.fim_sem_parametro(b, saida);
+                    }
+                    Estado::Fora
+                }
+                (Estado::Csi(n), 0x20..=0x3F) if n < MAXIMO_ANSI => Estado::Csi(n + 1),
+                (Estado::Csi(n), 0x40..=0x7E) => {
+                    if n == 0 {
+                        self.fim_sem_parametro(b, saida);
+                    }
+                    Estado::Fora
+                }
                 // Sequência quebrada: o byte é texto (ou o começo de outra).
-                (_, 0x1B) => Ansi::Escape(0),
+                (_, 0x1B) => Estado::Escape(0),
                 (_, _) => {
-                    saida.push(b);
-                    Ansi::Fora
+                    self.texto(b, saida);
+                    Estado::Fora
                 }
             };
         }
@@ -119,6 +178,33 @@ fn linhas(b: &[u8]) -> u64 {
     b.iter().filter(|&&c| c == b'\n').count() as u64
 }
 
+/// UTF-32 em pedaços.
+#[derive(Default)]
+struct Utf32 {
+    resto: Vec<u8>,
+}
+
+impl Utf32 {
+    fn converter(&mut self, entrada: &[u8], le: bool) -> Vec<u8> {
+        self.resto.extend_from_slice(entrada);
+        let (quartetos, _) = self.resto.as_chunks::<4>();
+        let texto: String = quartetos
+            .iter()
+            .map(|q| {
+                let u = if le {
+                    u32::from_le_bytes(*q)
+                } else {
+                    u32::from_be_bytes(*q)
+                };
+                char::from_u32(u).unwrap_or(char::REPLACEMENT_CHARACTER)
+            })
+            .collect();
+        let lidos = quartetos.len() * 4;
+        self.resto.drain(..lidos);
+        texto.into_bytes()
+    }
+}
+
 /// Onde cortar uma parte cheia: depois da última quebra de linha da segunda metade, ou no limite.
 fn corte(b: &[u8]) -> usize {
     b[MAXIMO / 2..MAXIMO]
@@ -131,13 +217,13 @@ fn corte(b: &[u8]) -> usize {
 /// por perto.
 fn retomada(b: &[u8], corte: usize) -> usize {
     let de = corte - SOBREPOSICAO;
-    b[de - SOBREPOSICAO..de]
+    b[de - JANELA..de]
         .iter()
         .rposition(|&c| c == b'\n')
-        .map_or(de, |i| de - SOBREPOSICAO + i + 1)
+        .map_or(de, |i| de - JANELA + i + 1)
 }
 
-fn gravar(caminho: PathBuf, conteudo: &[u8], linha_base: u64) -> io::Result<Gravada> {
+fn gravar(caminho: PathBuf, conteudo: &[u8], linha_base: u64, inicio: u64) -> io::Result<Gravada> {
     let mut neutra = NEUTRA;
     let iso = POSICAO_ISO - neutra - 1;
     if conteudo.get(iso..iso + 5) == Some(b"CD001") {
@@ -151,22 +237,29 @@ fn gravar(caminho: PathBuf, conteudo: &[u8], linha_base: u64) -> io::Result<Grav
     Ok(Gravada {
         arquivo: caminho,
         linha_base,
+        inicio,
     })
 }
 
 /// Grava o texto de `leitor` em partes, com os nomes dados por `novo`. `continuar` é perguntado entre os
-/// pedaços: `false` para no meio, e o segundo valor devolvido é `false` (o texto não foi lido inteiro).
+/// pedaços: `false` para no meio. `preservar` deixa a letra das sequências sem parâmetro.
 pub fn partir(
     leitor: &mut dyn Read,
     codificacao: Codificacao,
+    preservar: bool,
     novo: &mut dyn FnMut() -> PathBuf,
     continuar: &dyn Fn() -> bool,
-) -> io::Result<(Vec<Gravada>, bool)> {
+) -> io::Result<Partido> {
     let mut partes = Vec::new();
     let mut buf: Vec<u8> = Vec::new();
     let mut linha_base = 0u64;
-    let mut ansi = Ansi::default();
+    let mut posicao = 0u64;
+    let mut ansi = Ansi {
+        preservar,
+        ..Default::default()
+    };
     let mut utf16 = Utf16::default();
+    let mut utf32 = Utf32::default();
     let mut pedaco = vec![0u8; 64 << 10];
     let mut primeiro = true;
     let mut completo = true;
@@ -191,6 +284,7 @@ pub fn partir(
             lido = match codificacao {
                 Codificacao::Bytes => lido.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(lido),
                 Codificacao::Utf16 { .. } => lido.get(2..).unwrap_or_default(),
+                Codificacao::Utf32 { .. } => lido.get(4..).unwrap_or_default(),
             };
         }
         match codificacao {
@@ -199,12 +293,14 @@ pub fn partir(
                 let convertido = utf16.converter(lido, le, n == 0);
                 ansi.filtrar(&convertido, &mut buf);
             }
+            Codificacao::Utf32 { le } => ansi.filtrar(&utf32.converter(lido, le), &mut buf),
         }
         while buf.len() > MAXIMO {
             let fim = corte(&buf);
-            partes.push(gravar(novo(), &buf[..fim], linha_base)?);
+            partes.push(gravar(novo(), &buf[..fim], linha_base, posicao)?);
             let inicio = retomada(&buf, fim);
             linha_base += linhas(&buf[..inicio]);
+            posicao += inicio as u64;
             buf.drain(..inicio);
         }
         if n == 0 {
@@ -212,7 +308,11 @@ pub fn partir(
         }
     }
     if !buf.is_empty() {
-        partes.push(gravar(novo(), &buf, linha_base)?);
+        partes.push(gravar(novo(), &buf, linha_base, posicao)?);
     }
-    Ok((partes, completo))
+    Ok(Partido {
+        partes,
+        completo,
+        ambiguo: ansi.ambiguo,
+    })
 }

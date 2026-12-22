@@ -70,6 +70,11 @@ pub fn compilar(d: &Denylist) -> Result<DenylistCompilada, ErroDenylist> {
     Ok(DenylistCompilada { termos, emails })
 }
 
+/// A linha como a lista a vê: sem o `\r` do fim.
+pub(crate) fn sem_cr(linha: &[u8]) -> &[u8] {
+    linha.strip_suffix(b"\r").unwrap_or(linha)
+}
+
 impl DenylistCompilada {
     /// Intervalos de todos os literais e regexes em `texto`, ordenados e sem repetição.
     pub fn termos(&self, texto: &[u8]) -> Vec<Range<usize>> {

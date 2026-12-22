@@ -10,7 +10,7 @@ use std::ffi::OsString;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// O único host que o conector chama.
 pub const BASE_API: &str = "https://api.github.com";
@@ -136,6 +136,8 @@ pub enum ErroDownload {
     Status(u16),
     /// Limite de taxa da API (429, ou 403 com `x-ratelimit-remaining: 0` ou `retry-after`), com o status.
     Limite(u16),
+    /// O armazenamento para onde a API redirecionou não respondeu 200, com o status dele.
+    Armazenamento(u16),
     /// Redirecionamento para fora dos hosts de download do GitHub, ou sem `Location`.
     Redirecionamento,
     /// O corpo passou do limite pedido.
@@ -213,6 +215,10 @@ pub fn seguir_um_redirecionamento<C>(
             .filter(|d| permitido(d))
             .ok_or(ErroDownload::Redirecionamento)?;
         r = pedir(&destino, None)?;
+        // Um segundo 3xx segue como status: não é resposta do armazenamento.
+        if !matches!(r.status, 200 | 429 | 300..=399) {
+            return Err(ErroDownload::Armazenamento(r.status));
+        }
     }
     if r.status != 200 {
         return Err(ErroDownload::Status(r.status));
@@ -240,6 +246,20 @@ pub trait ClienteHttp: Send + Sync {
         Err(ErroDownload::Rede(ErroHttp::Conexao))
     }
 
+    /// Como [`ClienteHttp::baixar`], sem durar mais que `tempo`.
+    fn baixar_ate(
+        &self,
+        caminho: &str,
+        token: Option<&Token>,
+        destino: &Path,
+        limite: u64,
+        cancelar: &AtomicBool,
+        tempo: Duration,
+    ) -> Result<u64, ErroDownload> {
+        let _ = tempo;
+        self.baixar(caminho, token, destino, limite, cancelar)
+    }
+
     /// Como [`ClienteHttp::baixar`], para o log de um job (`/repos/{o}/{r}/actions/jobs/{id}/logs`): o
     /// redirecionamento só vale para o armazenamento de logs ([`e_host_de_log`]).
     fn baixar_log(
@@ -249,8 +269,9 @@ pub trait ClienteHttp: Send + Sync {
         destino: &Path,
         limite: u64,
         cancelar: &AtomicBool,
+        tempo: Duration,
     ) -> Result<u64, ErroDownload> {
-        let _ = (caminho, token, destino, limite, cancelar);
+        let _ = (caminho, token, destino, limite, cancelar, tempo);
         Err(ErroDownload::Rede(ErroHttp::Conexao))
     }
 }
@@ -330,10 +351,22 @@ impl ClienteHttp for ClienteUreq {
         limite: u64,
         cancelar: &AtomicBool,
     ) -> Result<u64, ErroDownload> {
+        self.baixar_ate(caminho, token, destino, limite, cancelar, TIMEOUT_DOWNLOAD)
+    }
+
+    fn baixar_ate(
+        &self,
+        caminho: &str,
+        token: Option<&Token>,
+        destino: &Path,
+        limite: u64,
+        cancelar: &AtomicBool,
+        tempo: Duration,
+    ) -> Result<u64, ErroDownload> {
         let pedido = Pedido {
             aceita: "application/octet-stream",
             permitido: destino_permitido,
-            tempo: TIMEOUT_DOWNLOAD,
+            tempo: tempo.min(TIMEOUT_DOWNLOAD),
         };
         gravar_download(&pedido, caminho, token, destino, limite, cancelar)
     }
@@ -345,11 +378,12 @@ impl ClienteHttp for ClienteUreq {
         destino: &Path,
         limite: u64,
         cancelar: &AtomicBool,
+        tempo: Duration,
     ) -> Result<u64, ErroDownload> {
         let pedido = Pedido {
             aceita: "application/vnd.github+json",
             permitido: e_host_de_log,
-            tempo: TIMEOUT_LOG,
+            tempo: tempo.min(TIMEOUT_LOG),
         };
         gravar_download(&pedido, caminho, token, destino, limite, cancelar)
     }
@@ -379,7 +413,6 @@ fn gravar_download(
         .https_only(true)
         .max_redirects(0)
         .http_status_as_error(false)
-        .timeout_global(Some(pedido.tempo))
         .user_agent(concat!("repoguard/", env!("CARGO_PKG_VERSION")))
         .build()
         .into();
@@ -389,6 +422,8 @@ fn gravar_download(
             _ => ErroHttp::Conexao,
         })
     };
+    // Um prazo só para os dois pedidos e o corpo.
+    let fim = Instant::now() + pedido.tempo;
     let mut corpo = seguir_um_redirecionamento(
         &format!("{BASE_API}{caminho}"),
         token,
@@ -401,7 +436,12 @@ fn gravar_download(
             if let Some(t) = token {
                 req = req.header("Authorization", format!("Bearer {}", t.valor()));
             }
-            let r = req.call().map_err(rede)?;
+            let r = req
+                .config()
+                .timeout_global(Some(fim.saturating_duration_since(Instant::now())))
+                .build()
+                .call()
+                .map_err(rede)?;
             let cabecalho = |n: &str| {
                 r.headers()
                     .get(n)

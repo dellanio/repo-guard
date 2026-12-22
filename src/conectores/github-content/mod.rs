@@ -12,17 +12,17 @@ use crate::conectores::github::alvo::Alvo;
 use crate::conectores::github::api::Api;
 use crate::conectores::github::http::{ClienteHttp, Token};
 use crate::conectores::segredos;
-use crate::denylist::{DenylistCompilada, compilar};
+use crate::denylist::{DenylistCompilada, compilar, sem_cr};
 use crate::ferramentas::executar::TIMEOUT_FERRAMENTA;
 use crate::i18n::{Msg, msg};
 use crate::modelo::{
     Cobertura, ConferirAMao, Critica, Evidencia, Grupo, Local, NaoVerificado, Texto, Visibilidade,
 };
 use crate::validador::{Contexto, SaidaValidador, Validador};
-use coleta::{Coleta, Compactado, Item, Limites, Nome, coletar};
+use coleta::{Coleta, Compactado, Item, Limites, Nome, TipoItem, coletar};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -78,80 +78,163 @@ fn sem_a_neutra(conteudo: &[u8]) -> &[u8] {
         .map_or(&[], |i| &conteudo[i + 1..])
 }
 
-/// Procura os termos privados em cada parte.
+/// Maior trecho de linha guardado para a busca de termos; acima disso a linha é buscada aos pedaços.
+const MAXIMO_LINHA: usize = 5 << 20;
+/// Quanto um pedaço de linha repete do anterior.
+const REPETE_LINHA: usize = 16 << 10;
+
+/// O resto da linha de um log depois da data que o Actions põe na frente.
+fn sem_data(linha: &[u8]) -> Option<&[u8]> {
+    let data = linha.get(..19)?;
+    let forma = b"0000-00-00T00:00:00";
+    let confere = data.iter().zip(forma).all(|(&b, &f)| {
+        if f == b'0' {
+            b.is_ascii_digit()
+        } else {
+            b == f
+        }
+    });
+    let espaco = linha.iter().take(40).position(|&b| b == b' ')?;
+    (confere && linha[espaco - 1] == b'Z').then(|| &linha[espaco + 1..])
+}
+
+/// Procura os termos numa linha, como o `personal-data`: sem o `\r`; num log, também sem a data.
+fn termos_na_linha(linha: &[u8], log: bool, denylist: &DenylistCompilada) -> bool {
+    let linha = sem_cr(linha.strip_suffix(b"\n").unwrap_or(linha));
+    !denylist.termos(linha).is_empty()
+        || (log && sem_data(linha).is_some_and(|l| !denylist.termos(l).is_empty()))
+}
+
+/// Procura os termos privados linha a linha, remontando o texto a partir das partes: uma linha cortada
+/// entre duas é buscada inteira, uma vez.
 fn buscar_termos(c: &Coleta, denylist: &DenylistCompilada, achados: &mut Achados) -> bool {
     let mut leu_tudo = true;
     for (i, item) in c.itens.iter().enumerate() {
+        let log = item.tipo == TipoItem::Log;
+        let mut linha: Vec<u8> = Vec::new();
+        let (mut numero, mut visto, mut nome) = (1u64, 0u64, None);
+        let mut buscar = |linha: &[u8], numero: u64, nome: Option<Nome>| {
+            if !linha.is_empty() && termos_na_linha(linha, log, denylist) {
+                achados
+                    .entry((i, TERMO.to_string()))
+                    .or_default()
+                    .insert((nome, numero));
+            }
+        };
         for parte in &item.partes {
+            if parte.inicio == 0 {
+                buscar(&linha, numero, nome);
+                linha.clear();
+                (numero, visto, nome) = (1, 0, parte.nome);
+            }
             let Ok(conteudo) = std::fs::read(&parte.arquivo) else {
                 leu_tudo = false;
                 continue;
             };
             let texto = sem_a_neutra(&conteudo);
-            // Os intervalos vêm em ordem: as linhas são contadas uma vez só.
-            let (mut ate, mut linha) = (0usize, parte.linha_base + 1);
-            for r in denylist.termos(texto) {
-                linha += texto[ate..r.start].iter().filter(|&&b| b == b'\n').count() as u64;
-                ate = r.start;
-                achados
-                    .entry((i, TERMO.to_string()))
-                    .or_default()
-                    .insert((parte.nome, linha));
+            let repetido =
+                usize::try_from(visto.saturating_sub(parte.inicio)).unwrap_or(usize::MAX);
+            visto = visto.max(parte.inicio + texto.len() as u64);
+            for trecho in texto
+                .get(repetido..)
+                .unwrap_or_default()
+                .split_inclusive(|&b| b == b'\n')
+            {
+                linha.extend_from_slice(trecho);
+                if linha.ends_with(b"\n") {
+                    buscar(&linha, numero, nome);
+                    linha.clear();
+                    numero += 1;
+                } else if linha.len() > MAXIMO_LINHA {
+                    buscar(&linha, numero, nome);
+                    linha.drain(..linha.len() - REPETE_LINHA);
+                }
             }
         }
+        buscar(&linha, numero, nome);
     }
     leu_tudo
 }
 
-/// Roda o Gitleaks sobre as partes e leva cada achado ao item. `false`: há achado sem item, e então
-/// nenhum nome conta como conferido.
+/// As partes por lote (a subpasta) e pelo nome do arquivo: o item, a linha base e o nome livre.
+type Lotes<'a> = BTreeMap<&'a Path, HashMap<&'a OsStr, (usize, u64, Option<Nome>)>>;
+
+/// O que a busca de segredos deixou.
+#[derive(Default)]
+struct Busca {
+    /// Os nomes que o Gitleaks leu (nenhum, se houve achado sem item).
+    nomes: HashSet<Nome>,
+}
+
+/// Roda o Gitleaks sobre cada lote de partes e leva cada achado ao item. Um lote que falha não esconde os
+/// outros: o que ele tinha é dito como não buscado.
 fn buscar_segredos(
     c: &Coleta,
-    area: &AreaDeDownload,
-    bin: &std::path::Path,
+    bin: &Path,
     prazo: Instant,
     achados: &mut Achados,
     nao_verificados: &mut Vec<NaoVerificado>,
-) -> Result<bool, Msg> {
-    let partes: HashMap<&OsStr, (usize, u64, Option<Nome>)> = c
-        .itens
-        .iter()
-        .enumerate()
-        .flat_map(|(i, item)| item.partes.iter().map(move |p| (i, p)))
-        .filter_map(|(i, p)| Some((p.arquivo.file_name()?, (i, p.linha_base, p.nome))))
-        .collect();
-    if partes.is_empty() {
-        return Ok(true);
+) -> Busca {
+    let mut lotes: Lotes = BTreeMap::new();
+    for (i, item) in c.itens.iter().enumerate() {
+        for p in &item.partes {
+            if let (Some(lote), Some(arquivo)) = (p.arquivo.parent(), p.arquivo.file_name()) {
+                lotes
+                    .entry(lote)
+                    .or_default()
+                    .insert(arquivo, (i, p.linha_base, p.nome));
+            }
+        }
     }
-    if prazo.saturating_duration_since(Instant::now()) < Duration::from_secs(5) {
-        return Err(msg::github_content_deadline());
-    }
-    let teto = TIMEOUT_FERRAMENTA.max(prazo.saturating_duration_since(Instant::now()));
-    let lidos = segredos::rodar_gitleaks(bin, &area.pasta.join("txt"), prazo, teto)?;
-    let mut sem_origem = 0u64;
-    let mut regra_sem_origem = String::new();
-    for a in &lidos {
-        let regra = segredos::regra_segura(&a.rule_id);
-        let origem = std::path::Path::new(&a.file)
-            .file_name()
-            .and_then(|n| partes.get(n));
-        let Some(&(i, base, nome)) = origem else {
-            sem_origem += 1;
-            regra_sem_origem = regra;
-            continue;
+    let mut busca = Busca::default();
+    let mut nao_buscados: BTreeSet<usize> = BTreeSet::new();
+    let mut falha = None;
+    let (mut sem_origem, mut regra_sem_origem) = (0u64, String::new());
+    for (lote, partes) in &lotes {
+        let resta = prazo.saturating_duration_since(Instant::now());
+        let lidos = if resta < Duration::from_secs(5) {
+            Err(msg::github_content_deadline())
+        } else {
+            segredos::rodar_gitleaks(bin, lote, prazo, TIMEOUT_FERRAMENTA.max(resta))
         };
-        // A linha 1 do arquivo é a neutra: a linha do Gitleaks menos um é a do texto.
-        let linha = base + u64::from(a.start_line.unwrap_or(2).saturating_sub(1));
-        achados.entry((i, regra)).or_default().insert((nome, linha));
+        let lidos = match lidos {
+            Ok(l) => l,
+            Err(motivo) => {
+                nao_buscados.extend(partes.values().map(|p| p.0));
+                falha.get_or_insert(motivo);
+                continue;
+            }
+        };
+        busca.nomes.extend(partes.values().filter_map(|p| p.2));
+        for a in &lidos {
+            let regra = segredos::regra_segura(&a.rule_id);
+            let origem = Path::new(&a.file).file_name().and_then(|n| partes.get(n));
+            let Some(&(i, base, nome)) = origem else {
+                sem_origem += 1;
+                regra_sem_origem = regra;
+                continue;
+            };
+            // A linha 1 do arquivo é a neutra: a linha do Gitleaks menos um é a do texto.
+            let linha = base + u64::from(a.start_line.unwrap_or(2).saturating_sub(1));
+            achados.entry((i, regra)).or_default().insert((nome, linha));
+        }
+    }
+    if let Some(motivo) = falha {
+        nao_verificados.push(nv(
+            Texto::Msg(msg::github_content_not_searched(nao_buscados.len() as u64)),
+            motivo,
+            msg::github_content_fix_gitleaks(),
+        ));
     }
     if sem_origem > 0 {
+        busca.nomes.clear();
         nao_verificados.push(nv(
             Texto::Msg(msg::secrets_finding_without_origin()),
             msg::secrets_findings_outside_origin_table(sem_origem, regra_sem_origem),
             msg::secrets_report_and_run_by_hand(),
         ));
     }
-    Ok(sem_origem == 0)
+    busca
 }
 
 /// Um nome de arquivo que pode ir para o relatório: sem controle nem marcação.
@@ -253,22 +336,20 @@ impl Validador for Conteudo {
         let busca = match &self.gitleaks {
             Some(bin) => buscar_segredos(
                 &c,
-                area,
                 bin,
                 inicio + PRAZO_BUSCAS,
                 &mut achados,
                 &mut saida.nao_verificados,
             ),
-            None => Err(segredos::msg_ausente()),
+            None => {
+                saida.nao_verificados.push(nv(
+                    Texto::Msg(msg::github_content_secret_search()),
+                    segredos::msg_ausente(),
+                    msg::github_content_fix_gitleaks(),
+                ));
+                Busca::default()
+            }
         };
-        let nomes_conferidos = matches!(busca, Ok(true));
-        if let Err(motivo) = busca {
-            saida.nao_verificados.push(nv(
-                Texto::Msg(msg::github_content_secret_search()),
-                motivo,
-                msg::github_content_fix_gitleaks(),
-            ));
-        }
 
         let denylist = denylist.as_ref().filter(|d| d.tem_termos());
         if let Some(d) = denylist
@@ -299,12 +380,7 @@ impl Validador for Conteudo {
         }
 
         // Os nomes que o Gitleaks leu, e os que alguma busca pegou.
-        let conferidos: HashSet<Nome> = c
-            .itens
-            .iter()
-            .flat_map(|i| i.partes.iter().filter_map(|p| p.nome))
-            .filter(|_| nomes_conferidos)
-            .collect();
+        let conferidos = busca.nomes;
         let pegos: HashSet<Nome> = achados
             .values()
             .flatten()
@@ -363,19 +439,37 @@ impl Validador for Conteudo {
             });
         }
 
-        let fora: u64 = c.de_fora.values().sum();
-        if fora > 0 {
-            let tipos: Vec<String> = c
-                .de_fora
+        // Dois itens, porque um waiver só aceita o que um limite deixou de fora.
+        let por_erro: BTreeMap<TipoItem, u64> = c
+            .de_fora
+            .iter()
+            .map(|(t, n)| (*t, n - c.por_limite.get(t).copied().unwrap_or(0)))
+            .filter(|(_, n)| *n > 0)
+            .collect();
+        let item_fora = |quais: &BTreeMap<TipoItem, u64>, motivo: fn(String) -> Msg, como: Msg| {
+            let total: u64 = quais.values().sum();
+            let tipos: Vec<String> = quais
                 .iter()
                 .map(|(t, n)| format!("{}={n}", t.nome()))
                 .collect();
-            saida.nao_verificados.push(nv(
-                Texto::Msg(msg::github_content_left_out(fora)),
-                msg::github_content_left_out_reason(tipos.join(", ")),
-                msg::github_content_fix_left_out(),
-            ));
-        }
+            (total > 0).then(|| {
+                nv(
+                    Texto::Msg(msg::github_content_left_out(total)),
+                    motivo(tipos.join(", ")),
+                    como,
+                )
+            })
+        };
+        saida.nao_verificados.extend(item_fora(
+            &c.por_limite,
+            msg::github_content_left_out_reason,
+            msg::github_content_fix_left_out(),
+        ));
+        saida.nao_verificados.extend(item_fora(
+            &por_erro,
+            msg::github_content_left_out_error,
+            msg::github_content_fix_retry(),
+        ));
         // Uma lista lida e vazia também é cobertura: um repositório sem conteúdo sai `ok`.
         saida.cobertura = Cobertura {
             itens_varridos: u64::from(c.listas_lidas) + c.itens.len() as u64,

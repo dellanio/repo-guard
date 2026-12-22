@@ -21,6 +21,10 @@ messages:
   github-content.ev_term:
     one: "termo da lista privada em {kind} {link}: {count} linha"
     other: "termo da lista privada em {kind} {link}: {count} linhas"
+  github-content.not_searched:
+    one: "busca de segredos: {count} item não buscado"
+    other: "busca de segredos: {count} itens não buscados"
+  github-content.left_out_error: "não lidos por um erro, pelo tempo ou pelo limite da API: {kinds}"
   github-content.secret_search: "busca de segredos"
   github-content.fix_gitleaks: "rode `repoguard doctor --install` e depois o comando de novo"
   github-content.text_search: "os textos baixados"
@@ -28,8 +32,8 @@ messages:
   github-content.left_out:
     one: "{count} item ficou de fora"
     other: "{count} itens ficaram de fora"
-  github-content.left_out_reason: "não lidos por um limite, pelo tempo ou por um erro: {kinds}"
-  github-content.fix_left_out: "aumente `--runs` (até 1000) ou `public_releases` (até 100), ou confira à mão; um waiver com `id: github-content` aceita isto"
+  github-content.left_out_reason: "deixados de fora por um limite: {kinds}"
+  github-content.fix_left_out: "aumente `--runs` (até 1000) ou `public_releases` (até 100), ou confira à mão; um waiver com `id: github-content` aceita o que um limite deixou de fora"
   github-content.files_not_read:
     one: "{count} arquivo de Release não lido: compactado ou binário"
     other: "{count} arquivos de Release não lidos: compactados ou binários"

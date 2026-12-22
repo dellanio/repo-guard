@@ -36,6 +36,10 @@ messages:
   github-content.ev_term:
     one: "term of the private list in {kind} {link}: {count} line"
     other: "term of the private list in {kind} {link}: {count} lines"
+  github-content.not_searched:
+    one: "secret search: {count} item not searched"
+    other: "secret search: {count} items not searched"
+  github-content.left_out_error: "not read because of an error, the time or the API limit: {kinds}"
   github-content.secret_search: "secret search"
   github-content.fix_gitleaks: "run `repoguard doctor --install`, then run the command again"
   github-content.text_search: "the downloaded texts"
@@ -43,8 +47,8 @@ messages:
   github-content.left_out:
     one: "{count} item left out"
     other: "{count} items left out"
-  github-content.left_out_reason: "not read because of a limit, the time or an error: {kinds}"
-  github-content.fix_left_out: "raise `--runs` (up to 1000) or `public_releases` (up to 100), or check them by hand; a waiver with `id: github-content` accepts this"
+  github-content.left_out_reason: "left out by a limit: {kinds}"
+  github-content.fix_left_out: "raise `--runs` (up to 1000) or `public_releases` (up to 100), or check them by hand; a waiver with `id: github-content` accepts what a limit left out"
   github-content.files_not_read:
     one: "{count} Release file not read: compressed or binary"
     other: "{count} Release files not read: compressed or binary"

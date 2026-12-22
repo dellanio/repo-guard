@@ -19,14 +19,17 @@ messages:
     other: "gitleaks 规则 {rule} 在 {kind} {link} 中发现密钥：{count} 行"
   github-content.ev_term:
     other: "{kind} {link} 中出现私有列表中的词语：{count} 行"
+  github-content.not_searched:
+    other: "密钥搜索：有 {count} 个条目未搜索"
+  github-content.left_out_error: "因错误、时间或 API 限制而未读取：{kinds}"
   github-content.secret_search: "密钥搜索"
   github-content.fix_gitleaks: "运行 `repoguard doctor --install`，然后重新运行该命令"
   github-content.text_search: "已下载的文本"
   github-content.unread_text: "无法从临时文件夹读取某个已下载的文本"
   github-content.left_out:
     other: "有 {count} 个条目未读取"
-  github-content.left_out_reason: "因数量限制、时间或错误而未读取：{kinds}"
-  github-content.fix_left_out: "提高 `--runs`（最多 1000）或 `public_releases`（最多 100），或手动检查；带 `id: github-content` 的豁免可接受此项"
+  github-content.left_out_reason: "因数量或大小限制而未读取：{kinds}"
+  github-content.fix_left_out: "提高 `--runs`（最多 1000）或 `public_releases`（最多 100），或手动检查；带 `id: github-content` 的豁免只接受因限制而未读取的内容"
   github-content.files_not_read:
     other: "{count} 个 Release 文件未读取：压缩或二进制文件"
   github-content.open_files: "请打开并手动检查：{names}"
