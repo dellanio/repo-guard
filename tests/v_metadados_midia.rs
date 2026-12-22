@@ -956,3 +956,30 @@ fn abrir_nao_segue_link_no_fim_nem_no_meio() {
     assert!(e.abrir("link.mp4").is_none());
     assert!(e.abrir("atalho/v.mp4").is_none());
 }
+
+#[test]
+fn item_numerico_sem_keys_e_malformado() {
+    let numerico = item(&1u32.to_be_bytes(), "Pessoa Exemplo");
+    let v = video(&[pai(b"udta", &[meta_iso(&[pai(b"ilst", &[numerico])])])]);
+    assert_eq!(lido("a.mov", &v), Err(Falha::Malformado));
+}
+
+#[test]
+fn video_dentro_da_foto_em_movimento_e_lido() {
+    let foto = heif(b"heic", &[item_exif(&tiff_autor())], 0);
+    let com = |dentro: &[u8]| [foto.clone(), caixa(b"mpvd", dentro)].concat();
+    let v = com(&video_com_gps());
+    assert_eq!(parcial("a.heic", &v), (so(&[Tipo::Autor, Tipo::Gps]), None));
+    // As mesmas regras do topo: sem `moov` nem `meta` o vídeo de dentro não foi lido.
+    let v = com(&ftyp(b"isom"));
+    assert_eq!(
+        parcial("a.heic", &v),
+        (so(&[Tipo::Autor]), Some(Falha::Malformado))
+    );
+    // Um `mpvd` dentro de outro não é seguido, e isso não passa em silêncio.
+    let dentro = [video(&[]), caixa(b"mpvd", &video_com_gps())].concat();
+    assert_eq!(
+        parcial("a.heic", &com(&dentro)),
+        (so(&[Tipo::Autor]), Some(Falha::NaoSuportado))
+    );
+}

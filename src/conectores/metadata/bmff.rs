@@ -199,11 +199,20 @@ impl<R: Read + Seek> Leitor<'_, R> {
     }
 
     fn arquivo(&mut self) -> Result<(), Falha> {
+        self.topo(0, self.tamanho, false)?;
+        if self.pendente {
+            Err(Falha::NaoSuportado)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// As caixas do topo: as do arquivo, ou as do vídeo que o `mpvd` de uma foto em movimento guarda.
+    fn topo(&mut self, mut pos: u64, fim: u64, no_mpvd: bool) -> Result<(), Falha> {
         let mut metadados = false;
-        let mut pos = 0;
-        while pos < self.tamanho {
+        while pos < fim {
             // Sobra curta ou enchimento de zeros só é tolerado depois de lido o `moov` ou o `meta`.
-            let resto = self.tamanho - pos;
+            let resto = fim - pos;
             if resto < 8 {
                 if metadados {
                     break;
@@ -212,22 +221,25 @@ impl<R: Read + Seek> Leitor<'_, R> {
             }
             if metadados
                 && self.ler_em(pos, 8)?.iter().all(|b| *b == 0)
-                && self.so_zeros(pos, self.tamanho)?
+                && self.so_zeros(pos, fim)?
             {
                 break;
             }
-            let c = self.cabecalho(pos, self.tamanho, true)?;
+            let c = self.cabecalho(pos, fim, true)?;
             metadados |= matches!(&c.tipo, b"moov" | b"meta");
-            self.caixa(c, 1, false)?;
+            match &c.tipo {
+                // Um `mpvd` dentro de outro não é seguido.
+                b"mpvd" if no_mpvd => self.pendente = true,
+                b"mpvd" => self.topo(c.ini, c.fim, true)?,
+                _ => self.caixa(c, 1, false)?,
+            }
             pos = c.fim;
         }
         // Sem `moov` nem `meta` (um vídeo cortado, por exemplo) não houve metadado nenhum para ler.
-        if !metadados {
-            Err(Falha::Malformado)
-        } else if self.pendente {
-            Err(Falha::NaoSuportado)
-        } else {
+        if metadados {
             Ok(())
+        } else {
+            Err(Falha::Malformado)
         }
     }
 
@@ -517,6 +529,8 @@ impl<R: Read + Seek> Leitor<'_, R> {
                         .ok_or(Falha::Malformado)?;
                     self.dados(i, chave)?;
                 }
+                // Número de chave sem a caixa `keys`: não há como saber o que o valor é.
+                None if numerico && i.tipo[0] == 0 => return Err(Falha::Malformado),
                 _ => self.dados(i, &i.tipo)?,
             }
         }
