@@ -14,6 +14,7 @@ use crate::modelo::{
     Cobertura, ConferirAMao, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Texto,
     Visibilidade,
 };
+use crate::texto_utf16::para_utf8;
 use crate::validador::{Contexto, SaidaValidador, Validador};
 use detectores::{
     Achado, detectar_binario, detectar_linha_em, eh_binario, eh_fixture, eh_lockfile, tipo_da_regra,
@@ -150,7 +151,8 @@ impl Acumulador {
         );
     }
 
-    /// Conteúdo de arquivo ou blob: binário só procura caminho de usuário e não tem linha.
+    /// Conteúdo de arquivo ou blob: UTF-16 com BOM é convertido; binário só procura caminho de usuário e
+    /// não tem linha.
     fn varrer_conteudo(
         &mut self,
         bytes: &[u8],
@@ -158,7 +160,9 @@ impl Acumulador {
         denylist: Option<&DenylistCompilada>,
         na_arvore: bool,
     ) {
-        if eh_binario(bytes) {
+        if let Some(texto) = para_utf8(bytes) {
+            self.varrer_texto(&texto, origem, denylist, na_arvore);
+        } else if eh_binario(bytes) {
             for a in detectar_binario(bytes) {
                 self.achado(&a, &bytes[a.inicio..a.fim], None, origem, na_arvore);
             }
