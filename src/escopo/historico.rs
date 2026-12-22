@@ -12,6 +12,9 @@ use std::sync::OnceLock;
 
 const PREFIXO_NOTAS: &str = "refs/notes/";
 
+/// O `commit` dos blobs preparados no índice (`git add`) que o disco já não tem.
+pub const ROTULO_INDICE: &str = "index";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CommitInfo {
     pub id: String,
@@ -63,6 +66,9 @@ pub struct Historico {
     /// Blobs apontados diretamente por refs, com o nome da ref. São entregues por `blobs_introduzidos`
     /// com `commit` e `caminho` iguais ao nome da ref.
     blobs_soltos: Vec<(String, ObjectId)>,
+    /// Entradas do índice cujo conteúdo difere do disco: `(caminho, id)`, entregues por
+    /// `blobs_introduzidos` com `commit` = `ROTULO_INDICE`.
+    preparados: Vec<(String, ObjectId)>,
     /// Lacunas encontradas ao montar o histórico (refs quebradas, notas não lidas).
     fora: Vec<ItemFora>,
     /// Todos os caminhos que já existiram, sem aplicar `ignorados`; calculado na primeira necessidade.
@@ -104,6 +110,7 @@ impl Historico {
     pub(crate) fn novo(
         repo: gix::ThreadSafeRepository,
         filtro: FiltroIgnorados,
+        preparados: Vec<(String, ObjectId)>,
     ) -> Result<Self, Msg> {
         let local = repo.to_thread_local();
         let mut pontas = Pontas::default();
@@ -164,6 +171,7 @@ impl Historico {
             ordem,
             arvores_soltas: pontas.arvores,
             blobs_soltos: pontas.blobs,
+            preparados,
             fora,
             caminhos: OnceLock::new(),
         };
@@ -312,7 +320,8 @@ impl Historico {
     /// `LIMITE_BLOB_BYTES` não são lidos e voltam como `ItemFora`. `ControlFlow::Break` para a leitura.
     ///
     /// Árvores apontadas direto por refs entram depois dos commits, com `commit` = nome da ref. Blobs
-    /// apontados direto por refs vêm por último, com `commit` e `caminho` = nome da ref.
+    /// apontados direto por refs vêm depois, com `commit` e `caminho` = nome da ref. Por último vêm os
+    /// blobs preparados no índice que o disco já não tem (`commit` = `ROTULO_INDICE`).
     pub fn blobs_introduzidos(
         &self,
         f: &mut dyn FnMut(BlobIntroduzido) -> ControlFlow<()>,
@@ -361,6 +370,23 @@ impl Historico {
                 *blob,
                 nome,
                 nome.clone(),
+                &mut fora,
+                &mut fora_vistos,
+                f,
+            )?;
+            if fluxo.is_break() {
+                return Ok(fora);
+            }
+        }
+        for (caminho, blob) in &self.preparados {
+            if self.filtro.remove(caminho) || !pares_vistos.insert((*blob, caminho.clone())) {
+                continue;
+            }
+            let fluxo = entregar(
+                &repo,
+                *blob,
+                ROTULO_INDICE,
+                caminho.clone(),
                 &mut fora,
                 &mut fora_vistos,
                 f,

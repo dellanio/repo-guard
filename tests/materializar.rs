@@ -848,3 +848,20 @@ fn config_de_ferramenta_aparece_mesmo_que_o_filtro_recuse() {
     assert!(m.pasta.path().join("a.py").is_file());
     assert!(!m.pasta.path().join("b.go").exists());
 }
+
+#[test]
+fn conteudo_preparado_no_indice_e_materializado() {
+    let r = RepoTeste::novo();
+    r.escrever("secret.txt", "SEGREDO preparado");
+    r.git(&["add", "secret.txt"]);
+    r.escrever("secret.txt", "limpo");
+    let m = materializar(&escopo_de(&r), LIMITE_MATERIALIZACAO_BYTES).unwrap();
+    let origem = m
+        .origens
+        .iter()
+        .find(|o| o.local.commit.as_deref() == Some("index"))
+        .expect("o blob do índice é materializado");
+    assert_eq!(origem.local.grupo, Grupo::Historico);
+    assert_eq!(origem.local.arquivo.as_deref(), Some("secret.txt"));
+    assert_eq!(conteudo(&m, &origem.relativo_na_pasta), b"SEGREDO preparado");
+}

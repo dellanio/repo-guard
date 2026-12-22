@@ -6,7 +6,9 @@
 
 pub mod historico;
 
-pub use historico::{BlobIntroduzido, CommitInfo, ContagemHistorico, Historico, Nota, TagInfo};
+pub use historico::{
+    BlobIntroduzido, CommitInfo, ContagemHistorico, Historico, Nota, ROTULO_INDICE, TagInfo,
+};
 
 use crate::i18n::{Msg, msg};
 use crate::modelo::{ItemFora, Texto};
@@ -375,6 +377,7 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, Ms
     let mut submodulos = BTreeSet::new();
     let mut links_indice = Vec::new();
     let mut esparsas = BTreeSet::new();
+    let mut preparados = Vec::new();
     for entrada in estado.entries() {
         let caminho = String::from_utf8_lossy(entrada.path(&estado)).into_owned();
         let modo = entrada.mode;
@@ -387,6 +390,15 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, Ms
             if modo.contains(gix::index::entry::Mode::SYMLINK) {
                 links.insert(caminho.clone());
                 links_indice.push((caminho.clone(), entrada.id));
+            } else if entrada
+                .flags
+                .contains(gix::index::entry::Flags::INTENT_TO_ADD)
+            {
+                // `git add -N`: não há conteúdo preparado. O id nulo nunca existe no banco de objetos,
+                // então a entrada vira lacuna em vez de sumir.
+                preparados.push((caminho.clone(), repo.object_hash().null()));
+            } else if difere_do_disco(&repo, &raiz, &caminho, entrada.id) {
+                preparados.push((caminho.clone(), entrada.id));
             }
             rastreados.insert(caminho);
         }
@@ -451,9 +463,16 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, Ms
     }
 
     let historico = if repo.is_shallow().map_err(msg::scope_shallow_check_failed)? {
+        // Sem histórico ninguém lê o que está preparado no índice: cada caminho vira lacuna.
+        for (caminho, _) in preparados.iter().filter(|(c, _)| !filtro.remove(c)) {
+            fora.push(ItemFora {
+                o_que: Texto::Literal(caminho.clone()),
+                motivo: msg::history_shallow(),
+            });
+        }
         EstadoHistorico::Raso
     } else {
-        EstadoHistorico::Completo(Historico::novo(seguro, filtro.clone())?)
+        EstadoHistorico::Completo(Historico::novo(seguro, filtro.clone(), preparados)?)
     };
 
     let mut casados = vec![BTreeSet::new(); filtro.globs.len()];
@@ -550,6 +569,17 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, Ms
         ignorados,
         links,
     })
+}
+
+/// `true` se o que está no disco não é o conteúdo que o índice vai publicar no próximo commit (ou se não
+/// dá para ler o disco): então o blob do índice precisa ser varrido também. Compara o id que os bytes do
+/// disco teriam como blob, sem filtros (CRLF conta como diferença; o blob já commitado não se repete).
+fn difere_do_disco(repo: &gix::Repository, raiz: &Path, caminho: &str, id: gix::ObjectId) -> bool {
+    let Ok(Some(bytes)) = ler_sem_seguir(raiz, caminho, LIMITE_BLOB_BYTES) else {
+        return true;
+    };
+    gix::objs::compute_hash(repo.object_hash(), gix::object::Kind::Blob, &bytes)
+        .map_or(true, |do_disco| do_disco != id)
 }
 
 fn montar_sem_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, Msg> {

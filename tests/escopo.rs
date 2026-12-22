@@ -1018,3 +1018,132 @@ fn ler_sem_seguir_trata_ausente_limite_e_caminho_invalido() {
         Err(ErroLeitura::Link)
     ));
 }
+
+// ---- conteúdo preparado no índice ----
+
+/// Os blobs que vieram do índice, como `(caminho, conteúdo)`.
+fn do_indice(e: &Escopo) -> Vec<(String, String)> {
+    todos_blobs(historico(e))
+        .0
+        .into_iter()
+        .filter(|b| b.commit == "index")
+        .map(|b| {
+            (
+                b.caminho,
+                String::from_utf8_lossy(&b.conteudo).into_owned(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn conteudo_preparado_e_entregue_mesmo_limpo_no_disco() {
+    let r = RepoTeste::novo();
+    r.escrever("secret.txt", "SEGREDO preparado");
+    r.git(&["add", "secret.txt"]);
+    r.escrever("secret.txt", "limpo");
+    let e = sem_ignorados(r.caminho());
+    assert_eq!(
+        do_indice(&e),
+        vec![("secret.txt".to_string(), "SEGREDO preparado".to_string())]
+    );
+}
+
+#[test]
+fn conteudo_preparado_de_arquivo_apagado_e_entregue() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "a");
+    r.commit("base");
+    r.escrever("novo.txt", "SEGREDO novo");
+    r.git(&["add", "novo.txt"]);
+    r.remover("novo.txt");
+    let e = sem_ignorados(r.caminho());
+    assert_eq!(
+        do_indice(&e),
+        vec![("novo.txt".to_string(), "SEGREDO novo".to_string())]
+    );
+}
+
+#[test]
+fn estagios_de_conflito_sao_entregues() {
+    let r = RepoTeste::novo();
+    r.escrever("c.txt", "resolvido no disco");
+    let um = r.git_entrada(&["hash-object", "-w", "--stdin"], b"lado um");
+    let dois = r.git_entrada(&["hash-object", "-w", "--stdin"], b"lado dois");
+    let info = format!("100644 {um} 2\tc.txt\n100644 {dois} 3\tc.txt\n");
+    r.git_entrada(&["update-index", "--index-info"], info.as_bytes());
+    let e = sem_ignorados(r.caminho());
+    let mut lados: Vec<String> = do_indice(&e).into_iter().map(|(_, c)| c).collect();
+    lados.sort();
+    assert_eq!(lados, vec!["lado dois", "lado um"]);
+}
+
+#[test]
+fn repo_limpo_ou_ja_no_historico_nao_entrega_nada_do_indice() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "um\ndois\n");
+    r.escrever("b.txt", "b");
+    r.commit("base");
+    assert!(do_indice(&sem_ignorados(r.caminho())).is_empty());
+    // Como um checkout com CRLF: o disco difere, mas o blob já veio do commit.
+    r.escrever("a.txt", "um\r\ndois\r\n");
+    assert!(do_indice(&sem_ignorados(r.caminho())).is_empty());
+}
+
+#[test]
+fn indice_respeita_ignorados_e_limite() {
+    let r = RepoTeste::novo();
+    r.escrever("fora/x.txt", "preparado");
+    r.escrever("grande.bin", vec![b'a'; 6 * 1024 * 1024]);
+    r.git(&["add", "-A"]);
+    r.escrever("fora/x.txt", "limpo");
+    r.escrever("grande.bin", "pequeno");
+    let e = montar_escopo(r.caminho(), &["fora/**".to_string()]).unwrap();
+    let (blobs, fora) = todos_blobs(historico(&e));
+    assert!(blobs.is_empty(), "{:?}", blobs.iter().map(|b| &b.caminho).collect::<Vec<_>>());
+    assert!(
+        fora.iter()
+            .any(|f| f.o_que == Texto::Literal("grande.bin".to_string()))
+    );
+}
+
+#[test]
+fn blob_do_indice_ausente_vai_para_fora() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "a");
+    r.commit("base");
+    let falso = "0123456789012345678901234567890123456789";
+    r.git(&["update-index", "--add", "--cacheinfo", &format!("100644,{falso},sumiu.txt")]);
+    r.escrever("intencao.txt", "x");
+    r.git(&["add", "-N", "intencao.txt"]);
+    let e = sem_ignorados(r.caminho());
+    let (_, fora) = todos_blobs(historico(&e));
+    for nome in ["sumiu.txt", "intencao.txt"] {
+        assert!(
+            fora.iter()
+                .any(|f| f.o_que == Texto::Literal(nome.to_string())),
+            "{nome}: {fora:?}"
+        );
+    }
+}
+
+#[test]
+fn clone_raso_lista_o_preparado_que_nao_foi_avaliado() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "1");
+    r.commit("um");
+    r.escrever("a.txt", "2");
+    r.commit("dois");
+    let raso = r.clonar_raso();
+    raso.escrever("a.txt", "preparado");
+    raso.git(&["add", "a.txt"]);
+    raso.escrever("a.txt", "limpo");
+    let e = sem_ignorados(raso.caminho());
+    assert!(
+        e.fora
+            .iter()
+            .any(|f| f.o_que == Texto::Literal("a.txt".to_string())),
+        "{:?}",
+        e.fora
+    );
+}
