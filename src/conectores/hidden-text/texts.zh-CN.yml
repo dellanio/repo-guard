@@ -1,0 +1,23 @@
+# 简体中文翻译。英文原文在 conector.yml 中（见 docs/connectors.md 的 "Translating"）。
+
+hidden-text.bidi-control:
+  title: "双向控制字符"
+  why: "方向控制字符会让屏幕上显示的代码与编译器读取的代码不一致（Trojan Source）。"
+  how_to_fix: "删除该字符。合法的从右到左译文可以对该文件设置豁免。"
+
+hidden-text.invisible-payload:
+  title: "藏在不可见字符中的文本"
+  why: "标签字符和很长的变体选择符序列携带着人看不见、但程序和 AI 代理会读取的文本。"
+  how_to_fix: "删除这些不可见字符，并在信任该文件之前查清它们写了什么。"
+
+hidden-text.zero-width:
+  title: "零宽字符"
+  why: "零宽字符会让两个本不相同的名称或字符串看起来一样。"
+  how_to_fix: "删除该字符；如果程序确实需要，请改用转义写法。"
+
+messages:
+  hidden-text.too_many_findings:
+    other: "该规则另有 {count} 项发现未列出"
+  hidden-text.unread_items:
+    other: "有 {count} 个文件无法读取"
+  hidden-text.fix_unread_items: "请查看列为未扫描的文件，并手动阅读"

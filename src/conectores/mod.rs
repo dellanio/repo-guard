@@ -89,6 +89,7 @@ pub use padroes::Padroes;
 pub use privacidade::Privacidade;
 pub use rastro_ia::RastroIa;
 pub use segredos::Segredos;
+pub use texto_invisivel::TextoInvisivel;
 
 use crate::validador::Validador;
 
@@ -121,6 +122,7 @@ pub fn todos() -> Vec<Box<dyn Validador>> {
         Box::new(Privacidade),
         Box::new(RastroIa),
         Box::new(Segredos),
+        Box::new(TextoInvisivel),
     ];
     for d in declarativo::DECLARATIVOS {
         v.push(Box::new(declarativo::ValidadorDeclarativo(d)));

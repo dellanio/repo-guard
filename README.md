@@ -4,7 +4,7 @@
 
 # repo-guard (repoguard)
 
-**A local pre-publication security and privacy gate for Git repositories: secrets and history, forbidden files, secure defaults, risky code patterns, GitHub Actions, dependencies and licenses, personal data, authors and AI traces, hidden metadata, privacy policy, Android source and published APK/AAB, and GitHub repository settings, in one verdict**
+**A local pre-publication security and privacy gate for Git repositories: secrets and history, forbidden files, secure defaults, risky code patterns, GitHub Actions, dependencies and licenses, personal data, authors and AI traces, invisible characters, hidden metadata, privacy policy, Android source and published APK/AAB, and GitHub repository settings, in one verdict**
 
 [![Release](https://img.shields.io/github/v/release/dellanio/repo-guard?style=flat)](https://github.com/dellanio/repo-guard/releases)
 [![CI](https://github.com/dellanio/repo-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/dellanio/repo-guard/actions/workflows/ci.yml)
@@ -14,7 +14,7 @@
 [![Binary](https://img.shields.io/badge/Binary-Single%20executable-success.svg?style=flat)](#-download--getting-started)
 [![Scan](https://img.shields.io/badge/Scan-100%25%20offline-blue.svg?style=flat)](#-security--privacy-model)
 [![License](https://img.shields.io/badge/License-Apache--2.0-green.svg?style=flat)](LICENSE)
-[![Checks](https://img.shields.io/badge/Checks-115%20rules%20%C2%B7%2022%20connectors-6f42c1.svg?style=flat)](#at-a-glance)
+[![Checks](https://img.shields.io/badge/Checks-118%20rules%20%C2%B7%2023%20connectors-6f42c1.svg?style=flat)](#at-a-glance)
 
 *Run it before you push, before you open the repository to the public, or in CI. repo-guard reads the repository, never runs anything from it, and tells you whether it is safe to publish.*
 
@@ -45,7 +45,7 @@ Each of these needs a different tool, a different configuration and a different 
 
 **repo-guard** (`repoguard`) is a single command-line binary that runs a set of checks against a repository and answers one question: **can this be published?**
 
-repo-guard ships **22 connectors and 115 rules** behind three commands: `repoguard scan` (the repository, offline), `repoguard github check` (the repository's settings on GitHub) and `repoguard artifact check` (published APK and AAB files).
+repo-guard ships **23 connectors and 118 rules** behind three commands: `repoguard scan` (the repository, offline), `repoguard github check` (the repository's settings on GitHub) and `repoguard artifact check` (published APK and AAB files).
 
 1. **It inspects everything Git keeps:** the current tree, every commit in the history and the Git Notes.
 2. **It runs native checks and pinned external scanners** (Gitleaks, Opengrep, Safe Anything, zizmor, actionlint and OSV-Scanner), each one isolated, offline and with a time limit.
@@ -170,6 +170,7 @@ Each finding has a rule id, a severity, an explanation (`why`), a fix (`how_to_f
 | [`personal-data`](#personal-data-personal-data-and-infrastructure-footprint-no-external-tool) | Tax IDs, e-mails, phones, private IPs, user paths and private denylist terms | native | always | 8 |
 | [`authors`](#authors-commit-authors-no-external-tool) | Personal e-mails of commit authors, committers and taggers | native | public repos only (`--public`) | 1 |
 | [`ai-traces`](#ai-traces-ai-conversations-and-agent-session-traces-no-external-tool) | AI transcripts, prompt envelopes, conversation links, agent trailers | native | always | 9 |
+| [`hidden-text`](#hidden-text-invisible-and-bidirectional-characters-no-external-tool) | Bidirectional controls, text hidden in invisible characters and zero-width characters | native | always | 3 |
 | [`metadata`](#metadata-hidden-metadata-in-images-and-pdfs-no-external-tool) | GPS, author names and local paths hidden in images and PDFs | native | always | 2 |
 | [`privacy`](#privacy-privacy-policy-no-external-tool) | Missing privacy policy | native | always | 1 |
 | [`android-manifest`](#android-manifest-android-build-android-webview-and-android-pipeline-android-source-no-external-tool) | `debuggable`, cleartext traffic, exported components, backup, dangerous permissions | native | Android stack detected | 6 |
@@ -179,7 +180,7 @@ Each finding has a rule id, a severity, an explanation (`why`), a fix (`how_to_f
 | [`github`](#github-github-repository-settings-github-rest-api) | Branch protection, secret scanning, Dependabot, Actions token, rulesets, inventory | native (GitHub REST API) | `github check`, `scan --github` | 18 |
 | [`android-artifact`](#android-artifact-published-apk-and-aab-no-external-tool-apksigner-optional) | Debug certificate, debuggable flag and weak signature in published APK and AAB | native (`apksigner` optional) | `artifact check`, `scan --github` | 6 |
 
-**Total: 22 connectors, 115 rules.**
+**Total: 23 connectors, 118 rules.**
 
 `actions.zizmor.*`, `patterns.*` and `dependencies.cve` are families: their concrete rule ids come from the external tool (zizmor, Safe Anything, OSV-Scanner), so the count above lists each family once. `github.inventory.*` is a family too.
 
@@ -388,6 +389,16 @@ Reads the tree (tracked and untracked files), history, commit and tag messages a
 | `ai-traces.commit-message` | 🟡 | Commit messages carrying conversation excerpts. |
 | `ai-traces.agent-trailer` | 🟡 🌐 | AI `Co-Authored-By` and `Generated with ...` trailers in public commits. |
 | `ai-traces.conversation-note` | 🟡 🌐 | Internal notes such as "decided in the conversation". |
+
+#### `hidden-text`: invisible and bidirectional characters (no external tool)
+
+Reads the tree (tracked and untracked files) and commit and annotated tag messages in Rust, with no external tool and no network. It does not read the files of past commits or Git Notes. The evidence is only the character name and how many times it appears, never the text of the line. A byte order mark at the start of a file, emoji joined with U+200D, subdivision flags built from tags and U+200C or U+200D outside Latin letters are not findings. A legitimate right-to-left translation can use directional controls: accept it with a waiver for that file.
+
+| Rule | Severity | Objective |
+|---|:---:|---|
+| `hidden-text.bidi-control` | 🟠 | Bidirectional controls (U+202A to U+202E, U+2066 to U+2069) that make the code on screen differ from the code that runs. |
+| `hidden-text.invisible-payload` | 🟠 | Text hidden in tag characters or in 8 or more variation selectors in a row. |
+| `hidden-text.zero-width` | 🟡 | U+200B, U+2060 or U+FEFF in the middle of a text, and U+200C or U+200D between Latin letters. |
 
 #### `metadata`: hidden metadata in images and PDFs (no external tool)
 
@@ -809,6 +820,7 @@ The tests that run the real tools (Gitleaks, Opengrep, Safe Anything, zizmor, ac
 - Content that exists only in history (large binaries, cloud client config) is not evaluated yet and shows up in `manual_review`.
 - `sast`, `patterns`, `actions` and the code part of `secure-defaults` look only at the working tree (tracked files, and untracked files that Git does not ignore), not at history. `secrets`, `forbidden-files`, `personal-data`, `authors`, `ai-traces` and `metadata` do look at history.
 - `metadata` reads PNG, JPEG, WebP and PDF only. In a PDF it reads the Info dictionary, uncompressed XMP and Flate-compressed metadata and object streams; an `/Author` stored as a separate object and other image formats (HEIC, TIFF, GIF) are not read.
+- `hidden-text` reads the working tree and commit and annotated tag messages only: it does not read the files of past commits or Git Notes, so a character removed in a later commit is not reported. A binary file (with a NUL byte in its first 8 KB, unless it is UTF-16 with a byte order mark) is not checked, and files over 5 MiB are reported as not verified.
 - `ai-traces` reports a JSON transcript only in data files (`.json`, `.jsonl`, `.log`, `.txt`, `.md` and files with no extension) that hold both sides of a conversation, so code that calls an AI API is not flagged. `privacy` recognizes a README section by its heading only, not by what it says.
 - The files that configure the tools never reach them: `.gitignore`, `.semgrepignore`, `.safe-anything-ignore`, `osv-scanner.toml`, `zizmor.yml`/`zizmor.yaml` and `actionlint.yml`/`actionlint.yaml`, in any folder. A workflow under `.github/workflows/` is the exception: it is never withheld, even when it is named `zizmor.yml` or `actionlint.yml`, because zizmor and actionlint run with their own configuration switched off and still audit it. Each withheld file is listed in the coverage (`coverage.tool_config_withheld`), so a repository cannot hide findings by shipping one of them.
 - Opengrep runs with its default ignore list turned off, so `tests/`, `vendor/` and similar folders are scanned. Opengrep always skips `*.min.js` files; they are listed in the coverage (`coverage.tool_skipped`).

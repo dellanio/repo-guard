@@ -1,0 +1,25 @@
+# Traducción al español. El inglés está en conector.yml (ver docs/connectors.md, "Translating").
+
+hidden-text.bidi-control:
+  title: "Carácter de control bidireccional"
+  why: "Los controles de dirección hacen que el código que se ve en pantalla sea distinto del que lee el compilador (Trojan Source)."
+  how_to_fix: "Elimine el carácter. Una traducción legítima de derecha a izquierda se puede aceptar con una excepción para ese archivo."
+
+hidden-text.invisible-payload:
+  title: "Texto oculto en caracteres invisibles"
+  why: "Los caracteres de etiqueta y las secuencias largas de selectores de variación llevan texto que nadie ve, pero que los programas y los agentes de IA sí leen."
+  how_to_fix: "Borre los caracteres invisibles y compruebe lo que decían antes de confiar en el archivo."
+
+hidden-text.zero-width:
+  title: "Carácter de ancho cero"
+  why: "Los caracteres de ancho cero hacen que dos nombres o cadenas parezcan iguales cuando no lo son."
+  how_to_fix: "Elimine el carácter o escríbalo como secuencia de escape donde el programa de verdad lo necesite."
+
+messages:
+  hidden-text.too_many_findings:
+    one: "{count} hallazgo más de esta regla no se incluyó"
+    other: "{count} hallazgos más de esta regla no se incluyeron"
+  hidden-text.unread_items:
+    one: "{count} archivo que no se pudo leer"
+    other: "{count} archivos que no se pudieron leer"
+  hidden-text.fix_unread_items: "revise los archivos listados como fuera del análisis y léalos a mano"

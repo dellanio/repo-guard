@@ -38,3 +38,12 @@ rules:
     sources:
       - https://www.unicode.org/reports/tr55/
       - https://www.unicode.org/reports/tr36/
+
+messages:
+  hidden-text.too_many_findings:
+    one: "{count} more finding of this rule was not listed"
+    other: "{count} more findings of this rule were not listed"
+  hidden-text.unread_items:
+    one: "{count} file that could not be read"
+    other: "{count} files that could not be read"
+  hidden-text.fix_unread_items: "check the files listed as outside the scan and read them by hand"

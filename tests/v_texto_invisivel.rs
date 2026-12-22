@@ -1,7 +1,16 @@
 //! Validador `hidden-text`. Todo caractere invisível é escrito como escape `\u{...}`, para que o próprio
 //! repositório não tenha nenhum deles.
 
+mod comum;
+
+use comum::RepoTeste;
 use repoguard::conectores::texto_invisivel::detector::{Achado, Regra, detectar};
+use repoguard::conectores::{TextoInvisivel, todos};
+use repoguard::config::ConfigProjeto;
+use repoguard::escopo::montar_escopo;
+use repoguard::modelo::{Critica, Grupo, Perfil, Visibilidade};
+use repoguard::stack;
+use repoguard::validador::{Contexto, SaidaValidador, Validador};
 
 fn regras(texto: &str) -> Vec<Regra> {
     detectar(texto).iter().map(|a| a.regra).collect()
@@ -144,4 +153,183 @@ fn entrada_hostil_grande_e_linear() {
         detectar(&texto);
     }
     assert!(inicio.elapsed().as_secs() < 30);
+}
+
+fn rodar(r: &RepoTeste) -> SaidaValidador {
+    let escopo = montar_escopo(r.caminho(), &[]).unwrap();
+    TextoInvisivel
+        .executar(&Contexto {
+            stacks: stack::detectar(&escopo),
+            escopo,
+            perfil: Perfil::Padrao,
+            visibilidade: Visibilidade::Privada,
+            config: ConfigProjeto::default(),
+            denylist: None,
+        })
+        .unwrap()
+}
+
+fn da_regra<'a>(s: &'a SaidaValidador, regra: &str) -> Vec<&'a Critica> {
+    s.criticas.iter().filter(|c| c.regra == regra).collect()
+}
+
+#[test]
+fn registrado_em_todos() {
+    assert!(todos().iter().any(|x| x.id() == "hidden-text"));
+}
+
+#[test]
+fn arquivo_commit_e_tag_sao_lidos() {
+    let r = RepoTeste::novo();
+    r.escrever("src/a.rs", "// um\n// \u{202E}dois\n");
+    let c = r.commit(&format!("fix: ajuste{}\n", tags("oi")));
+    r.tag_anotada("v1", "release\u{200B}");
+    r.escrever("solto.txt", "x\u{200B}y\n");
+    let s = rodar(&r);
+    assert_eq!(s.criticas.len(), 4, "{:?}", s.criticas);
+
+    let arvore = da_regra(&s, "hidden-text.bidi-control");
+    assert_eq!(arvore.len(), 1);
+    assert_eq!(arvore[0].local.grupo, Grupo::Rastreado);
+    assert_eq!(arvore[0].local.arquivo.as_deref(), Some("src/a.rs"));
+    assert_eq!(arvore[0].local.linha, Some(2));
+
+    let commit = da_regra(&s, "hidden-text.invisible-payload");
+    assert_eq!(commit.len(), 1);
+    assert_eq!(commit[0].local.grupo, Grupo::Historico);
+    assert_eq!(commit[0].local.commit.as_deref(), Some(c.as_str()));
+    assert_eq!(commit[0].local.arquivo, None);
+
+    let largura = da_regra(&s, "hidden-text.zero-width");
+    assert_eq!(largura.len(), 2);
+    assert!(largura.iter().any(|x| {
+        x.local.grupo == Grupo::NaoRastreado && x.local.arquivo.as_deref() == Some("solto.txt")
+    }));
+    assert!(
+        largura
+            .iter()
+            .any(|x| { x.local.commit.as_deref() == Some("v1") && x.local.arquivo.is_none() })
+    );
+    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+}
+
+#[test]
+fn utf16_com_bom_e_lido() {
+    let r = RepoTeste::novo();
+    let bytes: Vec<u8> = "\u{FEFF}um\r\ndois \u{202E}\r\n"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    r.escrever("a.ps1", bytes);
+    r.commit("utf16");
+    let s = rodar(&r);
+    assert_eq!(s.criticas.len(), 1, "{:?}", s.criticas);
+    assert_eq!(s.criticas[0].regra, "hidden-text.bidi-control");
+    assert_eq!(s.criticas[0].local.linha, Some(2));
+}
+
+#[test]
+fn binario_conta_como_item_sem_achado() {
+    let r = RepoTeste::novo();
+    r.escrever("blob.bin", "\0\u{202E}");
+    r.commit("bin");
+    let s = rodar(&r);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+    assert!(s.cobertura.fora.is_empty(), "{:?}", s.cobertura.fora);
+    // O arquivo e a mensagem do commit.
+    assert_eq!(s.cobertura.itens_varridos, 2);
+}
+
+#[test]
+fn arquivo_acima_do_limite_sai_nao_verificado() {
+    let r = RepoTeste::novo();
+    r.escrever("grande.txt", vec![b'a'; 5 * 1024 * 1024 + 1]);
+    r.commit("grande");
+    let s = rodar(&r);
+    assert_eq!(s.cobertura.fora.len(), 1, "{:?}", s.cobertura.fora);
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+    assert_eq!(s.nao_verificados[0].validador, "hidden-text");
+}
+
+#[test]
+fn historico_raso_sai_nao_verificado() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "a");
+    r.commit("um");
+    r.commit("dois");
+    let s = rodar(&r.clonar_raso());
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+}
+
+#[test]
+fn excedente_de_uma_regra_vai_para_conferir_a_mao() {
+    let r = RepoTeste::novo();
+    for i in 0..201 {
+        r.escrever(&format!("a{i}.txt"), "x\u{200B}");
+    }
+    let s = rodar(&r);
+    assert_eq!(s.criticas.len(), 200);
+    assert_eq!(s.conferir_a_mao.len(), 1, "{:?}", s.conferir_a_mao);
+}
+
+fn scan(r: &RepoTeste, formato: &str) -> String {
+    let saida = comum::repoguard()
+        .current_dir(r.caminho())
+        .env(
+            "REPOGUARD_DENYLIST",
+            r.caminho().join("nao-existe-denylist.yml"),
+        )
+        .args(["scan", "--format", formato])
+        .output()
+        .unwrap();
+    String::from_utf8(saida.stdout).unwrap()
+}
+
+#[test]
+fn traducao_rtl_aceita_waiver_por_arquivo() {
+    let r = RepoTeste::novo();
+    r.escrever("locales/he.txt", "a\u{202B}b\u{202C}\n");
+    r.escrever("src/a.rs", "// \u{202E}\n");
+    r.commit("base");
+    let expira = (repoguard::scan::hoje_utc() + chrono::Days::new(30)).to_string();
+    comum::repoguard()
+        .current_dir(r.caminho())
+        .args(["waiver", "add", "--rule", "hidden-text.bidi-control"])
+        .args(["--file", "locales/he.txt", "--reason", "hebraico"])
+        .args(["--author", "dono", "--expires-on", &expira])
+        .assert()
+        .success();
+    let v: serde_json::Value = serde_json::from_str(&scan(&r, "json")).unwrap();
+    let mut tipos: Vec<(String, String)> = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["rule"] == "hidden-text.bidi-control")
+        .map(|f| {
+            (
+                f["file"].as_str().unwrap().to_string(),
+                f["type"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    tipos.sort();
+    assert_eq!(tipos.len(), 2, "{v}");
+    assert_eq!(tipos[0], ("locales/he.txt".into(), "accepted".into()));
+    assert_eq!(tipos[1].0, "src/a.rs");
+    assert_ne!(tipos[1].1, "accepted", "{v}");
+}
+
+#[test]
+fn evidencia_nao_traz_o_texto_da_linha() {
+    let r = RepoTeste::novo();
+    r.escrever("src/a.rs", "// SEGREDO-X \u{202E} SEGREDO-X\n");
+    r.commit("base");
+    for formato in ["text", "json", "markdown"] {
+        let saida = scan(&r, formato);
+        assert!(saida.contains("hidden-text.bidi-control"), "{saida}");
+        assert!(saida.contains("RIGHT-TO-LEFT OVERRIDE (U+202E)"), "{saida}");
+        assert!(!saida.contains("SEGREDO-X"), "{saida}");
+        assert!(!saida.contains('\u{202E}'), "{formato}");
+    }
 }
