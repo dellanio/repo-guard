@@ -7,7 +7,7 @@ use comum::RepoTeste;
 use repoguard::conectores::texto_invisivel::detector::{Achado, Regra, detectar};
 use repoguard::conectores::{TextoInvisivel, todos};
 use repoguard::config::ConfigProjeto;
-use repoguard::escopo::montar_escopo;
+use repoguard::escopo::{ROTULO_INDICE, montar_escopo};
 use repoguard::modelo::{Critica, Grupo, Perfil, Visibilidade};
 use repoguard::stack;
 use repoguard::validador::{Contexto, SaidaValidador, Validador};
@@ -147,11 +147,20 @@ fn saida_em_ordem_de_regra_com_a_primeira_linha_de_cada_uma() {
 
 #[test]
 fn entrada_hostil_grande_e_linear() {
+    const MIB_5: usize = 5 * 1024 * 1024;
+    let repetir = |s: &str| s.repeat(MIB_5 / s.len());
+    let n = |s: &str| u32::try_from(MIB_5 / s.len()).unwrap();
+    let quase_bandeira = format!("\u{1F3F4}{}", tags("gbsct1"));
     let inicio = std::time::Instant::now();
-    for c in ['\u{FE00}', '\u{200D}', '\u{E0041}', '\u{1F3F4}'] {
-        let texto = c.to_string().repeat(5 * 1024 * 1024 / c.len_utf8());
-        detectar(&texto);
-    }
+    assert_eq!(um(&repetir("\u{FE00}")).quantidade, n("\u{FE00}"));
+    let juntores = format!("a{}b", repetir("\u{200D}"));
+    assert_eq!(um(&juntores).quantidade, n("\u{200D}"));
+    assert_eq!(um(&repetir("\u{E0041}")).quantidade, n("\u{E0041}"));
+    assert!(detectar(&repetir("\u{1F3F4}")).is_empty());
+    assert_eq!(
+        um(&repetir(&quase_bandeira)).quantidade,
+        6 * n(&quase_bandeira)
+    );
     assert!(inicio.elapsed().as_secs() < 30);
 }
 
@@ -332,4 +341,99 @@ fn evidencia_nao_traz_o_texto_da_linha() {
         assert!(!saida.contains("SEGREDO-X"), "{saida}");
         assert!(!saida.contains('\u{202E}'), "{formato}");
     }
+}
+
+fn do_indice(s: &SaidaValidador) -> Vec<&Critica> {
+    s.criticas
+        .iter()
+        .filter(|c| c.local.commit.as_deref() == Some(ROTULO_INDICE))
+        .collect()
+}
+
+#[test]
+fn conteudo_preparado_no_indice_e_lido() {
+    let r = RepoTeste::novo();
+    r.escrever("a.rs", "// limpo\n");
+    r.commit("base");
+    r.escrever("a.rs", "// um\n// \u{202E}\n");
+    r.git(&["add", "a.rs"]);
+    r.escrever("a.rs", "// limpo\n");
+    let s = rodar(&r);
+    assert_eq!(s.criticas.len(), 1, "{:?}", s.criticas);
+    let c = do_indice(&s)[0];
+    assert_eq!(c.regra, "hidden-text.bidi-control");
+    assert_eq!(c.local.grupo, Grupo::Historico);
+    assert_eq!(c.local.arquivo.as_deref(), Some("a.rs"));
+    assert_eq!(c.local.linha, Some(2));
+}
+
+/// O índice guarda o que já foi commitado e o disco foi limpo sem `git add`: o próximo commit ainda
+/// publica o caractere.
+#[test]
+fn conteudo_no_indice_ja_commitado_e_lido() {
+    let r = RepoTeste::novo();
+    r.escrever("a.rs", "// \u{202E}\n");
+    r.commit("base");
+    r.escrever("a.rs", "// limpo\n");
+    let s = rodar(&r);
+    assert_eq!(do_indice(&s).len(), 1, "{:?}", s.criticas);
+}
+
+#[test]
+fn mesmo_conteudo_no_indice_e_no_disco_e_um_achado_so() {
+    let r = RepoTeste::novo();
+    r.escrever("a.rs", "// \u{202E}\n");
+    r.git(&["add", "a.rs"]);
+    let s = rodar(&r);
+    assert_eq!(s.criticas.len(), 1, "{:?}", s.criticas);
+    assert!(do_indice(&s).is_empty());
+}
+
+#[test]
+fn preparado_acima_do_limite_sai_nao_verificado() {
+    let r = RepoTeste::novo();
+    r.escrever("g.txt", vec![b'a'; 5 * 1024 * 1024 + 1]);
+    r.git(&["add", "g.txt"]);
+    r.escrever("g.txt", "pequeno");
+    let s = rodar(&r);
+    assert_eq!(s.cobertura.fora.len(), 1, "{:?}", s.cobertura.fora);
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", s.nao_verificados);
+}
+
+#[test]
+fn clone_raso_com_preparado_nao_sai_limpo() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "a");
+    r.commit("um");
+    r.commit("dois");
+    let raso = r.clonar_raso();
+    raso.escrever("a.txt", "x\u{202E}");
+    raso.git(&["add", "a.txt"]);
+    raso.escrever("a.txt", "a");
+    let escopo = montar_escopo(raso.caminho(), &[]).unwrap();
+    assert_eq!(escopo.fora.len(), 1, "{:?}", escopo.fora);
+    assert_eq!(rodar(&raso).nao_verificados.len(), 1);
+}
+
+#[test]
+fn nulo_tardio_em_utf8_valido_nao_esconde() {
+    let r = RepoTeste::novo();
+    let mut b = vec![b'a'; 9000];
+    b.extend("\0\u{202E}".as_bytes());
+    r.escrever("a.txt", b);
+    let s = rodar(&r);
+    assert_eq!(s.criticas.len(), 1, "{:?}", s.criticas);
+}
+
+#[test]
+fn nulo_tardio_fora_de_utf8_e_binario() {
+    let r = RepoTeste::novo();
+    let mut b = vec![b'a'; 9000];
+    b.extend("\0\u{202E}".as_bytes());
+    b.push(0xFF);
+    r.escrever("a.bin", b);
+    let s = rodar(&r);
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    assert_eq!(s.cobertura.itens_varridos, 1);
+    assert!(s.cobertura.fora.is_empty());
 }

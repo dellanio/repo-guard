@@ -532,25 +532,56 @@ impl Historico {
                 return Ok(fora);
             }
         }
+        self.entregar_preparados(&repo, &mut pares_vistos, &mut fora, &mut fora_vistos, f)?;
+        Ok(fora)
+    }
+
+    /// Só os blobs preparados no índice que o disco já não tem (`commit` = `ROTULO_INDICE`), com o mesmo
+    /// filtro e o mesmo limite de `blobs_introduzidos`, para quem não lê o histórico.
+    pub fn blobs_preparados(
+        &self,
+        f: &mut dyn FnMut(BlobIntroduzido) -> ControlFlow<()>,
+    ) -> Result<Vec<ItemFora>, Msg> {
+        let repo = self.repo.to_thread_local();
+        let mut fora = Vec::new();
+        self.entregar_preparados(
+            &repo,
+            &mut HashSet::new(),
+            &mut fora,
+            &mut HashSet::new(),
+            f,
+        )?;
+        Ok(fora)
+    }
+
+    /// Entrega os preparados cujo par (blob, caminho) ainda não está em `pares_vistos`.
+    fn entregar_preparados(
+        &self,
+        repo: &gix::Repository,
+        pares_vistos: &mut HashSet<(ObjectId, String)>,
+        fora: &mut Vec<ItemFora>,
+        fora_vistos: &mut HashSet<String>,
+        f: &mut dyn FnMut(BlobIntroduzido) -> ControlFlow<()>,
+    ) -> Result<(), Msg> {
         for (caminho, blob) in &self.ajustes.preparados {
             if self.ajustes.filtro.remove(caminho) || !pares_vistos.insert((*blob, caminho.clone()))
             {
                 continue;
             }
             let fluxo = entregar(
-                &repo,
+                repo,
                 *blob,
                 ROTULO_INDICE,
                 caminho.clone(),
-                &mut fora,
-                &mut fora_vistos,
+                fora,
+                fora_vistos,
                 f,
             )?;
             if fluxo.is_break() {
                 break;
             }
         }
-        Ok(fora)
+        Ok(())
     }
 
     /// Notas de todas as refs `refs/notes/*`, inclusive versões antigas guardadas no histórico das

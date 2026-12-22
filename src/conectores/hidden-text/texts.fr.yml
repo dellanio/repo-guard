@@ -8,7 +8,7 @@ hidden-text.bidi-control:
 hidden-text.invisible-payload:
   title: "Texte caché dans des caractères invisibles"
   why: "Les caractères d'étiquette et les longues suites de sélecteurs de variante transportent un texte que personne ne voit, mais que les programmes et les agents d'IA lisent."
-  how_to_fix: "Supprimez les caractères invisibles et vérifiez ce qu'ils écrivaient avant de faire confiance au fichier."
+  how_to_fix: "Supprimez les caractères invisibles et vérifiez quel texte ils formaient avant de faire confiance au fichier."
 
 hidden-text.zero-width:
   title: "Caractère de largeur nulle"
@@ -20,6 +20,6 @@ messages:
     one: "{count} autre occurrence de cette règle n'a pas été listée"
     other: "{count} autres occurrences de cette règle n'ont pas été listées"
   hidden-text.unread_items:
-    one: "{count} fichier n'a pas pu être lu"
-    other: "{count} fichiers n'ont pas pu être lus"
-  hidden-text.fix_unread_items: "vérifiez les fichiers listés comme hors de l'analyse et lisez-les à la main"
+    one: "{count} élément n'a pas pu être lu"
+    other: "{count} éléments n'ont pas pu être lus"
+  hidden-text.fix_unread_items: "vérifiez les éléments listés comme hors de l'analyse et lisez-les à la main"

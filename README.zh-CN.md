@@ -392,7 +392,7 @@ allowed_git_emails:
 
 #### `hidden-text`：不可见字符与双向字符（无需外部工具）
 
-用 Rust 读取工作树（已跟踪和未跟踪的文件）以及提交信息和附注标签信息，不使用外部工具，也不联网。不读取历史提交中的文件，也不读取 Git Notes。证据只有字符名称和出现次数，绝不包含该行文本。文件开头的 BOM、用 U+200D 连接的表情符号、由标签字符组成的地区旗帜，以及不在拉丁字母之间的 U+200C 或 U+200D 不算发现。合法的从右到左译文可能使用方向控制字符：请对该文件设置豁免。
+用 Rust 读取工作树（已跟踪和未跟踪的文件）、用 `git add` 暂存且与磁盘文件不同的内容，以及提交信息和附注标签信息，不使用外部工具，也不联网。不读取历史提交中的文件，也不读取 Git Notes。证据只有字符名称和出现次数，绝不包含该行文本。文件开头的 BOM、用 U+200D 连接的表情符号、由标签字符组成的地区旗帜，以及不在拉丁字母之间的 U+200C 或 U+200D 不算发现。合法的从右到左译文可能使用方向控制字符：请对该文件设置豁免。
 
 | 规则 | 严重级别 | 目标 |
 |---|:---:|---|
@@ -820,7 +820,7 @@ cargo test --locked
 - 仅存在于历史中的内容（大型二进制文件、云客户端配置）暂不评估，会显示在 `manual_review` 中。
 - `sast`、`patterns`、`actions` 以及 `secure-defaults` 的代码部分只查看工作树（已跟踪的文件，以及 Git 没有忽略的未跟踪文件），不查看历史。`secrets`、`forbidden-files`、`personal-data`、`authors`、`ai-traces` 和 `metadata` 会查看历史。
 - `metadata` 只读取 PNG、JPEG、WebP 和 PDF。在 PDF 中，它读取 Info 字典、未压缩的 XMP 以及用 Flate 压缩的元数据流和对象流；以独立对象存放的 `/Author` 和其他图片格式（HEIC、TIFF、GIF）不会被读取。
-- `hidden-text` 只读取工作树以及提交信息和附注标签信息：不读取历史提交中的文件，也不读取 Git Notes，因此在后续提交中删除的字符不会被报告。二进制文件（前 8 KB 中含空字节，带 BOM 的 UTF-16 除外）不做检查，超过 5 MiB 的文件报告为未验证。
+- `hidden-text` 只读取工作树、暂存内容以及提交信息和附注标签信息：不读取历史提交中的文件，也不读取 Git Notes，因此在后续提交中删除的字符不会被报告。二进制文件（前 8 KB 中含空字节，或不是有效 UTF-8 的文件中任意位置含空字节；带 BOM 的 UTF-16 会被读取）不做检查，超过 5 MiB 的文件报告为未验证。较短的变体选择符序列（不超过 7 个）以及不在拉丁字母之间的连接符不会被报告，因此仍可能用这种方式隐藏数据。
 - `ai-traces` 只在同时包含对话双方的数据文件（`.json`、`.jsonl`、`.log`、`.txt`、`.md` 以及无扩展名的文件）中报告 JSON 对话记录，因此调用 AI API 的代码不会被标记。`privacy` 只根据标题识别 README 章节，不看其内容。
 - 用于配置工具的文件不会交给这些工具：`.gitignore`、`.semgrepignore`、`.safe-anything-ignore`、`osv-scanner.toml`、`zizmor.yml`/`zizmor.yaml` 和 `actionlint.yml`/`actionlint.yaml`，任何文件夹中的都一样。`.github/workflows/` 下的工作流是例外：即使名为 `zizmor.yml` 或 `actionlint.yml` 也从不扣留，因为 zizmor 和 actionlint 运行时已关闭自身配置，仍会审计这个文件。每个被扣留的文件都会列在覆盖范围中（`coverage.tool_config_withheld`），因此仓库无法靠附带其中之一来隐藏发现。
 - Opengrep 运行时关闭了默认的忽略列表，因此 `tests/`、`vendor/` 等文件夹也会被扫描。Opengrep 始终跳过 `*.min.js` 文件，它们会列在覆盖范围中（`coverage.tool_skipped`）。

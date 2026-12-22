@@ -9,8 +9,8 @@ Changes that matter to people who use repo-guard. The format follows
 ### Added
 
 - New `hidden-text` connector: finds bidirectional control characters (Trojan Source), text hidden in tag
-  characters or variation selectors, and zero-width characters, in the working tree and in commit and tag
-  messages. The new rules are `hidden-text.bidi-control` (high), `hidden-text.invisible-payload` (high) and
+  characters or variation selectors, and zero-width characters, in the working tree, in staged content that
+  differs from the file on disk and in commit and tag messages. The new rules are `hidden-text.bidi-control` (high), `hidden-text.invisible-payload` (high) and
   `hidden-text.zero-width` (medium), so a repository that passed before may now fail. Files of past commits
   and Git Notes are not read.
 

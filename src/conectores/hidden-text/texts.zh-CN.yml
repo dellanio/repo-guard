@@ -19,5 +19,5 @@ messages:
   hidden-text.too_many_findings:
     other: "该规则另有 {count} 项发现未列出"
   hidden-text.unread_items:
-    other: "有 {count} 个文件无法读取"
-  hidden-text.fix_unread_items: "请查看列为未扫描的文件，并手动阅读"
+    other: "有 {count} 项无法读取"
+  hidden-text.fix_unread_items: "请查看列为未扫描的项目，并手动阅读"

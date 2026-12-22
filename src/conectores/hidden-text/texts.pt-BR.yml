@@ -8,7 +8,7 @@ hidden-text.bidi-control:
 hidden-text.invisible-payload:
   title: "Texto escondido em caracteres invisíveis"
   why: "Caracteres de tag e sequências longas de seletores de variação carregam texto que ninguém vê, mas que programas e agentes de IA leem."
-  how_to_fix: "Apague os caracteres invisíveis e confira o que eles escreviam antes de confiar no arquivo."
+  how_to_fix: "Apague os caracteres invisíveis e confira que texto eles formavam antes de confiar no arquivo."
 
 hidden-text.zero-width:
   title: "Caractere de largura zero"
@@ -20,6 +20,6 @@ messages:
     one: "{count} ocorrência a mais desta regra não foi listada"
     other: "{count} ocorrências a mais desta regra não foram listadas"
   hidden-text.unread_items:
-    one: "{count} arquivo que não pôde ser lido"
-    other: "{count} arquivos que não puderam ser lidos"
-  hidden-text.fix_unread_items: "confira os arquivos listados como fora da varredura e leia-os à mão"
+    one: "{count} item que não pôde ser lido"
+    other: "{count} itens que não puderam ser lidos"
+  hidden-text.fix_unread_items: "confira os itens listados como fora da varredura e leia-os à mão"

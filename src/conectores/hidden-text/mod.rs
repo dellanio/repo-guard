@@ -1,12 +1,12 @@
-//! Validador `hidden-text`: caracteres invisíveis e bidirecionais na árvore, nas mensagens de commit e de
-//! tag anotada. Os blobs do histórico e as Git Notes não são lidos.
+//! Validador `hidden-text`: caracteres invisíveis e bidirecionais na árvore, no conteúdo preparado no
+//! índice e nas mensagens de commit e de tag anotada. Os blobs do histórico e as Git Notes não são lidos.
 //!
 //! A evidência é o nome do caractere e a quantidade: o texto da linha nunca sai daqui.
 
 pub mod detector;
 
 use crate::conectores::rastro_ia::detectores::eh_binario;
-use crate::escopo::{Escopo, EstadoHistorico};
+use crate::escopo::{Escopo, EstadoHistorico, Historico};
 use crate::i18n::{Msg, msg};
 use crate::modelo::{
     Cobertura, ConferirAMao, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Texto,
@@ -15,6 +15,7 @@ use crate::texto_utf16::para_utf8;
 use crate::validador::{Contexto, SaidaValidador, Validador};
 use detector::{Regra, detectar};
 use std::collections::BTreeMap;
+use std::ops::ControlFlow;
 
 const ID: &str = "hidden-text";
 const LIMITE_POR_REGRA: usize = 200;
@@ -66,8 +67,17 @@ impl Acumulador {
         self.itens_varridos += 1;
         if let Some(t) = para_utf8(bytes) {
             self.texto(&String::from_utf8_lossy(&t), local);
-        } else if !eh_binario(bytes) {
-            self.texto(&String::from_utf8_lossy(bytes), local);
+            return;
+        }
+        let utf8 = std::str::from_utf8(bytes);
+        // Binário: byte nulo no começo, ou em qualquer lugar de um arquivo que não é UTF-8. Um nulo no
+        // fim de um arquivo de texto não o tira da checagem.
+        if eh_binario(bytes) || (utf8.is_err() && bytes.contains(&0)) {
+            return;
+        }
+        match utf8 {
+            Ok(t) => self.texto(t, local),
+            Err(_) => self.texto(&String::from_utf8_lossy(bytes), local),
         }
     }
 
@@ -117,7 +127,36 @@ fn varrer_arvore(escopo: &Escopo, acc: &mut Acumulador) {
     }
 }
 
-fn varrer_mensagens(escopo: &Escopo, acc: &mut Acumulador, saida: &mut SaidaValidador) {
+/// O que o próximo commit vai publicar e o disco já não tem (`git add` seguido de edição).
+fn varrer_indice(h: &Historico, acc: &mut Acumulador, saida: &mut SaidaValidador) {
+    let preparados = h.blobs_preparados(&mut |b| {
+        let local = Local {
+            grupo: Grupo::Historico,
+            arquivo: Some(b.caminho),
+            linha: None,
+            commit: Some(b.commit),
+        };
+        acc.arquivo(&b.conteudo, &local);
+        ControlFlow::Continue(())
+    });
+    match preparados {
+        // Um arquivo que a árvore não leu também volta do índice (não há como compará-lo com o disco):
+        // cada caminho entra uma vez.
+        Ok(fora) => {
+            for item in fora {
+                if !acc.fora.iter().any(|f| f.o_que == item.o_que) {
+                    acc.fora.push(item);
+                }
+            }
+        }
+        Err(e) => saida
+            .nao_verificados
+            .push(nv_historico(e, msg::history_fix_cause())),
+    }
+}
+
+/// Do histórico: o que está preparado no índice e as mensagens de commit e de tag.
+fn varrer_git(escopo: &Escopo, acc: &mut Acumulador, saida: &mut SaidaValidador) {
     let h = match &escopo.historico {
         EstadoHistorico::Raso => {
             saida.nao_verificados.push(nv_historico(
@@ -137,6 +176,7 @@ fn varrer_mensagens(escopo: &Escopo, acc: &mut Acumulador, saida: &mut SaidaVali
     };
 
     acc.fora.extend(h.fora().iter().cloned());
+    varrer_indice(h, acc, saida);
     match h.commits() {
         Ok(commits) => {
             for c in commits {
@@ -173,7 +213,7 @@ impl Validador for TextoInvisivel {
         let mut acc = Acumulador::default();
 
         varrer_arvore(&ctx.escopo, &mut acc);
-        varrer_mensagens(&ctx.escopo, &mut acc, &mut saida);
+        varrer_git(&ctx.escopo, &mut acc, &mut saida);
 
         for (regra, n) in &acc.excedente {
             saida.conferir_a_mao.push(ConferirAMao {
