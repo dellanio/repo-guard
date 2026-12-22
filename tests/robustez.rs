@@ -700,8 +700,10 @@ fn grupo_metadados() -> Vec<Alvo> {
     let casa = ["file:///ho", "me/maria/a"].concat();
     let rels = format!(
         "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
+         <Relationship Type=\"{}\" Target=\"word/document.xml\"/>\
          <Relationship Type=\"a/metadata/core-properties\" Target=\"docProps/core.xml\"/>\
-         <Relationship Type=\"t\" Target=\"{casa}\"/></Relationships>"
+         <Relationship Type=\"t\" Target=\"{casa}\"/></Relationships>",
+        d::REL_DOCUMENTO
     );
     let core = d::core("Teste", "Outra");
     let comentarios = d::parte(d::NS_W, "<n:comment n:author=\"Teste\"/>");
@@ -711,9 +713,8 @@ fn grupo_metadados() -> Vec<Alvo> {
         ("word/comments.xml", &comentarios),
     ]);
     let autores = d::parte(d::NS_S, "<n:authors><n:author>Teste</n:author></n:authors>");
-    let xlsx = d::pacote_com(
+    let xlsx = d::ooxml_bytes(
         &[
-            ("[Content_Types].xml", b"<Types/>"),
             ("xl/comments1.xml", autores.as_bytes()),
             ("xl/media/a.png", &png),
         ],

@@ -62,6 +62,19 @@ pub fn nomes_do_diretorio<R: Read + Seek>(
     tamanho: u64,
     max_entradas: usize,
 ) -> Result<Vec<String>, ErroZip> {
+    Ok(entradas_do_diretorio(r, tamanho, max_entradas)?
+        .into_iter()
+        .map(|(_, nome)| String::from_utf8_lossy(&nome).into_owned())
+        .collect())
+}
+
+/// Cada entrada do diretório central, na ordem: a posição do cabeçalho no arquivo e o nome em bytes.
+/// Serve para conferir se o crate `zip` está lendo este mesmo diretório.
+pub fn entradas_do_diretorio<R: Read + Seek>(
+    r: &mut R,
+    tamanho: u64,
+    max_entradas: usize,
+) -> Result<Vec<(u64, Vec<u8>)>, ErroZip> {
     let (off, tam) = diretorio_central(r, tamanho)?;
     if tam > 64 << 20 {
         return Err(ErroZip::Limite("zip: central directory too large"));
@@ -70,10 +83,10 @@ pub fn nomes_do_diretorio<R: Read + Seek>(
     r.seek(SeekFrom::Start(off))
         .and_then(|_| r.read_exact(&mut cd))
         .map_err(|_| mal("zip: read failed"))?;
-    let mut nomes = Vec::new();
+    let mut entradas = Vec::new();
     let mut p = 0usize;
     while p < cd.len() {
-        if nomes.len() >= max_entradas {
+        if entradas.len() >= max_entradas {
             return Err(ErroZip::Limite("zip: too many entries"));
         }
         let cab = cd
@@ -88,10 +101,10 @@ pub fn nomes_do_diretorio<R: Read + Seek>(
         let nome = cd
             .get(p + 46..p + 46 + n)
             .ok_or(mal("zip: central directory entry"))?;
-        nomes.push(String::from_utf8_lossy(nome).into_owned());
+        entradas.push((off + p as u64, nome.to_vec()));
         p += 46 + n + extra + comentario;
     }
-    Ok(nomes)
+    Ok(entradas)
 }
 
 /// Lê a entrada `i` inteira, com teto de tamanho e de taxa de compressão.

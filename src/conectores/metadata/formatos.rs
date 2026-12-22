@@ -32,10 +32,12 @@ const JANELA_DICIONARIO: usize = 4096;
 const LIMITE_TRABALHO: u64 = 256 * 1024 * 1024;
 /// Limite de valores indiretos (`/Author 12 0 R`) resolvidos por PDF; cada um percorre o arquivo.
 const LIMITE_REFERENCIAS: usize = 16;
+/// Trabalho cobrado a mais por referência: montar a expressão dela custa, por menor que seja o PDF.
+const CUSTO_DA_REFERENCIA: usize = 64 << 10;
 /// Limite de achados diferentes de um mesmo tipo por arquivo: os primeiros já reprovam o arquivo.
 const LIMITE_ACHADOS_POR_TIPO: usize = 64;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Formato {
     Png,
     Jpeg,
@@ -236,6 +238,10 @@ pub(super) struct Coletor {
     por_tipo: HashMap<Tipo, usize>,
     inflado: u64,
     trabalho: u64,
+    /// Num documento, teto do texto em que se procuram caminhos, o já procurado e se algo ficou de fora.
+    teto_de_busca: Option<usize>,
+    buscado: usize,
+    busca_cortada: bool,
 }
 
 pub(super) fn aparar(v: &[u8]) -> &[u8] {
@@ -279,6 +285,14 @@ impl Coletor {
 
     /// Caminhos de usuário em qualquer texto de metadado (detector do `personal-data`).
     pub(super) fn caminhos(&mut self, texto: &[u8]) {
+        if let Some(teto) = self.teto_de_busca {
+            // Só o que é procurado entra na conta: um valor grande não tira os pequenos.
+            if texto.len() > teto - self.buscado {
+                self.busca_cortada = true;
+                return;
+            }
+            self.buscado += texto.len();
+        }
         for a in detectar_binario(texto) {
             if let Some(v) = texto.get(a.inicio..a.fim) {
                 self.add(Tipo::Caminho, v);
@@ -309,6 +323,17 @@ impl Coletor {
         }
         self.inflado += saida.len() as u64;
         Ok(saida)
+    }
+
+    /// Num documento, muitas imagens e partes somam: o texto em que se procuram caminhos tem teto, e o
+    /// orçamento de trabalho é menor que o de um arquivo solto.
+    pub(super) fn limitar_documento(&mut self, busca: usize, trabalho: u64) {
+        self.teto_de_busca = Some(busca);
+        self.trabalho = LIMITE_TRABALHO.saturating_sub(trabalho);
+    }
+
+    pub(super) fn busca_cortada(&self) -> bool {
+        self.busca_cortada
     }
 
     /// Desconta `n` bytes do orçamento de trabalho.
@@ -905,7 +930,7 @@ fn string_em(c: &mut Coletor, b: &[u8], p: usize) -> Result<Option<(Vec<u8>, usi
 /// Valor de um objeto indireto `n g obj` que é uma string. O objeto que falta ou que não é string vira
 /// `NaoSuportado`: o leitor não sabe o que há nele.
 fn indireto(c: &mut Coletor, b: &[u8], n: &[u8], g: &[u8]) -> Result<Vec<u8>, Falha> {
-    c.gastar(b.len())?;
+    c.gastar(b.len().saturating_add(CUSTO_DA_REFERENCIA))?;
     let n = std::str::from_utf8(n).map_err(|_| Falha::Malformado)?;
     let g = std::str::from_utf8(g).map_err(|_| Falha::Malformado)?;
     let re = rx(&format!(r"(?:^|[^0-9]){n}\s+{g}\s+obj\s*([(<])"));

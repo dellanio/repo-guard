@@ -28,12 +28,79 @@ pub fn pacote_com(entradas: &[(&str, &[u8])], deflate: bool) -> Vec<u8> {
     w.finish().unwrap().into_inner()
 }
 
-/// Documento OOXML: `[Content_Types].xml` e as partes dadas.
+pub const REL_DOCUMENTO: &str =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
+
+/// `_rels/.rels` com as relações dadas.
+pub fn relacoes(corpo: &str) -> String {
+    format!(
+        "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">{corpo}</Relationships>"
+    )
+}
+
+/// A relação que aponta a parte principal.
+pub fn rel_principal(alvo: &str) -> String {
+    format!("<Relationship Id=\"r0\" Type=\"{REL_DOCUMENTO}\" Target=\"{alvo}\"/>")
+}
+
+/// Documento OOXML: `[Content_Types].xml`, o `_rels/.rels` (se as partes não derem outro) e as partes.
 pub fn ooxml(partes: &[(&str, &str)]) -> Vec<u8> {
     let tipos = "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"/>";
+    let rels = relacoes(&rel_principal("word/document.xml"));
     let mut v: Vec<(&str, &[u8])> = vec![("[Content_Types].xml", tipos.as_bytes())];
+    if !partes.iter().any(|(n, _)| *n == "_rels/.rels") {
+        v.push(("_rels/.rels", rels.as_bytes()));
+    }
     v.extend(partes.iter().map(|(n, c)| (*n, c.as_bytes())));
     pacote_com(&v, true)
+}
+
+/// Como `ooxml`, com partes binárias e a escolha de compressão.
+pub fn ooxml_bytes(partes: &[(&str, &[u8])], deflate: bool) -> Vec<u8> {
+    let rels = relacoes(&rel_principal("word/document.xml"));
+    let mut v: Vec<(&str, &[u8])> = vec![
+        ("[Content_Types].xml", b"<Types/>"),
+        ("_rels/.rels", rels.as_bytes()),
+    ];
+    v.extend_from_slice(partes);
+    pacote_com(&v, deflate)
+}
+
+/// ZIP sem compressão montado byte a byte, com o campo extra do diretório central de cada entrada.
+pub fn zip_manual(entradas: &[(&str, &[u8], Vec<u8>)]) -> Vec<u8> {
+    let (mut v, mut cd) = (Vec::new(), Vec::new());
+    for (nome, dados, extra) in entradas {
+        let inicio = v.len() as u32;
+        let mut crc = flate2::Crc::new();
+        crc.update(dados);
+        let comum = |v: &mut Vec<u8>, extra: usize| {
+            v.extend([20, 0, 0, 0, 0, 0, 0, 0, 0x21, 0]);
+            v.extend(crc.sum().to_le_bytes());
+            v.extend((dados.len() as u32).to_le_bytes());
+            v.extend((dados.len() as u32).to_le_bytes());
+            v.extend((nome.len() as u16).to_le_bytes());
+            v.extend((extra as u16).to_le_bytes());
+        };
+        v.extend(b"PK\x03\x04");
+        comum(&mut v, 0);
+        v.extend(nome.as_bytes());
+        v.extend(*dados);
+        cd.extend(b"PK\x01\x02\x14\x00");
+        comum(&mut cd, extra.len());
+        cd.extend([0; 10]);
+        cd.extend(inicio.to_le_bytes());
+        cd.extend(nome.as_bytes());
+        cd.extend(extra);
+    }
+    let (inicio, total) = (v.len() as u32, entradas.len() as u16);
+    v.extend(&cd);
+    v.extend(b"PK\x05\x06\0\0\0\0");
+    v.extend(total.to_le_bytes());
+    v.extend(total.to_le_bytes());
+    v.extend((cd.len() as u32).to_le_bytes());
+    v.extend(inicio.to_le_bytes());
+    v.extend([0, 0]);
+    v
 }
 
 /// Documento OpenDocument: `mimetype` e as partes dadas.

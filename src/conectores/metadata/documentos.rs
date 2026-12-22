@@ -2,12 +2,13 @@
 //! autores de comentários e de alterações controladas, caminhos em vínculos e os metadados das imagens
 //! guardadas dentro. O texto do documento, as planilhas e os documentos embutidos não são lidos.
 //!
-//! O arquivo é um ZIP que veio de fora: entradas, tamanho, taxa de compressão, total descomprimido e
-//! número de partes XML têm teto; o XML é aceito sem DTD e passa antes por uma conferência que barra o
-//! que custaria caro demais ao analisador. Uma parte que falha não apaga o que as outras mostraram.
+//! O arquivo é um ZIP que veio de fora: entradas, tamanho, taxa de compressão, total descomprimido,
+//! número de partes XML, nós e atributos têm teto; o XML é aceito sem DTD e passa antes por uma
+//! conferência que barra o que custaria caro demais ao analisador. Autores são lidos primeiro, para um
+//! teto não os esconder, e uma parte que falha não apaga o que as outras mostraram.
 
 use super::formatos::{Coletor, Falha, Formato, Tipo, embutido, formato};
-use crate::zip_seguro::{ErroZip, ler_entrada, nomes_do_diretorio};
+use crate::zip_seguro::{ErroZip, entradas_do_diretorio, ler_entrada};
 use roxmltree::{Document, Node, ParsingOptions};
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -22,18 +23,30 @@ const LIMITE_PARTES: usize = 1_000;
 const LIMITE_NOS: u32 = 2_000_000;
 
 // O analisador de XML tem passos quadráticos em atributos e em declarações de namespace.
-const LIMITE_ATRIBUTOS: usize = 256;
+const LIMITE_ATRIBUTOS: usize = 128;
 /// Declarações de namespace em vigor num mesmo ponto, e no XML inteiro.
 const LIMITE_EM_VIGOR: usize = 256;
 const LIMITE_DECLARACOES: usize = 20_000;
-const LIMITE_URI: usize = 1024;
+const LIMITE_URI: usize = 256;
+const LIMITE_PREFIXO: usize = 64;
+// Tetos do documento inteiro: o tempo do analisador cresce com eles.
+const LIMITE_NOS_DOCUMENTO: u64 = 4_000_000;
+const LIMITE_ATRIBUTOS_DOCUMENTO: u64 = 3_000_000;
+/// Comparações do analisador, por elemento: (1 + atributos) × declarações de namespace em vigor, para
+/// achar os prefixos, mais atributos² / 2, para achar atributo repetido.
+const LIMITE_CUSTO: u64 = 250_000_000;
+/// Texto em que se procuram caminhos, contando o dos metadados das imagens.
+const LIMITE_BUSCA: usize = 16 << 20;
+/// Trabalho somado dos leitores das imagens e mídias guardadas.
+const LIMITE_TRABALHO_EMBUTIDO: u64 = 64 << 20;
 
 /// Nomes que os próprios programas gravam como autor.
-const AUTORES_GENERICOS: [&str; 4] = [
+const AUTORES_GENERICOS: [&str; 5] = [
     "python-docx",
     "openpyxl",
     "Apache POI",
     "Microsoft Office User",
+    "Unknown Author",
 ];
 
 const DC: &str = "http://purl.org/dc/elements/1.1/";
@@ -57,6 +70,13 @@ const APRESENTACAO: [&str; 2] = [
     "http://purl.oclc.org/ooxml/presentationml/main",
 ];
 const APRESENTACAO_2018: &str = "http://schemas.microsoft.com/office/powerpoint/2018/8/main";
+const APRESENTACAO_MUDANCAS: &str =
+    "http://schemas.microsoft.com/office/powerpoint/2013/main/command";
+const CAMINHO_ABSOLUTO: &str = "http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac";
+const REL_PRINCIPAL: [&str; 2] = [
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument",
+    "http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument",
+];
 const RELACOES: &str = "http://schemas.openxmlformats.org/package/2006/relationships";
 const ODF_META: &str = "urn:oasis:names:tc:opendocument:xmlns:meta:1.0";
 const ODF_MANIFESTO: &str = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
@@ -88,11 +108,20 @@ fn normalizar(nome: &str, ooxml: bool) -> String {
     }
 }
 
+/// O que o analisador de XML já recebeu neste documento.
+#[derive(Clone, Copy, Default)]
+struct Gasto {
+    nos: u64,
+    atributos: u64,
+    custo: u64,
+}
+
 struct Leitor<'a, R> {
     zip: ZipArchive<R>,
     c: &'a mut Coletor,
     total: u64,
     partes: usize,
+    gasto: Gasto,
     falha: Option<Falha>,
 }
 
@@ -111,7 +140,7 @@ impl<R: Read + Seek> Leitor<'_, R> {
             return None;
         }
         self.total += custo;
-        match ler_entrada(&mut self.zip, e.indice, limite.min(LIMITE_ENTRADA)) {
+        match ler_entrada(&mut self.zip, e.indice, limite) {
             Ok(b) => Some(b),
             Err(erro) => {
                 self.anotar(do_zip(erro));
@@ -121,22 +150,24 @@ impl<R: Read + Seek> Leitor<'_, R> {
     }
 
     /// Uma parte XML, já conferida e analisada, entregue a `ver`.
-    fn xml(&mut self, e: &Entrada, ver: impl FnOnce(&mut Self, &Document)) {
+    fn xml(&mut self, e: &Entrada, limite: u64, ver: impl FnOnce(&mut Self, &Document)) {
         self.partes += 1;
         if self.partes > LIMITE_PARTES {
             self.anotar(Falha::NaoSuportado);
             return;
         }
-        let Some(bytes) = self.entrada(e, LIMITE_ENTRADA) else {
+        let Some(bytes) = self.entrada(e, limite) else {
             return;
         };
         let texto = match decodificar(&bytes) {
             Ok(t) => t,
             Err(f) => return self.anotar(f),
         };
-        if !custo_aceitavel(&texto) {
+        // Só o que é aceito entra na conta: uma parte recusada não tira as menores que vêm depois.
+        let Some(gasto) = conferir(&texto, self.gasto) else {
             return self.anotar(Falha::NaoSuportado);
-        }
+        };
+        self.gasto = gasto;
         let opcoes = ParsingOptions {
             allow_dtd: false,
             nodes_limit: LIMITE_NOS,
@@ -193,6 +224,20 @@ impl<R: Read + Seek> Leitor<'_, R> {
                         self.autor(a.value());
                     }
                     "name" if ns == APRESENTACAO_2018 && nome == "author" => self.autor(a.value()),
+                    "name" if ns == APRESENTACAO_MUDANCAS && nome == "chgData" => {
+                        self.autor(a.value());
+                    }
+                    "refreshedBy" if PLANILHA.contains(&ns) => self.autor(a.value()),
+                    "url" if ns == CAMINHO_ABSOLUTO && nome == "absPath" => {
+                        endereco(self.c, a.value());
+                    }
+                    "sourceFile" | "connection" | "odcFile" if PLANILHA.contains(&ns) => {
+                        endereco(self.c, a.value());
+                    }
+                    // Texto alternativo das imagens: costuma guardar o caminho do arquivo inserido.
+                    "descr" | "title" if matches!(nome, "docPr" | "cNvPr") => {
+                        endereco(self.c, a.value());
+                    }
                     _ => {}
                 }
             }
@@ -305,8 +350,9 @@ fn decodificar(b: &[u8]) -> Result<Cow<'_, str>, Falha> {
 }
 
 /// Uma passada pelas tags, antes do analisador: atributos por elemento, declarações de namespace (em
-/// vigor e no total) e tamanho das URIs delas.
-fn custo_aceitavel(t: &str) -> bool {
+/// vigor e no total), tamanho dos prefixos e das URIs, e o que o documento já gastou em nós, atributos e
+/// comparações de prefixo. Devolve o gasto com esta parte, ou `None` se ela passa de um teto.
+fn conferir(t: &str, mut gasto: Gasto) -> Option<Gasto> {
     let b = t.as_bytes();
     let mut em_vigor = 0usize;
     let mut total = 0usize;
@@ -314,7 +360,13 @@ fn custo_aceitavel(t: &str) -> bool {
     let mut abertos: Vec<usize> = Vec::new();
     let mut i = 0;
     while let Some(p) = t.get(i..).and_then(|r| r.find('<')) {
+        // Texto entre duas marcas também é um nó.
+        gasto.nos += u64::from(p > 0);
         i += p;
+        gasto.nos += u64::from(!t[i..].starts_with("</"));
+        if gasto.nos > LIMITE_NOS_DOCUMENTO {
+            return None;
+        }
         let resto = &t[i..];
         let pular = [("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>")]
             .into_iter()
@@ -323,7 +375,7 @@ fn custo_aceitavel(t: &str) -> bool {
             // Sem fim, o analisador recusa o arquivo aqui.
             match resto[abre.len()..].find(fecha) {
                 Some(f) => i += abre.len() + f + fecha.len(),
-                None => return true,
+                None => return Some(gasto),
             }
             continue;
         }
@@ -339,7 +391,7 @@ fn custo_aceitavel(t: &str) -> bool {
             match aspas {
                 Some(q) if ch == q => {
                     if declarando && j - inicio > LIMITE_URI {
-                        return false;
+                        return None;
                     }
                     aspas = None;
                     declarando = false;
@@ -355,6 +407,12 @@ fn custo_aceitavel(t: &str) -> bool {
                     b'x' if b[j - 1].is_ascii_whitespace() && b[j..].starts_with(b"xmlns") => {
                         declarando = true;
                         declaracoes += 1;
+                        let nome = b[j..].iter().take_while(|c| {
+                            !c.is_ascii_whitespace() && !matches!(c, b'=' | b'>' | b'/')
+                        });
+                        if nome.take(LIMITE_PREFIXO + 7).count() > LIMITE_PREFIXO + 6 {
+                            return None;
+                        }
                     }
                     _ => {}
                 },
@@ -362,14 +420,19 @@ fn custo_aceitavel(t: &str) -> bool {
             j += 1;
         }
         total += declaracoes;
+        gasto.atributos += atributos as u64;
+        let n = atributos as u64;
+        gasto.custo += (1 + n) * (em_vigor + declaracoes) as u64 + n * n / 2;
         if atributos > LIMITE_ATRIBUTOS
             || em_vigor + declaracoes > LIMITE_EM_VIGOR
             || total > LIMITE_DECLARACOES
+            || gasto.atributos > LIMITE_ATRIBUTOS_DOCUMENTO
+            || gasto.custo > LIMITE_CUSTO
         {
-            return false;
+            return None;
         }
         if b.get(j) != Some(&b'>') {
-            return true;
+            return Some(gasto);
         }
         if b[j - 1] != b'/' {
             abertos.push(declaracoes);
@@ -377,25 +440,55 @@ fn custo_aceitavel(t: &str) -> bool {
         }
         i = j + 1;
     }
-    true
+    Some(gasto)
 }
 
-/// As partes que o `_rels/.rels` aponta como propriedades, qualquer que seja o nome delas.
-fn partes_de_propriedades<R: Read + Seek>(l: &mut Leitor<R>, rels: &Entrada) -> HashSet<String> {
-    let mut alvos = HashSet::new();
-    l.xml(rels, |_, d| {
+/// Resolve o alvo de uma relação da raiz: `\`, `/` inicial, `.` e `..`, sem diferenciar maiúsculas.
+fn resolver_alvo(alvo: &str) -> String {
+    let mut partes: Vec<&str> = Vec::new();
+    let alvo = normalizar(alvo, true);
+    for p in alvo.split('/') {
+        match p {
+            "" | "." => {}
+            ".." if partes.last().is_some_and(|u| *u != "..") => {
+                partes.pop();
+            }
+            _ => partes.push(p),
+        }
+    }
+    partes.join("/")
+}
+
+/// O que o `_rels/.rels` declara.
+#[derive(Default)]
+struct Raiz {
+    principal: Option<String>,
+    /// Partes de propriedades, qualquer que seja o nome delas.
+    propriedades: HashSet<String>,
+}
+
+fn ler_raiz<R: Read + Seek>(l: &mut Leitor<R>, rels: &Entrada) -> Raiz {
+    let mut raiz = Raiz::default();
+    l.xml(rels, LIMITE_ENTRADA, |_, d| {
         for n in d.descendants() {
             let tipo = n.attribute("Type").unwrap_or_default();
-            if n.has_tag_name((RELACOES, "Relationship"))
-                && (tipo.ends_with("/metadata/core-properties")
-                    || tipo.ends_with("/extended-properties"))
-                && let Some(alvo) = n.attribute("Target")
+            if !n.has_tag_name((RELACOES, "Relationship")) {
+                continue;
+            }
+            let Some(alvo) = n.attribute("Target") else {
+                continue;
+            };
+            if REL_PRINCIPAL.contains(&tipo) {
+                raiz.principal = Some(resolver_alvo(alvo));
+            } else if tipo.ends_with("/metadata/core-properties")
+                || tipo.ends_with("/extended-properties")
+                || tipo.ends_with("/extendedProperties")
             {
-                alvos.insert(normalizar(alvo, true));
+                raiz.propriedades.insert(resolver_alvo(alvo));
             }
         }
     });
-    alvos
+    raiz
 }
 
 /// Imagem ou mídia guardada no documento, de um formato que este validador lê.
@@ -415,26 +508,68 @@ fn midia_embutida(nome: &str, ooxml: bool) -> Option<Formato> {
     .then_some(f)
 }
 
-fn parte_do_ooxml(nome: &str) -> bool {
-    let xml = nome.ends_with(".xml");
-    matches!(
-        nome,
-        "docprops/core.xml"
-            | "docprops/app.xml"
-            | "docprops/custom.xml"
-            | "ppt/commentauthors.xml"
-            | "ppt/authors.xml"
-    ) || (xml
-        && [
-            "word/",
-            "xl/comments",
-            "xl/threadedcomments/",
-            "xl/persons/",
-            "xl/revisions/",
-            "ppt/comments/",
-        ]
-        .iter()
-        .any(|p| nome.starts_with(p)))
+/// Partes onde há autor ou caminho de quem fez o documento.
+fn parte_de_autor(nome: &str, ooxml: bool) -> bool {
+    if !ooxml {
+        return matches!(nome, "content.xml" | "styles.xml");
+    }
+    matches!(nome, "xl/workbook.xml" | "xl/connections.xml")
+        || (nome.ends_with(".xml")
+            && [
+                "word/",
+                "xl/comments",
+                "xl/threadedcomments/",
+                "xl/persons/",
+                "xl/revisions/",
+                "xl/pivotcache/pivotcachedefinition",
+                "ppt/comments/",
+                "ppt/commentauthors",
+                "ppt/authors",
+                "ppt/changesinfos/",
+            ]
+            .iter()
+            .any(|p| nome.starts_with(p)))
+}
+
+/// Partes lidas só pelo texto alternativo das imagens.
+fn parte_de_desenho(nome: &str) -> bool {
+    nome.ends_with(".xml")
+        && ["ppt/slides/", "ppt/notesslides/", "xl/drawings/"]
+            .iter()
+            .any(|p| nome.starts_with(p))
+}
+
+/// O que se faz com cada entrada, na ordem em que é feito: o que um teto deixar de fora é o que vem por
+/// último.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Papel {
+    Propriedades,
+    Autores,
+    Midia(Formato),
+    Desenho,
+    Vinculos,
+    Nada,
+}
+
+impl Papel {
+    fn de(nome: &str, ooxml: bool, raiz: &Raiz) -> Papel {
+        if nome.ends_with('/') {
+            Papel::Nada
+        } else if ooxml && nome.ends_with(".rels") {
+            Papel::Vinculos
+        } else if (ooxml && nome.starts_with("docprops/") && nome.ends_with(".xml"))
+            || raiz.propriedades.contains(nome)
+            || (!ooxml && nome == "meta.xml")
+        {
+            Papel::Propriedades
+        } else if parte_de_autor(nome, ooxml) {
+            Papel::Autores
+        } else if ooxml && parte_de_desenho(nome) {
+            Papel::Desenho
+        } else {
+            midia_embutida(nome, ooxml).map_or(Papel::Nada, Papel::Midia)
+        }
+    }
 }
 
 /// Abre o ZIP e lista as entradas, recusando nome repetido.
@@ -449,20 +584,27 @@ fn abrir<R: Read + Seek>(mut r: R, ooxml: bool) -> Result<(ZipArchive<R>, Vec<En
     if &inicio != b"PK" {
         return Err(Falha::Malformado);
     }
-    let nomes = nomes_do_diretorio(&mut r, tamanho, LIMITE_ENTRADAS).map_err(do_zip)?;
+    let diretorio = entradas_do_diretorio(&mut r, tamanho, LIMITE_ENTRADAS).map_err(do_zip)?;
     let mut vistos = HashSet::new();
-    if !nomes.iter().all(|n| vistos.insert(normalizar(n, ooxml))) {
+    if !diretorio
+        .iter()
+        .all(|(_, n)| vistos.insert(normalizar(&String::from_utf8_lossy(n), ooxml)))
+    {
         return Err(Falha::Malformado);
     }
     r.seek(SeekFrom::Start(0)).map_err(ler)?;
     let mut zip = ZipArchive::new(r).map_err(|_| Falha::Malformado)?;
-    // O crate `zip` tem de ver o mesmo diretório que foi conferido.
-    if zip.len() != nomes.len() {
+    // O crate `zip` tem de ler o mesmo diretório que foi conferido: ele aceita um diretório falso no
+    // comentário do arquivo e troca o nome pelo do campo extra Unicode.
+    if zip.len() != diretorio.len() {
         return Err(Falha::Malformado);
     }
     let mut entradas = Vec::with_capacity(zip.len());
-    for indice in 0..zip.len() {
+    for (indice, (posicao, cru)) in diretorio.iter().enumerate() {
         let e = zip.by_index_raw(indice).map_err(|_| Falha::Malformado)?;
+        if e.central_header_start() != *posicao || e.name_raw() != cru {
+            return Err(Falha::Malformado);
+        }
         let nome = e.name().map_err(|_| Falha::Malformado)?;
         entradas.push(Entrada {
             indice,
@@ -482,11 +624,13 @@ pub(super) fn ler_documento<R: Read + Seek>(
 ) -> Result<(), Falha> {
     let ooxml = f == Formato::Ooxml;
     let (zip, entradas) = abrir(r, ooxml)?;
+    c.limitar_documento(LIMITE_BUSCA, LIMITE_TRABALHO_EMBUTIDO);
     let mut l = Leitor {
         zip,
         c,
         total: 0,
         partes: 0,
+        gasto: Gasto::default(),
         falha: None,
     };
     let tem = |nome: &str| entradas.iter().any(|e| e.nome == nome);
@@ -502,17 +646,25 @@ pub(super) fn ler_documento<R: Read + Seek>(
         l.anotar(Falha::NaoSuportado);
     }
 
-    let mut propriedades = HashSet::new();
+    let mut raiz = Raiz::default();
     if ooxml {
         if let Some(rels) = entradas.iter().find(|e| e.nome == "_rels/.rels") {
-            propriedades = partes_de_propriedades(&mut l, rels);
+            raiz = ler_raiz(&mut l, rels);
+        }
+        // Sem a parte principal numa pasta conhecida, o conteúdo pode estar onde não se procura.
+        if !raiz.principal.as_deref().is_some_and(|p| {
+            ["word/", "xl/", "ppt/"]
+                .iter()
+                .any(|pasta| p.starts_with(pasta))
+        }) {
+            l.anotar(Falha::NaoSuportado);
         }
         // Parte de propriedades declarada e ausente: o que ela diria não foi lido.
-        if !propriedades.iter().all(|p| tem(p)) {
+        if !raiz.propriedades.iter().all(|p| tem(p)) {
             l.anotar(Falha::Malformado);
         }
     } else if let Some(m) = entradas.iter().find(|e| e.nome == "META-INF/manifest.xml") {
-        l.xml(m, |l, d| {
+        l.xml(m, LIMITE_ENTRADA, |l, d| {
             if d.descendants()
                 .any(|n| n.has_tag_name((ODF_MANIFESTO, "encryption-data")))
             {
@@ -521,43 +673,43 @@ pub(super) fn ler_documento<R: Read + Seek>(
         });
     }
 
-    for e in &entradas {
-        let nome = e.nome.as_str();
-        if nome.ends_with('/') {
-            continue;
-        }
-        let de_propriedades = if ooxml {
-            nome.starts_with("docprops/") && nome.ends_with(".xml") || propriedades.contains(nome)
+    let mut fila: Vec<(Papel, &Entrada)> = entradas
+        .iter()
+        .map(|e| (Papel::de(&e.nome, ooxml, &raiz), e))
+        .collect();
+    fila.sort_by_key(|(papel, _)| *papel);
+    for (papel, e) in fila {
+        // Uma planilha grande é um `content.xml` só.
+        let limite = if !ooxml && e.nome == "content.xml" {
+            LIMITE_TOTAL
         } else {
-            nome == "meta.xml"
+            LIMITE_ENTRADA
         };
-        if ooxml && nome.ends_with(".rels") {
-            l.xml(e, |l, d| {
+        match papel {
+            Papel::Propriedades => l.xml(e, limite, |l, d| {
+                l.metadados(d);
+                l.todos_os_valores(d);
+            }),
+            Papel::Autores | Papel::Desenho => l.xml(e, limite, Leitor::metadados),
+            Papel::Vinculos => l.xml(e, limite, |l, d| {
                 for n in d.descendants() {
                     if let Some(alvo) = n.attribute("Target") {
                         endereco(l.c, alvo);
                     }
                 }
-            });
-        } else if de_propriedades
-            || if ooxml {
-                parte_do_ooxml(nome)
-            } else {
-                matches!(nome, "content.xml" | "styles.xml")
-            }
-        {
-            l.xml(e, |l, d| {
-                l.metadados(d);
-                if de_propriedades {
-                    l.todos_os_valores(d);
+            }),
+            Papel::Midia(f) => {
+                if let Some(bytes) = l.entrada(e, f.limite().min(LIMITE_ENTRADA))
+                    && let Err(falha) = embutido(l.c, f, &bytes)
+                {
+                    l.anotar(falha);
                 }
-            });
-        } else if let Some(f) = midia_embutida(nome, ooxml)
-            && let Some(bytes) = l.entrada(e, f.limite())
-            && let Err(falha) = embutido(l.c, f, &bytes)
-        {
-            l.anotar(falha);
+            }
+            Papel::Nada => {}
         }
+    }
+    if l.c.busca_cortada() {
+        l.anotar(Falha::NaoSuportado);
     }
     l.falha.map_or(Ok(()), Err)
 }

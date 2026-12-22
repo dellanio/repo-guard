@@ -251,12 +251,13 @@ fn caminhos_em_valores_e_em_links() {
 
 #[test]
 fn propriedades_com_outro_nome_sao_achadas_pelos_rels() {
-    let rels = "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
-        <Relationship Id=\"r1\" Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties\" Target=\"/meta/Nucleo.xml\"/>\
-        <Relationship Id=\"r2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties\" Target=\"meta/app.xml\"/>\
-        </Relationships>";
+    let rels = relacoes(&format!(
+        "{}<Relationship Id=\"r1\" Type=\"http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties\" Target=\"/meta/Nucleo.xml\"/>\
+         <Relationship Id=\"r2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties\" Target=\"meta/app.xml\"/>",
+        rel_principal("word/document.xml")
+    ));
     let v = ooxml(&[
-        ("_rels/.rels", rels),
+        ("_rels/.rels", &rels),
         ("meta/nucleo.xml", &so_core()),
         ("meta/app.xml", &app("Firma", "")),
     ]);
@@ -282,6 +283,7 @@ fn autor_generico_nao_e_achado() {
         "openpyxl",
         "Apache POI",
         "Microsoft Office User",
+        "Unknown Author",
         "  microsoft office user ",
         "   ",
     ] {
@@ -308,27 +310,29 @@ fn recheado(mib: usize) -> Vec<u8> {
 fn limites() {
     let c = so_core();
     let base: (&str, &[u8]) = ("[Content_Types].xml", b"<Types/>");
+    let rels = relacoes(&rel_principal("word/document.xml"));
+    let raiz: (&str, &[u8]) = ("_rels/.rels", rels.as_bytes());
     let falha = |v: &[u8]| parcial("a.docx", v).1;
     let lim = Some(Falha::NaoSuportado);
 
-    let nomes: Vec<String> = (0..10_000).map(|i| format!("x/{i}")).collect();
-    let mut muitas = vec![base];
+    let nomes: Vec<String> = (0..9_999).map(|i| format!("x/{i}")).collect();
+    let mut muitas = vec![base, raiz];
     muitas.extend(nomes.iter().map(|n| (n.as_str(), &b""[..])));
     assert_eq!(falha(&pacote_com(&muitas, false)), lim, "10.001 entradas");
     muitas.pop();
     assert_eq!(falha(&pacote_com(&muitas, false)), None, "10.000 entradas");
 
     let grande = vec![b' '; 33 << 20];
-    let v = pacote_com(&[base, ("word/document.xml", &grande)], false);
+    let v = pacote_com(&[base, raiz, ("word/document.xml", &grande)], false);
     assert_eq!(falha(&v), lim, "entrada de 33 MiB");
 
     let zeros = vec![b' '; 2 << 20];
-    let v = pacote_com(&[base, ("word/document.xml", &zeros)], true);
+    let v = pacote_com(&[base, raiz, ("word/document.xml", &zeros)], true);
     assert_eq!(falha(&v), lim, "taxa de compressão");
 
     let parte = recheado(30);
     let nomes: Vec<String> = (0..5).map(|i| format!("word/p{i}.xml")).collect();
-    let mut total = vec![base, ("docProps/core.xml", c.as_bytes())];
+    let mut total = vec![base, raiz, ("docProps/core.xml", c.as_bytes())];
     total.extend(nomes.iter().map(|n| (n.as_str(), parte.as_slice())));
     let v = pacote_com(&total, true);
     assert_eq!(
@@ -338,13 +342,15 @@ fn limites() {
     );
 
     let nomes: Vec<String> = (0..1_001).map(|i| format!("word/p{i}.xml")).collect();
-    let mut partes = vec![base];
+    // Com o `_rels/.rels` (lido duas vezes), passam de 1.000.
+    let mut partes = vec![base, raiz];
     partes.extend(nomes.iter().map(|n| (n.as_str(), &b"<a/>"[..])));
     assert_eq!(falha(&pacote_com(&partes, false)), lim, "1.001 partes");
 
     let dupla = pacote_com(
         &[
             base,
+            raiz,
             ("docProps/core.xml", c.as_bytes()),
             ("docProps/cora.xml", c.as_bytes()),
         ],
@@ -356,6 +362,7 @@ fn limites() {
         let v = pacote_com(
             &[
                 base,
+                raiz,
                 ("docProps/core.xml", c.as_bytes()),
                 (outro, c.as_bytes()),
             ],
@@ -468,13 +475,7 @@ fn utf16_e_lido_e_outra_codificacao_nao() {
         for u in xml.encode_utf16() {
             b.extend(if le { u.to_le_bytes() } else { u.to_be_bytes() });
         }
-        let v = pacote_com(
-            &[
-                ("[Content_Types].xml", b"<Types/>"),
-                ("docProps/core.xml", &b),
-            ],
-            true,
-        );
+        let v = ooxml_bytes(&[("docProps/core.xml", &b)], true);
         assert_eq!(achados("a.docx", &v), autores(&["Ana Exemplo"]));
     }
     let latin = so_core().replace("UTF-8", "ISO-8859-1");
@@ -499,16 +500,14 @@ fn png(autor: &str) -> Vec<u8> {
 
 #[test]
 fn imagens_dentro_do_documento_sao_lidas() {
-    let base: (&str, &[u8]) = ("[Content_Types].xml", b"<Types/>");
     let imagens = [
         ("word/media/a.png", png("Um")),
         ("xl/media/b.PNG", png("Dois")),
         ("ppt/media/c.png", png("Três")),
         ("docProps/thumbnail.png", png("Quatro")),
     ];
-    let mut entradas = vec![base];
-    entradas.extend(imagens.iter().map(|(n, b)| (*n, b.as_slice())));
-    let v = pacote_com(&entradas, true);
+    let entradas: Vec<(&str, &[u8])> = imagens.iter().map(|(n, b)| (*n, b.as_slice())).collect();
+    let v = ooxml_bytes(&entradas, true);
     assert_eq!(
         achados("a.docx", &v),
         autores(&["Um", "Dois", "Três", "Quatro"])
@@ -528,9 +527,8 @@ fn imagens_dentro_do_documento_sao_lidas() {
     // Imagem quebrada marca o documento, sem apagar o resto. Documento e objeto dentro do
     // documento não são abertos.
     let dentro = ooxml(&[("docProps/core.xml", &so_core())]);
-    let v = pacote_com(
+    let v = ooxml_bytes(
         &[
-            base,
             ("word/media/a.png", &p),
             ("word/media/b.png", b"isto nao e png"),
             ("word/media/c.docx", &dentro),
@@ -550,9 +548,8 @@ fn audio_embutido_nao_apaga_autor_do_documento() {
     use comum::midia::{pai, texto_udta, video};
     let musica = video(&[pai(b"udta", &[texto_udta(b"\xA9ART", "Ana Exemplo")])]);
     let c = so_core();
-    let v = pacote_com(
+    let v = ooxml_bytes(
         &[
-            ("[Content_Types].xml", b"<Types/>"),
             ("ppt/media/a.m4a", &musica),
             ("docProps/core.xml", c.as_bytes()),
         ],
@@ -618,10 +615,11 @@ fn rodar(r: &RepoTeste) -> SaidaValidador {
 
 #[test]
 fn propriedades_declaradas_e_ausentes_nao_passam_em_silencio() {
-    let rels = "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
-        <Relationship Id=\"r1\" Type=\"a/metadata/core-properties\" Target=\"meta/nucleo.xml\"/>\
-        </Relationships>";
-    let v = ooxml(&[("_rels/.rels", rels)]);
+    let rels = relacoes(&format!(
+        "{}<Relationship Id=\"r1\" Type=\"a/metadata/core-properties\" Target=\"meta/nucleo.xml\"/>",
+        rel_principal("word/document.xml")
+    ));
+    let v = ooxml(&[("_rels/.rels", &rels)]);
     assert_eq!(lido("a.docx", &v), Err(Falha::Malformado));
 }
 
@@ -631,14 +629,320 @@ fn valor_enorme_cheio_de_caminhos_nao_custa_tempo_quadratico() {
     let unix = ["/ho", "me/joao "].concat();
     let valor = janela.repeat(200_000) + &unix.repeat(200_000);
     let custom = format!("<Properties><v>{valor}</v></Properties>");
-    let v = pacote_com(
-        &[
-            ("[Content_Types].xml", b"<Types/>"),
-            ("docProps/custom.xml", custom.as_bytes()),
-        ],
-        false,
-    );
+    let v = ooxml_bytes(&[("docProps/custom.xml", custom.as_bytes())], false);
     let inicio = std::time::Instant::now();
     assert_eq!(lido("a.docx", &v).unwrap().len(), 2);
     assert!(inicio.elapsed().as_secs() < 20, "{:?}", inicio.elapsed());
+}
+
+#[test]
+fn campos_do_office_fora_das_propriedades() {
+    let janela = ["C:\\Us", "ers\\maria"].concat();
+    let casa = caminho_unix();
+    let workbook = format!(
+        "<workbook xmlns=\"{NS_S}\" xmlns:mc=\"http://schemas.openxmlformats.org/markup-compatibility/2006\" \
+         xmlns:x15ac=\"http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac\">\
+         <fileSharing userName=\"Um\"/><mc:AlternateContent><mc:Choice Requires=\"x15\">\
+         <x15ac:absPath url=\"{janela}\\Documents\\\"/></mc:Choice></mc:AlternateContent></workbook>"
+    );
+    let v = ooxml(&[("xl/workbook.xml", &workbook)]);
+    assert_eq!(
+        achados("a.xlsx", &v),
+        vec![(Tipo::Autor, "Um".into()), (Tipo::Caminho, janela.clone())]
+    );
+
+    let pivot = format!("<pivotCacheDefinition xmlns=\"{NS_S}\" refreshedBy=\"Dois\"/>");
+    let v = ooxml(&[("xl/pivotCache/pivotCacheDefinition1.xml", &pivot)]);
+    assert_eq!(achados("a.xlsx", &v), autores(&["Dois"]));
+
+    for atributos in [
+        format!("<connection sourceFile=\"{casa}/a.accdb\"/>"),
+        format!("<connection odcFile=\"{casa}/a.odc\"/>"),
+        format!("<connection><dbPr connection=\"Data Source={casa}/a.db;\"/></connection>"),
+    ] {
+        let x = format!("<connections xmlns=\"{NS_S}\">{atributos}</connections>");
+        let v = ooxml(&[("xl/connections.xml", &x)]);
+        assert_eq!(
+            achados("a.xlsx", &v),
+            vec![(Tipo::Caminho, casa.clone())],
+            "{atributos}"
+        );
+    }
+
+    let mudancas = "<pc:chgInfo xmlns:pc=\"http://schemas.microsoft.com/office/powerpoint/2013/main/command\">\
+         <pc:docChgLst><pc:chgData name=\"Três\" userId=\"x\"/></pc:docChgLst></pc:chgInfo>";
+    let autor = parte(NS_P, "<n:cmAuthor name=\"Quatro\"/>");
+    let autor_2018 = parte(
+        "http://schemas.microsoft.com/office/powerpoint/2018/8/main",
+        "<n:author name=\"Cinco\"/>",
+    );
+    let v = ooxml(&[
+        ("ppt/changesInfos/changesInfo1.xml", mudancas),
+        ("ppt/commentAuthors2.xml", &autor),
+        ("ppt/authors1.xml", &autor_2018),
+    ]);
+    assert_eq!(achados("a.pptx", &v), autores(&["Três", "Quatro", "Cinco"]));
+}
+
+#[test]
+fn texto_alternativo_das_imagens() {
+    let casa = caminho_unix();
+    for (nome, pasta) in [
+        ("a.docx", "word/document.xml"),
+        ("a.pptx", "ppt/slides/slide1.xml"),
+        ("a.pptx", "ppt/notesSlides/notesSlide1.xml"),
+        ("a.xlsx", "xl/drawings/drawing1.xml"),
+    ] {
+        for elemento in ["docPr", "cNvPr"] {
+            for atributo in ["descr", "title"] {
+                let x = format!("<a><{elemento} {atributo}=\"{casa}/foto.png\"/></a>");
+                let v = ooxml(&[(pasta, &x)]);
+                assert_eq!(
+                    achados(nome, &v),
+                    vec![(Tipo::Caminho, casa.clone())],
+                    "{pasta} {elemento} {atributo}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_parte_principal_tem_de_estar_numa_pasta_conhecida() {
+    let c = so_core();
+    let com = |rels: &str| {
+        parcial(
+            "a.docx",
+            &ooxml(&[("_rels/.rels", rels), ("docProps/core.xml", &c)]),
+        )
+    };
+    let recusado = (autores(&["Ana Exemplo"]), Some(Falha::NaoSuportado));
+    assert_eq!(com(&relacoes("")), recusado);
+    assert_eq!(
+        com(&relacoes(&rel_principal("outro/document.xml"))),
+        recusado
+    );
+    assert_eq!(com(&relacoes(&rel_principal("word/../x/d.xml"))), recusado);
+    let sem_rels = pacote_com(
+        &[
+            ("[Content_Types].xml", b"<Types/>"),
+            ("docProps/core.xml", c.as_bytes()),
+        ],
+        true,
+    );
+    assert_eq!(parcial("a.docx", &sem_rels), recusado);
+    let lido_bem = (autores(&["Ana Exemplo"]), None);
+    for alvo in ["/word/document.xml", "./x/../xl/workbook.xml", "ppt\\p.xml"] {
+        assert_eq!(com(&relacoes(&rel_principal(alvo))), lido_bem, "{alvo}");
+    }
+    let estrito = relacoes(
+        "<Relationship Type=\"http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument\" \
+         Target=\"word/document.xml\"/>\
+         <Relationship Type=\"http://purl.oclc.org/ooxml/officeDocument/relationships/extendedProperties\" \
+         Target=\"./meta/x/../app.xml\"/>",
+    );
+    let v = ooxml(&[
+        ("_rels/.rels", &estrito),
+        ("meta/app.xml", &app("Firma", "")),
+    ]);
+    assert_eq!(achados("a.docx", &v), autores(&["Firma"]));
+}
+
+#[test]
+fn limites_nao_escondem_o_autor() {
+    let autor = parte(NS_P, "<n:cmAuthor name=\"Ana Exemplo\"/>");
+    let nomes: Vec<String> = (0..1_001)
+        .map(|i| format!("ppt/slides/_rels/slide{i}.xml.rels"))
+        .collect();
+    let mut partes: Vec<(&str, &[u8])> = nomes.iter().map(|n| (n.as_str(), &b"<a/>"[..])).collect();
+    let desenho = png("Bruno Exemplo");
+    partes.push(("ppt/media/a.png", &desenho));
+    partes.push(("ppt/commentAuthors.xml", autor.as_bytes()));
+    assert_eq!(
+        parcial("a.pptx", &ooxml_bytes(&partes, true)),
+        (
+            autores(&["Ana Exemplo", "Bruno Exemplo"]),
+            Some(Falha::NaoSuportado)
+        )
+    );
+}
+
+#[test]
+fn custo_de_prefixos_em_vigor_e_recusado() {
+    let declarar = |de: usize, ate: usize| -> String {
+        (de..ate).map(|i| format!(" xmlns:p{i}=\"u{i}\"")).collect()
+    };
+    // 250 prefixos em vigor, em dois elementos para não passar do teto de atributos.
+    let com = |filhos: usize| {
+        format!(
+            "<a{}><a{}>{}</a></a>",
+            declarar(0, 125),
+            declarar(125, 250),
+            "<p249:a/>".repeat(filhos)
+        )
+    };
+    let c = so_core();
+    let documento = |x: &str| {
+        ooxml_bytes(
+            &[
+                ("word/document.xml", x.as_bytes()),
+                ("docProps/core.xml", c.as_bytes()),
+            ],
+            false,
+        )
+    };
+    assert_eq!(
+        parcial("a.docx", &documento(&com(900_000))),
+        (autores(&["Ana Exemplo"]), None)
+    );
+    assert_eq!(
+        parcial("a.docx", &documento(&com(1_200_000))),
+        (autores(&["Ana Exemplo"]), Some(Falha::NaoSuportado))
+    );
+    // O mesmo para atributos repetidos a conferir, sem namespace nenhum.
+    let atributos: String = (0..128).map(|i| format!(" a{i}=\"\"")).collect();
+    let muitos = format!("<a>{}</a>", format!("<b{atributos}/>").repeat(16_000));
+    let meio = format!("<a>{}</a>", format!("<b{atributos}/>").repeat(8_000));
+    let dois = |x: &str| {
+        ooxml_bytes(
+            &[("word/a.xml", x.as_bytes()), ("word/b.xml", x.as_bytes())],
+            false,
+        )
+    };
+    assert_eq!(lido("a.docx", &dois(&meio)), Ok(Vec::new()));
+    assert_eq!(lido("a.docx", &dois(&muitos)), Err(Falha::NaoSuportado));
+    // Prefixo comprido encarece cada comparação.
+    let longo = format!("<a xmlns:{}=\"u\"/>", "p".repeat(100));
+    let v = ooxml(&[("word/document.xml", &longo)]);
+    assert_eq!(lido("a.docx", &v), Err(Falha::NaoSuportado));
+}
+
+#[test]
+fn nos_e_atributos_tem_teto_no_documento_inteiro() {
+    let tres = |xml: &str| {
+        ooxml_bytes(
+            &[
+                ("word/a.xml", xml.as_bytes()),
+                ("word/b.xml", xml.as_bytes()),
+                ("word/c.xml", xml.as_bytes()),
+            ],
+            false,
+        )
+    };
+    let nos = format!("<a>{}</a>", "<b/>".repeat(1_500_000));
+    assert_eq!(lido("a.docx", &tres(&nos)), Err(Falha::NaoSuportado));
+    let atributos = format!("<a>{}</a>", "<b c='' d='' e='' f='' g=''/>".repeat(300_000));
+    assert_eq!(lido("a.docx", &tres(&atributos)), Err(Falha::NaoSuportado));
+}
+
+/// Diretório falso dentro do comentário do ZIP, com um byte sobrando: o crate `zip` escolhe ele, e o
+/// leitor do diretório, o verdadeiro.
+fn com_diretorio_falso(verdadeiro: Vec<u8>, falso: &[u8]) -> Vec<u8> {
+    let mut v = verdadeiro;
+    let n = v.len();
+    v[n - 2..].copy_from_slice(&((falso.len() + 1) as u16).to_le_bytes());
+    v.extend(falso);
+    v.push(0);
+    v
+}
+
+#[test]
+fn diretorio_falso_no_comentario_e_malformado() {
+    let rels = relacoes(&rel_principal("word/document.xml"));
+    let montar = |autor: &str| {
+        let c = core(autor, "");
+        zip_manual(&[
+            ("[Content_Types].xml", b"<Types/>", Vec::new()),
+            ("_rels/.rels", rels.as_bytes(), Vec::new()),
+            ("docProps/core.xml", c.as_bytes(), Vec::new()),
+        ])
+    };
+    assert_eq!(achados("a.docx", &montar("Ana")), autores(&["Ana"]));
+    let v = com_diretorio_falso(montar("Ana"), &montar(""));
+    assert_eq!(lido("a.docx", &v), Err(Falha::Malformado));
+}
+
+#[test]
+fn nome_trocado_pelo_campo_extra_e_malformado() {
+    let rels = relacoes(&rel_principal("word/document.xml"));
+    let c = so_core();
+    // Campo 0x7075 (Unicode Path): versão, CRC do nome original e o nome novo.
+    let mut crc = flate2::Crc::new();
+    crc.update(b"docProps/core.xml");
+    let novo = b"docProps/outro.bin";
+    let mut extra = 0x7075u16.to_le_bytes().to_vec();
+    extra.extend((5 + novo.len() as u16).to_le_bytes());
+    extra.push(1);
+    extra.extend(crc.sum().to_le_bytes());
+    extra.extend(novo);
+    let v = zip_manual(&[
+        ("[Content_Types].xml", b"<Types/>", Vec::new()),
+        ("_rels/.rels", rels.as_bytes(), Vec::new()),
+        ("docProps/core.xml", c.as_bytes(), extra),
+    ]);
+    assert_eq!(lido("a.docx", &v), Err(Falha::Malformado));
+}
+
+#[test]
+fn content_xml_do_opendocument_passa_de_32_mib() {
+    let conteudo = odf_xml(&format!(
+        "<office:annotation><dc:creator>Ana</dc:creator></office:annotation><!--{}-->",
+        " ".repeat(40 << 20)
+    ));
+    let v = pacote_com(&[("content.xml", conteudo.as_bytes())], false);
+    assert_eq!(achados("a.ods", &v), autores(&["Ana"]));
+    let v = pacote_com(
+        &[
+            ("styles.xml", conteudo.as_bytes()),
+            ("content.xml", b"<a/>"),
+        ],
+        false,
+    );
+    assert_eq!(lido("a.ods", &v), Err(Falha::NaoSuportado));
+}
+
+#[test]
+fn busca_de_caminhos_e_atributos_por_elemento_tem_teto() {
+    let valor = format!("<a><v>{}{}</v></a>", caminho_unix(), " x".repeat(5 << 20));
+    let c = so_core();
+    let v = ooxml_bytes(
+        &[
+            ("docProps/a.xml", valor.as_bytes()),
+            ("docProps/b.xml", valor.as_bytes()),
+            ("docProps/core.xml", c.as_bytes()),
+        ],
+        false,
+    );
+    let (achados, falha) = parcial("a.docx", &v);
+    assert_eq!(falha, Some(Falha::NaoSuportado));
+    assert_eq!(
+        achados,
+        [
+            autores(&["Ana Exemplo"]),
+            vec![(Tipo::Caminho, caminho_unix())]
+        ]
+        .concat()
+    );
+    let atributos: String = (0..129).map(|i| format!(" a{i}=\"\"")).collect();
+    let v = ooxml(&[("word/document.xml", &format!("<a{atributos}/>"))]);
+    assert_eq!(lido("a.docx", &v), Err(Falha::NaoSuportado));
+}
+
+#[test]
+fn muitos_pdfs_pequenos_com_referencias_esbarram_no_teto_de_trabalho() {
+    // Cada referência indireta custa uma expressão nova, por menor que o PDF seja.
+    let pdf: String = std::iter::once("%PDF-1.7\n".to_string())
+        .chain((1..=16).map(|i| format!("/Author {i} 0 R\n{i} 0 obj (a)\n")))
+        .collect();
+    let com = |n: usize| {
+        let nomes: Vec<String> = (0..n).map(|i| format!("word/media/{i}.pdf")).collect();
+        let partes: Vec<(&str, &[u8])> =
+            nomes.iter().map(|n| (n.as_str(), pdf.as_bytes())).collect();
+        ooxml_bytes(&partes, true)
+    };
+    assert_eq!(parcial("a.docx", &com(3)), (autores(&["a"]), None));
+    assert_eq!(
+        parcial("a.docx", &com(200)),
+        (autores(&["a"]), Some(Falha::NaoSuportado))
+    );
 }
