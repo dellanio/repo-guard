@@ -2680,3 +2680,143 @@ fn recusa_por_sso_pede_a_autorizacao_sem_repetir_o_texto() {
         r.nv_motivos()
     );
 }
+
+// ---- Download de logs do Actions ----
+
+use repoguard::conectores::github::http::{
+    ErroDownload, RespostaDownload, destino_permitido, e_host_de_log, seguir_um_redirecionamento,
+};
+
+#[test]
+fn host_de_log_so_no_formato_exato() {
+    assert!(e_host_de_log(
+        "https://productionresultssa12.blob.core.windows.net/x?sig=1"
+    ));
+    assert!(e_host_de_log(
+        "https://productionresultssa0.blob.core.windows.net"
+    ));
+    for ruim in [
+        "http://productionresultssa12.blob.core.windows.net/x",
+        "https://productionresultssa.blob.core.windows.net/x",
+        "https://productionresultssa12a.blob.core.windows.net/x",
+        "https://productionresultssa12.blob.core.windows.net.mal.com/x",
+        "https://xproductionresultssa1.blob.core.windows.net/x",
+        "https://usuario@productionresultssa12.blob.core.windows.net/x",
+        "https://productionresultssa12.blob.core.windows.net:443/x",
+        "https://productionresultssa12.blob.core.windows.net\\@mal.com/x",
+        "https://mal.com/productionresultssa12.blob.core.windows.net",
+        "https://outraconta.blob.core.windows.net/x",
+        "https://objects.githubusercontent.com/x",
+        "",
+    ] {
+        assert!(!e_host_de_log(ruim), "{ruim:?}");
+    }
+    // O host de asset e o de log não se confundem.
+    assert!(!destino_permitido(
+        "https://productionresultssa12.blob.core.windows.net/x"
+    ));
+}
+
+type Pedidos = Vec<(String, Option<String>)>;
+
+/// Roda o redirecionamento contra respostas em ordem e devolve cada URL pedida com o token que foi junto.
+fn redirecionar(respostas: Vec<(u16, Option<&str>, bool)>) -> (Result<u16, ErroDownload>, Pedidos) {
+    let token = Token::novo(TOKEN_FALSO).unwrap();
+    let mut pedidos = Vec::new();
+    let mut fila = respostas.into_iter();
+    let r = seguir_um_redirecionamento(
+        "https://api.github.com/repos/o/r/actions/jobs/1/logs",
+        Some(&token),
+        e_host_de_log,
+        &mut |url, t| {
+            pedidos.push((url.to_string(), t.map(|t| t.valor().to_string())));
+            let (status, destino, limite_esgotado) = fila.next().expect("pedido a mais");
+            Ok(RespostaDownload {
+                status,
+                destino: destino.map(str::to_string),
+                limite_esgotado,
+                corpo: status,
+            })
+        },
+    );
+    (r, pedidos)
+}
+
+const DESTINO_DE_LOG: &str = "https://productionresultssa1.blob.core.windows.net/l?sig=segredo";
+
+#[test]
+fn token_nao_segue_o_redirecionamento() {
+    let (r, pedidos) = redirecionar(vec![(302, Some(DESTINO_DE_LOG), false), (200, None, false)]);
+    assert_eq!(r, Ok(200));
+    assert_eq!(
+        pedidos,
+        vec![
+            (
+                "https://api.github.com/repos/o/r/actions/jobs/1/logs".to_string(),
+                Some(TOKEN_FALSO.to_string())
+            ),
+            (DESTINO_DE_LOG.to_string(), None),
+        ]
+    );
+}
+
+#[test]
+fn segundo_redirecionamento_e_host_estranho_sao_recusados() {
+    let (r, pedidos) = redirecionar(vec![
+        (302, Some(DESTINO_DE_LOG), false),
+        (302, Some(DESTINO_DE_LOG), false),
+    ]);
+    assert_eq!(r, Err(ErroDownload::Status(302)));
+    assert_eq!(pedidos.len(), 2);
+
+    for destino in [Some("https://mal.example/l"), None] {
+        let (r, pedidos) = redirecionar(vec![(302, destino, false)]);
+        assert_eq!(r, Err(ErroDownload::Redirecionamento), "{destino:?}");
+        assert_eq!(pedidos.len(), 1, "o destino recusado não é pedido");
+    }
+}
+
+#[test]
+fn limite_de_taxa_do_download_tem_erro_proprio() {
+    for (status, esgotado, esperado) in [
+        (429, false, ErroDownload::Limite(429)),
+        (403, true, ErroDownload::Limite(403)),
+        (403, false, ErroDownload::Status(403)),
+        (410, false, ErroDownload::Status(410)),
+        // Uma resposta boa com o último pedido da janela não é limite.
+        (404, true, ErroDownload::Status(404)),
+    ] {
+        let (r, _) = redirecionar(vec![(status, None, esgotado)]);
+        assert_eq!(r, Err(esperado), "{status} {esgotado}");
+    }
+}
+
+#[test]
+fn paginar_ate_respeita_o_teto() {
+    let base = "https://api.github.com";
+    let mut c = ClienteFalso::default();
+    for p in 1..=102u32 {
+        let caminho = if p == 1 {
+            "/l?per_page=100".to_string()
+        } else {
+            format!("/l?per_page=100&page={p}")
+        };
+        let link = format!(r#"<{base}/l?per_page=100&page={}>; rel="next""#, p + 1);
+        c = c.com_resposta(&caminho, pagina(serde_json::json!([p]), Some(link)));
+    }
+    let api = Api::new(&c, None);
+    let itens = |l: Lista| match l {
+        Lista::Itens { itens, truncada } => (itens.len(), truncada),
+        Lista::Recusada(l) => panic!("recusada: {}", l.status),
+    };
+    assert_eq!(
+        itens(api.paginar_ate("/l?per_page=100", None, 100).unwrap()),
+        (100, true)
+    );
+    assert_eq!(c.pedidos().len(), 100);
+    assert_eq!(
+        itens(api.paginar("/l?per_page=100", None).unwrap()),
+        (MAX_PAGINAS, true)
+    );
+    assert_eq!(MAX_PAGINAS, 10);
+}

@@ -252,7 +252,9 @@ pub fn motivo_do_download(e: ErroDownload, limite_mib: u64) -> Msg {
         ErroDownload::Rede(ErroHttp::Conexao) => {
             msg::android_artifact_download_failed("network error")
         }
-        ErroDownload::Status(s) => msg::android_artifact_download_failed(format!("HTTP {s}")),
+        ErroDownload::Status(s) | ErroDownload::Limite(s) => {
+            msg::android_artifact_download_failed(format!("HTTP {s}"))
+        }
         ErroDownload::Redirecionamento => {
             msg::android_artifact_download_failed("redirect outside GitHub download hosts")
         }
