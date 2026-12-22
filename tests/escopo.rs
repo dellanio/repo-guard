@@ -2,9 +2,10 @@ mod comum;
 
 use comum::{Isolamento, RepoTeste, git_em};
 use repoguard::escopo::{
-    BlobIntroduzido, Escopo, EstadoHistorico, Historico, LIMITE_BLOB_BYTES, montar_escopo,
+    BlobIntroduzido, Escopo, EstadoHistorico, Historico, LIMITE_BLOB_BYTES, LimiteArvores,
+    montar_escopo, montar_escopo_com_limite,
 };
-use repoguard::i18n::Idioma;
+use repoguard::i18n::{Idioma, msg};
 use repoguard::modelo::Texto;
 use repoguard::padroes_proibidos::nunca_ignoravel;
 use std::fs;
@@ -1146,4 +1147,94 @@ fn clone_raso_lista_o_preparado_que_nao_foi_avaliado() {
         "{:?}",
         e.fora
     );
+}
+
+// ---- bomba de árvores ----
+
+/// Cria `refs/heads/bomba`: `niveis` árvores, cada uma com 10 entradas iguais apontando para a anterior.
+fn bomba(r: &RepoTeste, niveis: usize) -> String {
+    let mut id = r.git_entrada(&["hash-object", "-w", "--stdin"], b"folha");
+    let mut tipo = ("100644", "blob");
+    for _ in 0..niveis {
+        let linhas: String = (0..10)
+            .map(|i| format!("{} {} {id}\te{i}\n", tipo.0, tipo.1))
+            .collect();
+        id = r.git_entrada(&["mktree"], linhas.as_bytes());
+        tipo = ("040000", "tree");
+    }
+    id
+}
+
+fn limite_de_teste() -> LimiteArvores {
+    LimiteArvores {
+        entradas: 1_000,
+        bytes: 1 << 30,
+        profundidade: 64,
+    }
+}
+
+#[test]
+fn bomba_de_arvores_vira_historico_nao_verificado() {
+    let r = RepoTeste::novo();
+    let arvore = bomba(&r, 4);
+    let commit = r.git(&["commit-tree", &arvore, "-m", "bomba"]);
+    r.git(&["update-ref", "refs/heads/bomba", &commit]);
+    let e = montar_escopo_com_limite(r.caminho(), &[], limite_de_teste()).unwrap();
+    let h = historico(&e);
+    let erro = h.caminhos_historicos().unwrap_err();
+    assert_eq!(erro, msg::history_tree_limit());
+    assert_eq!(
+        h.blobs_introduzidos(&mut |_| ControlFlow::Continue(()))
+            .unwrap_err(),
+        msg::history_tree_limit()
+    );
+    assert!(e.fora.iter().any(|f| f.motivo == msg::history_tree_limit()));
+}
+
+#[test]
+fn bomba_de_arvores_com_ignorados_nao_derruba_a_varredura() {
+    let r = RepoTeste::novo();
+    let arvore = bomba(&r, 4);
+    let commit = r.git(&["commit-tree", &arvore, "-m", "bomba"]);
+    r.git(&["update-ref", "refs/heads/bomba", &commit]);
+    let globs = ["x/**".to_string()];
+    let e = montar_escopo_com_limite(r.caminho(), &globs, limite_de_teste()).unwrap();
+    assert!(e.fora.iter().any(|f| f.motivo == msg::history_tree_limit()));
+}
+
+#[test]
+fn limites_de_bytes_e_profundidade_das_arvores() {
+    let r = RepoTeste::novo();
+    r.escrever("um/dois/tres/quatro.txt", "x");
+    r.commit("base");
+    for limite in [
+        LimiteArvores {
+            entradas: 1_000,
+            bytes: 100,
+            profundidade: 64,
+        },
+        LimiteArvores {
+            entradas: 1_000,
+            bytes: 1 << 30,
+            profundidade: 2,
+        },
+    ] {
+        let e = montar_escopo_com_limite(r.caminho(), &[], limite).unwrap();
+        assert!(historico(&e).caminhos_historicos().is_err(), "{limite:?}");
+    }
+    let e = sem_ignorados(r.caminho());
+    assert!(historico(&e).caminhos_historicos().is_ok());
+}
+
+#[test]
+fn bomba_de_arvores_nas_notas_vira_nao_verificado() {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "a");
+    r.commit("base");
+    let arvore = bomba(&r, 4);
+    let commit = r.git(&["commit-tree", &arvore, "-m", "notas"]);
+    r.git(&["update-ref", "refs/notes/commits", &commit]);
+    let e = montar_escopo_com_limite(r.caminho(), &[], limite_de_teste()).unwrap();
+    assert_eq!(historico(&e).notas().unwrap_err(), msg::history_tree_limit());
+    assert!(e.fora.iter().any(|f| f.motivo == msg::history_tree_limit()));
 }

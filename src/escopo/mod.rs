@@ -7,7 +7,8 @@
 pub mod historico;
 
 pub use historico::{
-    BlobIntroduzido, CommitInfo, ContagemHistorico, Historico, Nota, ROTULO_INDICE, TagInfo,
+    BlobIntroduzido, CommitInfo, ContagemHistorico, Historico, LimiteArvores, Nota, ROTULO_INDICE,
+    TagInfo,
 };
 
 use crate::i18n::{Msg, msg};
@@ -304,6 +305,16 @@ pub fn descobrir_raiz(pedido: &Path) -> Result<PathBuf, Msg> {
 /// Monta o escopo a partir da pasta pedida. Se ela estiver dentro de um repositório Git, a raiz é a do
 /// repositório (o `pedido` fica registrado). Sem repositório, lista todos os arquivos da pasta.
 pub fn montar_escopo(pedido: &Path, ignorados: &[String]) -> Result<Escopo, Msg> {
+    montar_escopo_com_limite(pedido, ignorados, LimiteArvores::PADRAO)
+}
+
+/// Como `montar_escopo`, com o teto das árvores do histórico escolhido por quem chama (testes).
+#[doc(hidden)]
+pub fn montar_escopo_com_limite(
+    pedido: &Path,
+    ignorados: &[String],
+    limite: LimiteArvores,
+) -> Result<Escopo, Msg> {
     let pedido = std::path::absolute(pedido).map_err(msg::scope_path_invalid)?;
     let meta = fs::metadata(&pedido).map_err(|e| msg::scope_cannot_access(e, pedido.display()))?;
     if !meta.is_dir() {
@@ -312,7 +323,7 @@ pub fn montar_escopo(pedido: &Path, ignorados: &[String]) -> Result<Escopo, Msg>
     let filtro = FiltroIgnorados::novo(ignorados)?;
 
     match gix::discover::upwards(&pedido) {
-        Ok(_) => montar_com_git(pedido, filtro),
+        Ok(_) => montar_com_git(pedido, filtro, limite),
         Err(e) if sem_repositorio(&e) => montar_sem_git(pedido, filtro),
         Err(e) => Err(msg::scope_git_open_failed(e)),
     }
@@ -357,7 +368,11 @@ fn opcoes_de_abertura(mut opcoes: gix::open::Options) -> gix::open::Options {
     opcoes.config_overrides(["core.useReplaceRefs=false"])
 }
 
-fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, Msg> {
+fn montar_com_git(
+    pedido: PathBuf,
+    filtro: FiltroIgnorados,
+    limite: LimiteArvores,
+) -> Result<Escopo, Msg> {
     let seguro = abrir_repositorio(&pedido)?;
     let repo = seguro.to_thread_local();
     let raiz = match repo.workdir() {
@@ -472,7 +487,8 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, Ms
         }
         EstadoHistorico::Raso
     } else {
-        EstadoHistorico::Completo(Historico::novo(seguro, filtro.clone(), preparados)?)
+        let h = Historico::novo(seguro, filtro.clone(), preparados, limite)?;
+        EstadoHistorico::Completo(h)
     };
 
     let mut casados = vec![BTreeSet::new(); filtro.globs.len()];
@@ -481,7 +497,13 @@ fn montar_com_git(pedido: PathBuf, filtro: FiltroIgnorados) -> Result<Escopo, Ms
     if !filtro.vazio()
         && let EstadoHistorico::Completo(h) = &historico
     {
-        for caminho in h.caminhos_brutos()? {
+        let caminhos = match h.caminhos_brutos() {
+            Ok(c) => Some(c),
+            // A lacuna já está em `h.fora()`.
+            Err(e) if e == msg::history_tree_limit() => None,
+            Err(e) => return Err(e),
+        };
+        for caminho in caminhos.into_iter().flatten() {
             for i in filtro.casados(caminho) {
                 casados[i].insert(caminho.clone());
             }

@@ -53,6 +53,7 @@ history.fix_shallow: "使用 fetch-depth: 0（或 git fetch --unshallow）"
 history.no_git: "文件夹不在 Git 中：未评估历史记录"
 history.fix_no_git: "请在 Git 仓库内运行，以评估历史记录"
 history.fix_cause: "请修复所示原因后重新运行"
+history.tree_limit: "历史记录过大，无法遍历（树炸弹或超过安全上限）：未评估历史记录"
 
 validator.whole: "整个校验器"
 validator.not_applicable: "不适用"

@@ -61,6 +61,7 @@ history.fix_shallow: "use fetch-depth: 0 (or git fetch --unshallow)"
 history.no_git: "folder without Git: history was not evaluated"
 history.fix_no_git: "run inside a Git repository to evaluate history"
 history.fix_cause: "fix the cause shown and run again"
+history.tree_limit: "history too large to walk (tree bomb or past the safety limit): history not evaluated"
 
 # The validator runner.
 validator.whole: "whole validator"

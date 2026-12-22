@@ -56,6 +56,7 @@ history.fix_shallow: "use fetch-depth: 0 (o git fetch --unshallow)"
 history.no_git: "carpeta sin Git: el historial no se evaluó"
 history.fix_no_git: "ejecute dentro de un repositorio Git para evaluar el historial"
 history.fix_cause: "corrija la causa indicada y ejecute de nuevo"
+history.tree_limit: "historial demasiado grande para recorrer (bomba de árboles o por encima del límite de seguridad): historial no evaluado"
 
 validator.whole: "validador completo"
 validator.not_applicable: "no aplicable"
