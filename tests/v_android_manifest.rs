@@ -575,3 +575,36 @@ fn deep_link_so_com_todos_os_filtros_legitimos() {
     assert!(e.iter().any(|x| x.contains("`.DeepPlusPay`")), "{e:?}");
     assert!(e.iter().any(|x| x.contains("`.BrowsableNoView`")), "{e:?}");
 }
+
+/// Só `test`, `androidTest`, `testFixtures` e as variantes `test<Nome>` são conjuntos de teste: um sabor
+/// que apenas começa com "test" é entregue.
+#[test]
+fn sabor_que_comeca_com_test_nao_e_teste() {
+    let o = manifesto("", "android:debuggable=\"true\"", "");
+    let lim = manifesto("", APP_LIMPO, "");
+    let g = gradle("34");
+    let rodar_em = |conjunto: &str| {
+        let c = format!("app/src/{conjunto}/AndroidManifest.xml");
+        rodar(&[(MAIN, &lim), (&c, &o), (GRADLE, &g), (NSC, NSC_LIMPO)])
+    };
+    for entregue in ["testnet", "test-app", "testing", "androidTesting"] {
+        let s = rodar_em(entregue);
+        assert_eq!(
+            regras(&s, "android-manifest.debuggable").len(),
+            1,
+            "{entregue}: {:?}",
+            s.criticas
+        );
+    }
+    for teste in [
+        "test",
+        "testFree",
+        "androidTest",
+        "androidTestFree",
+        "testFixtures",
+        "testFixturesFree",
+    ] {
+        let s = rodar_em(teste);
+        assert!(s.criticas.is_empty(), "{teste}: {:?}", s.criticas);
+    }
+}

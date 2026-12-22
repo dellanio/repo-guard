@@ -128,12 +128,16 @@ pub fn conjunto(caminho: &str) -> Option<&str> {
     seg.windows(3).find(|w| w[0] == "src").map(|w| w[1])
 }
 
-/// `true` para conjunto de debug (`debug`, `<sabor>Debug`) ou de teste (`test*`, `androidTest*`).
+/// `true` para conjunto de debug (`debug`, `<sabor>Debug`) ou de teste (`test`, `androidTest`, `testFixtures` e as
+/// variantes `test<Nome>`); um sabor que só começa com "test" (`testnet`) é entregue.
 pub fn conjunto_nao_entregue(nome: &str) -> bool {
     nome == "debug"
         || nome.ends_with("Debug")
-        || nome.starts_with("test")
-        || nome.starts_with("androidTest")
+        // `testFixtures` e `testFixtures<Nome>` caem no `test<Nome>`.
+        || ["test", "androidTest"].iter().any(|p| {
+            nome.strip_prefix(p)
+                .is_some_and(|r| r.is_empty() || r.starts_with(|c: char| c.is_ascii_uppercase()))
+        })
 }
 
 /// `true` se `caminho` está num conjunto de debug ou de teste.
