@@ -17,7 +17,7 @@ use crate::modelo::{
     Visibilidade,
 };
 use crate::validador::{Contexto, SaidaValidador, Validador};
-use formatos::{Achado, Falha, Formato, Tipo, formato, ler, ler_fluxo};
+use formatos::{Achado, Falha, Formato, Tipo, formato, ler, ler_parcial};
 use regex::Regex;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -33,6 +33,9 @@ const LIMITE_POR_REGRA: usize = 200;
 const LIMITE_LEMBRETES: usize = 50;
 /// Maior blob aceito como ponteiro do Git LFS.
 const LIMITE_PONTEIRO: u64 = 1024;
+
+/// O que um leitor achou e, se o arquivo não foi lido inteiro, por quê.
+type Leitura = (Vec<Achado>, Option<Falha>);
 
 pub struct Metadados;
 
@@ -158,9 +161,16 @@ impl Acumulador {
             }
             return;
         }
-        // Defesa extra: um pânico num leitor vira item não lido, não derruba o validador.
-        let lido =
-            catch_unwind(AssertUnwindSafe(|| ler(f, bytes))).unwrap_or(Err(Falha::Malformado));
+        let lido = protegido(|| match f {
+            // Lidos por saltos: o que foi achado antes de uma falha também conta.
+            Formato::Video | Formato::Audio | Formato::Heif => {
+                ler_parcial(f, Cursor::new(bytes), bytes.len() as u64)
+            }
+            _ => match ler(f, bytes) {
+                Ok(achados) => (achados, None),
+                Err(falha) => (Vec::new(), Some(falha)),
+            },
+        });
         self.registrar(caminho, lido, local, o_que);
     }
 
@@ -191,13 +201,11 @@ impl Acumulador {
                 self.ponteiro_sem_conteudo(o_que);
                 return;
             }
-            let lido = catch_unwind(AssertUnwindSafe(|| {
-                ler_fluxo(f, Cursor::new(&bytes), tamanho)
-            }));
+            let lido = protegido(|| ler_parcial(f, Cursor::new(&bytes), tamanho));
             self.lido_da_pasta(caminho, f, tamanho, lido, local);
             return;
         }
-        let lido = catch_unwind(AssertUnwindSafe(|| ler_fluxo(f, &mut arquivo, tamanho)));
+        let lido = protegido(|| ler_parcial(f, &mut arquivo, tamanho));
         self.lido_da_pasta(caminho, f, tamanho, lido, local);
     }
 
@@ -206,35 +214,25 @@ impl Acumulador {
         caminho: &str,
         f: Formato,
         tamanho: u64,
-        lido: std::thread::Result<Result<Vec<Achado>, Falha>>,
+        lido: Leitura,
         local: Local,
     ) {
-        let lido = lido.unwrap_or(Err(Falha::Malformado));
-        if lido.is_ok() {
+        if lido.1.is_none() {
             let mesmos = self.lfs.por_calcular.entry((f, tamanho)).or_default();
             mesmos.push(caminho.to_string());
         }
         self.registrar(caminho, lido, local, caminho.to_string());
     }
 
-    fn registrar(
-        &mut self,
-        caminho: &str,
-        lido: Result<Vec<Achado>, Falha>,
-        local: Local,
-        o_que: String,
-    ) {
-        let achados = match lido {
-            Ok(a) => a,
-            Err(falha) => {
-                let motivo = match falha {
-                    Falha::Malformado => msg::metadata_malformed(),
-                    Falha::NaoSuportado => msg::metadata_unsupported(),
-                };
-                self.nao_lido(o_que, motivo);
-                return;
-            }
-        };
+    fn registrar(&mut self, caminho: &str, lido: Leitura, local: Local, o_que: String) {
+        let (achados, falha) = lido;
+        if let Some(falha) = falha {
+            let motivo = match falha {
+                Falha::Malformado => msg::metadata_malformed(),
+                Falha::NaoSuportado => msg::metadata_unsupported(),
+            };
+            self.nao_lido(o_que, motivo);
+        }
         let na_arvore = local.commit.is_none();
         for a in achados {
             let (regra, tipo) = regra_e_tipo(a.tipo);
@@ -262,6 +260,11 @@ impl Acumulador {
             });
         }
     }
+}
+
+/// Defesa extra: um pânico num leitor vira item não lido, não derruba o validador.
+fn protegido(ler: impl FnOnce() -> Leitura) -> Leitura {
+    catch_unwind(AssertUnwindSafe(ler)).unwrap_or((Vec::new(), Some(Falha::Malformado)))
 }
 
 fn nv_historico(motivo: Msg, como_resolver: Msg) -> NaoVerificado {

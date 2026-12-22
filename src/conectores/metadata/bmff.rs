@@ -5,10 +5,16 @@
 //! Todo tamanho vem do arquivo: é conferido contra a caixa pai e o fim do arquivo, com conta
 //! verificada, antes de qualquer alocação. Estrutura errada é `Falha::Malformado`; limite de
 //! profundidade, de caixas ou de bytes lidos e o que o leitor não sabe abrir é `Falha::NaoSuportado`.
+//!
+//! Nada passa em silêncio: o que pode guardar dado pessoal e o leitor não abre (trilha de telemetria,
+//! `bxml`, caixa desconhecida no `meta`) deixa o arquivo como `NaoSuportado`, mas a leitura segue, e o
+//! que foi achado continua valendo.
 
 use super::formatos::{Coletor, Falha, Tipo, aparar, exif_com_prefixo, xmp};
+use regex::bytes::Regex;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};
+use std::sync::LazyLock;
 
 const PROFUNDIDADE: usize = 8;
 const LIMITE_CAIXAS: u64 = 100_000;
@@ -16,9 +22,19 @@ const LIMITE_LIDO: u64 = 64 << 20;
 /// Soma dos extents do `iloc`: com campos de tamanho zero eles não ocupam bytes no arquivo.
 const LIMITE_EXTENTS: u64 = 100_000;
 
-const UUID_XMP: [u8; 16] = [
-    0xBE, 0x7A, 0xCF, 0xCB, 0x97, 0xA9, 0x42, 0xE8, 0x9C, 0x71, 0x99, 0x94, 0x91, 0xE3, 0xAF, 0xAC,
+/// `uuid` de miniatura e dados de câmera da Canon.
+const UUID_CANON: [u8; 16] = [
+    0x85, 0xc0, 0xb6, 0x87, 0x82, 0x0f, 0x11, 0xe0, 0x81, 0x11, 0xf4, 0xce, 0x46, 0x2b, 0x6a, 0x48,
 ];
+
+/// Elementos `Device` e `Creator` do XML das câmeras Sony (`NonRealTimeMeta`).
+static ELEMENTO_SONY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"<(?:[\w\-]+:)?(Device|Creator)\b([^>]*)>").expect("regex fixa do XML da Sony")
+});
+static ATRIBUTO_SONY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\b(serialNo|modelName|manufacturer|name)\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
+        .expect("regex fixa do XML da Sony")
+});
 
 #[derive(Clone, Copy)]
 struct Caixa {
@@ -42,6 +58,8 @@ struct Leitor<'a, R> {
     lido: u64,
     caixas: u64,
     extents: u64,
+    /// Algo não foi aberto: o arquivo termina como `NaoSuportado`.
+    pendente: bool,
     c: &'a mut Coletor,
 }
 
@@ -69,6 +87,23 @@ fn utf16_be(b: &[u8]) -> Vec<u8> {
         .map(|p| u16::from_be_bytes(*p))
         .collect();
     String::from_utf16_lossy(&unidades).into_bytes()
+}
+
+/// Texto com BOM UTF-16, nas duas ordens, vira UTF-8; o resto passa como está.
+fn texto(b: &[u8]) -> Vec<u8> {
+    match b {
+        [0xFE, 0xFF, resto @ ..] => utf16_be(resto),
+        [0xFF, 0xFE, resto @ ..] => {
+            let unidades: Vec<u16> = resto
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| u16::from_le_bytes(*p))
+                .collect();
+            String::from_utf16_lossy(&unidades).into_bytes()
+        }
+        _ => b.to_vec(),
+    }
 }
 
 /// Latitude ou longitude diferente de zero numa coordenada ISO 6709 (`+27.59+086.56+8850/`). A
@@ -113,7 +148,7 @@ impl<R: Read + Seek> Leitor<'_, R> {
     }
 
     /// Cabeçalho da caixa em `pos`, que tem de caber até `fim` (o fim do pai).
-    fn cabecalho(&mut self, pos: u64, fim: u64) -> Result<Caixa, Falha> {
+    fn cabecalho(&mut self, pos: u64, fim: u64, topo: bool) -> Result<Caixa, Falha> {
         self.caixas += 1;
         if self.caixas > LIMITE_CAIXAS {
             return Err(Falha::NaoSuportado);
@@ -125,7 +160,9 @@ impl<R: Read + Seek> Leitor<'_, R> {
         let h = self.ler_em(pos, 8)?;
         let tipo = [h[4], h[5], h[6], h[7]];
         let (cab, tam) = match num(&h, 0, 4)? {
-            0 => (8, resto),
+            // "Até o fim" só vale no topo, e não para um trecho de zeros com mais conteúdo depois.
+            0 if topo && tipo != [0; 4] => (8, resto),
+            0 => return Err(Falha::Malformado),
             1 => {
                 if resto < 16 {
                     return Err(Falha::Malformado);
@@ -154,7 +191,7 @@ impl<R: Read + Seek> Leitor<'_, R> {
             if cabeca.iter().all(|b| *b == 0) && self.so_zeros(pos, fim)? {
                 break;
             }
-            let c = self.cabecalho(pos, fim)?;
+            let c = self.cabecalho(pos, fim, false)?;
             pos = c.fim;
             v.push(c);
         }
@@ -162,7 +199,7 @@ impl<R: Read + Seek> Leitor<'_, R> {
     }
 
     fn arquivo(&mut self) -> Result<(), Falha> {
-        let (mut ftyp, mut metadados) = (false, false);
+        let mut metadados = false;
         let mut pos = 0;
         while pos < self.tamanho {
             // Sobra curta ou enchimento de zeros só é tolerado depois de lido o `moov` ou o `meta`.
@@ -179,16 +216,18 @@ impl<R: Read + Seek> Leitor<'_, R> {
             {
                 break;
             }
-            let c = self.cabecalho(pos, self.tamanho)?;
-            ftyp |= &c.tipo == b"ftyp";
+            let c = self.cabecalho(pos, self.tamanho, true)?;
             metadados |= matches!(&c.tipo, b"moov" | b"meta");
             self.caixa(c, 1, false)?;
             pos = c.fim;
         }
-        if ftyp || metadados {
-            Ok(())
-        } else {
+        // Sem `moov` nem `meta` (um vídeo cortado, por exemplo) não houve metadado nenhum para ler.
+        if !metadados {
             Err(Falha::Malformado)
+        } else if self.pendente {
+            Err(Falha::NaoSuportado)
+        } else {
+            Ok(())
         }
     }
 
@@ -197,7 +236,8 @@ impl<R: Read + Seek> Leitor<'_, R> {
             return Err(Falha::NaoSuportado);
         }
         match &c.tipo {
-            b"moov" | b"trak" | b"iprp" | b"ipco" | b"udta" => {
+            b"moov" | b"trak" | b"mdia" | b"minf" | b"stbl" | b"moof" | b"traf" | b"meco"
+            | b"iprp" | b"ipco" | b"udta" => {
                 let udta = &c.tipo == b"udta";
                 for f in self.filhas(c.ini, c.fim)? {
                     self.caixa(f, nivel + 1, udta)?;
@@ -206,16 +246,18 @@ impl<R: Read + Seek> Leitor<'_, R> {
             b"meta" => self.meta(c, nivel)?,
             // `moov` comprimido do QuickTime antigo.
             b"cmov" => return Err(Falha::NaoSuportado),
+            b"stsd" => self.stsd(c)?,
             b"uuid" => {
                 if c.fim - c.ini < 16 {
                     return Err(Falha::Malformado);
                 }
-                if self.ler_em(c.ini, 16)? == UUID_XMP {
+                let id = self.ler_em(c.ini, 16)?;
+                if id == UUID_CANON {
+                    self.pendente = true;
+                } else {
+                    // XMP ou de fabricante: o conteúdo é lido como XMP e procurado por caminhos.
                     let d = self.ler_em(c.ini + 16, c.fim - c.ini - 16)?;
                     xmp(self.c, &d);
-                } else if no_udta {
-                    let d = self.conteudo(c)?;
-                    self.c.caminhos(&d);
                 }
             }
             b"XMP_" => {
@@ -229,24 +271,80 @@ impl<R: Read + Seek> Leitor<'_, R> {
         Ok(())
     }
 
-    /// Um valor de metadado, pela etiqueta: o átomo de quatro letras ou o nome da chave do QuickTime.
+    /// Um valor de metadado, pela etiqueta: o átomo de quatro letras ou o nome da chave, que é
+    /// comparado sem diferenciar maiúsculas.
     fn valor(&mut self, etiqueta: &[u8], v: &[u8]) {
-        match etiqueta {
-            b"\xA9xyz" | b"com.apple.quicktime.location.ISO6709" => {
+        let tipo = match etiqueta {
+            b"\xA9xyz" => Some(Tipo::Gps),
+            b"\xA9ART" | b"\xA9aut" => Some(Tipo::Autor),
+            b"\xA9mak" | b"\xA9mod" => Some(Tipo::Aparelho),
+            _ => match etiqueta.to_ascii_lowercase().as_slice() {
+                b"location" => Some(Tipo::Gps),
+                n if n.starts_with(b"location-") || n.ends_with(b".location.iso6709") => {
+                    Some(Tipo::Gps)
+                }
+                b"author"
+                | b"artist"
+                | b"com.apple.quicktime.author"
+                | b"com.apple.quicktime.artist" => Some(Tipo::Autor),
+                b"make"
+                | b"model"
+                | b"com.android.manufacturer"
+                | b"com.android.model"
+                | b"com.apple.quicktime.make"
+                | b"com.apple.quicktime.model" => Some(Tipo::Aparelho),
+                _ => None,
+            },
+        };
+        match tipo {
+            Some(Tipo::Gps) => {
                 if coordenada_iso_nao_nula(v) {
                     self.c.add(Tipo::Gps, aparar(v));
                 }
                 self.c.caminhos(v);
             }
-            b"\xA9ART" | b"\xA9aut" | b"com.apple.quicktime.author" => {
-                self.c.valor(Tipo::Autor, v);
-            }
-            b"\xA9mak"
-            | b"\xA9mod"
-            | b"com.apple.quicktime.make"
-            | b"com.apple.quicktime.model" => self.c.valor(Tipo::Aparelho, v),
-            _ => self.c.caminhos(v),
+            Some(t) => self.c.valor(t, v),
+            None => self.c.caminhos(v),
         }
+    }
+
+    /// Tipos das amostras de uma trilha. A telemetria de câmera (`gpmd` da GoPro, `camm`) traz a
+    /// posição dentro do `mdat`, que o leitor não abre.
+    fn stsd(&mut self, c: Caixa) -> Result<(), Falha> {
+        let d = self.conteudo(c)?;
+        let mut p = 8;
+        for _ in 0..num(&d, 4, 4)? {
+            let n = num(&d, p, 4)? as usize;
+            let tipo = d.get(p + 4..p + 8).ok_or(Falha::Malformado)?;
+            if n < 8 || n > d.len() - p {
+                return Err(Falha::Malformado);
+            }
+            self.pendente |= matches!(tipo, b"gpmd" | b"camm");
+            p += n;
+        }
+        Ok(())
+    }
+
+    /// `xml ` do `meta`: versão e flags, e o texto.
+    fn xml(&mut self, c: Caixa) -> Result<(), Falha> {
+        let d = self.conteudo(c)?;
+        let d = texto(d.get(4..).ok_or(Falha::Malformado)?);
+        xmp(self.c, &d);
+        for elemento in ELEMENTO_SONY.captures_iter(&d) {
+            let criador = &elemento[1] == b"Creator";
+            for a in ATRIBUTO_SONY.captures_iter(&elemento[2]) {
+                let tipo = match &a[1] {
+                    b"name" if criador => Tipo::Autor,
+                    b"serialNo" if !criador => Tipo::Serial,
+                    b"modelName" | b"manufacturer" if !criador => Tipo::Aparelho,
+                    _ => continue,
+                };
+                if let Some(v) = a.get(2).or_else(|| a.get(3)) {
+                    self.c.valor(tipo, v.as_bytes());
+                }
+            }
+        }
+        Ok(())
     }
 
     fn folha_do_udta(&mut self, c: Caixa) -> Result<(), Falha> {
@@ -254,12 +352,20 @@ impl<R: Read + Seek> Leitor<'_, R> {
         if &c.tipo == b"loci" {
             return self.loci(&d);
         }
+        // `auth` do 3GPP: versão, flags, idioma e o nome, em UTF-8 ou UTF-16.
+        if &c.tipo == b"auth" {
+            let nome = texto(d.get(6..).ok_or(Falha::Malformado)?);
+            self.c.valor(Tipo::Autor, &nome);
+            return Ok(());
+        }
         if c.tipo[0] != 0xA9 {
             self.c.caminhos(&d);
             return Ok(());
         }
         // Há quem grave o átomo no desenho do `ilst`, com uma caixa `data`.
-        if d.get(4..8) == Some(b"data") {
+        if d.get(4..8) == Some(b"data")
+            && num(&d, 0, 4).is_ok_and(|n| n >= 8 && n <= d.len() as u64)
+        {
             return self.dados(c, &c.tipo);
         }
         // Desenho clássico: registros de tamanho (16 bits), idioma e texto.
@@ -267,10 +373,7 @@ impl<R: Read + Seek> Leitor<'_, R> {
         while d.len().saturating_sub(p) >= 4 {
             let n = num(&d, p, 2)? as usize;
             let v = d.get(p + 4..p + 4 + n).ok_or(Falha::Malformado)?;
-            match v.strip_prefix(&[0xFE, 0xFF]) {
-                Some(u) => self.valor(&c.tipo, &utf16_be(u)),
-                None => self.valor(&c.tipo, v),
-            }
+            self.valor(&c.tipo, &texto(v));
             p += 4 + n;
         }
         Ok(())
@@ -337,12 +440,19 @@ impl<R: Read + Seek> Leitor<'_, R> {
         if nivel + 1 > PROFUNDIDADE && !filhas.is_empty() {
             return Err(Falha::NaoSuportado);
         }
-        let mut chaves = Vec::new();
+        // Uma segunda tabela poderia esconder o que a primeira declara.
+        let mut vistas = HashSet::new();
+        for f in &filhas {
+            if matches!(&f.tipo, b"keys" | b"iinf" | b"iloc" | b"idat") && !vistas.insert(f.tipo) {
+                return Err(Falha::Malformado);
+            }
+        }
+        let mut chaves = None;
         let mut itens = HashMap::new();
         let mut idat = None;
         for f in &filhas {
             match &f.tipo {
-                b"keys" => chaves = self.keys(*f)?,
+                b"keys" => chaves = Some(self.keys(*f)?),
                 b"iinf" => self.iinf(*f, nivel + 1, &mut itens)?,
                 b"idat" => idat = Some(*f),
                 _ => {}
@@ -351,10 +461,17 @@ impl<R: Read + Seek> Leitor<'_, R> {
         let mut achados = HashSet::new();
         for f in filhas {
             match &f.tipo {
-                b"ilst" => self.ilst(f, nivel + 1, &chaves)?,
+                b"ilst" => self.ilst(f, nivel + 1, chaves.as_deref())?,
                 b"iloc" => self.iloc(f, &itens, idat, &mut achados)?,
+                b"xml " => self.xml(f)?,
                 b"keys" | b"iinf" | b"idat" => {}
-                _ => self.caixa(f, nivel + 1, false)?,
+                b"iprp" | b"ipco" | b"uuid" | b"XMP_" | b"udta" | b"meta" => {
+                    self.caixa(f, nivel + 1, false)?;
+                }
+                b"hdlr" | b"pitm" | b"iref" | b"dinf" | b"ipro" | b"grpl" | b"mhdr" | b"ctry"
+                | b"lang" | b"free" | b"skip" | b"wide" => {}
+                // `bxml` (XML binário) e o que o leitor não conhece.
+                _ => self.pendente = true,
             }
         }
         // Item de metadado sem posição no `iloc`: não foi lido.
@@ -380,20 +497,27 @@ impl<R: Read + Seek> Leitor<'_, R> {
         Ok(v)
     }
 
-    fn ilst(&mut self, c: Caixa, nivel: usize, chaves: &[Vec<u8>]) -> Result<(), Falha> {
+    fn ilst(&mut self, c: Caixa, nivel: usize, chaves: Option<&[Vec<u8>]>) -> Result<(), Falha> {
         let itens = self.filhas(c.ini, c.fim)?;
         // Item (nível + 1) e a caixa `data` dele (nível + 2).
         if !itens.is_empty() && nivel + 2 > PROFUNDIDADE {
             return Err(Falha::NaoSuportado);
         }
         for i in itens {
-            // Com `keys`, o tipo do item é o número da chave, a partir de 1.
-            let chave = (u32::from_be_bytes(i.tipo) as usize)
-                .checked_sub(1)
-                .and_then(|n| chaves.get(n));
-            match chave {
-                Some(k) => self.dados(i, k)?,
-                None => self.dados(i, &i.tipo)?,
+            // Com `keys`, um tipo que não é de quatro letras é o número da chave, a partir de 1.
+            let numerico = !i
+                .tipo
+                .iter()
+                .all(|b| b.is_ascii_graphic() || matches!(b, b' ' | 0xA9));
+            match chaves {
+                Some(chaves) if numerico => {
+                    let chave = (u32::from_be_bytes(i.tipo) as usize)
+                        .checked_sub(1)
+                        .and_then(|n| chaves.get(n))
+                        .ok_or(Falha::Malformado)?;
+                    self.dados(i, chave)?;
+                }
+                _ => self.dados(i, &i.tipo)?,
             }
         }
         Ok(())
@@ -445,7 +569,12 @@ impl<R: Read + Seek> Leitor<'_, R> {
                 b"mime" => {
                     let (_nome, p) = cstr(&d, p);
                     let (mime, p) = cstr(&d, p);
-                    if mime != b"application/rdf+xml" {
+                    // Sem diferenciar maiúsculas e sem os parâmetros (`; charset=...`).
+                    let base = mime.split(|b| *b == b';').next().unwrap_or_default();
+                    let base = base.trim_ascii();
+                    let de_xml: [&[u8]; 3] =
+                        [b"application/rdf+xml", b"application/xml", b"text/xml"];
+                    if !de_xml.iter().any(|m| base.eq_ignore_ascii_case(m)) {
                         continue;
                     }
                     let (codificacao, _) = cstr(&d, p);
@@ -567,6 +696,7 @@ pub(super) fn ler<R: Read + Seek>(c: &mut Coletor, r: R, tamanho: u64) -> Result
         lido: 0,
         caixas: 0,
         extents: 0,
+        pendente: false,
         c,
     }
     .arquivo()

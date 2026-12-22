@@ -654,6 +654,9 @@ fn grupo_metadados() -> Vec<Alvo> {
     pdf.extend(&objetos);
     pdf.extend(b"\nendstream\nendobj\ntrailer\n<< /Info 1 0 R >>\n%%EOF\n");
 
+    let entrada = m::caixa(b"avc1", &[0; 8]);
+    let stsd = m::caixa(b"stsd", &[&[0, 0, 0, 0, 0, 0, 0, 1][..], &entrada].concat());
+    let sony = b"\0\0\0\0<Device modelName=\"a\" serialNo='1'/><Creator name=\"b\"/>";
     let filme = m::video(&[
         m::pai(
             b"udta",
@@ -673,6 +676,15 @@ fn grupo_metadados() -> Vec<Alvo> {
             &[m::meta_chaves(&[("com.apple.quicktime.make", "Teste")])],
         ),
         m::uuid_xmp(XMP),
+        m::pai(
+            b"trak",
+            &[m::pai(
+                b"mdia",
+                &[m::pai(b"minf", &[m::pai(b"stbl", &[stsd])])],
+            )],
+        ),
+        m::meta_iso(&[m::caixa(b"xml ", sony)]),
+        m::pai(b"udta", &[m::caixa(b"auth", b"\0\0\0\0\x15\xC7Jo\0")]),
     ]);
     let mov = [
         m::caixa(b"wide", &[]),

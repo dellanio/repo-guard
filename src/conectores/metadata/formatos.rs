@@ -139,35 +139,56 @@ pub fn ler(formato: Formato, bytes: &[u8]) -> Result<Vec<Achado>, Falha> {
 /// imagens e PDF são lidos inteiros, dentro do limite do formato.
 pub fn ler_fluxo<R: Read + Seek>(
     formato: Formato,
-    mut r: R,
+    r: R,
     tamanho: u64,
 ) -> Result<Vec<Achado>, Falha> {
-    let limite = formato.limite();
-    if tamanho > limite {
-        return Err(Falha::NaoSuportado);
+    match ler_parcial(formato, r, tamanho) {
+        (achados, None) => Ok(achados),
+        (_, Some(falha)) => Err(falha),
+    }
+}
+
+/// Como `ler_fluxo`, mas um vídeo, áudio ou HEIF lido só em parte devolve o que foi achado junto com a
+/// falha.
+pub fn ler_parcial<R: Read + Seek>(
+    formato: Formato,
+    r: R,
+    tamanho: u64,
+) -> (Vec<Achado>, Option<Falha>) {
+    if tamanho > formato.limite() {
+        return (Vec::new(), Some(Falha::NaoSuportado));
     }
     match formato {
-        Formato::Png | Formato::Jpeg | Formato::Webp | Formato::Pdf => {
-            let mut bytes = Vec::new();
-            r.seek(SeekFrom::Start(0))
-                .and_then(|_| r.take(limite + 1).read_to_end(&mut bytes))
-                .map_err(|_| Falha::Malformado)?;
-            if bytes.len() as u64 > limite {
-                return Err(Falha::NaoSuportado);
-            }
-            ler(formato, &bytes)
-        }
+        Formato::Png | Formato::Jpeg | Formato::Webp | Formato::Pdf => match inteiro(formato, r) {
+            Ok(achados) => (achados, None),
+            Err(falha) => (Vec::new(), Some(falha)),
+        },
         Formato::Video | Formato::Audio | Formato::Heif => {
             let mut c = Coletor::default();
-            bmff::ler(&mut c, r, tamanho)?;
+            let falha = bmff::ler(&mut c, r, tamanho).err();
             if formato == Formato::Audio {
                 c.achados
                     .retain(|a| matches!(a.tipo, Tipo::Gps | Tipo::Caminho));
             }
-            Ok(c.achados)
+            (c.achados, falha)
         }
-        Formato::Ooxml | Formato::OpenDocument | Formato::Notebook => Err(Falha::NaoSuportado),
+        Formato::Ooxml | Formato::OpenDocument | Formato::Notebook => {
+            (Vec::new(), Some(Falha::NaoSuportado))
+        }
     }
+}
+
+/// Imagem ou PDF: lê o fluxo todo, até o limite, e passa ao leitor do formato.
+fn inteiro<R: Read + Seek>(formato: Formato, mut r: R) -> Result<Vec<Achado>, Falha> {
+    let limite = formato.limite();
+    let mut bytes = Vec::new();
+    r.seek(SeekFrom::Start(0))
+        .and_then(|_| r.take(limite + 1).read_to_end(&mut bytes))
+        .map_err(|_| Falha::Malformado)?;
+    if bytes.len() as u64 > limite {
+        return Err(Falha::NaoSuportado);
+    }
+    ler(formato, &bytes)
 }
 
 // ---- coletor -------------------------------------------------------------------------------------

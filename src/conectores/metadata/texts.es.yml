@@ -20,7 +20,7 @@ messages:
     other: "{count} imágenes o PDF cuyos metadatos no se pudieron leer"
   metadata.fix_unread_items: "revise los archivos listados como fuera del análisis y mire sus metadatos a mano (por ejemplo con `exiftool`)"
   metadata.malformed: "el archivo no sigue su formato, así que sus metadatos no se pudieron leer"
-  metadata.unsupported: "PDF cifrado, compresión o método desconocido, o archivo demasiado grande o complejo para leerlo"
+  metadata.unsupported: "PDF cifrado, compresión o método desconocido, pista de telemetría o caja desconocida en un video o foto, o archivo demasiado grande o complejo para leerlo"
   metadata.lfs_pointer: "puntero de Git LFS sin su contenido: ejecute `git lfs pull` y analice de nuevo; los objetos de versiones antiguas que no están en la carpeta siguen sin verificar"
   metadata.review_screenshot: "imagen mostrada en el README o en docs/: revise si se ven datos personales en pantalla"
   metadata.too_many_screenshots:
