@@ -70,6 +70,15 @@ messages:
     other: "另有 {count} 个发现未列出"
   supply-chain.dist_and_source_differ:
     other: "{count} 个包的下载仓库与其声明的源码仓库位于不同主机：{names}"
+  supply-chain.aliases_to_check:
+    other: "{count} 个别名只在锁文件内部声明：{names}"
+  supply-chain.aliases_to_check_more:
+    other: "{count} 个别名只在锁文件内部声明：{names}，另有 {rest} 个"
+  supply-chain.folder_without_manifest: "锁文件中列出的某个项目目录在此源码树中没有 package.json"
+  supply-chain.dist_without_reference: "某个包的下载地址没有可比较的引用"
+  supply-chain.evidence_script_insecure: "通过未加密连接从 {host} 获取的脚本"
+  supply-chain.evidence_script_unknown: "来自 {host} 的脚本"
+  supply-chain.gradle_script_unknown: "所应用脚本的地址不是字面量"
   supply-chain.evidence_no_verification:
     other: "{count} 个条目关闭了证书验证"
   supply-chain.stopped_in_file: "时间已到：文件的一部分未读取"

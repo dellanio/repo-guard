@@ -79,6 +79,17 @@ messages:
   supply-chain.dist_and_source_differ:
     one: "{count} paquet se télécharge depuis un dépôt et déclare sa source sur un autre hôte : {names}"
     other: "{count} paquets se téléchargent depuis un dépôt et déclarent leur source sur un autre hôte : {names}"
+  supply-chain.aliases_to_check:
+    one: "{count} alias n’est déclaré que dans le lockfile : {names}"
+    other: "{count} alias ne sont déclarés que dans le lockfile : {names}"
+  supply-chain.aliases_to_check_more:
+    one: "{count} alias ne sont déclarés que dans le lockfile : {names} et {rest} de plus"
+    other: "{count} alias ne sont déclarés que dans le lockfile : {names} et {rest} de plus"
+  supply-chain.folder_without_manifest: "un dossier du projet listé dans le lockfile n’a pas de package.json dans cet arbre"
+  supply-chain.dist_without_reference: "l’adresse de téléchargement d’un paquet n’a pas de référence à comparer"
+  supply-chain.evidence_script_insecure: "script de {host} via une connexion non chiffrée"
+  supply-chain.evidence_script_unknown: "script de {host}"
+  supply-chain.gradle_script_unknown: "l’adresse d’un script appliqué n’est pas un littéral"
   supply-chain.evidence_no_verification:
     one: "{count} entrée désactive la vérification du certificat"
     other: "{count} entrées désactivent la vérification du certificat"

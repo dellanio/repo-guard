@@ -287,7 +287,10 @@ fn npm_git_so_vale_declarado_na_raiz_ou_num_workspace_com_o_mesmo_repositorio() 
         let t = lock(&format!(
             "\"{raiz}\":{{\"dependencies\":{{\"r\":\"github:u/r\"}}}},{git}"
         ));
-        limpo(&[("package-lock.json", &t)], raiz);
+        limpo(
+            &[("package-lock.json", &t), ("packages/w/package.json", "{}")],
+            raiz,
+        );
     }
     for declaracao in [
         "\"\":{\"dependencies\":{\"r\":\"github:u/outro\"}}",
@@ -381,9 +384,9 @@ fn dist(url: &str, resto: &str) -> String {
 fn composer_oficial_so_com_dist_de_uma_casa_conhecida() {
     for url in [
         format!("https://api.github.com/repos/v/p/zipball/{SHA}"),
-        "https://gitlab.com/api/v4/projects/v%2Fp/repository/archive.zip".to_string(),
-        "https://bitbucket.org/v/p/get/x.zip".to_string(),
-        "https://codeberg.org/v/p/archive/x.zip".to_string(),
+        format!("https://gitlab.com/api/v4/projects/v%2Fp/repository/archive.zip?sha={SHA}"),
+        format!("https://bitbucket.org/v/p/get/{SHA}.zip"),
+        format!("https://codeberg.org/v/p/archive/{SHA}.zip"),
     ] {
         let t = composer(&format!("{},{OFICIAL}", dist(&url, "")));
         limpo(&[("composer.lock", &t)], &url);

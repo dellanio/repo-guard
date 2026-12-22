@@ -122,6 +122,17 @@ messages:
   supply-chain.dist_and_source_differ:
     one: "{count} package downloads from one repository and declares its source on another host: {names}"
     other: "{count} packages download from one repository and declare their source on another host: {names}"
+  supply-chain.aliases_to_check:
+    one: "{count} alias is declared only inside the lockfile: {names}"
+    other: "{count} aliases are declared only inside the lockfile: {names}"
+  supply-chain.aliases_to_check_more:
+    one: "{count} aliases are declared only inside the lockfile: {names} and {rest} more"
+    other: "{count} aliases are declared only inside the lockfile: {names} and {rest} more"
+  supply-chain.folder_without_manifest: "a project folder listed in the lockfile has no package.json in this tree"
+  supply-chain.dist_without_reference: "the download address of a package has no reference to compare with"
+  supply-chain.evidence_script_insecure: "script from {host} over a connection without encryption"
+  supply-chain.evidence_script_unknown: "script from {host}"
+  supply-chain.gradle_script_unknown: "the address of an applied script is not a literal"
   supply-chain.evidence_no_verification:
     one: "{count} entry turns off certificate verification"
     other: "{count} entries turn off certificate verification"

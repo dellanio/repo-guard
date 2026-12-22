@@ -2,9 +2,9 @@
 //! [`super::pnpm`].
 
 use super::pacote::{
-    Ecossistema, Lido, Pacote, Pares, Prazo, Repositorio, Via, arquivo_de_rede, caminho_do_pacote,
-    e_commit, host_de, inseguro, integridade_sri, json, nome_seguro, oficial, repositorio_da_spec,
-    repositorio_da_url, versao_simples,
+    Ecossistema, Lido, Pacote, Pares, Pastas, Prazo, Repositorio, Via, arquivo_de_rede,
+    caminho_do_pacote, e_commit, host_de, inseguro, integridade_sri, json, nome_seguro, oficial,
+    repositorio_da_spec, repositorio_da_url, versao_simples,
 };
 pub use super::pnpm::ler_pnpm;
 use crate::i18n::{Msg, msg};
@@ -152,7 +152,7 @@ fn alvo_npm(spec: &str) -> Option<&str> {
 }
 
 pub fn ler_npm(b: &[u8]) -> Result<Vec<Pacote>, Msg> {
-    ler(b, &HashSet::new(), &|| false)?.inteiro()
+    ler(b, &HashSet::new(), &|_| true, &|| false)?.inteiro()
 }
 
 /// `(nome da dependência, pacote que ela pede)`.
@@ -218,7 +218,7 @@ fn dentro_de_um_pacote(chave: &str, empacotam: &HashSet<&str>) -> bool {
             .any(|(i, _)| empacotam.contains(&chave[..i]))
 }
 
-pub(super) fn ler(b: &[u8], extras: &Apelidos, prazo: Prazo) -> Result<Lido, Msg> {
+pub(super) fn ler(b: &[u8], extras: &Apelidos, existe: Pastas, prazo: Prazo) -> Result<Lido, Msg> {
     let lock: LockNpm = json(b)?;
     if !matches!(lock.versao, 2 | 3) {
         return Err(msg::supply_chain_unsupported_version());
@@ -228,27 +228,40 @@ pub(super) fn ler(b: &[u8], extras: &Apelidos, prazo: Prazo) -> Result<Lido, Msg
         .ok_or_else(msg::supply_chain_invalid_lockfile)?
         .0;
 
-    // Git declarado: só o que a raiz e os workspaces (chaves fora de `node_modules/`) pedem.
+    // Só declaram a raiz, os workspaces (chaves fora de `node_modules/` com um `package.json` na árvore) e
+    // os `overrides`. O que outra entrada declara só vale para pôr o apelido numa lista a conferir.
     let mut git: HashMap<&str, HashSet<Repositorio>> = HashMap::new();
     let mut apelidos: HashSet<(&str, &str)> = extras
         .iter()
         .map(|(n, a)| (n.as_str(), a.as_str()))
         .collect();
+    let mut das_entradas: HashSet<(&str, &str)> = HashSet::new();
     let mut empacotam: HashSet<&str> = HashSet::new();
+    let mut lido = Lido::default();
     for (chave, e) in &entradas {
-        let do_projeto = !chave.contains("node_modules/");
+        // Uma barra invertida numa chave já é não verificada, adiante.
+        let instalada = chave.replace('\\', "/").contains("node_modules/");
+        let do_projeto = !instalada && (chave.is_empty() || existe(chave));
+        if !instalada && !do_projeto {
+            lido.duvida(msg::supply_chain_folder_without_manifest());
+            continue;
+        }
         if e.empacota() {
             empacotam.insert(chave);
         }
         for (nome, spec) in e.dependencias() {
-            apelidos.extend(alvo_npm(spec).map(|alvo| (nome, alvo)));
-            if do_projeto && let Some(r) = repositorio_da_spec(spec) {
-                git.entry(nome).or_default().insert(r);
+            let par = alvo_npm(spec).map(|alvo| (nome, alvo));
+            if do_projeto {
+                apelidos.extend(par);
+                if let Some(r) = repositorio_da_spec(spec) {
+                    git.entry(nome).or_default().insert(r);
+                }
+            } else {
+                das_entradas.extend(par);
             }
         }
     }
 
-    let mut lido = Lido::default();
     for (i, (chave, e)) in entradas.iter().enumerate() {
         if lido.vencido(i, prazo) {
             break;
@@ -296,8 +309,14 @@ pub(super) fn ler(b: &[u8], extras: &Apelidos, prazo: Prazo) -> Result<Lido, Msg
         let oficial = host
             .as_deref()
             .is_some_and(|h| oficial(Ecossistema::Npm, h));
+        let trocado = pasta.filter(|p| via == Via::Registro && *p != nome);
+        let par = trocado.map(|p| (p, nome)).filter(|p| !apelidos.contains(p));
+        let so_das_entradas = par.is_some_and(|p| das_entradas.contains(&p));
+        if let Some((p, n)) = par.filter(|_| so_das_entradas) {
+            lido.apelido(p, n);
+        }
         let alheio = via == Via::Registro
-            && (pasta.is_some_and(|p| p != nome && !apelidos.contains(&(p, nome)))
+            && (par.is_some() && !so_das_entradas
                 || e.resolved.as_deref().is_some_and(|u| {
                     (oficial || u.contains("/-/")) && !caminho_do_pacote(u, nome, oficial)
                 }));

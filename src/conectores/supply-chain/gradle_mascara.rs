@@ -6,7 +6,7 @@
 //! das cadeias de três aspas e o nome entre crases com aspas, barra, chave ou parêntese; dentro de um
 //! `${…}`, as aspas e as barras viram `_`. `None`: não dá para saber onde uma cadeia acaba ou se uma `/` é divisão.
 
-/// Cadeias dentro de `${…}` dentro de cadeias, no máximo.
+/// `${…}` dentro de `${…}`, por cadeia ou por `/…/`, no máximo: toda recursão do passo passa por um.
 const MAX_ANINHAMENTO: usize = 32;
 
 /// Depois destas palavras uma `/` abre uma cadeia; depois de qualquer outro nome, é divisão.
@@ -44,6 +44,20 @@ impl Mascara<'_> {
         }
     }
 
+    /// `nome({ … })` é o mesmo que `nome { … }`: sem os parênteses, o bloco tem o nome de quem o recebe.
+    fn sem_parenteses(&mut self, abre: usize, fecha: usize) {
+        let antes = self.b[..abre].last().is_some_and(|&c| e_de_nome(c));
+        let chave = self.saida[abre..fecha]
+            .iter()
+            .rev()
+            .find(|c| !c.is_ascii_whitespace())
+            == Some(&b'}');
+        if antes && chave {
+            self.saida[abre] = b' ';
+            self.saida[fecha] = b' ';
+        }
+    }
+
     /// No miolo de um `${…}`: as aspas e as barras saem, os nomes ficam.
     fn neutralizar(&mut self, ini: usize, fim: usize) {
         for i in ini..fim.min(self.saida.len()) {
@@ -78,10 +92,15 @@ impl Mascara<'_> {
 
     /// Código a partir de `i`. Com `interpolado`, para depois da `}` que fecha o `${`.
     fn codigo(&mut self, mut i: usize, interpolado: bool, nivel: usize) -> Option<usize> {
+        if nivel >= MAX_ANINHAMENTO {
+            return None;
+        }
         let mut antes = Antes::Operador;
         // Houve um valor na linha de cima: uma `/` no começo desta pode continuá-lo.
         let mut valor_acima = false;
         let mut chaves = 0usize;
+        // Cada `(` aberto e se o primeiro sinal dentro dele é `{`.
+        let mut parenteses: Vec<(usize, bool)> = Vec::new();
         while i < self.b.len() {
             let c = self.b[i];
             if c == b'\n' {
@@ -157,7 +176,19 @@ impl Mascara<'_> {
                     chaves = chaves.saturating_sub(1);
                     antes = Antes::Valor;
                 }
-                b')' | b']' => antes = Antes::Valor,
+                b'(' => {
+                    let chave =
+                        self.b[i + 1..].iter().find(|c| !c.is_ascii_whitespace()) == Some(&b'{');
+                    parenteses.push((i, chave));
+                    antes = Antes::Operador;
+                }
+                b')' => {
+                    if let Some((abre, true)) = parenteses.pop() {
+                        self.sem_parenteses(abre, i);
+                    }
+                    antes = Antes::Valor;
+                }
+                b']' => antes = Antes::Valor,
                 _ if e_de_nome(c) => {
                     let fim = self.b[i..]
                         .iter()
@@ -202,9 +233,6 @@ impl Mascara<'_> {
 
     /// Uma cadeia entre aspas, simples ou triplas; devolve onde ela acaba.
     fn cadeia(&mut self, ini: usize, nivel: usize) -> Option<usize> {
-        if nivel >= MAX_ANINHAMENTO {
-            return None;
-        }
         let aspa = self.b[ini];
         let tripla = self.comeca(ini, &[aspa; 3]);
         let interpola = aspa == b'"';

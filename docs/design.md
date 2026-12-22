@@ -493,11 +493,12 @@ The README lists limitations per connector; the ones that shape the design are:
   scanned. Gradle lock files under `gradle/dependency-locks/` are not read by OSV-Scanner and are reported as
   an unsupported format. A requirements file is scanned only when every requirement is pinned.
 - **Supply chain.** Only the lockfiles of npm, pnpm, Cargo, Composer and pip are read; the other lockfiles
-  are `not_verified`. Version catalogs, other Gradle scripts and the files that redirect a registry (`.npmrc`,
-  `pip.conf`, `.cargo/config.toml`) are not read. Versions are not compared with the manifest, an alias
-  declared by the lockfile itself is accepted, the path of a Composer download address is not compared with the
-  package name, the legacy `dependencies` section of npm v2 lockfiles is not read and a Gradle helper function
-  that receives the address as an argument is not followed.
+  are `not_verified`. Version catalogs, the scripts that `apply from` downloads, Gradle `sourceControl` and
+  the files that redirect a registry (`.npmrc`, `pip.conf`, `.cargo/config.toml`) are not read. Versions are
+  not compared with the manifest; an alias declared only inside the lockfile goes to `manual_review`; commits
+  of a fork reached through the original repository's address are not told apart; the path of a Composer
+  download address is not compared with the package name; the legacy `dependencies` section of npm v2
+  lockfiles is not read and a Gradle helper function that receives the address as an argument is not followed.
 - **Licenses.** Dependency licenses are read from npm and Composer lockfiles and, for Gradle, Maven (direct
   dependencies only) and Cargo, from the local caches of the package managers, so they depend on what the
   machine has cached.

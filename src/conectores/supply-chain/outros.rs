@@ -297,9 +297,62 @@ fn com_modelo(url: &str) -> bool {
     .any(|m| url.contains(m))
 }
 
+/// `true` se o endereço é o deste commit: o último segmento do caminho (sem a extensão) ou o `sha=`/`ref=`
+/// da consulta.
+fn endereco_do_commit(url: &str, commit: &str) -> bool {
+    let url = url.split('#').next().unwrap_or(url);
+    let (caminho, consulta) = url.split_once('?').unwrap_or((url, ""));
+    let fixados: Vec<&str> = consulta
+        .split('&')
+        .filter_map(|p| p.strip_prefix("sha=").or_else(|| p.strip_prefix("ref=")))
+        .collect();
+    if !fixados.is_empty() {
+        return fixados.iter().all(|v| v.eq_ignore_ascii_case(commit));
+    }
+    let ultimo = caminho.rsplit('/').next().unwrap_or(caminho);
+    let ultimo = [".tar.gz", ".tar.bz2", ".zip", ".tar"]
+        .iter()
+        .find_map(|e| ultimo.strip_suffix(e))
+        .unwrap_or(ultimo);
+    ultimo.eq_ignore_ascii_case(commit)
+}
+
+/// Numa casa de Git, o `dist` é o arquivo do commit em `dist.reference`: um ramo, uma tag ou outro commit
+/// no endereço instala o que houver lá.
+fn conferir_dist(p: &PacoteComposer, lido: &mut Lido) {
+    let Some(d) = &p.dist else {
+        return;
+    };
+    let enderecos: Vec<&str> = d
+        .url
+        .iter()
+        .chain(d.mirrors.iter().flatten().filter_map(|e| e.url.as_ref()))
+        .map(String::as_str)
+        .filter(|u| casa(u))
+        .collect();
+    let Some(primeiro) = enderecos.first() else {
+        return;
+    };
+    let Some(commit) = d.reference.as_deref().filter(|r| !r.is_empty()) else {
+        lido.duvida(msg::supply_chain_dist_without_reference());
+        return;
+    };
+    let solto = enderecos
+        .iter()
+        .find(|u| !com_modelo(u) && !(e_commit(commit) && endereco_do_commit(u, commit)));
+    if let Some(u) = solto.or_else(|| (!e_commit(commit)).then_some(primeiro)) {
+        lido.pacotes.push(Pacote {
+            via: Via::Git { fixo: false },
+            inseguro: false,
+            ..endereco(&p.name, u)
+        });
+    }
+}
+
 /// `declarados`: os repositórios que o `composer.json` ao lado pede; `None`: não há como conferir.
 fn pacote_composer(p: &PacoteComposer, declarados: Option<&HashSet<Repositorio>>, lido: &mut Lido) {
     transporte(p, lido);
+    conferir_dist(p, lido);
     let saida = &mut lido.pacotes;
     if p.dist.is_none() && p.source.is_none() && p.r#type.as_deref() == Some("metapackage") {
         return;

@@ -73,9 +73,8 @@ fn tipo(caminho: &str) -> Option<Tipo> {
         "pnpm-lock.yaml" => Tipo::Pnpm,
         "Cargo.lock" => Tipo::Cargo,
         "composer.lock" => Tipo::Composer,
-        "build.gradle" | "build.gradle.kts" | "settings.gradle" | "settings.gradle.kts" => {
-            Tipo::Gradle
-        }
+        // Também os de `build-logic` e os que outro inclui com `apply from`.
+        _ if base.ends_with(".gradle") || base.ends_with(".gradle.kts") => Tipo::Gradle,
         "package.json" if !caminho.split('/').any(|p| p == "node_modules") => Tipo::PackageJson,
         _ if caminho == WRAPPER_PROPERTIES
             || caminho.ends_with(&format!("/{WRAPPER_PROPERTIES}")) =>
@@ -147,6 +146,14 @@ fn de_host(m: Msg, host: &str) -> Evidencia {
 struct Projeto<'a> {
     escopo: &'a Escopo,
     existentes: HashSet<&'a str>,
+}
+
+impl Projeto<'_> {
+    /// `true` se a pasta, relativa à do lockfile, tem um `package.json` na árvore lida.
+    fn tem_manifesto(&self, lockfile: &str, pasta: &str) -> bool {
+        resolver_inclusao(lockfile, &format!("{pasta}/package.json"))
+            .is_some_and(|c| self.existentes.contains(c.as_str()))
+    }
 }
 
 impl Acumulador {
@@ -319,6 +326,29 @@ impl Acumulador {
             Ok(lido) => {
                 // O que foi lido vale mesmo quando outra parte do arquivo não foi entendida.
                 self.pacotes(onde, eco, &lido.pacotes);
+                if !lido.apelidos.is_empty() {
+                    let total = lido.apelidos.len() as u64;
+                    let nomes: Vec<&str> = lido
+                        .apelidos
+                        .iter()
+                        .take(MAX_NOMES)
+                        .map(String::as_str)
+                        .collect();
+                    let resto = total - nomes.len() as u64;
+                    let nomes = nomes.join(", ");
+                    let motivo = if resto == 0 {
+                        msg::supply_chain_aliases_to_check(total, nomes)
+                    } else {
+                        msg::supply_chain_aliases_to_check_more(total, nomes, resto)
+                    };
+                    self.saida.conferir_a_mao.push(ConferirAMao {
+                        validador: ID.to_string(),
+                        o_que: Texto::literal(onde.caminho),
+                        motivo,
+                        arquivo: Some(onde.caminho.to_string()),
+                        linha: None,
+                    });
+                }
                 if !lido.mudou_de_casa.is_empty() {
                     let total = lido.mudou_de_casa.len() as u64;
                     let mut nomes = lido.mudou_de_casa;
@@ -359,18 +389,22 @@ impl Acumulador {
         for r in repositorios {
             let linha = Some(r.linha);
             match &r.host {
-                Some(h) if r.inseguro => self.achado(
-                    INSEGURA,
-                    onde,
-                    linha,
-                    de_host(msg::supply_chain_evidence_repo_insecure(h), h),
-                ),
-                Some(h) if !oficial(Ecossistema::Maven, h) => self.achado(
-                    DESCONHECIDA,
-                    onde,
-                    linha,
-                    de_host(msg::supply_chain_evidence_repo_unknown(h), h),
-                ),
+                Some(h) if r.inseguro => {
+                    let m = if r.script {
+                        msg::supply_chain_evidence_script_insecure(h)
+                    } else {
+                        msg::supply_chain_evidence_repo_insecure(h)
+                    };
+                    self.achado(INSEGURA, onde, linha, de_host(m, h));
+                }
+                Some(h) if !oficial(Ecossistema::Maven, h) => {
+                    let m = if r.script {
+                        msg::supply_chain_evidence_script_unknown(h)
+                    } else {
+                        msg::supply_chain_evidence_repo_unknown(h)
+                    };
+                    self.achado(DESCONHECIDA, onde, linha, de_host(m, h));
+                }
                 Some(_) => {}
                 None => {
                     if r.inseguro {
@@ -381,9 +415,14 @@ impl Acumulador {
                             Evidencia::msg(msg::supply_chain_evidence_repo_insecure_unnamed()),
                         );
                     }
+                    let motivo = if r.script {
+                        msg::supply_chain_gradle_script_unknown()
+                    } else {
+                        msg::supply_chain_gradle_url_unknown()
+                    };
                     self.nao_verificado(
                         format!("{}:{}", onde.caminho, r.linha),
-                        msg::supply_chain_gradle_url_unknown(),
+                        motivo,
                         msg::supply_chain_fix_gradle(),
                     );
                 }
@@ -536,10 +575,13 @@ impl Acumulador {
                 } else {
                     HashSet::new()
                 };
-                self.lockfile(onde, Ecossistema::Npm, npm::ler(&bytes, &apelidos, prazo));
+                let existe = |pasta: &str| projeto.tem_manifesto(onde.caminho, pasta);
+                let lido = npm::ler(&bytes, &apelidos, &existe, prazo);
+                self.lockfile(onde, Ecossistema::Npm, lido);
             }
             Tipo::Pnpm => {
-                let lido = pnpm::ler(&bytes, prazo);
+                let existe = |pasta: &str| projeto.tem_manifesto(onde.caminho, pasta);
+                let lido = pnpm::ler(&bytes, &existe, prazo);
                 if lido
                     .as_ref()
                     .is_ok_and(|l| l.pacotes.iter().any(|p| p.script.is_none()))

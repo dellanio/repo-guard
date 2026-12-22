@@ -5,9 +5,10 @@
 //! fora; o que não é literal volta sem host, para sair como não verificado.
 
 use super::gradle_mascara::mascarar;
-use super::pacote::{esquema, host_de, inseguro};
+use super::pacote::{arquivo_de_rede, esquema, host_de, inseguro};
 use crate::conectores::android_build::gradle::Arquivo;
 use crate::i18n::{Msg, msg};
+use std::cell::RefCell;
 use std::collections::HashSet;
 
 /// Um repositório remoto. `host: None`: não é literal.
@@ -16,6 +17,31 @@ pub struct Repositorio {
     pub host: Option<String>,
     pub inseguro: bool,
     pub linha: u32,
+    /// É o endereço de um script (`apply from`), não de um repositório.
+    pub script: bool,
+}
+
+/// Blocos de metadados, em que um `url` é a página de alguma coisa.
+const METADADOS: &[&str] = &[
+    "pom",
+    "scm",
+    "license",
+    "licenses",
+    "developer",
+    "developers",
+    "organization",
+    "issueManagement",
+    "ciManagement",
+    "contributor",
+    "contributors",
+    "distributionManagement",
+    "mailingList",
+    "mailingLists",
+];
+
+/// `publishing { }` e o `uploadArchives { }` antigo.
+fn bloco_de_envio(n: &str) -> bool {
+    matches!(n, "publishing" | "uploadArchives")
 }
 
 /// Blocos aninhados, no máximo: perguntar em que bloco um ponto está custa a profundidade.
@@ -216,9 +242,16 @@ enum Destino {
 struct Leitor<'a> {
     a: &'a Arquivo,
     b: &'a [u8],
+    /// As expressões que um leitor de endereço consumiu.
+    consumidas: RefCell<Vec<(usize, usize)>>,
 }
 
 impl<'a> Leitor<'a> {
+    fn fim_da_linha(&self, ini: usize) -> usize {
+        let teto = (ini + MAX_EXPRESSAO).min(self.b.len());
+        (ini..teto).find(|&i| self.b[i] == b'\n').unwrap_or(teto)
+    }
+
     fn pular(&self, mut i: usize, linhas: bool) -> usize {
         while i < self.b.len()
             && (self.b[i] == b' '
@@ -261,6 +294,7 @@ impl<'a> Leitor<'a> {
     /// O destino da expressão em `[ini, fim)`: só uma cadeia literal inteira, numa linha, com ou sem
     /// `uri(…)`, ou uma das formas que montam um arquivo do disco.
     fn destino(&self, ini: usize, fim: usize) -> Destino {
+        self.consumidas.borrow_mut().push((ini, fim));
         let remoto = Destino::Remoto {
             host: None,
             inseguro: false,
@@ -406,7 +440,49 @@ impl<'a> Leitor<'a> {
         self.nomes_em_volta(pos)
             .iter()
             .take_while(|n| **n != "repositories")
-            .any(|n| n.contains("ublish") || n.contains("ublication"))
+            .any(|n| n.contains("ublish") || n.contains("ublication") || bloco_de_envio(n))
+    }
+
+    /// Dentro de um `patternLayout { }` ou `layout(…) { }`, em que `ivy` e `artifact` são padrões.
+    fn em_padroes(&self, pos: usize) -> bool {
+        self.a
+            .ancestrais(pos)
+            .iter()
+            .any(|n| matches!(*n, "patternLayout" | "layout"))
+    }
+
+    /// `true` se nada além de espaço separa `ini` do começo de uma declaração.
+    fn comeca_declaracao(&self, ini: usize) -> bool {
+        let antes = self.b[..ini]
+            .iter()
+            .rev()
+            .find(|c| !matches!(c, b' ' | b'\t' | b'\r'));
+        matches!(antes, None | Some(b'\n' | b'{' | b';' | b'}'))
+    }
+
+    /// Um `url` fora de `repositories` que ainda pode ser o de um repositório: de uma variável
+    /// (`r.url`, `it.url`) ou num bloco escolhido pelo tipo do repositório. Metadados ficam de fora.
+    fn url_de_fora(&self, ini: usize) -> bool {
+        let metadado = self.nomes_em_volta(ini).iter().any(|n| {
+            METADADOS.contains(n)
+                || n.contains("Pom")
+                || n.contains("ublish")
+                || n.contains("ublication")
+                || bloco_de_envio(n)
+        });
+        if metadado {
+            return false;
+        }
+        let receptor = self.b[..ini]
+            .iter()
+            .rev()
+            .find(|c| !c.is_ascii_whitespace())
+            == Some(&b'.');
+        let por_tipo = self.a.abertura_interna(ini).is_some_and(|abre| {
+            let linha = self.texto(0, abre).rsplit('\n').next().unwrap_or("");
+            linha.contains("Repository") || linha.contains("repositories")
+        });
+        receptor || por_tipo
     }
 
     /// Dentro de um `maven { }` ou `ivy { }` fora de `repositories` e de publicação.
@@ -420,7 +496,7 @@ impl<'a> Leitor<'a> {
         let nomes = self.nomes_em_volta(pos);
         let fora = nomes.iter().take_while(|n| **n != "repositories");
         let mut publicacao = false;
-        let n = fora.inspect(|n| publicacao |= **n == "publishing").count();
+        let n = fora.inspect(|n| publicacao |= bloco_de_envio(n)).count();
         n < nomes.len() && !publicacao
     }
 
@@ -449,12 +525,120 @@ impl<'a> Leitor<'a> {
     }
 }
 
+impl Leitor<'_> {
+    /// `true` para uma variável que o arquivo liga uma vez só, a um arquivo (`val x = file(…)`).
+    fn variavel_de_arquivo(&self, nome: &str) -> bool {
+        if nome.is_empty() || !nome.bytes().all(eh_ident) {
+            return false;
+        }
+        let mut ligacoes = 0;
+        let texto = self.a.limpo();
+        for (p, _) in texto.match_indices(nome) {
+            let fim = p + nome.len();
+            let inteiro = (p == 0 || !eh_ident(self.b[p - 1]))
+                && !self.b.get(fim).is_some_and(|&c| eh_ident(c));
+            if !inteiro || !self.a.em_codigo(p) {
+                continue;
+            }
+            let depois = texto[fim..].trim_start();
+            // Um parâmetro (`x: String`, `x ->`) ou outra atribuição pode trazer outra coisa.
+            if depois.starts_with(':') || depois.starts_with("->") {
+                return false;
+            }
+            if let Some(valor) = depois.strip_prefix('=').filter(|v| !v.starts_with('=')) {
+                let valor = valor.trim_start();
+                let de_arquivo = [
+                    "file(",
+                    "rootProject.file(",
+                    "project.file(",
+                    "File(",
+                    "new File(",
+                ]
+                .iter()
+                .any(|m| valor.starts_with(m));
+                // `apply(from = x)` é o próprio uso, não uma ligação.
+                if nome == "from" || !de_arquivo {
+                    return false;
+                }
+                ligacoes += 1;
+            }
+        }
+        ligacoes == 1
+    }
+
+    /// Onde começam os valores de `from` de um `apply`: `apply from: x`, `apply(from = x)`,
+    /// `apply plugin: p, from: x` e `apply { from(x) }` (`true`, que só conta com um endereço).
+    /// `i` é o fim de `apply`.
+    fn depois_de_from(&self, i: usize) -> Vec<(usize, bool)> {
+        let mut k = self.pular(i, false);
+        let bloco = self.b.get(k) == Some(&b'{');
+        while matches!(self.b.get(k), Some(b'(' | b'[' | b'{')) {
+            k = self.pular(k + 1, true);
+        }
+        let mut fim = self.fim_da_linha(k);
+        while bloco && fim < self.b.len() && fim - k < MAX_EXPRESSAO {
+            if self.b.get(self.pular(fim, true)) == Some(&b'}') {
+                break;
+            }
+            fim = self.fim_da_linha(fim + 1);
+        }
+        let mut valores = Vec::new();
+        for (p, _) in self.texto(k, fim).match_indices("from") {
+            let p = k + p;
+            let palavra =
+                |c: Option<&u8>| c.is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_');
+            if palavra(self.b.get(p + 4))
+                || p > 0 && palavra(self.b.get(p - 1))
+                || !self.a.em_codigo(p)
+            {
+                continue;
+            }
+            let s = self.pular(p + 4, false);
+            match self.b.get(s) {
+                Some(b':' | b'=') => valores.push((self.pular(s + 1, true), false)),
+                Some(b'(') if bloco => valores.push((self.pular(s + 1, true), true)),
+                _ => {}
+            }
+        }
+        valores
+    }
+}
+
+/// `artifactPattern("…")` e afins. Um padrão relativo vale sobre o `url`, lido à parte.
+fn ler_padrao(
+    l: &Leitor,
+    ini: usize,
+    depois: usize,
+    achados: &mut Vec<(Repositorio, Option<usize>)>,
+) {
+    let mut comeco = l.pular(depois, false);
+    if matches!(l.b.get(comeco), Some(b'(' | b'=')) {
+        comeco = l.pular(comeco + 1, true);
+    }
+    let (fim, _) = l.fim_da_expressao(comeco);
+    let expr = l.texto(comeco, fim).trim();
+    let relativo = expr.starts_with(['"', '\'']) && !expr.contains("://");
+    if expr.is_empty() || relativo && expr.get(1..).is_some_and(|r| !r.starts_with('$')) {
+        return;
+    }
+    if let Destino::Remoto { host, inseguro } = l.destino(comeco, fim) {
+        let repositorio = Repositorio {
+            host,
+            inseguro,
+            linha: l.a.linha(ini),
+            script: false,
+        };
+        achados.push((repositorio, l.a.abertura_interna(ini)));
+    }
+}
+
 /// Um repositório cujo endereço não se sabe.
 fn sem_host(linha: u32) -> Repositorio {
     Repositorio {
         host: None,
         inseguro: false,
         linha,
+        script: false,
     }
 }
 
@@ -505,7 +689,8 @@ fn ler_url(
     if !l.de_repositorio(ini) {
         // Só dentro de um `maven`/`ivy` solto (numa função auxiliar) é um repositório; `pom` e
         // publicação não são.
-        if l.de_repositorio_solto(ini) {
+        let linha_do_valor = || l.texto(comeco, l.fim_da_linha(comeco));
+        if l.de_repositorio_solto(ini) || l.url_de_fora(ini) && linha_do_valor().contains("://") {
             achados.push((sem_host(linha), None));
         }
         return Some(true);
@@ -527,6 +712,7 @@ fn ler_url(
                 host,
                 inseguro,
                 linha,
+                script: false,
             },
             bloco,
         )),
@@ -541,12 +727,17 @@ pub(super) fn analisar(texto: &str, kotlin: bool) -> Option<Vec<Repositorio>> {
     let l = Leitor {
         a: &a,
         b: a.limpo().as_bytes(),
+        consumidas: RefCell::new(Vec::new()),
     };
     let b = l.b;
 
     // O Groovy e o Java desfazem `\uXXXX` antes de ler: um fim de linha ou uma aspa escritos assim mudam o
     // que é comentário e cadeia.
-    if escape_estrutural(texto) {
+    // Um `\r` sozinho termina a linha para o Gradle e não para quem a lê aqui.
+    let retorno_solto = texto
+        .match_indices('\r')
+        .any(|(i, _)| texto.as_bytes().get(i + 1) != Some(&b'\n'));
+    if retorno_solto || escape_estrutural(texto) {
         return None;
     }
 
@@ -653,9 +844,51 @@ pub(super) fn analisar(texto: &str, kotlin: bool) -> Option<Vec<Repositorio>> {
                 }
             }
             "url" | "setUrl" | "artifactUrls" | "setArtifactUrls" => {
-                candidatos += usize::from(ler_url(&l, ini, i, &mut achados, &mut locais)?);
+                let lida = ler_url(&l, ini, i, &mut achados, &mut locais)?;
+                candidatos += usize::from(lida);
+                // `url` sozinho, ou seguido do que não se lê.
+                if !lida
+                    && matches!(palavra, "url" | "setUrl")
+                    && b.get(j) != Some(&b'.')
+                    && l.comeca_declaracao(ini)
+                    && l.de_repositorio(ini)
+                {
+                    candidatos += 1;
+                    achados.push((sem_host(a.linha(ini)), None));
+                }
                 if candidatos > MAX_CANDIDATOS {
                     return None;
+                }
+            }
+            "artifactPattern" | "ivyPattern" | "artifact" | "ivy"
+                if (palavra.ends_with("Pattern") || l.em_padroes(ini)) && l.de_repositorio(ini) =>
+            {
+                candidatos += 1;
+                if candidatos > MAX_CANDIDATOS {
+                    return None;
+                }
+                ler_padrao(&l, ini, i, &mut achados);
+            }
+            "apply" => {
+                for (comeco, so_endereco) in l.depois_de_from(i) {
+                    candidatos += 1;
+                    if candidatos > MAX_CANDIDATOS {
+                        return None;
+                    }
+                    let (fim, _) = l.fim_da_expressao(comeco);
+                    let expr = l.texto(comeco, fim).trim().trim_end_matches([')', ']']);
+                    if so_endereco && !expr.contains("://") || l.variavel_de_arquivo(expr) {
+                        continue;
+                    }
+                    if let Destino::Remoto { host, inseguro } = l.destino(comeco, fim) {
+                        let repositorio = Repositorio {
+                            host,
+                            inseguro,
+                            linha: a.linha(ini),
+                            script: true,
+                        };
+                        achados.push((repositorio, None));
+                    }
                 }
             }
             "maven" | "ivy"
@@ -717,6 +950,7 @@ pub(super) fn analisar(texto: &str, kotlin: bool) -> Option<Vec<Repositorio>> {
                             host,
                             inseguro,
                             linha: a.linha(ini),
+                            script: false,
                         },
                         bloco,
                     )),
@@ -724,6 +958,29 @@ pub(super) fn analisar(texto: &str, kotlin: bool) -> Option<Vec<Repositorio>> {
             }
             _ => {}
         }
+    }
+
+    // Todo endereço escrito num `repositories` tem de ter sido lido por alguém.
+    let mut lidos = vec![false; b.len()];
+    for &(ini, fim) in l.consumidas.borrow().iter() {
+        for x in lidos.iter_mut().take(fim).skip(ini) {
+            *x = true;
+        }
+    }
+    let mut sem_leitura: HashSet<u32> = achados
+        .iter()
+        .filter(|(r, _)| r.host.is_none())
+        .map(|(r, _)| r.linha)
+        .collect();
+    for (k, _) in a.limpo().match_indices("://") {
+        if lidos[k] || a.em_codigo(k) || !l.de_repositorio(k) || !sem_leitura.insert(a.linha(k)) {
+            continue;
+        }
+        candidatos += 1;
+        if candidatos > MAX_CANDIDATOS {
+            return None;
+        }
+        achados.push((sem_host(a.linha(k)), None));
     }
 
     let com_repositorio: HashSet<usize> = achados.iter().filter_map(|(_, b)| *b).collect();
@@ -739,6 +996,7 @@ pub(super) fn analisar(texto: &str, kotlin: bool) -> Option<Vec<Repositorio>> {
                 host: None,
                 inseguro: true,
                 linha: a.linha(pos),
+                script: false,
             });
         }
     }
@@ -803,6 +1061,10 @@ fn par(linha: &str) -> (String, String) {
     )
 }
 
+fn sha_valido(s: &str) -> bool {
+    s.trim().len() == 64 && s.trim().bytes().all(|c| c.is_ascii_hexdigit())
+}
+
 /// A `distributionUrl` e o SHA-256, pelas regras do `java.util.Properties`: a última repetição vence.
 pub fn ler_wrapper(texto: &str) -> Result<Wrapper, Msg> {
     let mut url = None;
@@ -835,15 +1097,26 @@ pub fn ler_wrapper(texto: &str) -> Result<Wrapper, Msg> {
         .filter(|u| !u.trim().is_empty())
         .ok_or_else(msg::supply_chain_wrapper_without_url)?;
     let url = url.trim();
+    // Um caminho de rede sai da máquina: com `file://host`, sem criptografia; sem esquema, nem o host se sabe.
+    if arquivo_de_rede(url) {
+        let host = url
+            .get(..7)
+            .filter(|p| p.eq_ignore_ascii_case("file://"))
+            .and_then(|_| host_de(url));
+        return Ok(Wrapper {
+            inseguro: host.is_some(),
+            host,
+            tem_sha256: sha.is_some_and(|s| sha_valido(&s)),
+            local: false,
+        });
+    }
     let local = esquema(url).is_some_and(|e| e.ends_with("file"))
         || url.starts_with("file:")
         || !url.contains(':');
     Ok(Wrapper {
         host: if local { None } else { host_de(url) },
         inseguro: inseguro(url),
-        tem_sha256: sha.is_some_and(|s| {
-            s.trim().len() == 64 && s.trim().bytes().all(|c| c.is_ascii_hexdigit())
-        }),
+        tem_sha256: sha.is_some_and(|s| sha_valido(&s)),
         local,
     })
 }

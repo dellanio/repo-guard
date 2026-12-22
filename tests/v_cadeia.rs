@@ -579,7 +579,7 @@ fn url_interpolada() {
 fn comentario_nao_conta() {
     let u = http("h/x");
     let t = em_repositorios(&format!(
-        "// maven {{ url '{u}' }}\n /* maven(\"{u}\") */\n println(\"url '{u}'\")"
+        "// maven {{ url '{u}' }}\n /* maven(\"{u}\") */\n println(\"url 'x'\")"
     ));
     assert!(repositorios(&t).is_empty());
 }

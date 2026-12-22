@@ -930,3 +930,397 @@ fn prazo_dentro_do_leitor_guarda_o_que_achou() {
         "supply-chain.stopped_in_file"
     );
 }
+
+// ---- recursão --------------------------------------------------------------------------------
+
+#[test]
+fn aninhamento_no_passo_do_gradle_nao_estoura_a_pilha() {
+    for abre in ["=/${", "\"${", "/${", "= $/ ${ =/${ \"${", "a(\"${ b ="] {
+        let t = abre.repeat(10_000);
+        for nome in ["build.gradle", "build.gradle.kts"] {
+            let s = rodar(&[(nome, &t)]);
+            if nome == "build.gradle" && abre.contains('/') {
+                assert!(!s.nao_verificados.is_empty(), "{abre}");
+            }
+        }
+    }
+}
+
+// ---- apelidos e pastas do projeto ------------------------------------------------------------
+
+/// `dependência -> pacote` na lista para conferir à mão, sem achado nem não verificado.
+fn so_para_conferir(arquivos: &[(&str, String)], trecho: &str) {
+    let a: Vec<(&str, &str)> = arquivos.iter().map(|(n, c)| (*n, c.as_str())).collect();
+    let s = rodar(&a);
+    assert!(
+        s.criticas.is_empty() && s.nao_verificados.is_empty(),
+        "{:?} {:?}",
+        achados(&s),
+        nvs(&s)
+    );
+    let listas: Vec<String> = s
+        .conferir_a_mao
+        .iter()
+        .filter(|c| {
+            c.motivo
+                .chave()
+                .starts_with("supply-chain.aliases_to_check")
+        })
+        .map(|c| repoguard::i18n::t(Idioma::En, &c.motivo))
+        .collect();
+    assert_eq!(listas.len(), 1, "{listas:?}");
+    assert!(listas[0].contains(trecho), "{listas:?}");
+}
+
+fn instantaneos(deps: &str) -> Vec<(&'static str, String)> {
+    let mut v = pl(
+        "",
+        &[("a", "^1", "1.0.0")],
+        &[("a@1.0.0", r("")), ("mau@1.0.0", r(""))],
+    );
+    v[0].1.push_str(&format!(
+        "snapshots:\n  a@1.0.0:\n    dependencies:\n{deps}  mau@1.0.0: {{}}\n"
+    ));
+    v
+}
+
+#[test]
+fn apelidos_transitivos_do_pnpm() {
+    so_para_conferir(&instantaneos("      b: mau@1.0.0\n"), "b -> mau");
+    so_para_conferir(
+        &instantaneos(
+            "      b: mau@https://codeload.github.com/u/r/tar.gz/0123456789abcdef0123456789abcdef01234567\n",
+        ),
+        "b -> mau",
+    );
+    let v6 = vec![(
+        "pnpm-lock.yaml",
+        format!(
+            "lockfileVersion: '6.0'\npackages:\n  /a@1.0.0:\n{}    optionalDependencies:\n      b: /mau@1.0.0\n",
+            r("")
+        ),
+    )];
+    so_para_conferir(&v6, "b -> mau");
+    let muitos: String = (0..30)
+        .map(|i| format!("      b{i:02}: mau@1.0.0\n"))
+        .collect();
+    so_para_conferir(&instantaneos(&muitos), "10");
+    todos_acusam(&[
+        ("forma desconhecida", instantaneos("      b: mau\n")),
+        (
+            "file com host",
+            instantaneos("      b: file://mau.exemplo/s\n"),
+        ),
+        (
+            "file com host, com nome",
+            instantaneos("      b: mau@file://mau.exemplo/s\n"),
+        ),
+        (
+            "file com host no importador",
+            pl("", &[("a", "file:./a", "file://mau.exemplo/s")], &[]),
+        ),
+    ]);
+    // Declarado por um importador ou por uma substituição: nada a conferir.
+    let mut declarado = instantaneos("      b: mau@1.0.0\n      c: 1.0.0\n      l: link:../l\n");
+    declarado[0].1 = declarado[0]
+        .1
+        .replace("importers:", "overrides:\n  b: npm:mau@1\nimporters:");
+    let a: Vec<(&str, &str)> = declarado.iter().map(|(n, c)| (*n, c.as_str())).collect();
+    let s = rodar(&a);
+    assert!(s.criticas.is_empty() && s.nao_verificados.is_empty());
+    assert!(
+        s.conferir_a_mao
+            .iter()
+            .all(|c| !c.motivo.chave().starts_with("supply-chain.aliases"))
+    );
+}
+
+#[test]
+fn apelido_do_npm_declarado_so_dentro_do_lockfile() {
+    let t = npm(
+        "\"dependencies\":{\"x\":\"^1\"}",
+        &[
+            (
+                "node_modules/x",
+                format!("\"dependencies\":{{\"a\":\"npm:mau@1\"}},{}", reg("x")),
+            ),
+            ("node_modules/a", format!("\"name\":\"mau\",{}", reg("mau"))),
+        ],
+    );
+    so_para_conferir(&t, "a -> mau");
+}
+
+#[test]
+fn pasta_que_declara_precisa_ter_package_json() {
+    let lock = |pasta: &str| {
+        npm(
+            "",
+            &[
+                (
+                    pasta,
+                    "\"name\":\"w\",\"dependencies\":{\"a\":\"npm:mau@1\",\"g\":\"github:u/r\"}"
+                        .to_string(),
+                ),
+                ("node_modules/a", format!("\"name\":\"mau\",{}", reg("mau"))),
+            ],
+        )
+    };
+    let manifesto = ("apps/w/package.json", "{}".to_string());
+    let mut com = lock("apps/w");
+    com.push(manifesto.clone());
+    todos_limpos(&[("npm: pasta que existe", com)]);
+    let fantasma = lock("apps/fantasma");
+    let a: Vec<(&str, &str)> = fantasma.iter().map(|(n, c)| (*n, c.as_str())).collect();
+    let s = rodar(&a);
+    assert!(
+        tem(&s, "unknown-source", "another package"),
+        "{:?}",
+        achados(&s)
+    );
+    assert_eq!(s.nao_verificados.len(), 1, "{:?}", nvs(&s));
+
+    let importador = |pasta: &str| {
+        let mut v = pl("", &[("a", "^1", "1.0.0")], &[("a@1.0.0", r(""))]);
+        v[0].1 = v[0].1.replace(
+            "packages:",
+            &format!("  {pasta}:\n    dependencies:\n      l:\n        specifier: workspace:*\n        version: link:../l\npackages:"),
+        );
+        v
+    };
+    let mut com = importador("apps/w");
+    com.push(manifesto);
+    todos_limpos(&[("pnpm: importador que existe", com)]);
+    todos_acusam(&[(
+        "pnpm: importador sem package.json",
+        importador("apps/fantasma"),
+    )]);
+}
+
+// ---- Gradle: tudo o que tem `://` foi lido ----------------------------------------------------
+
+#[test]
+fn matriz_gradle_enderecos() {
+    let u = "https://mau.exemplo/m";
+    todos_acusam(&[
+        (
+            "url em barras",
+            groovy(repos(&format!("maven {{ url /{u}/ }}"))),
+        ),
+        (
+            "url em barra com dólar",
+            groovy(repos(&format!("maven {{ url $/{u}/$ }}"))),
+        ),
+        (
+            "url sem valor",
+            groovy(repos("maven {\n        url\n    }")),
+        ),
+        (
+            "endereço que nenhum leitor consome",
+            groovy(repos(&format!(
+                "maven {{ metadataSources {{ x(\"{u}\") }} }}"
+            ))),
+        ),
+        (
+            "artifactPattern",
+            groovy(repos(&format!(
+                "ivy {{ artifactPattern \"{u}/[module]\" }}"
+            ))),
+        ),
+        (
+            "ivyPattern",
+            kts(repos(&format!("ivy {{ ivyPattern(\"{u}/[module]\") }}"))),
+        ),
+        (
+            "patternLayout",
+            kts(repos(&format!(
+                "ivy {{ patternLayout {{ artifact(\"{u}/[module]\") }} }}"
+            ))),
+        ),
+        (
+            "repositories com chave entre parênteses",
+            groovy(format!(
+                "repositories({{\n    maven {{ url \"{u}\" }}\n}})\n"
+            )),
+        ),
+        (
+            "maven com chave entre parênteses",
+            groovy(repos(&format!("maven({{ url = \"{u}\" }})"))),
+        ),
+        (
+            "fora, na variável",
+            groovy(format!(
+                "def r = repositories.maven {{ }}\nr.url = \"{u}\"\n"
+            )),
+        ),
+        (
+            "fora, no it",
+            kts(format!("fun f(it: X) {{ it.url = uri(\"{u}\") }}\n")),
+        ),
+        (
+            "fora, setUrl",
+            groovy(format!("x.each {{ it.setUrl(\"{u}\") }}\n")),
+        ),
+        (
+            "fora, por tipo",
+            kts(format!(
+                "foo.withType<MavenArtifactRepository> {{ url = uri(\"{u}\") }}\n"
+            )),
+        ),
+        (
+            "retorno de carro sozinho",
+            groovy(format!("// x\r{}", repos(MAU))),
+        ),
+        (
+            "outro script",
+            vec![("build-logic/convencoes.gradle", repos(MAU))],
+        ),
+        (
+            "outro script kts",
+            vec![("build-logic/src/x.gradle.kts", repos(MAU))],
+        ),
+        (
+            "apply from com endereço",
+            groovy(format!("apply from: \"{u}/x.gradle\"\n")),
+        ),
+        (
+            "apply from em kts",
+            kts(format!("apply(from = \"{u}/x.gradle\")\n")),
+        ),
+        (
+            "apply from sem criptografia",
+            groovy(format!("apply from: '{}'\n", http("mau.exemplo/x.gradle"))),
+        ),
+        (
+            "apply from com variável",
+            groovy("apply from: endereco\n".into()),
+        ),
+        (
+            "apply from depois de plugin",
+            groovy(format!("apply plugin: 'java', from: '{u}/x.gradle'\n")),
+        ),
+        (
+            "apply em bloco",
+            kts(format!("apply {{\n    from(\"{u}/x.gradle.kts\")\n}}\n")),
+        ),
+        (
+            "padrão interpolado no começo",
+            kts(repos(
+                "ivy { patternLayout { artifact(\"$base/[module]\") } }",
+            )),
+        ),
+        (
+            "apply de um arquivo que muda",
+            groovy("def s = file('a.gradle')\ns = endereco\napply from: s\n".into()),
+        ),
+        (
+            "apply from interpolado",
+            groovy("apply from: \"${base}/x.gradle\"\n".into()),
+        ),
+    ]);
+}
+
+#[test]
+fn honestos_gradle_enderecos() {
+    let u = "https://pagina.exemplo/p";
+    todos_limpos(&[
+        ("pom e scm", kts(format!("publishing {{\n publications {{\n  create<MavenPublication>(\"m\") {{\n   pom {{\n    url.set(\"{u}\")\n    scm {{ url.set(\"{u}\") }}\n    licenses {{ license {{ url = \"{u}\" }} }}\n   }}\n  }}\n }}\n}}\n"))),
+        ("pom por prefixo", groovy(format!("pom.url = \"{u}\"\npom.scm.url.set(\"{u}\")\nproject.pom.organization.url = '{u}'\n"))),
+        ("documentação externa", kts(format!("dokka {{ externalDocumentationLink {{ url.set(URL(\"{u}\")) }} }}\n"))),
+        ("publicação antiga", groovy(format!("uploadArchives {{\n repositories {{\n  mavenDeployer {{\n   repository(url: \"{u}\")\n   pom.project {{ url '{u}' }}\n  }}\n }}\n}}\n"))),
+        ("publicação entre parênteses", groovy(format!("publishing({{\n repositories {{ maven {{ url '{u}' }} }}\n}})\n"))),
+        ("padrões relativos", groovy("repositories {\n ivy {\n  url 'https://repo1.maven.org/maven2'\n  patternLayout {\n   artifact '[organisation]/[module]'\n   ivy '[organisation]/ivy.xml'\n  }\n }\n}\n".into())),
+        ("lê a url", groovy("repositories {\n all { r ->\n  if (r.url.toString().contains('jcenter')) { remove r }\n }\n}\n".into())),
+        ("apply local", groovy("apply from: 'x.gradle'\napply from: \"$rootDir/g/y.gradle\"\napply from: \"${projectDir}/z.gradle\"\napply from: file('w.gradle')\napply from: rootProject.file(\"v.gradle\")\napply plugin: 'java'\n".into())),
+        ("apply local em kts", kts("apply(from = \"x.gradle.kts\")\napply(from = rootProject.file(\"y.gradle\"))\napply(plugin = \"java\")\n".into())),
+        ("apply em bloco local", kts("apply {\n    from(\"x.gradle.kts\")\n}\nval a = b.apply { c() }\n".into())),
+        ("apply de um arquivo guardado", kts("val s = file(\"$n.settings.gradle.kts\")\nif (s.exists()) {\n    apply(from = s)\n}\n".into())),
+        ("apply do registro", groovy("apply from: 'https://plugins.gradle.org/x.gradle'\n".into())),
+    ]);
+}
+
+// ---- wrapper ---------------------------------------------------------------------------------
+
+#[test]
+fn matriz_wrapper() {
+    let w = |url: &str| {
+        vec![(
+            "gradle/wrapper/gradle-wrapper.properties",
+            format!("distributionUrl={url}\ndistributionSha256Sum={H64}\n"),
+        )]
+    };
+    let t = w("file\\://mau.exemplo/s/gradle.zip");
+    let s = rodar(&[(t[0].0, &t[0].1)]);
+    assert!(
+        tem(&s, "insecure-source", "mau.exemplo"),
+        "{:?}",
+        achados(&s)
+    );
+    todos_acusam(&[
+        ("rede", w("//mau.exemplo/s/gradle.zip")),
+        (
+            "file com quatro barras",
+            w("file\\:////mau.exemplo/s/gradle.zip"),
+        ),
+    ]);
+    todos_limpos(&[
+        ("relativo", w("gradle-bin.zip")),
+        ("file local", w("file\\:///opt/gradle.zip")),
+        ("file localhost", w("file\\://localhost/opt/gradle.zip")),
+    ]);
+}
+
+// ---- Composer: o dist é o commit registrado --------------------------------------------------
+
+#[test]
+fn composer_dist_e_o_commit_registrado() {
+    let troca = |de: &str, para: &str| {
+        let mut v = oficial("", "");
+        v[0].1 = v[0].1.replacen(de, para, 1);
+        v
+    };
+    let zip = format!("zipball/{SHA}");
+    let outro = "zipball/fedcba9876543210fedcba9876543210fedcba98";
+    for (caso, t) in [
+        ("ramo no endereço", troca(&zip, "zipball/main")),
+        ("tag no endereço", troca(&zip, "zipball/v1.0.0")),
+        ("outro commit", troca(&zip, outro)),
+        (
+            "commit só na consulta",
+            troca(&zip, &format!("zipball/main?x={SHA}")),
+        ),
+        (
+            "referência que é ramo",
+            troca(
+                &format!("zipball/{SHA}\",\"reference\":\"{SHA}\""),
+                "zipball/main\",\"reference\":\"main\"",
+            ),
+        ),
+    ] {
+        let s = rodar(&[("composer.lock", &t[0].1)]);
+        assert!(
+            tem(&s, "unpinned-git", ""),
+            "{caso}: {:?} {:?}",
+            achados(&s),
+            nvs(&s)
+        );
+    }
+    todos_acusam(&[(
+        "sem referência",
+        troca(&format!(",\"reference\":\"{SHA}\""), ""),
+    )]);
+    todos_limpos(&[
+        (
+            "codeload",
+            troca(
+                &format!("api.github.com/repos/a/b/{zip}"),
+                &format!("codeload.github.com/a/b/zip/{SHA}"),
+            ),
+        ),
+        (
+            "bitbucket",
+            composer(&format!(
+                "\"dist\":{{\"type\":\"zip\",\"url\":\"https://bitbucket.org/a/b/get/{SHA}.zip\",\"reference\":\"{SHA}\"}},\"notification-url\":\"https://packagist.org/downloads/\""
+            )),
+        ),
+    ]);
+}

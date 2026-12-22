@@ -329,9 +329,9 @@ waivers:
 
 #### `supply-chain`：依赖来自哪里（无需外部工具）
 
-不联网、不执行任何内容，读取 npm（`package-lock.json` 和 `npm-shrinkwrap.json` v2 与 v3、`pnpm-lock.yaml` 5、6 和 9）、Cargo（`Cargo.lock`）、Composer（`composer.lock`）和 pip（`requirements*.txt`）的锁文件，`build.gradle(.kts)` 与 `settings.gradle(.kts)` 中声明的仓库、Gradle Wrapper 以及项目的 `package.json`。只读取工作区。证据是主机名、数量和包名，绝不包含 URL。发现会合并：不安全和未知来源按文件与主机各一条，缺失哈希值和安装脚本按文件各一条。本检查无法按包管理器的读法理解的内容（其他锁文件格式、不认识的行或字段、YAML 锚点或合并键、没有可读主机名的来源、不是字面量的 Gradle 地址、超过大小限制的文件，`Cargo.lock` 的限制为 8 MiB）记为 `not_verified`，因此使用这些内容的仓库以退出码 2 结束。在 JSON 锁文件（npm、Composer）中，本检查不认识的字段会被忽略。
+不联网、不执行任何内容，读取 npm（`package-lock.json` 和 `npm-shrinkwrap.json` v2 与 v3、`pnpm-lock.yaml` 5、6 和 9）、Cargo（`Cargo.lock`）、Composer（`composer.lock`）和 pip（`requirements*.txt`）的锁文件，所有 `*.gradle` 和 `*.gradle.kts` 文件中的仓库地址与 `apply from` 地址、Gradle Wrapper 以及项目的 `package.json`。只读取工作区。证据是主机名、数量和包名，绝不包含 URL。发现会合并：不安全和未知来源按文件与主机各一条，缺失哈希值和安装脚本按文件各一条。本检查无法按包管理器的读法理解的内容（其他锁文件格式、不认识的行或字段、YAML 锚点或合并键、没有可读主机名的来源、不是字面量的 Gradle 地址、Gradle 文件中单独的回车符、npm 或 pnpm 锁文件中列出但没有 `package.json` 的项目目录、超过大小限制的文件，`Cargo.lock` 的限制为 8 MiB）记为 `not_verified`，因此使用这些内容的仓库以退出码 2 结束。在 JSON 锁文件（npm、Composer）中，本检查不认识的字段会被忽略。
 
-局限：不会将版本与清单文件比较；当锁文件本身声明了指向官方注册表中另一个包的别名时，该别名会被接受；对于 Composer，不会将下载地址的路径与包名比较；npm v2 锁文件中的旧版 `dependencies` 部分不会读取；对于 Gradle，不会跟踪以参数接收地址的辅助函数（`addRepo("…")`）。在 pnpm 中，不检查传递依赖之间的别名；在 Composer 中，Packagist 包的 `dist` 与 `source` 位于不同 Git 主机时，列为需人工核查。
+局限：不会将版本与清单文件比较；当根项目、工作区或覆盖项（override）声明了指向官方注册表中另一个包的别名时，该别名会被接受，只在锁文件内部声明的别名（依赖的依赖）列为需人工核查，不记为发现；通过原仓库地址访问到的分叉提交无法区分（npm、pnpm、Cargo、Composer）；对于不含 `/-/` 的镜像地址，不会将路径与包名比较；npm v2 锁文件中的旧版 `dependencies` 部分不会读取；在 pnpm 中，指向仓库之外目录的 `link:` 会被接受；在 Composer 中，Packagist 包的 `dist` 与 `source` 位于不同 Git 主机时列为需人工核查，但两者都换成同一个别的仓库时不会报告任何内容，下载地址的路径不与包名比较，插件读取的 `extra` 部分也不检查；对于 Gradle，不读取 `sourceControl`，包住 `project.repositories` 的 `publishing` 块会使其被忽略，也不会跟踪以参数接收地址的辅助函数（`addRepo("…")`）。
 
 公司镜像或 JitPack 这类附加仓库是正当的：可以用豁免接受该主机（`--host`）。
 
@@ -867,7 +867,7 @@ cargo test --locked
   - `personal-data`、`ai-traces` 和 `hidden-text` 仍不读取超过 5 MiB 的文件，因此即使 `metadata` 读过该文件，扫描仍为 `not_verified`。
   - `metadata` 运行 100 秒后停止，保留已发现的内容，并将其余部分报告为未验证。
 - `hidden-text` 只读取工作树、暂存内容以及提交信息和附注标签信息：不读取历史提交中的文件，也不读取 Git Notes，因此在后续提交中删除的字符不会被报告。二进制文件（前 8 KB 中含空字节，或不是有效 UTF-8 的文件中任意位置含空字节；带 BOM 的 UTF-16 会被读取）不做检查，超过 5 MiB 的文件报告为未验证。较短的变体选择符序列（不超过 7 个）以及不在拉丁字母之间的连接符不会被报告，因此仍可能用这种方式隐藏数据。
-- `supply-chain` 只读取工作区，不读取历史。这里没有读取器的锁文件（`yarn.lock`、`bun.lock`、`poetry.lock`、`uv.lock`、`Pipfile.lock`、`pdm.lock`、`pylock.toml`、`go.mod`、`pom.xml`、`gradle.lockfile`、`Gemfile.lock`、`packages.lock.json`、`conan.lock`、`pubspec.lock`、`mix.lock` 以及 `package-lock.json` v1）记为未验证。上述四个以外的 Gradle 脚本、版本目录、`apply from` 的 URL 和 `gradle/verification-metadata.xml` 不读取，通过插件或辅助函数声明的仓库看不到。pnpm 9 不在锁文件中记录哪些包运行脚本，因此这一项进入 `manual_review`；pnpm 也不为注册表中的包写入注册表地址，所以只有写明了 tarball 地址时才能看到镜像。可以重定向注册表的 `.npmrc`、`pip.conf`、环境变量和 `.cargo/config.toml` 不读取。对于 Composer，通知地址在 `packagist.org` 的包即使下载地址被改过，也算作官方来源。
+- `supply-chain` 只读取工作区，不读取历史。这里没有读取器的锁文件（`yarn.lock`、`bun.lock`、`poetry.lock`、`uv.lock`、`Pipfile.lock`、`pdm.lock`、`pylock.toml`、`go.mod`、`pom.xml`、`gradle.lockfile`、`Gemfile.lock`、`packages.lock.json`、`conan.lock`、`pubspec.lock`、`mix.lock` 以及 `package-lock.json` v1）记为未验证。版本目录、`apply from` 下载的脚本（只检查其地址）和 `gradle/verification-metadata.xml` 不读取，通过插件或辅助函数声明的仓库看不到。pnpm 9 不在锁文件中记录哪些包运行脚本，因此这一项进入 `manual_review`；pnpm 也不为注册表中的包写入注册表地址，所以只有写明了 tarball 地址时才能看到镜像。可以重定向注册表的 `.npmrc`、`pip.conf`、环境变量和 `.cargo/config.toml` 不读取。对于 Composer，通知地址在 `packagist.org` 的包即使下载地址被改过，也算作官方来源。
 - `ai-traces` 只在同时包含对话双方的数据文件（`.json`、`.jsonl`、`.log`、`.txt`、`.md` 以及无扩展名的文件）中报告 JSON 对话记录，因此调用 AI API 的代码不会被标记。`privacy` 只根据标题识别 README 章节，不看其内容。
 - 用于配置工具的文件不会交给这些工具：`.gitignore`、`.semgrepignore`、`.safe-anything-ignore`、`osv-scanner.toml`、`zizmor.yml`/`zizmor.yaml` 和 `actionlint.yml`/`actionlint.yaml`，任何文件夹中的都一样。`.github/workflows/` 下的工作流是例外：即使名为 `zizmor.yml` 或 `actionlint.yml` 也从不扣留，因为 zizmor 和 actionlint 运行时已关闭自身配置，仍会审计这个文件。每个被扣留的文件都会列在覆盖范围中（`coverage.tool_config_withheld`），因此仓库无法靠附带其中之一来隐藏发现。
 - Opengrep 运行时关闭了默认的忽略列表，因此 `tests/`、`vendor/` 等文件夹也会被扫描。Opengrep 始终跳过 `*.min.js` 文件，它们会列在覆盖范围中（`coverage.tool_skipped`）。

@@ -51,6 +51,8 @@ pub struct Pacote {
 pub struct Lido {
     pub pacotes: Vec<Pacote>,
     pub duvidas: Vec<Msg>,
+    /// `dependência -> pacote`: apelidos que só o próprio lockfile declara.
+    pub apelidos: std::collections::BTreeSet<String>,
     /// Pacotes cujo `dist` e `source` estão em casas de Git diferentes.
     pub mudou_de_casa: Vec<String>,
     /// Entradas que desligam a verificação da conexão.
@@ -58,6 +60,12 @@ pub struct Lido {
 }
 
 impl Lido {
+    /// Um apelido para conferir à mão.
+    pub(super) fn apelido(&mut self, dependencia: &str, pacote: &str) {
+        let (d, p) = (nome_seguro(dependencia), nome_seguro(pacote));
+        self.apelidos.insert(format!("{d} -> {p}"));
+    }
+
     /// Guarda o motivo uma vez.
     pub(super) fn duvida(&mut self, motivo: Msg) {
         if !self.duvidas.iter().any(|d| d.chave() == motivo.chave()) {
@@ -253,6 +261,9 @@ pub(super) fn nome_de_pacote(n: &str) -> bool {
             None => parte(n),
         }
 }
+
+/// `true` se a pasta, relativa à do lockfile, tem um `package.json`.
+pub type Pastas<'a> = &'a dyn Fn(&str) -> bool;
 
 /// O prazo do conector, perguntado dentro dos leitores.
 pub type Prazo<'a> = &'a dyn Fn() -> bool;

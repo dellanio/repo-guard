@@ -79,6 +79,17 @@ messages:
   supply-chain.dist_and_source_differ:
     one: "{count} pacote baixa de um repositório e declara o código-fonte em outro host: {names}"
     other: "{count} pacotes baixam de um repositório e declaram o código-fonte em outro host: {names}"
+  supply-chain.aliases_to_check:
+    one: "{count} apelido é declarado só dentro do lockfile: {names}"
+    other: "{count} apelidos são declarados só dentro do lockfile: {names}"
+  supply-chain.aliases_to_check_more:
+    one: "{count} apelidos são declarados só dentro do lockfile: {names} e mais {rest}"
+    other: "{count} apelidos são declarados só dentro do lockfile: {names} e mais {rest}"
+  supply-chain.folder_without_manifest: "uma pasta do projeto listada no lockfile não tem package.json nesta árvore"
+  supply-chain.dist_without_reference: "o endereço de download de um pacote não tem referência com que comparar"
+  supply-chain.evidence_script_insecure: "script de {host} por uma conexão sem criptografia"
+  supply-chain.evidence_script_unknown: "script de {host}"
+  supply-chain.gradle_script_unknown: "o endereço de um script aplicado não é um literal"
   supply-chain.evidence_no_verification:
     one: "{count} entrada desliga a conferência do certificado"
     other: "{count} entradas desligam a conferência do certificado"
