@@ -110,8 +110,10 @@ pub struct Parte {
     pub nome: Option<Nome>,
     /// Onde esta parte começa no texto dela; zero abre um texto.
     pub inicio: u64,
-    /// O texto inteiro, sem cabeçalho: só o Gitleaks o lê.
+    /// O texto inteiro: só o Gitleaks o lê.
     pub inteiro: bool,
+    /// A primeira linha do arquivo é a neutra.
+    pub neutra: bool,
 }
 
 /// `local`: parte do link depois do repositório, como `issues/12#issuecomment-34`. Vai para `Local.arquivo`.
@@ -444,6 +446,7 @@ impl<'a> Coletor<'a> {
                 linha_base: g.linha_base,
                 inicio: g.inicio,
                 inteiro: g.inteiro,
+                neutra: g.neutra,
                 nome,
             }));
             if preservar || !lido.ambiguo {

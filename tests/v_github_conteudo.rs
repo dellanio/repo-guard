@@ -2250,3 +2250,87 @@ fn lote_sem_achado_nao_e_falha() {
         nao_verificados(&r)
     );
 }
+
+/// O texto inteiro que o Gitleaks pularia pelos primeiros bytes (parece uma aplicação) vai depois da mesma
+/// linha neutra das partes: uma chave maior que uma parte não se perde, e as linhas continuam certas.
+#[test]
+fn a_copia_de_um_texto_que_parece_aplicacao_vai_depois_da_linha_neutra() {
+    let Some(bin) = gitleaks("copia_de_aplicacao") else {
+        return;
+    };
+    let corpo: String = (0..1_600u64)
+        .map(|i| format!("{}{}\\n", &segredo(i)[4..], &segredo(i + 5_000)[4..]))
+        .collect();
+    let chave = format!(
+        "-----BEGIN {0} KEY-----\\n{corpo}-----END {0} KEY-----",
+        "PRIVATE"
+    );
+    assert!(chave.len() > 100_000);
+    let mut textos: Vec<String> = ["MZ", "%!", "BZh", "CWS"]
+        .iter()
+        .map(|m| format!("{m} {chave}"))
+        .collect();
+    // No limite por arquivo do Gitleaks, a linha neutra não o passa para fora.
+    let mut cheio = format!("MZ {chave} ");
+    cheio.push_str(&"y".repeat(5_000_000 - cheio.len()));
+    textos.push(cheio);
+    // Um segredo que as partes e a cópia veem conta uma vez.
+    let e = enchimento(60_000, false);
+    textos.push(format!("MZ\n\n{e} {} {e} {e}\n", segredo(91_000)));
+    // Um log por texto: o que se grava é o texto, do primeiro byte.
+    let ids: Vec<u64> = (0..textos.len() as u64).map(|i| 80 + i).collect();
+    let feitos: Vec<_> = ids.iter().map(|&i| job(i, "success")).collect();
+    let mut f = Falso::vazio().com(RUNS, 200, runs(&[70], 1)).com(
+        &jobs(70),
+        200,
+        json!({ "jobs": feitos }),
+    );
+    for (&id, texto) in ids.iter().zip(&textos) {
+        f = f.baixa(&log(id), texto.clone());
+    }
+    let r = rodar(f, Some(bin), lista(&["nada-disso"]));
+    let v = achados(&r);
+    for (i, id) in ids.iter().enumerate() {
+        let regra = if i < 5 { "private-key" } else { "github-pat" };
+        let a = v
+            .iter()
+            .find(|a| a.1.ends_with(&format!("/job/{id}")) && a.2.contains(regra));
+        assert!(a.is_some_and(|a| a.2.ends_with(": 1 line")), "{id}: {a:?}");
+    }
+}
+
+/// Uma sequência quebrada pode comer a primeira letra de um segredo: com uma letra final incomum seguida
+/// de texto, a passagem que preserva a devolve. Uma cor comum continua numa passagem só.
+#[test]
+fn sequencia_quebrada_antes_de_um_segredo_nao_come_a_primeira_letra() {
+    let token = segredo(77);
+    let colhido = |antes: &str| {
+        let f = Falso::vazio()
+            .com(RUNS, 200, runs(&[70], 1))
+            .com(&jobs(70), 200, json!({"jobs": [job(80, "success")]}))
+            .baixa(&log(80), format!("x {antes}{token} fim\n"));
+        colher(f)
+    };
+    for antes in [
+        "\u{1b}[36",
+        "\u{1b}[0;36",
+        "\u{1b} ",
+        "\u{1b}(",
+        "\u{1b}#",
+        "\u{1b}[36 ",
+    ] {
+        let r = colhido(antes);
+        assert!(texto_de(&r.c.itens[0]).contains(&token), "{antes:?}");
+    }
+    for antes in [
+        "\u{1b}[36m",
+        "\u{1b}[0;36m",
+        "\u{1b}[2K",
+        "\u{1b}(B",
+        "\u{1b}(B\u{1b}[m ",
+    ] {
+        let r = colhido(antes);
+        assert_eq!(r.c.itens[0].partes.len(), 1, "{antes:?}");
+        assert!(texto_de(&r.c.itens[0]).contains(&token), "{antes:?}");
+    }
+}

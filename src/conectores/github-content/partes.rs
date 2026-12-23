@@ -22,8 +22,10 @@ pub struct Gravada {
     pub linha_base: u64,
     /// Onde o conteúdo desta parte começa no texto filtrado, em bytes; zero abre um texto.
     pub inicio: u64,
-    /// O texto inteiro, sem cabeçalho, gravado além das partes quando um corte cai no meio de uma linha.
+    /// O texto inteiro, gravado além das partes quando um corte cai no meio de uma linha.
     pub inteiro: bool,
+    /// A primeira linha do arquivo é a neutra (as partes, e o texto inteiro que o Gitleaks pularia).
+    pub neutra: bool,
 }
 
 /// O que [`partir`] fez.
@@ -120,7 +122,9 @@ impl Ansi {
             } else {
                 self.ambiguo = true;
             }
-        } else if n == 0 {
+        } else if n == 0 || !matches!(b, b'm' | b'K' | b'H' | b'G' | b'J') {
+            // Com parâmetros, só cor, apagar e posicionar o cursor são comuns: outra letra depois deles pode
+            // ser a primeira do texto que segue uma sequência quebrada.
             self.fim_sem_parametro(b, saida);
         }
         self.corpo.clear();
@@ -141,7 +145,10 @@ impl Ansi {
                     Estado::Escape(n + 1)
                 }
                 (Estado::Escape(n), 0x30..=0x7E) => {
-                    if n == 0 {
+                    // Depois de intermediários, só a escolha do conjunto de caracteres (`ESC ( B`) é
+                    // comum.
+                    let conjunto = b == b'B' && matches!(self.corpo.as_slice(), b"(" | b")");
+                    if n == 0 || !conjunto {
                         self.fim_sem_parametro(b, saida);
                     }
                     self.corpo.clear();
@@ -259,26 +266,33 @@ fn gravar(
         linha_base,
         inicio,
         inteiro: false,
+        neutra: true,
     })
 }
 
-/// O texto inteiro, sem cabeçalho, para o Gitleaks ler exatamente o que leria sem partir. Um texto que ele
-/// pularia pelos primeiros bytes não vai assim.
+/// O texto inteiro, para o Gitleaks ler o que leria sem partir. Um que ele pularia pelos primeiros bytes vai
+/// depois da mesma linha neutra das partes.
 fn gravar_inteiro(
     novo: &mut dyn FnMut(usize, bool) -> PathBuf,
     texto: &[u8],
-) -> io::Result<Option<Gravada>> {
-    if parece_aplicacao(texto) {
-        return Ok(None);
-    }
-    let arquivo = novo(texto.len(), true);
-    std::fs::write(&arquivo, texto)?;
-    Ok(Some(Gravada {
+) -> io::Result<Gravada> {
+    let neutra = parece_aplicacao(texto);
+    let mut com_linha = Vec::new();
+    let bytes = if neutra {
+        com_cabecalho(texto, &mut com_linha);
+        &com_linha[..]
+    } else {
+        texto
+    };
+    let arquivo = novo(bytes.len(), true);
+    std::fs::write(&arquivo, bytes)?;
+    Ok(Gravada {
         arquivo,
         linha_base: 0,
         inicio: 0,
         inteiro: true,
-    }))
+        neutra,
+    })
 }
 
 /// Junta `mais` ao texto inteiro; passado o limite por arquivo do Gitleaks, ele é largado.
@@ -372,7 +386,7 @@ pub fn partir(
         partes.push(gravar(novo, &buf, linha_base, posicao)?);
     }
     if let Some(texto) = inteiro.filter(|_| no_meio && completo) {
-        partes.extend(gravar_inteiro(novo, &texto)?);
+        partes.push(gravar_inteiro(novo, &texto)?);
     }
     Ok(Partido {
         partes,

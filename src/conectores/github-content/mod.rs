@@ -231,9 +231,8 @@ fn buscar_segredos(
                 regra_sem_origem = regra;
                 continue;
             };
-            // Numa parte, a linha 1 é a neutra: a linha do Gitleaks menos um é a do texto. Na cópia
-            // inteira, é a própria.
-            let neutra = u32::from(!parte.inteiro);
+            // Onde a linha 1 é a neutra, a linha do Gitleaks menos um é a do texto.
+            let neutra = u32::from(parte.neutra);
             let linha = parte.linha_base
                 + u64::from(a.start_line.unwrap_or(1 + neutra).saturating_sub(neutra));
             achados
@@ -530,6 +529,7 @@ mod testes {
                     linha_base: 0,
                     inicio: 0,
                     inteiro: false,
+                    neutra: true,
                     nome: None,
                 }],
                 sem_tag: None,
@@ -565,6 +565,7 @@ mod testes {
                     linha_base: 0,
                     inicio: 0,
                     inteiro: true,
+                    neutra: false,
                     nome: None,
                 }],
                 sem_tag: None,
