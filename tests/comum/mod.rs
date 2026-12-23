@@ -251,3 +251,65 @@ impl RepoTeste {
 pub mod android;
 pub mod documentos;
 pub mod midia;
+
+/// Um começo de arquivo, sem NUL, por assinatura que o Gitleaks 8.30.1 toma por `application/*`.
+pub fn assinaturas() -> Vec<(&'static str, Vec<u8>)> {
+    let simples: [(&str, &[u8]); 30] = [
+        ("pdf", b"%PDF"),
+        ("ps", b"%!"),
+        ("exe", b"MZ"),
+        ("rtf", b"{\\rtf"),
+        ("bz2", b"BZh"),
+        ("sqlite", b"SQLi"),
+        ("nes", b"NES\x1a"),
+        ("crx", b"Cr24"),
+        ("swf-c", b"CWS"),
+        ("swf-f", b"FWS"),
+        ("cab", b"MSCF"),
+        ("cab-is", b"ISc("),
+        ("ar", b"!<arch>"),
+        ("lz", b"LZIP"),
+        ("rar", b"Rar!\x1a\x07\x01"),
+        ("gz", b"\x1f\x8b\x08"),
+        ("z-a0", b"\x1f\xa0"),
+        ("z-9d", b"\x1f\x9d"),
+        ("7z", b"\x37\x7a\xbc\xaf\x27\x1c"),
+        ("zst", b"\x28\xb5\x2f\xfd"),
+        ("doc", b"\xd0\xcf\x11\xe0"),
+        ("rpm", b"\xed\xab\xee\xdb"),
+        ("elf", b"\x7fELF"),
+        ("macho-1", b"\xfe\xed\xfa\xce"),
+        ("macho-2", b"\xfe\xed\xfa\xcf"),
+        ("macho-3", b"\xbe\xba\xfe\xca"),
+        ("macho-4", b"\xce\xfa\xed\xfe"),
+        ("macho-5", b"\xcf\xfa\xed\xfe"),
+        ("macho-6", b"\xca\xfe\xba\xbe"),
+        ("zip", b"PK\x03\x04"),
+    ];
+    // Assinaturas no meio do conteúdo: `(deslocamento, marca)` sobre um enchimento de `x`.
+    let no_meio = |marcas: &[(usize, &[u8])], tamanho: usize| {
+        let mut c = vec![b'x'; tamanho];
+        for (posicao, marca) in marcas {
+            c[*posicao..*posicao + marca.len()].copy_from_slice(marca);
+        }
+        c
+    };
+    let mut todas: Vec<(&str, Vec<u8>)> = simples
+        .iter()
+        .map(|(n, m)| {
+            let mut c = m.to_vec();
+            // Algumas assinaturas pedem um tamanho mínimo.
+            c.resize(200, b' ');
+            (*n, c)
+        })
+        .collect();
+    todas.push(("dex", no_meio(&[(0, b"dex\n"), (36, b"p")], 200)));
+    todas.push((
+        "dey",
+        no_meio(&[(0, b"dey\n"), (40, b"dex\n"), (76, b"p")], 200),
+    ));
+    todas.push(("dicm", no_meio(&[(128, b"DICM")], 200)));
+    todas.push(("ustar", no_meio(&[(257, b"ustar")], 300)));
+    todas.push(("cd001", no_meio(&[(32_769, b"CD001")], 33_000)));
+    todas
+}

@@ -6,8 +6,11 @@
 //!   a raiz dessa pasta nunca tem `.gitleaks.toml` nem `.gitleaksignore`;
 //! - roda com ambiente limpo (`ferramentas::executar::rodar_em`), então `GITLEAKS_CONFIG` e
 //!   `GITLEAKS_CONFIG_TOML` não chegam a ele, com a pasta pessoal isolada (`pasta_pessoal_isolada`, como
-//!   toda execução de scanner) e com a pasta atual numa pasta temporária vazia (o Gitleaks carrega
-//!   `./.gitleaksignore` da pasta atual, e no Windows a pasta atual entra na busca de DLLs);
+//!   toda execução de scanner) e com a pasta atual na própria pasta materializada, varrida como `.`: o
+//!   Gitleaks casa os caminhos que ignora contra o caminho que recebe, e a pasta temporária pode estar
+//!   sob um `node_modules/` ou `vendor/`. A raiz dela só tem `arvore/`, `historico/` e `notes/`: nem o
+//!   `./.gitleaksignore` que ele carrega da pasta atual nem uma DLL que o Windows ali procure podem vir
+//!   do repositório avaliado. O executável é chamado pelo caminho absoluto;
 //! - recebe um arquivo de ignore vazio e `--ignore-gitleaks-allow` (os comentários de supressão inline
 //!   do Gitleaks não valem);
 //! - `--redact` e uma struct de leitura sem `Secret`, `Match` nem `Fragment`: o valor nunca entra numa
@@ -23,7 +26,7 @@ use crate::ferramentas::executar::{
 use crate::ferramentas::{self, Ferramenta};
 use crate::i18n::{Idioma, Msg, msg, t};
 use crate::materializar::{
-    LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, Origem, limpar_pastas_velhas,
+    LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, Origem, Parte, limpar_pastas_velhas,
     materializar_ate,
 };
 use crate::modelo::{Critica, Evidencia, Grupo, NaoVerificado, Texto};
@@ -124,22 +127,21 @@ pub fn varrer_ate(
         return Ok(saida);
     }
 
-    // Pasta auxiliar irmã da materializada: pasta atual vazia, pasta pessoal isolada, relatório e ignore
-    // vazio.
+    // Pasta auxiliar irmã da materializada: pasta pessoal isolada, relatório e ignore vazio.
     let aux = tempfile::Builder::new()
         .prefix(".repoguard-gitleaks-")
         .tempdir()
         .map_err(msg::secrets_temp_folder_create_failed)?;
-    let cwd = aux.path().join("cwd");
-    std::fs::create_dir(&cwd).map_err(msg::secrets_temp_folder_failed)?;
-    let relatorio = aux.path().join("relatorio.json");
-    let ignore = aux.path().join("vazio.gitleaksignore");
+    // Caminhos absolutos: a pasta atual do Gitleaks é outra.
+    let aux_absoluta = std::path::absolute(aux.path()).map_err(msg::secrets_temp_folder_failed)?;
+    let relatorio = aux_absoluta.join("relatorio.json");
+    let ignore = aux_absoluta.join("vazio.gitleaksignore");
     std::fs::write(&ignore, b"").map_err(msg::secrets_temp_folder_failed)?;
     let ambiente = pasta_pessoal_isolada(aux.path()).map_err(msg::secrets_temp_folder_failed)?;
 
     let args: Vec<OsString> = vec![
         "dir".into(),
-        m.pasta.path().into(),
+        ".".into(),
         "--report-format".into(),
         "json".into(),
         "--report-path".into(),
@@ -158,8 +160,14 @@ pub fn varrer_ate(
     if resta < MINIMO_FERRAMENTA {
         return Err(esgotado());
     }
-    let s = rodar_em(bin, &args, &cwd, resta.min(TIMEOUT_FERRAMENTA), &ambiente)
-        .map_err(msg::secrets_run_failed)?;
+    let s = rodar_em(
+        bin,
+        &args,
+        m.pasta.path(),
+        resta.min(TIMEOUT_FERRAMENTA),
+        &ambiente,
+    )
+    .map_err(msg::secrets_run_failed)?;
     let bytes = ler_relatorio(&relatorio)?;
     let achados = interpretar_relatorio(s.codigo, bytes.as_deref()).map_err(|e| {
         if depuracao() {
@@ -171,13 +179,29 @@ pub fn varrer_ate(
             e
         }
     })?;
+    // O relatório pode ter centenas de MiB: não fica na memória durante o mapeamento.
+    drop(bytes);
     let (criticas, nao_verificados) = mapear_ate(&achados, &m.origens, m.pasta.path(), Some(prazo));
+    if criticas.len() > MAXIMO_ACHADOS {
+        return Err(msg::secrets_report_too_large(LIMITE_SAIDA_BYTES >> 20));
+    }
     saida.criticas = criticas;
     saida.nao_verificados.extend(nao_verificados);
     Ok(saida)
 }
 
-/// Lê o relatório, se existir, com o mesmo limite da saída do processo.
+/// Limite do relatório do Gitleaks: seis vezes o da saída de um processo, porque as partes repetem
+/// trechos (no pior caso medido, menos de seis vezes o conteúdo) e, com eles, os achados. Assim o que
+/// cabia sem partir continua cabendo.
+const LIMITE_RELATORIO_BYTES: usize = 6 * LIMITE_SAIDA_BYTES;
+
+/// Quantos achados um relatório do tamanho do limite da saída de um processo (64 MiB) comporta, com
+/// folga: o menor achado que o Gitleaks 8.30.1 escreve tem uns 410 bytes, o que dá 163 mil. Acima disso o
+/// conteúdo inteiro também passaria do limite, e sem este teto um repositório pequeno e cheio de tokens
+/// levaria o repo-guard a gigabytes para montar o relatório.
+const MAXIMO_ACHADOS: usize = 170_000;
+
+/// Lê o relatório, se existir, até `LIMITE_RELATORIO_BYTES`.
 fn ler_relatorio(caminho: &Path) -> Result<Option<Vec<u8>>, Msg> {
     let arquivo = match std::fs::File::open(caminho) {
         Ok(a) => a,
@@ -186,11 +210,11 @@ fn ler_relatorio(caminho: &Path) -> Result<Option<Vec<u8>>, Msg> {
     };
     let mut buf = Vec::new();
     arquivo
-        .take(LIMITE_SAIDA_BYTES as u64 + 1)
+        .take(LIMITE_RELATORIO_BYTES as u64 + 1)
         .read_to_end(&mut buf)
         .map_err(msg::secrets_report_unreadable)?;
-    if buf.len() > LIMITE_SAIDA_BYTES {
-        return Err(msg::secrets_report_too_large(LIMITE_SAIDA_BYTES >> 20));
+    if buf.len() > LIMITE_RELATORIO_BYTES {
+        return Err(msg::secrets_report_too_large(LIMITE_RELATORIO_BYTES >> 20));
     }
     Ok(Some(buf))
 }
@@ -205,6 +229,8 @@ pub struct AchadoGitleaks {
     pub file: String,
     #[serde(rename = "StartLine", default)]
     pub start_line: Option<u32>,
+    #[serde(rename = "StartColumn", default)]
+    pub start_column: Option<u32>,
 }
 
 /// Confere o código de saída contra o relatório e devolve os achados.
@@ -295,12 +321,49 @@ fn achar_origem<'a>(
         .find_map(|(i, _)| tabela.get(&normal[i + 1..]).copied())
 }
 
+/// Linha e coluna de um achado no conteúdo de onde a parte saiu. A coluna é o byte na linha original,
+/// a partir de 0 (o Gitleaks 8.30.1 conta de 1 na primeira linha do arquivo e de 2 nas demais).
+fn no_original(a: &AchadoGitleaks, parte: &Parte) -> (u32, u64) {
+    // Sem linha (regra que olha só o caminho): nenhuma se inventa, e a repetição sai como as demais.
+    let Some(linha) = a.start_line.filter(|&l| l > 0) else {
+        return (0, 0);
+    };
+    let coluna = a
+        .start_column
+        .map_or(0, u64::from)
+        .saturating_sub(if linha == 1 { 1 } else { 2 });
+    let da_parte = linha.saturating_sub(u32::from(parte.com_cabecalho));
+    let antes = if da_parte == 1 {
+        parte.bytes_antes_na_linha
+    } else {
+        0
+    };
+    (parte.linhas_antes + da_parte, coluna + antes)
+}
+
+/// `(origem, linha no arquivo dela)` da linha que representa um achado entre versões.
+fn linha_comparada<'a>(
+    inteiras: &HashMap<u64, (usize, &'a Origem)>,
+    (i, na_pasta, o, linha): (usize, u32, &'a Origem, u32),
+) -> (usize, u32, &'a str) {
+    match o.parte.and_then(|p| inteiras.get(&p.conteudo)) {
+        Some(&(j, inteira)) if linha > 0 => (j, linha, &inteira.relativo_na_pasta),
+        _ => (i, na_pasta, &o.relativo_na_pasta),
+    }
+}
+
 /// Leva os achados às origens. Achado sem origem conhecida nunca some: vira `nao_verificado`, um por
 /// regra. No histórico, achados com o mesmo `(arquivo, regra, linha)` **e a mesma linha, byte a byte,**
 /// em várias versões viram uma crítica só, no commit mais antigo (a materialização vai dos pais para os
 /// filhos). Um segredo trocado na mesma linha (girado e commitado de novo) tem outra linha e aparece.
 /// Se a linha não puder ser lida em `pasta` (a pasta materializada), o achado não é agrupado. O
 /// resultado sai na ordem das origens, depois por linha e regra.
+///
+/// Nas partes de um conteúdo grande a linha é a do original, e um achado da sobreposição sai uma vez
+/// só: para o mesmo conteúdo, regra, linha e coluna, vale a maior quantidade achada numa parte. A cópia
+/// inteira do conteúdo (`Parte::inteiro`) não tem coluna comparável (o Gitleaks a recomeça em cada bloco
+/// dele): para a mesma regra e linha, ela só soma o que passa do que as partes já deram. No histórico, a
+/// linha que se compara entre versões é a dessa cópia, quando ela existe: a linha inteira.
 pub fn mapear(
     achados: &[AchadoGitleaks],
     origens: &[Origem],
@@ -323,45 +386,91 @@ pub fn mapear_ate(
         .enumerate()
         .map(|(i, o)| (o.relativo_na_pasta.as_str(), (i, o)))
         .collect();
-    let mut mapeados: Vec<(usize, u32, String, &Origem)> = Vec::new();
+    // (origem, linha no arquivo da pasta, coluna no original, regra, origem, linha no original)
+    let mut mapeados: Vec<(usize, u32, u64, String, &Origem, u32)> = Vec::new();
     let mut sem_origem: Vec<(String, u64)> = Vec::new();
     for a in achados {
         let regra = regra_segura(&a.rule_id);
         match achar_origem(&a.file, &tabela) {
-            Some((i, o)) => mapeados.push((i, a.start_line.unwrap_or(0), regra, o)),
+            Some((i, o)) => {
+                let na_pasta = a.start_line.unwrap_or(0);
+                let (linha, coluna) = o
+                    .parte
+                    .map_or((na_pasta, 0), |parte| no_original(a, &parte));
+                mapeados.push((i, na_pasta, coluna, regra, o, linha));
+            }
             None => match sem_origem.iter_mut().find(|(r, _)| *r == regra) {
                 Some((_, n)) => *n += 1,
                 None => sem_origem.push((regra, 1)),
             },
         }
     }
-    mapeados.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
+    mapeados.sort_by(|a, b| (a.0, a.1, &a.3, a.2).cmp(&(b.0, b.1, &b.3, b.2)));
 
+    // De onde sai a linha que se compara entre versões: da cópia inteira do conteúdo, se houver.
+    let inteiras: HashMap<u64, (usize, &Origem)> = origens
+        .iter()
+        .enumerate()
+        .filter_map(|(i, o)| o.parte.filter(|p| p.inteiro).map(|p| (p.conteudo, (i, o))))
+        .collect();
     // Linhas pedidas por arquivo do histórico: cada arquivo é lido uma vez, na primeira vez em que
-    // aparece (os achados estão ordenados por origem).
+    // aparece.
     let mut pedidas: HashMap<usize, BTreeSet<u32>> = HashMap::new();
-    for (i, linha, _, o) in &mapeados {
-        if o.local.grupo == Grupo::Historico && *linha > 0 {
-            pedidas.entry(*i).or_default().insert(*linha);
+    for &(i, na_pasta, _, _, o, linha) in &mapeados {
+        let (j, n, _) = linha_comparada(&inteiras, (i, na_pasta, o, linha));
+        if o.local.grupo == Grupo::Historico && n > 0 {
+            pedidas.entry(j).or_default().insert(n);
         }
     }
     let mut cache: HashMap<usize, HashMap<u32, [u8; 32]>> = HashMap::new();
 
     let mut vistos_historico: HashSet<(String, String, u32, [u8; 32])> = HashSet::new();
+    // Sobreposição das partes: quantos de cada (conteúdo, regra, linha, coluna) já saíram e quantos cada
+    // parte trouxe.
+    let mut saidos: HashMap<(u64, String, u32, u64), u32> = HashMap::new();
+    let mut na_parte: HashMap<(usize, String, u32, u64), u32> = HashMap::new();
+    // Quantos de cada (conteúdo, regra, linha) as partes deram e a cópia inteira trouxe.
+    let mut das_partes: HashMap<(u64, String, u32), u32> = HashMap::new();
+    let mut na_inteira: HashMap<(u64, String, u32), u32> = HashMap::new();
     let mut criticas = Vec::new();
-    for (i, linha, regra, o) in mapeados {
+    for (i, na_pasta, coluna, regra, o, linha) in mapeados {
+        if let Some(parte) = o.parte.filter(|p| p.inteiro) {
+            // A cópia inteira vem depois das partes na tabela de origens.
+            let chave = (parte.conteudo, regra.clone(), linha);
+            let n = na_inteira.entry(chave.clone()).or_default();
+            *n += 1;
+            if *n <= das_partes.get(&chave).copied().unwrap_or(0) {
+                continue;
+            }
+        } else if let Some(parte) = o.parte {
+            let n = na_parte
+                .entry((i, regra.clone(), linha, coluna))
+                .or_default();
+            *n += 1;
+            let ja = saidos
+                .entry((parte.conteudo, regra.clone(), linha, coluna))
+                .or_default();
+            if *n <= *ja {
+                continue;
+            }
+            *ja = *n;
+            *das_partes
+                .entry((parte.conteudo, regra.clone(), linha))
+                .or_default() += 1;
+        }
         let grupo = o.local.grupo;
-        let hash = if grupo != Grupo::Historico || linha == 0 {
+        let (j, n, relativo) = linha_comparada(&inteiras, (i, na_pasta, o, linha));
+        let hash = if grupo != Grupo::Historico || n == 0 {
             None
-        } else if let Some(h) = cache.get(&i) {
-            h.get(&linha).copied()
+        } else if let Some(h) = cache.get(&j) {
+            h.get(&n).copied()
         } else if prazo.is_some_and(|p| Instant::now() >= p) {
             None
         } else {
-            let linhas = pedidas.remove(&i).unwrap_or_default();
-            let h = hashes_das_linhas(pasta, &o.relativo_na_pasta, &linhas);
-            let r = h.get(&linha).copied();
-            cache.insert(i, h);
+            let linhas = pedidas.remove(&j).unwrap_or_default();
+            let h = hashes_das_linhas(pasta, relativo, &linhas);
+            let r = h.get(&n).copied();
+            cache.insert(j, h);
             r
         };
         if let Some(hash) = hash {

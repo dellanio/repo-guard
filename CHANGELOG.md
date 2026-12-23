@@ -37,6 +37,21 @@ Changes that matter to people who use repo-guard. The format follows
 ### Fixed
 
 - A line crafted with very many user paths no longer makes the scan take minutes.
+- `secrets` could miss a secret that sat on the edge between two of Gitleaks' read blocks, and report no
+  finding for it, in files, past versions and Git Notes larger than about 100,000 bytes. It is not known
+  since which version. Such content is now handed to Gitleaks in overlapping parts, so `scan` may report
+  more than before. A private key that starts at most 64 KiB before a cut is kept in one part.
+- `secrets` missed secrets in text files that Gitleaks skips by name or by their first bytes, such as
+  `package-lock.json`, `yarn.lock`, `*.svg`, `*.pdf`, `*.bin`, `gradlew`, `*.min.js` of some libraries,
+  `*.gz` or a text starting with `MZ` or `%PDF`, and counted those files as scanned. They are now searched,
+  so `scan` may report more. `go.sum`, `go.work.sum` and `verification-metadata.xml` are still not
+  searched, because of false findings, and binary content may not be: the coverage now says both. Of a PDF or
+  a compressed file the raw bytes are searched, not its streams; the coverage lists such content, and UTF-32
+  text, as possibly not searched.
+- A repository whose only content is files that `secrets` does not search, such as `go.sum`, is now
+  `not_verified` (exit code `2`) instead of passing: nothing was read.
+- `secrets` found nothing when the temporary folder sat under a path that Gitleaks ignores, such as a
+  `TMPDIR` inside `node_modules/`.
 
 ## [1.1.1] - 2026-12-22
 

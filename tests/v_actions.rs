@@ -715,6 +715,7 @@ fn copia_com(arquivos: &[&str]) -> (TempDir, std::path::PathBuf, Vec<Origem>) {
                 linha: None,
                 commit: None,
             },
+            parte: None,
         });
     }
     (d, copia, origens)
