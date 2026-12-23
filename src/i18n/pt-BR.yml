@@ -390,6 +390,7 @@ tools.shell_refused: "script .bat/.cmd recusado: o repo-guard nunca executa por 
 tools.not_started: "a ferramenta não iniciou: {error}"
 tools.timed_out: "tempo esgotado"
 tools.output_over_limit: "a saída da ferramenta passou de {limit} MiB"
+tools.memory_over_limit: "uso de memória acima de {limit} MiB; o processo foi encerrado"
 tools.follow_failed: "falha ao acompanhar a ferramenta: {error}"
 tools.reader_no_data: "leitor de saída terminou sem dados"
 tools.no_package: "o manifesto não tem pacote de {tool} para a plataforma {platform}"

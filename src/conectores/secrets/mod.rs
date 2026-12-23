@@ -13,24 +13,31 @@
 //!   do repositório avaliado. O executável é chamado pelo caminho absoluto;
 //! - recebe um arquivo de ignore vazio e `--ignore-gitleaks-allow` (os comentários de supressão inline
 //!   do Gitleaks não valem);
-//! - `--redact` e uma struct de leitura sem `Secret`, `Match` nem `Fragment`: o valor nunca entra numa
-//!   estrutura do repo-guard. A evidência é `[REDACTED:gitleaks:<regra>]`.
+//! - o relatório sai de um modelo nosso ([`MODELO_DO_RELATORIO`]), só com a regra, o arquivo, a linha e
+//!   a coluna: o valor, o trecho e a linha nunca são escritos, e nunca entram numa estrutura do
+//!   repo-guard. O stderr do Gitleaks não sai, nem na depuração. A evidência é
+//!   `[REDACTED:gitleaks:<regra>]`;
+//! - a memória dele cresce com os achados de uma chamada, e o que a limita é o limite do processo,
+//!   `MEMORIA_GITLEAKS`: passou, ele é morto e a busca falha. A pasta é materializada em lotes de até
+//!   `LOTE_BYTES`, e cada lote é uma chamada, com a pasta atual na pasta do lote: assim o conteúdo comum
+//!   fica bem longe do limite.
 //!
 //! Códigos de saída (`--exit-code 2`): `0` = sem achados, `2` = achados; qualquer outro, sinal, timeout
 //! ou relatório que não concorde com o código é falha (o núcleo transforma em `nao_verificado`).
 
 use crate::escopo::Escopo;
 use crate::ferramentas::executar::{
-    LIMITE_SAIDA_BYTES, TIMEOUT_FERRAMENTA, pasta_pessoal_isolada, rodar_em,
+    ErroProcesso, LIMITE_SAIDA_BYTES, TIMEOUT_FERRAMENTA, pasta_pessoal_isolada,
+    rodar_em_com_memoria,
 };
 use crate::ferramentas::{self, Ferramenta};
 use crate::i18n::{Idioma, Msg, msg, t};
 use crate::materializar::{
     LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, Origem, Parte, limpar_pastas_velhas,
-    materializar_ate,
+    materializar_em_lotes,
 };
 use crate::modelo::{Critica, Evidencia, Grupo, NaoVerificado, Texto};
-use crate::validador::{Contexto, SaidaValidador, Validador, depuracao};
+use crate::validador::{Contexto, SaidaValidador, Validador, depuracao, pedir_mais_tempo};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -46,17 +53,32 @@ const REGRA_HISTORICO: &str = "secrets.secret-in-history";
 
 /// Código de saída pedido ao Gitleaks quando há achados (o padrão, `1`, também é o de erro).
 const CODIGO_ACHADOS: i32 = 2;
-/// Prazo do conector, abaixo dos 120 s do executor. A materialização confere o prazo a cada arquivo,
+/// Prazo do conector, abaixo dos 120 s do executor; com mais de um lote, os dois crescem juntos
+/// (`folga_dos_lotes`). A materialização confere o prazo a cada arquivo,
 /// blob e nota; o Gitleaks recebe só o tempo que sobra (e é morto ao fim dele); o agrupamento do
 /// histórico deixa de ler arquivos quando o prazo vence. Assim, no caso comum, o conector termina antes
 /// do executor e apaga as próprias pastas temporárias. Não é garantia absoluta: uma única leitura que
 /// trave além do prazo ainda pode fazer o executor desistir e o processo sair com a pasta no disco;
 /// por isso cada varredura começa apagando as pastas do repo-guard com mais de `IDADE_PASTA_VELHA`.
 const ORCAMENTO: Duration = Duration::from_secs(110);
+/// Tempo a mais por lote além do primeiro: cada chamada do Gitleaks gasta uns 0,4 s só para começar (o
+/// dobro fica para máquina lenta). Somado ao `ORCAMENTO` e pedido também ao executor.
+const FOLGA_POR_LOTE: Duration = Duration::from_secs(1);
+/// Teto do que os lotes somam. Com o `MINIMO_FERRAMENTA` que cada chamada exige para começar, o conector
+/// fica em no máximo 295 s (`ORCAMENTO` + 185 s), e o executor o espera por no máximo 305 s (120 s + 185 s).
+const FOLGA_MAXIMA: Duration = Duration::from_secs(180);
 /// Idade a partir da qual uma pasta temporária do repo-guard é considerada abandonada.
 const IDADE_PASTA_VELHA: Duration = Duration::from_secs(3600);
 /// Tempo mínimo que precisa sobrar para valer a pena iniciar o Gitleaks.
 const MINIMO_FERRAMENTA: Duration = Duration::from_secs(5);
+/// Quantos bytes materializados vão em cada chamada do Gitleaks. Não limita a memória dele (quem limita é
+/// `MEMORIA_GITLEAKS`: conteúdo codificado em camadas multiplica os achados), mas deixa o conteúdo comum e
+/// o denso bem longe dela: no pior denso sem codificação (um valor pego por 5 regras em cada linha curta),
+/// 10 MB levam uns 1,3 GB. Cada chamada custa uns 0,4 s só para o Gitleaks começar, e por isso o lote não é
+/// menor. Um repositório de até um lote é uma chamada só.
+const LOTE_BYTES: u64 = 10_000_000;
+/// Memória que o Gitleaks pode ocupar numa chamada, no `secrets` e no `github content`.
+pub(crate) const MEMORIA_GITLEAKS: u64 = 3 << 30;
 /// Tamanho máximo de um `RuleID` na evidência.
 const MAX_REGRA: usize = 80;
 
@@ -96,21 +118,54 @@ impl Validador for Segredos {
 /// Materializa o escopo, roda o Gitleaks `bin` sobre a pasta e mapeia os achados, tudo dentro de
 /// `ORCAMENTO`. `None` (Gitleaks ausente) é `Err` com a instrução do `doctor --install`.
 pub fn varrer(escopo: &Escopo, bin: Option<&Path>) -> Result<SaidaValidador, Msg> {
-    varrer_ate(escopo, bin, Instant::now() + ORCAMENTO)
+    let prazo = Instant::now() + ORCAMENTO;
+    varrer_com(escopo, bin, prazo, true, MEMORIA_GITLEAKS)
+}
+
+/// Como `varrer`, com outro limite de memória do Gitleaks (os testes usam um pequeno).
+#[doc(hidden)]
+pub fn varrer_com_memoria(
+    escopo: &Escopo,
+    bin: Option<&Path>,
+    memoria: u64,
+) -> Result<SaidaValidador, Msg> {
+    let prazo = Instant::now() + ORCAMENTO;
+    varrer_com(escopo, bin, prazo, true, memoria)
 }
 
 /// Como `varrer`, com o prazo explícito. Se o prazo vencer na materialização, a pasta parcial não é
 /// varrida: é apagada e o resultado é `Err` de tempo esgotado (o núcleo transforma em
-/// `nao_verificado`).
+/// `nao_verificado`). Este prazo não é estendido pelos lotes.
 pub fn varrer_ate(
     escopo: &Escopo,
     bin: Option<&Path>,
     prazo: Instant,
 ) -> Result<SaidaValidador, Msg> {
+    varrer_com(escopo, bin, prazo, false, MEMORIA_GITLEAKS)
+}
+
+/// Quanto os lotes de uma materialização somam ao prazo: com mais de um, também o mínimo que a última
+/// chamada precisa ter para começar.
+fn folga_dos_lotes(lotes: usize) -> Duration {
+    let a_mais = u32::try_from(lotes.saturating_sub(1)).unwrap_or(u32::MAX);
+    if a_mais == 0 {
+        return Duration::ZERO;
+    }
+    FOLGA_POR_LOTE.saturating_mul(a_mais).min(FOLGA_MAXIMA) + MINIMO_FERRAMENTA
+}
+
+fn varrer_com(
+    escopo: &Escopo,
+    bin: Option<&Path>,
+    mut prazo: Instant,
+    estender: bool,
+    memoria: u64,
+) -> Result<SaidaValidador, Msg> {
     let bin = bin.ok_or_else(msg_ausente)?;
     limpar_pastas_velhas(&std::env::temp_dir(), SystemTime::now(), IDADE_PASTA_VELHA);
     let esgotado = msg::secrets_materialization_timeout;
-    let mut m = materializar_ate(escopo, LIMITE_MATERIALIZACAO_BYTES, Some(prazo))?;
+    let mut m =
+        materializar_em_lotes(escopo, LIMITE_MATERIALIZACAO_BYTES, Some(prazo), LOTE_BYTES)?;
     if m.esgotado {
         return Err(esgotado());
     }
@@ -127,52 +182,101 @@ pub fn varrer_ate(
         return Ok(saida);
     }
 
-    let achados = rodar_gitleaks(
-        bin,
-        m.pasta.path(),
-        prazo,
-        TIMEOUT_FERRAMENTA,
-        Relatorio::Censurado,
-    )?;
-    let (criticas, nao_verificados) = mapear_ate(&achados, &m.origens, m.pasta.path(), Some(prazo));
+    let lotes = lotes(&m.origens);
+    if estender {
+        let folga = folga_dos_lotes(lotes.len());
+        prazo += folga;
+        pedir_mais_tempo(folga);
+    }
+    let achados = buscar_em_lotes(bin, &lotes, &m.origens, m.pasta.path(), prazo, memoria)?;
+    let pasta = m.pasta.path();
+    let (criticas, nao_verificados) =
+        mapear_com(&achados, &m.origens, pasta, Some(prazo), MAXIMO_ACHADOS);
     if criticas.len() > MAXIMO_ACHADOS {
-        return Err(msg::secrets_report_too_large(LIMITE_SAIDA_BYTES >> 20));
+        return Err(achados_demais());
     }
     saida.criticas = criticas;
     saida.nao_verificados.extend(nao_verificados);
     Ok(saida)
 }
 
-/// O que o relatório do Gitleaks leva.
-#[derive(Clone, Copy)]
-pub(crate) enum Relatorio {
-    /// O JSON dele, com o valor censurado (`--redact`): o `secrets`, que lê só arquivos de até um bloco ou
-    /// do próprio repositório.
-    Censurado,
-    /// Só a regra, o arquivo, a linha e a coluna, por um modelo nosso, para textos de desconhecidos. O
-    /// `--redact` faz o Gitleaks guardar uma cópia da linha inteira para cada achado (linha × achados:
-    /// gigabytes com uma linha longa cheia deles). Sem ele, e sem o valor, o trecho e a linha no modelo, a
-    /// memória cresce uns 1,3 a 1,7 KB por achado, e é o tamanho do lote que a limita. O stderr dele não sai
-    /// nem na depuração. Lê textos de até 6 MB: cabe o de 5 MB com a primeira linha neutra.
-    SemValores,
+fn achados_demais() -> Msg {
+    msg::secrets_report_too_large(LIMITE_SAIDA_BYTES >> 20)
 }
 
-/// O modelo de [`Relatorio::SemValores`]: os campos de [`AchadoGitleaks`], e mais nenhum.
-const MODELO_SEM_VALORES: &str = concat!(
+/// Os lotes das origens, na ordem em que foram gravados.
+fn lotes(origens: &[Origem]) -> Vec<&str> {
+    let mut lotes: Vec<&str> = origens
+        .iter()
+        .filter_map(|o| o.relativo_na_pasta.split_once('/').map(|(lote, _)| lote))
+        .collect();
+    lotes.dedup();
+    lotes
+}
+
+/// O caminho como o Gitleaks o vê, sem a pasta do lote na frente. O número do arquivo é único na
+/// materialização inteira: dois lotes não se confundem.
+fn sem_lote(relativo: &str) -> &str {
+    match relativo.split_once('/') {
+        Some((lote, resto)) if lote.bytes().all(|b| b.is_ascii_digit()) => resto,
+        _ => relativo,
+    }
+}
+
+/// Roda o Gitleaks sobre cada lote da pasta materializada e junta os achados. Um lote que falha é a falha
+/// da busca inteira. Quando os achados já lidos bastam para a recusa por `MAXIMO_ACHADOS`, os lotes que
+/// faltam não são lidos: os lotes seguem a ordem das origens, e o que vem depois só acrescenta críticas ao
+/// que [`mapear_ate`] já deu.
+fn buscar_em_lotes(
+    bin: &Path,
+    lotes: &[&str],
+    origens: &[Origem],
+    pasta: &Path,
+    prazo: Instant,
+    memoria: u64,
+) -> Result<Vec<AchadoGitleaks>, Msg> {
+    let mut achados = Vec::new();
+    let mut bytes_do_relatorio = 0;
+    // Quantos achados lidos pedem o próximo exame: cresce aos poucos, para o exame não custar caro.
+    let mut examinar = MAXIMO_ACHADOS + 1;
+    for (i, lote) in lotes.iter().enumerate() {
+        let (lidos, bytes) =
+            rodar_gitleaks(bin, &pasta.join(lote), prazo, TIMEOUT_FERRAMENTA, memoria)?;
+        achados.extend(lidos);
+        bytes_do_relatorio += bytes;
+        if bytes_do_relatorio > LIMITE_RELATORIO_BYTES {
+            return Err(msg::secrets_report_too_large(LIMITE_RELATORIO_BYTES >> 20));
+        }
+        if i + 1 < lotes.len() && achados.len() >= examinar {
+            let (criticas, _) = mapear_com(&achados, origens, pasta, Some(prazo), MAXIMO_ACHADOS);
+            if criticas.len() > MAXIMO_ACHADOS {
+                return Err(achados_demais());
+            }
+            examinar = achados.len() + achados.len() / 4;
+        }
+    }
+    Ok(achados)
+}
+
+/// O relatório pedido ao Gitleaks: os campos de [`AchadoGitleaks`], e mais nenhum. Com o relatório JSON
+/// dele seria preciso `--redact`, que guarda uma cópia da linha inteira para cada achado (linha × achados:
+/// gigabytes com uma linha longa cheia deles).
+const MODELO_DO_RELATORIO: &str = concat!(
     r#"[{{ range $i, $f := . }}{{ if $i }},{{ end }}{"RuleID":{{ toJson $f.RuleID }},"File":{{ toJson $f.File }},"#,
     r#""StartLine":{{ $f.StartLine }},"StartColumn":{{ $f.StartColumn }}}{{ end }}]"#,
 );
 
 /// Roda o Gitleaks `bin` sobre `pasta`, isolado como descrito acima, até `prazo` e por no máximo `teto`, e
-/// devolve os achados do relatório. `pasta` é a pasta atual dele, varrida como `.`: a raiz dela não pode
-/// ter configuração do Gitleaks.
+/// devolve os achados do relatório e o tamanho dele. `pasta` é a pasta atual dele, varrida como `.`: a raiz
+/// dela não pode ter configuração do Gitleaks. O maior arquivo que ele lê é o texto de 5 MB com a primeira
+/// linha neutra, e por isso o teto de 6 MB.
 pub(crate) fn rodar_gitleaks(
     bin: &Path,
     pasta: &Path,
     prazo: Instant,
     teto: Duration,
-    formato: Relatorio,
-) -> Result<Vec<AchadoGitleaks>, Msg> {
+    memoria: u64,
+) -> Result<(Vec<AchadoGitleaks>, usize), Msg> {
     // Pasta auxiliar irmã da materializada: pasta pessoal isolada, relatório e ignore vazio.
     let aux = tempfile::Builder::new()
         .prefix(".repoguard-gitleaks-")
@@ -183,17 +287,15 @@ pub(crate) fn rodar_gitleaks(
     let relatorio = aux_absoluta.join("relatorio.json");
     let ignore = aux_absoluta.join("vazio.gitleaksignore");
     std::fs::write(&ignore, b"").map_err(msg::secrets_temp_folder_failed)?;
+    let modelo = aux_absoluta.join("relatorio.tmpl");
+    std::fs::write(&modelo, MODELO_DO_RELATORIO).map_err(msg::secrets_temp_folder_failed)?;
     let ambiente = pasta_pessoal_isolada(aux.path()).map_err(msg::secrets_temp_folder_failed)?;
 
-    let (nome_do_formato, maximo) = match formato {
-        Relatorio::Censurado => ("json", "5"),
-        Relatorio::SemValores => ("template", "6"),
-    };
-    let mut args: Vec<OsString> = vec![
+    let args: Vec<OsString> = vec![
         "dir".into(),
         ".".into(),
         "--report-format".into(),
-        nome_do_formato.into(),
+        "template".into(),
         "--report-path".into(),
         relatorio.clone().into(),
         "--no-banner".into(),
@@ -203,50 +305,47 @@ pub(crate) fn rodar_gitleaks(
         ignore.into(),
         "--ignore-gitleaks-allow".into(),
         "--max-target-megabytes".into(),
-        maximo.into(),
+        "6".into(),
+        "--report-template".into(),
+        modelo.into(),
     ];
-    match formato {
-        Relatorio::Censurado => args.push("--redact".into()),
-        Relatorio::SemValores => {
-            let modelo = aux_absoluta.join("relatorio.tmpl");
-            std::fs::write(&modelo, MODELO_SEM_VALORES).map_err(msg::secrets_temp_folder_failed)?;
-            args.extend(["--report-template".into(), modelo.into()]);
-        }
-    }
     let resta = prazo.saturating_duration_since(Instant::now());
     if resta < MINIMO_FERRAMENTA {
         return Err(msg::secrets_materialization_timeout());
     }
-    let s =
-        rodar_em(bin, &args, pasta, resta.min(teto), &ambiente).map_err(msg::secrets_run_failed)?;
+    let s = rodar_em_com_memoria(bin, &args, pasta, resta.min(teto), &ambiente, memoria).map_err(
+        |e| match e {
+            ErroProcesso::MemoriaAcimaDoLimite { limite } => {
+                msg::secrets_memory_over_limit(limite >> 20)
+            }
+            e => msg::secrets_run_failed(e),
+        },
+    )?;
     let bytes = ler_relatorio(&relatorio)?;
-    interpretar_relatorio(s.codigo, bytes.as_deref()).map_err(|e| {
+    let tamanho = bytes.as_ref().map_or(0, Vec::len);
+    let achados = interpretar_relatorio(s.codigo, bytes.as_deref()).map_err(|e| {
         if depuracao() {
-            // Saída de depuração: o motivo vai em inglês, com o stderr do Gitleaks.
-            // Sem `--redact` o stderr pode citar o que foi lido: não sai.
-            let err: String = match formato {
-                Relatorio::Censurado => String::from_utf8_lossy(&s.stderr)
-                    .chars()
-                    .take(2000)
-                    .collect(),
-                Relatorio::SemValores => "left out: it may quote the content".to_string(),
-            };
-            msg::secrets_rejected_with_stderr(t(Idioma::En, &e), err)
+            // Saída de depuração: o motivo vai em inglês. O stderr pode citar o que foi lido: não sai.
+            let stderr = "left out: it may quote the content".to_string();
+            msg::secrets_rejected_with_stderr(t(Idioma::En, &e), stderr)
         } else {
             e
         }
-    })
+    })?;
+    Ok((achados, tamanho))
 }
 
-/// Limite do relatório do Gitleaks: seis vezes o da saída de um processo, porque as partes repetem
-/// trechos (no pior caso medido, menos de seis vezes o conteúdo) e, com eles, os achados. Assim o que
-/// cabia sem partir continua cabendo.
-const LIMITE_RELATORIO_BYTES: usize = 6 * LIMITE_SAIDA_BYTES;
+/// Limite do relatório do Gitleaks, somados os lotes: três vezes o da saída de um processo. Cada achado
+/// no modelo é menor que a metade do que ele ocupava no relatório JSON (que repetia o caminho e levava uns
+/// 400 bytes de campos fixos), e o JSON era aceito até seis vezes aquele limite: o que era aceito continua
+/// cabendo. O menor achado do modelo tem uns 70 bytes, o que dá no máximo uns 2,9 milhões deles na memória
+/// do repo-guard.
+const LIMITE_RELATORIO_BYTES: usize = 3 * LIMITE_SAIDA_BYTES;
 
-/// Quantos achados um relatório do tamanho do limite da saída de um processo (64 MiB) comporta, com
-/// folga: o menor achado que o Gitleaks 8.30.1 escreve tem uns 410 bytes, o que dá 163 mil. Acima disso o
-/// conteúdo inteiro também passaria do limite, e sem este teto um repositório pequeno e cheio de tokens
-/// levaria o repo-guard a gigabytes para montar o relatório.
+/// Máximo de críticas: as que um relatório JSON do Gitleaks do tamanho do limite da saída de um processo
+/// (64 MiB) comportava, com folga (o menor achado dele tem uns 410 bytes, o que dá 163 mil). O relatório
+/// hoje é o do modelo, bem menor, e o teto fica: sem ele um repositório pequeno e cheio de tokens levaria
+/// o repo-guard a gigabytes para montar o resultado.
 const MAXIMO_ACHADOS: usize = 170_000;
 
 /// Lê o relatório, se existir, até `LIMITE_RELATORIO_BYTES`.
@@ -267,7 +366,7 @@ fn ler_relatorio(caminho: &Path) -> Result<Option<Vec<u8>>, Msg> {
     Ok(Some(buf))
 }
 
-/// Um achado do relatório JSON do Gitleaks, só com o que o repo-guard usa. Não há campo para `Secret`,
+/// Um achado do relatório do Gitleaks (em JSON), só com o que o repo-guard usa. Não há campo para `Secret`,
 /// `Match`, `Fragment` nem nenhum outro texto do achado: esses valores nunca entram aqui.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct AchadoGitleaks {
@@ -429,10 +528,22 @@ pub fn mapear_ate(
     pasta: &Path,
     prazo: Option<Instant>,
 ) -> (Vec<Critica>, Vec<NaoVerificado>) {
+    mapear_com(achados, origens, pasta, prazo, usize::MAX)
+}
+
+/// Como `mapear_ate`, parando na crítica que passa de `maximo`: o bastante para quem vai recusar o
+/// resultado, sem montar as demais.
+fn mapear_com(
+    achados: &[AchadoGitleaks],
+    origens: &[Origem],
+    pasta: &Path,
+    prazo: Option<Instant>,
+    maximo: usize,
+) -> (Vec<Critica>, Vec<NaoVerificado>) {
     let tabela: HashMap<&str, (usize, &Origem)> = origens
         .iter()
         .enumerate()
-        .map(|(i, o)| (o.relativo_na_pasta.as_str(), (i, o)))
+        .map(|(i, o)| (sem_lote(&o.relativo_na_pasta), (i, o)))
         .collect();
     // (origem, linha no arquivo da pasta, coluna no original, regra, origem, linha no original)
     let mut mapeados: Vec<(usize, u32, u64, String, &Origem, u32)> = Vec::new();
@@ -540,6 +651,9 @@ pub fn mapear_ate(
             evidencia: Evidencia::mascarada(&format!("gitleaks:{regra}")),
             ferramenta: FERRAMENTA.to_string(),
         });
+        if criticas.len() > maximo {
+            break;
+        }
     }
 
     let nao_verificados = sem_origem
@@ -552,4 +666,38 @@ pub fn mapear_ate(
         })
         .collect();
     (criticas, nao_verificados)
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use crate::modelo::Local;
+
+    /// Com teto, as críticas param logo acima dele: o bastante para a recusa, sem montar as demais.
+    #[test]
+    fn as_criticas_param_logo_acima_do_teto() {
+        let origem = Origem {
+            relativo_na_pasta: "0001/arvore/000001/a.txt".to_string(),
+            local: Local {
+                grupo: Grupo::Rastreado,
+                arquivo: Some("a.txt".to_string()),
+                linha: None,
+                commit: None,
+            },
+            parte: None,
+        };
+        let achados: Vec<_> = (1..=100)
+            .map(|linha| AchadoGitleaks {
+                rule_id: "r".to_string(),
+                file: "arvore/000001/a.txt".to_string(),
+                start_line: Some(linha),
+                start_column: None,
+            })
+            .collect();
+        let origens = [origem];
+        let (criticas, _) = mapear_com(&achados, &origens, Path::new("."), None, 7);
+        assert_eq!(criticas.len(), 8);
+        let (todas, _) = mapear(&achados, &origens, Path::new("."));
+        assert_eq!(todas.len(), 100);
+    }
 }

@@ -218,7 +218,7 @@ padrão seguro, `doctor --install`). Onde um valor do plano divergia da fonte, v
 | --- | --- | --- |
 | `--report-format json` (`-f`) | sim | também csv, junit, sarif, template |
 | `--report-path <arquivo>` (`-r`) | sim | `-` escreve no stdout; o arquivo precisa ser gravável, senão o programa aborta |
-| `--redact` | sim | **Cuidado:** o valor padrão vem de `NoOptDefVal` (100). Escreva `--redact` ou `--redact=100`; `--redact 100` não passa o valor à flag. Com 100, `Secret` e `Match` do achado saem como `REDACTED` (código `Finding.Redact`) |
+| `--redact` | sim | **Cuidado:** o valor padrão vem de `NoOptDefVal` (100). Escreva `--redact` ou `--redact=100`; `--redact 100` não passa o valor à flag. Com 100, `Secret` e `Match` do achado saem como `REDACTED` (código `Finding.Redact`). O repo-guard não o usa: ele copia a linha inteira em cada achado. O relatório sai de um modelo (`--report-format template`) sem o valor |
 | `--no-banner` | sim | |
 | `--exit-code <n>` | sim | padrão 1. Erro de execução também sai com 1, então use um valor diferente (por exemplo `--exit-code 2`) para distinguir "achados" de "falha" |
 | `--max-target-megabytes <n>` | sim | arquivos maiores são pulados com aviso; 0 = sem limite |

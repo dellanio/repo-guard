@@ -8,7 +8,7 @@ use repoguard::modelo::{
 use repoguard::stack::Stack;
 use repoguard::validador::{
     Contexto, EstadoValidador, ResultadoValidador, SaidaValidador, VALIDADORES_ESPERADOS,
-    Validador, esperado, executar_todos,
+    Validador, esperado, executar_todos, pedir_mais_tempo,
 };
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -50,6 +50,8 @@ enum Comportamento {
     AchadoRepetidoSemLinha,
     /// Dois achados do mesmo arquivo e da mesma linha, com evidências diferentes.
     DoisNaMesmaLinha,
+    /// Pede `0` ms de tempo a mais e só responde depois de `1` ms.
+    PedeMaisTempo(u64, u64),
 }
 
 struct Falso {
@@ -191,6 +193,11 @@ impl Validador for Falso {
             Comportamento::Dorme(ms) => {
                 std::thread::sleep(Duration::from_millis(*ms));
                 Err(msg::history_err_read_commit("tarde demais"))
+            }
+            Comportamento::PedeMaisTempo(pede, dorme) => {
+                pedir_mais_tempo(Duration::from_millis(*pede));
+                std::thread::sleep(Duration::from_millis(*dorme));
+                Err(msg::history_err_read_commit("respondeu"))
             }
             Comportamento::Achados => Ok(SaidaValidador {
                 criticas: vec![critica_de(&regra_de(self.id))],
@@ -726,4 +733,26 @@ fn conferir_a_mao_sempre_leva_o_id_do_validador() {
         "{:?}",
         h.conferir_a_mao
     );
+}
+
+/// O validador que sabe que tem mais trabalho pede mais tempo ao executor, e só ele ganha: o outro, que
+/// não pede, é cortado no tempo-limite.
+#[test]
+fn tempo_a_mais_pedido_estende_so_o_limite_de_quem_pede() {
+    let r = executar_todos(
+        vec![
+            f("alfa", Comportamento::PedeMaisTempo(30_000, 600)),
+            f("beta", Comportamento::PedeMaisTempo(0, 3_000)),
+            f("gama", Comportamento::PedeMaisTempo(100, 3_000)),
+        ],
+        ctx_simples(),
+        Duration::from_millis(200),
+    );
+    let motivo = |id| match &achar(&r, id).estado {
+        EstadoValidador::NaoVerificado(n) => n.motivo.chave(),
+        e => panic!("{id}: {e:?}"),
+    };
+    assert_eq!(motivo("alfa"), "history.err_read_commit");
+    assert_eq!(motivo("beta"), "validator.timeout");
+    assert_eq!(motivo("gama"), "validator.timeout");
 }

@@ -390,6 +390,7 @@ tools.shell_refused: "se rechazó un script .bat/.cmd: repo-guard nunca ejecuta 
 tools.not_started: "la herramienta no se inició: {error}"
 tools.timed_out: "tiempo agotado"
 tools.output_over_limit: "la salida de la herramienta superó {limit} MiB"
+tools.memory_over_limit: "uso de memoria por encima de {limit} MiB; el proceso fue detenido"
 tools.follow_failed: "no se pudo seguir la herramienta: {error}"
 tools.reader_no_data: "el lector de salida terminó sin datos"
 tools.no_package: "el manifiesto no tiene paquete de {tool} para la plataforma {platform}"

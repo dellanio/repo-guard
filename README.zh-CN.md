@@ -111,7 +111,7 @@ repoguard 1.0.0 — 档位 standard，可见性：私有
 - 🛡️ **从不执行被扫描的仓库：** 不运行构建脚本，不触发钩子，也不调用 `git` 二进制文件。Git 通过 [gix](https://github.com/GitoxideLabs/gitoxide) 在进程内读取。
 - 🔌 **默认离线扫描：** 除非传入 `--github OWNER/REPO`，`scan` 从不访问网络；仅有 `.repoguard.yml` 中的 `github.repo` 绝不会让它联网。除此之外，只有 `github check`（读取 `api.github.com`）和 `doctor`（`--install` 和 `--update-db`）会使用网络。
 - 🔐 **经过验证的外部工具：** 内置清单为每个平台固定了每个工具的版本、URL 和 SHA-256。在打开安装包之前先校验哈希，不匹配则不安装任何内容。
-- 🙈 **密钥不会离开扫描器：** Gitleaks 以 `--redact` 运行，报告中显示 `[REDACTED:gitleaks:<rule>]` 而不是原始值。
+- 🙈 **密钥不会离开扫描器：** Gitleaks 只写出每个发现的规则、文件、行和列，从不写出值，报告中用 `[REDACTED:gitleaks:<rule>]` 代替。
 - 🚫 **被扫描的仓库无法悄悄关闭检查：** 其 `.gitleaks.toml`、`.gitleaksignore` 以及行内的 Gitleaks 抑制注释都会被忽略。`.repoguard.yml` 中的 `disabled:` 和 `ignored:` 确实存在，但它们从扫描中去掉的内容会显示为 `not_verified`（退出码 `2`），绝不会是 `safe`。要接受它，请使用带有作者、原因和到期日期（最长 90 天）的 waiver。
 - 🧭 **区分公开与私有：** 有些检查只有在仓库已经公开或即将公开时才有意义。
 - 🧩 **每项检查一个文件夹：** 每个连接器位于 `src/conectores/<id>/`，规则用 YAML 编写；目录在构建时生成。参见[连接器指南](docs/connectors.md)。
@@ -863,7 +863,7 @@ language: pt-BR   # en（默认）、pt-BR、es、fr 或 zh-CN
 - **离线扫描：** `scan` 不建立任何网络连接。`doctor` 是唯一使用网络的命令（`--install` 和 `--update-db`），并且只获取内置清单中的 URL，以及 `osv-vulnerabilities.storage.googleapis.com` 上的 OSV 数据库 zip。
 - **经过验证的下载：** 仅限 HTTPS，工具的上限为 200 MiB，解压前校验 SHA-256，并以原子方式安装。OSV 数据库的 zip 没有公布校验和（参见下文“限制”）。
 - **隔离的工具：** 外部工具在清空的环境中运行，时间限制为 100 秒，输出上限为 64 MiB，工作目录位于被扫描仓库之外。
-- **已脱敏的密钥：** 密钥值在 repo-guard 读取结果之前就已由 Gitleaks 脱敏。任何报告格式都不会显示绝对路径。
+- **已脱敏的密钥：** repo-guard 读取的 Gitleaks 结果从不包含密钥值。任何报告格式都不会显示绝对路径。
 - **无遥测：** 不会向任何地方发送数据。私有黑名单保存在你的机器上（Windows 上为 `%LOCALAPPDATA%\repoguard\owner-denylist.yml`，Linux 上为 `~/.config/repoguard/owner-denylist.yml`，或通过 `REPOGUARD_DENYLIST` 指定）。
 
 ---
@@ -887,6 +887,7 @@ cargo test --locked
 - 在应用代码中，`secure-defaults` 只能看到写在代码里的 TLS 设置。程序运行时才读取的值（环境变量、配置文件）不会被检查。这包括从环境变量读取的密钥交换组列表。
 - `secure-defaults` 不会跟随对本身不是候选文件的相对 `include`（例如 nginx 中的 `include snippets/tls.inc;`）。对仓库之外文件的 `include` 同样不会被跟随：它会列在 `coverage.excluded`（覆盖范围之外）下，不影响结论。
 - `secrets` 扫描的是范围的扁平化临时副本，因此 Gitleaks 默认的文件夹排除规则（如 `node_modules/` 和 `vendor/`）不会生效。这只会增加发现。Gitleaks 还会按文件名和开头字节跳过文件（`package-lock.json`、`*.svg`、`*.pdf`、`gradlew`、`*.gz` 等）：这些文本会以中性名称或在中性首行之后交给它，因此会被扫描；对 PDF 或压缩文件而言，扫描的是原始字节，而不是其内部压缩的内容。这类内容以及 UTF-32 文本也会在覆盖范围中列为可能未扫描。有两类内容不会被扫描，并列在覆盖范围中：`go.sum`、`go.work.sum` 和 `verification-metadata.xml`（其中的校验和会被 Gitleaks 当作密钥上报），以及二进制内容（前 8 KiB 中含 NUL 字节），Gitleaks 可能不会扫描它。超过 5,000,000 字节的文件会被跳过，并连同原因列在覆盖范围中。超过 100,000 字节的内容会分成相互重叠 16 KiB 的若干部分交给 Gitleaks，避免密钥丢失在它的读取块之间；二进制内容（前 8 KiB 中含 NUL 字节）仍整体传递，因此位于其两个读取块之间的密钥可能无法发现。长于 16 KiB（无论是否经过编码）且跨两个部分的密钥也可能无法发现；私钥若起始于切分点之前最多 64 KiB 且能放入一个部分，则保持完整。当切分点落在一行中间时，整个内容也会完整地交给它一次，因此切分不会丢失 Gitleaks 在未切分内容中能发现的东西。
+- 刻意构造、使 Gitleaks 内存占用超过 3 GB 的内容会被报告为未搜索。
 - 检测到但没有专属连接器的技术栈，评估结果为部分评估。
 - `github` 只与 `api.github.com` 通信（不支持 GitHub Enterprise Server），并且不跟随重定向，因此重命名的仓库需要使用新名称。Dependabot 警报和 Immutable Releases 端点返回的 404 只有在令牌拥有仓库管理员权限时才算“已关闭”；否则记为 `not_verified` 或 `manual_review` 项。组织共享的 runner 不会出现在仓库端点中，会归入 `manual_review`。列表最多读取 10 页和 20 个标签 ruleset。不读取组织的 webhook 和组织的 secrets。CodeQL 对工作流文件的分析不算作一种语言。没有默认设置时，没有推送的仓库需要定时分析才能保持在 90 天之内，已归档的仓库也不例外。待接受的邀请不计为协作者；对 code scanning 而言，任意工具的分析都算数，无论它覆盖了什么。`github check` 不扫描议题、评论和 Actions 日志的内容：那是 `github content` 的工作。
 - `github content` 不读取 Discussions、wiki、Projects、工作流构件、作业摘要和注解、编辑历史、已删除的条目、标签（labels）、里程碑、运行标题、作业名称、分支名称、压缩文件内部和图片；没有令牌时每小时限 60 次请求，且不读取日志。文本按与 `secrets` 相同的方式切分成若干部分交给 Gitleaks：长于 16 KiB（无论是否经过编码）且跨两个部分的密钥可能无法发现；私钥若起始于切分点之前最多 64 KiB 且能放入一个部分，则保持完整。当切分点落在一行中间时，整个内容也会完整地交给它一次，因此切分不会丢失 Gitleaks 在未切分内容中能发现的东西；仅限不超过 5,000,000 字节的内容，因为 Gitleaks 会跳过更大的文件。充斥密钥的文本可能耗尽搜索时间；其余内容将报告为未搜索。紧接在损坏的终端转义序列之后的密钥或私有词条可能丢失首字母而被漏掉。
