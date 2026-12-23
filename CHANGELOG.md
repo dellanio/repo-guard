@@ -6,6 +6,35 @@ Changes that matter to people who use repo-guard. The format follows
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-23
+
+This version carries security fixes and also new checks: a repository that passed with 1.1.1 may now fail or
+become not verified. If your CI depends on the result, read "Added" before you upgrade.
+
+### Security
+
+Earlier versions could approve a repository that they should not have. Upgrade and scan again.
+
+- `secrets` could miss a secret that sat on the edge between two of Gitleaks' read blocks, and report no
+  finding for it, in files, past versions and Git Notes larger than about 100,000 bytes. It is not known
+  since which version. Such content is now handed to Gitleaks in overlapping parts, so `scan` may report
+  more than before. A private key that starts at most 64 KiB before a cut is kept in one part.
+- `secrets` missed secrets in text files that Gitleaks skips by name or by their first bytes, such as
+  `package-lock.json`, `yarn.lock`, `*.svg`, `*.pdf`, `*.bin`, `gradlew`, `*.min.js` of some libraries,
+  `*.gz` or a text starting with `MZ` or `%PDF`, and counted those files as scanned. They are now searched,
+  so `scan` may report more. `go.sum`, `go.work.sum` and `verification-metadata.xml` are still not
+  searched, because of false findings, and binary content may not be: the coverage now says both. Of a PDF or
+  a compressed file the raw bytes are searched, not its streams; the coverage lists such content, and UTF-32
+  text, as possibly not searched.
+- A repository whose only content is files that `secrets` does not search, such as `go.sum`, is now
+  `not_verified` (exit code `2`) instead of passing: nothing was read.
+- `secrets` found nothing when the temporary folder sat under a path that Gitleaks ignores, such as a
+  `TMPDIR` inside `node_modules/`.
+- `scan` no longer lets the content of a repository drive Gitleaks to gigabytes of memory (long lines or
+  large folders full of token-like values): the Gitleaks process has a 3 GB memory limit (Linux and Windows),
+  and what goes over it is reported as not searched, also in `github content`. The report it asks for no longer
+  copies the matched line, and large repositories are searched in several runs. Findings are the same.
+
 ### Added
 
 - New command `repoguard github content [OWNER/REPO]` (`github-content` connector): downloads what the
@@ -45,26 +74,7 @@ Changes that matter to people who use repo-guard. The format follows
 
 ### Fixed
 
-- `scan` no longer lets the content of a repository drive Gitleaks to gigabytes of memory (long lines or
-  large folders full of token-like values): the Gitleaks process has a 3 GB memory limit (Linux and Windows),
-  and what goes over it is reported as not searched, also in `github content`. The report it asks for no longer
-  copies the matched line, and large repositories are searched in several runs. Findings are the same.
 - A line crafted with very many user paths no longer makes the scan take minutes.
-- `secrets` could miss a secret that sat on the edge between two of Gitleaks' read blocks, and report no
-  finding for it, in files, past versions and Git Notes larger than about 100,000 bytes. It is not known
-  since which version. Such content is now handed to Gitleaks in overlapping parts, so `scan` may report
-  more than before. A private key that starts at most 64 KiB before a cut is kept in one part.
-- `secrets` missed secrets in text files that Gitleaks skips by name or by their first bytes, such as
-  `package-lock.json`, `yarn.lock`, `*.svg`, `*.pdf`, `*.bin`, `gradlew`, `*.min.js` of some libraries,
-  `*.gz` or a text starting with `MZ` or `%PDF`, and counted those files as scanned. They are now searched,
-  so `scan` may report more. `go.sum`, `go.work.sum` and `verification-metadata.xml` are still not
-  searched, because of false findings, and binary content may not be: the coverage now says both. Of a PDF or
-  a compressed file the raw bytes are searched, not its streams; the coverage lists such content, and UTF-32
-  text, as possibly not searched.
-- A repository whose only content is files that `secrets` does not search, such as `go.sum`, is now
-  `not_verified` (exit code `2`) instead of passing: nothing was read.
-- `secrets` found nothing when the temporary folder sat under a path that Gitleaks ignores, such as a
-  `TMPDIR` inside `node_modules/`.
 
 ## [1.1.1] - 2026-12-22
 
@@ -139,7 +149,8 @@ Earlier versions could approve a repository that they should not have.
 - Reports in text, JSON and Markdown, in English, Portuguese, Spanish, French and Simplified Chinese.
 - Binaries for Windows x64, Linux x64 and Linux ARM64, with `SHA256SUMS`, an SBOM and build provenance.
 
-[Unreleased]: https://github.com/dellanio/repo-guard/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/dellanio/repo-guard/compare/v1.1.2...HEAD
+[1.1.2]: https://github.com/dellanio/repo-guard/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/dellanio/repo-guard/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/dellanio/repo-guard/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/dellanio/repo-guard/compare/v1.0.0...v1.0.1
