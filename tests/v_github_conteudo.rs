@@ -1757,7 +1757,7 @@ f=$(find "$2" -name '*.txt' | sort | head -n 1)
 printf '[{"RuleID":"regra","File":"%s","StartLine":2}]' "$f" > "$6"; exit 2"#,
     );
     // Cada comentário é uma parte de 20.301 bytes: o primeiro lote, de 14.400.000, leva 709.
-    let corpo = "x ".repeat(9_999) + "x\n";
+    let corpo = "x".repeat(19_999) + "\n";
     let comentarios: Vec<_> = (1..=1500).map(|i| comentario(i, 12, &corpo)).collect();
     let f = Falso::vazio().com(COMENTARIOS, 200, json!(comentarios));
     let r = rodar(f, Some(bin), lista(&["nada-disso"]));
@@ -2192,127 +2192,61 @@ fn as_copias_vao_em_lotes_separados_e_depois_das_partes() {
 
 // ---- A memória do Gitleaks com textos cheios de achados ----
 
-/// Um Gitleaks de mentira: dá 20.001 achados a cada parte com `MUITOS`, anota em `copias` o começo de cada
-/// texto inteiro que recebe (o que não tem cabeçalho) e, com `falhar`, falha nos lotes com partes.
-#[cfg(unix)]
-fn gitleaks_das_copias(pasta: &Path, falhar: bool) -> PathBuf {
-    let copias = pasta.join("copias");
-    let se_falhar = if falhar { "exit 1" } else { ":" };
-    gitleaks_falso(
-        pasta,
-        &format!(
-            r##"t=$(mktemp); ultimo=
-for f in *.txt; do
-  if [ "$(head -c 1 "$f")" = "#" ]; then
-    {se_falhar}
-    if grep -q MUITOS "$f"; then
-      ultimo=$f
-      awk -v f="$f" 'BEGIN{{for(i=0;i<20001;i++) printf "{{\"RuleID\":\"x\",\"File\":\"%s\",\"StartLine\":2}},", f}}' >> "$t"
-    fi
-  else
-    head -c 6 "$f" >> '{copias}'; echo >> '{copias}'
-  fi
-done
-if [ -z "$ultimo" ]; then echo '[]' > "$6"; rm "$t"; exit 0; fi
-{{ printf '['; cat "$t"; printf '{{"RuleID":"x","File":"%s","StartLine":2}}]' "$ultimo"; }} > "$6"
-rm "$t"; exit 2"##,
-            copias = copias.display()
-        ),
-    )
-}
-
-#[cfg(unix)]
-fn comentarios_numa_linha(marcas: &[&str]) -> Falso {
-    let c: Vec<_> = marcas
-        .iter()
-        .enumerate()
-        .map(|(i, m)| comentario(i as u64 + 1, 12, &m.repeat(20_000)))
-        .collect();
-    Falso::vazio().com(COMENTARIOS, 200, json!(c))
-}
-
+/// Com `--redact`, o Gitleaks guarda uma cópia da linha inteira para cada achado: numa linha longa cheia
+/// deles, gigabytes. O relatório é pedido sem isso, num modelo que não leva o valor, o trecho nem a linha.
 #[cfg(unix)]
 #[test]
-fn so_o_texto_com_achados_demais_fica_sem_a_copia_inteira() {
-    let d = tempfile::tempdir().unwrap();
-    let bin = gitleaks_das_copias(d.path(), false);
-    let f = comentarios_numa_linha(&["MUITOS ", "POUCOS "]);
-    let r = rodar(f, Some(bin), lista(&["nada-disso"]));
-    let copias = std::fs::read_to_string(d.path().join("copias")).unwrap();
-    assert_eq!(copias, "POUCOS\n");
-    // Os achados das partes ficam, e a falta é dita, com o item.
-    assert_eq!(r.avaliacao.criticas.len(), 1);
-    let n = nao_verificados(&r);
-    assert_eq!(r.avaliacao.nao_verificados.len(), 1, "{n}");
-    assert!(
-        n.contains("issuecomment-1") && n.contains("20000") && !n.contains("issuecomment-2"),
-        "{n}"
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn texto_cujas_partes_nao_foram_buscadas_fica_sem_a_copia_e_sem_segundo_aviso() {
-    let d = tempfile::tempdir().unwrap();
-    let bin = gitleaks_das_copias(d.path(), true);
-    let f = comentarios_numa_linha(&["POUCOS "]);
-    let r = rodar(f, Some(bin), lista(&["nada-disso"]));
-    assert!(!d.path().join("copias").exists());
-    let n = nao_verificados(&r);
-    assert_eq!(r.avaliacao.nao_verificados.len(), 1, "{n}");
-    assert!(n.contains("1 item not searched"), "{n}");
-}
-
-#[test]
-fn linha_longa_cheia_de_tokens_fica_sem_a_copia_e_a_comum_nao() {
-    let Some(bin) = gitleaks("linha_cheia_de_tokens") else {
+fn o_relatorio_do_gitleaks_nao_leva_valor_nem_linha() {
+    let Some(bin) = gitleaks("relatorio_sem_valor") else {
         return;
     };
-    let cheia: String = (0..25_000).map(|i| format!("{} ; ", segredo(i))).collect();
-    let e = enchimento(60_000, false);
-    let comum = format!("{e} {} {e} {e}", segredo(90_000));
-    let issues = json!([issue(1, "t", &cheia, false), issue(2, "t", &comum, false)]);
-    let r = rodar(
-        Falso::vazio().com(ISSUES, 200, issues),
-        Some(bin),
-        lista(&["nada-disso"]),
+    let d = tempfile::tempdir().unwrap();
+    let guardado = d.path().join("relatorios");
+    let pedidos = d.path().join("pedidos");
+    let falso = gitleaks_falso(
+        d.path(),
+        &format!(
+            r#"echo "$*" >> '{pedidos}'
+'{bin}' "$@"; c=$?; cat "$6" >> '{guardado}'; exit $c"#,
+            bin = bin.display(),
+            pedidos = pedidos.display(),
+            guardado = guardado.display(),
+        ),
     );
-    let v = achados(&r);
-    for alvo in ["issues/1", "issues/2"] {
-        assert!(
-            v.iter().any(|a| a.1 == alvo && a.2.contains("github-pat")),
-            "{alvo}"
-        );
+    let valor = segredo(12_345);
+    let f = Falso::vazio().com(
+        ISSUES,
+        200,
+        json!([
+            issue(1, "t", &format!("x={valor}\n"), false),
+            issue(2, "t", "nada\n", false)
+        ]),
+    );
+    let r = rodar(f, Some(falso), lista(&["nada-disso"]));
+    assert!(
+        achados(&r).iter().any(|a| a.1 == "issues/1"),
+        "{}",
+        nao_verificados(&r)
+    );
+    let pedidos = std::fs::read_to_string(pedidos).unwrap();
+    assert!(!pedidos.contains("--redact"), "{pedidos}");
+    let relatorios = std::fs::read_to_string(guardado).unwrap();
+    for proibido in [valor.as_str(), "REDACTED", "Match", "Secret", "\"Line\""] {
+        assert!(!relatorios.contains(proibido), "{proibido}");
     }
-    let n = nao_verificados(&r);
-    assert_eq!(r.avaliacao.nao_verificados.len(), 1, "{n}");
-    assert!(n.contains("issues/1") && !n.contains("issues/2"), "{n}");
 }
 
-/// O Gitleaks guarda a linha de cada achado: partes de linha longa cheias do que pode ser segredo vão em
-/// lotes pequenos; linhas curtas, ou longas sem nada disso, não mudam de lote.
+/// Um lote sem achado nenhum: o modelo escreve uma lista vazia, e o lote conta como buscado.
 #[test]
-fn partes_densas_vao_em_lotes_menores() {
-    let lotes = |texto: String| {
-        let f = Falso::vazio()
-            .com(RUNS, 200, runs(&[70], 1))
-            .com(&jobs(70), 200, json!({"jobs": [job(80, "success")]}))
-            .baixa(&log(80), texto);
-        let r = colher(f);
-        r.c.itens[0]
-            .partes
-            .iter()
-            .filter(|p| !p.inteiro)
-            .map(|p| p.arquivo.parent().unwrap().to_path_buf())
-            .collect::<std::collections::BTreeSet<_>>()
-            .len()
+fn lote_sem_achado_nao_e_falha() {
+    let Some(bin) = gitleaks("lote_sem_achado") else {
+        return;
     };
-    let densa: String = (0..40_000).map(|i| format!("{} ; ", segredo(i))).collect();
-    // ~70 partes de 40.000 bytes, ~900 tokens cada: no máximo ~27 por lote.
-    assert!(lotes(densa) >= 3);
-    assert_eq!(lotes("passo feito; ".repeat(400_000)), 1);
-    let curtas: String = (0..100_000)
-        .map(|i| format!("token: {}\n", segredo(i)))
-        .collect();
-    assert_eq!(lotes(curtas), 1);
+    let f = Falso::vazio().com(ISSUES, 200, json!([issue(1, "t", "nada\n", false)]));
+    let r = rodar(f, Some(bin), lista(&["nada-disso"]));
+    assert!(
+        r.avaliacao.nao_verificados.is_empty(),
+        "{}",
+        nao_verificados(&r)
+    );
 }

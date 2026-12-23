@@ -127,7 +127,13 @@ pub fn varrer_ate(
         return Ok(saida);
     }
 
-    let achados = rodar_gitleaks(bin, m.pasta.path(), prazo, TIMEOUT_FERRAMENTA)?;
+    let achados = rodar_gitleaks(
+        bin,
+        m.pasta.path(),
+        prazo,
+        TIMEOUT_FERRAMENTA,
+        Relatorio::Censurado,
+    )?;
     let (criticas, nao_verificados) = mapear_ate(&achados, &m.origens, m.pasta.path(), Some(prazo));
     if criticas.len() > MAXIMO_ACHADOS {
         return Err(msg::secrets_report_too_large(LIMITE_SAIDA_BYTES >> 20));
@@ -137,6 +143,26 @@ pub fn varrer_ate(
     Ok(saida)
 }
 
+/// O que o relatório do Gitleaks leva.
+#[derive(Clone, Copy)]
+pub(crate) enum Relatorio {
+    /// O JSON dele, com o valor censurado (`--redact`): o `secrets`, que lê só arquivos de até um bloco ou
+    /// do próprio repositório.
+    Censurado,
+    /// Só a regra, o arquivo, a linha e a coluna, por um modelo nosso, para textos de desconhecidos. O
+    /// `--redact` faz o Gitleaks guardar uma cópia da linha inteira para cada achado (linha × achados:
+    /// gigabytes com uma linha longa cheia deles); sem ele, e sem o valor, o trecho e a linha no modelo, a
+    /// linha é só uma fatia do arquivo lido e a memória quase não cresce com os achados. Lê textos de até
+    /// 6 MB: cabe o de 5 MB com a primeira linha neutra.
+    SemValores,
+}
+
+/// O modelo de [`Relatorio::SemValores`]: os campos de [`AchadoGitleaks`], e mais nenhum.
+const MODELO_SEM_VALORES: &str = concat!(
+    r#"[{{ range $i, $f := . }}{{ if $i }},{{ end }}{"RuleID":{{ toJson $f.RuleID }},"File":{{ toJson $f.File }},"#,
+    r#""StartLine":{{ $f.StartLine }},"StartColumn":{{ $f.StartColumn }}}{{ end }}]"#,
+);
+
 /// Roda o Gitleaks `bin` sobre `pasta`, isolado como descrito acima, até `prazo` e por no máximo `teto`, e
 /// devolve os achados do relatório. `pasta` é a pasta atual dele, varrida como `.`: a raiz dela não pode
 /// ter configuração do Gitleaks.
@@ -145,6 +171,7 @@ pub(crate) fn rodar_gitleaks(
     pasta: &Path,
     prazo: Instant,
     teto: Duration,
+    formato: Relatorio,
 ) -> Result<Vec<AchadoGitleaks>, Msg> {
     // Pasta auxiliar irmã da materializada: pasta pessoal isolada, relatório e ignore vazio.
     let aux = tempfile::Builder::new()
@@ -158,14 +185,17 @@ pub(crate) fn rodar_gitleaks(
     std::fs::write(&ignore, b"").map_err(msg::secrets_temp_folder_failed)?;
     let ambiente = pasta_pessoal_isolada(aux.path()).map_err(msg::secrets_temp_folder_failed)?;
 
-    let args: Vec<OsString> = vec![
+    let (nome_do_formato, maximo) = match formato {
+        Relatorio::Censurado => ("json", "5"),
+        Relatorio::SemValores => ("template", "6"),
+    };
+    let mut args: Vec<OsString> = vec![
         "dir".into(),
         ".".into(),
         "--report-format".into(),
-        "json".into(),
+        nome_do_formato.into(),
         "--report-path".into(),
         relatorio.clone().into(),
-        "--redact".into(),
         "--no-banner".into(),
         "--exit-code".into(),
         CODIGO_ACHADOS.to_string().into(),
@@ -173,8 +203,16 @@ pub(crate) fn rodar_gitleaks(
         ignore.into(),
         "--ignore-gitleaks-allow".into(),
         "--max-target-megabytes".into(),
-        "5".into(),
+        maximo.into(),
     ];
+    match formato {
+        Relatorio::Censurado => args.push("--redact".into()),
+        Relatorio::SemValores => {
+            let modelo = aux_absoluta.join("relatorio.tmpl");
+            std::fs::write(&modelo, MODELO_SEM_VALORES).map_err(msg::secrets_temp_folder_failed)?;
+            args.extend(["--report-template".into(), modelo.into()]);
+        }
+    }
     let resta = prazo.saturating_duration_since(Instant::now());
     if resta < MINIMO_FERRAMENTA {
         return Err(msg::secrets_materialization_timeout());
