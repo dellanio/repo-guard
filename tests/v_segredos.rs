@@ -15,7 +15,7 @@ use repoguard::conectores::segredos::{
 use repoguard::escopo::{Escopo, montar_escopo};
 use repoguard::ferramentas;
 use repoguard::i18n::{Idioma, msg, t};
-use repoguard::materializar::Origem;
+use repoguard::materializar::{Origem, Parte};
 use repoguard::modelo::{Critica, Grupo, Local, Nivel, Texto};
 use repoguard::validador::{SaidaValidador, Validador};
 use serde_json::Value;
@@ -114,6 +114,7 @@ fn origem(rel: &str, grupo: Grupo, arquivo: &str, commit: Option<&str>) -> Orige
             linha: None,
             commit: commit.map(String::from),
         },
+        parte: None,
     }
 }
 
@@ -593,6 +594,150 @@ fn sem_gitleaks_e_nao_verificado_com_instrucao() {
     );
 }
 
+/// As duas primeiras partes de um mesmo conteúdo: a segunda começa 10 linhas depois (ou, numa linha só,
+/// 1.000 bytes depois) e tem a linha de cabeçalho.
+fn duas_partes(grupo: Grupo, numa_linha: bool) -> Vec<Origem> {
+    (0..2u32)
+        .map(|i| {
+            let mut o = origem(
+                &format!("x/00000{}/a", i + 1),
+                grupo,
+                "a",
+                (grupo == Grupo::Historico).then_some("c1"),
+            );
+            o.parte = Some(Parte {
+                conteudo: 1,
+                linhas_antes: if numa_linha { 0 } else { i * 10 },
+                bytes_antes_na_linha: if numa_linha { u64::from(i) * 1_000 } else { 0 },
+                com_cabecalho: i > 0,
+                inteiro: false,
+            });
+            o
+        })
+        .collect()
+}
+
+fn achados_de(
+    linhas: &[(u32, u32, u32, &str)],
+) -> Vec<repoguard::conectores::segredos::AchadoGitleaks> {
+    let json: Vec<Value> = linhas
+        .iter()
+        .map(|(parte, linha, coluna, regra)| {
+            serde_json::json!({ "RuleID": regra, "File": format!("x/00000{parte}/a"),
+                "StartLine": linha, "StartColumn": coluna })
+        })
+        .collect();
+    interpretar_relatorio(Some(2), Some(Value::from(json).to_string().as_bytes())).unwrap()
+}
+
+/// A cópia inteira de um conteúdo partido (coluna sem conversão) soma só o que passa do que as partes
+/// já deram para a mesma regra e linha.
+#[test]
+fn copia_inteira_so_soma_o_que_as_partes_nao_deram() {
+    let mut origens = duas_partes(Grupo::NaoRastreado, true);
+    let mut inteira = origem("x/000003/a", Grupo::NaoRastreado, "a", None);
+    inteira.parte = Some(Parte {
+        conteudo: 1,
+        linhas_antes: 0,
+        bytes_antes_na_linha: 0,
+        com_cabecalho: false,
+        inteiro: true,
+    });
+    origens.push(inteira);
+    let achados = achados_de(&[
+        (1, 1, 1_501, "r"),
+        (2, 2, 502, "r"),
+        // O mesmo, mais um que só a cópia inteira viu, e uma regra que só ela viu.
+        (3, 1, 7, "r"),
+        (3, 1, 90, "r"),
+        (3, 1, 90, "s"),
+    ]);
+    let (crit, nao) = mapear(&achados, &origens, Path::new("."));
+    assert!(nao.is_empty());
+    assert_eq!(linhas_mapeadas(&crit), [1, 1, 1]);
+}
+
+fn linhas_mapeadas(crit: &[Critica]) -> Vec<u32> {
+    crit.iter().map(|c| c.local.linha.unwrap()).collect()
+}
+
+#[test]
+fn sobreposicao_sai_uma_vez_e_na_linha_do_original() {
+    // Linha 12 do original: linha 12 da parte 1 e linha 3 da parte 2 (cabeçalho + 10 antes). Dois
+    // segredos nela continuam dois; o que só uma das partes viu também sai.
+    let achados = achados_de(&[
+        (1, 12, 5, "r"),
+        (1, 12, 50, "r"),
+        (2, 3, 5, "r"),
+        (2, 3, 50, "r"),
+        (2, 3, 90, "r"),
+        (2, 3, 5, "outra"),
+        (2, 8, 5, "r"),
+    ]);
+    let (crit, nv) = mapear(
+        &achados,
+        &duas_partes(Grupo::Rastreado, false),
+        Path::new("nada"),
+    );
+    assert!(nv.is_empty(), "{nv:?}");
+    let mut linhas = linhas_mapeadas(&crit);
+    linhas.sort_unstable();
+    assert_eq!(linhas, [12, 12, 12, 12, 17]);
+
+    // Dois achados na mesma posição numa parte (segredos decodificados do mesmo trecho) continuam dois.
+    let achados = achados_de(&[(1, 12, 5, "r"), (1, 12, 5, "r"), (2, 3, 5, "r")]);
+    let (crit, _) = mapear(
+        &achados,
+        &duas_partes(Grupo::Rastreado, false),
+        Path::new("nada"),
+    );
+    assert_eq!(linhas_mapeadas(&crit), [12, 12]);
+}
+
+#[test]
+fn linha_longa_partida_nao_junta_segredos_diferentes() {
+    // Uma linha só: a parte 1 começa no byte 0 (coluna = posição + 1); a parte 2 começa no byte 1.000,
+    // depois do cabeçalho (linha 2, coluna = posição na parte + 2). Byte 1.500 visto nas duas sai uma
+    // vez; bytes 10 e 5.000, um em cada parte, são dois.
+    let achados = achados_de(&[
+        (1, 1, 11, "r"),
+        (1, 1, 1_501, "r"),
+        (2, 2, 502, "r"),
+        (2, 2, 4_002, "r"),
+    ]);
+    let (crit, _) = mapear(
+        &achados,
+        &duas_partes(Grupo::Rastreado, true),
+        Path::new("nada"),
+    );
+    assert_eq!(linhas_mapeadas(&crit), [1, 1, 1]);
+}
+
+#[test]
+fn historico_em_partes_agrupa_com_a_versao_inteira() {
+    // A versão 1 é pequena (inteira); a 2 cresceu e foi partida: o segredo está na mesma linha (12), que
+    // na parte 2 é a linha 3 do arquivo da pasta. Uma crítica só, na versão mais antiga.
+    let t = token(900);
+    let linha = format!("K={t}");
+    let inteira = format!("{}{linha}\n", "a\n".repeat(11));
+    let pasta = pasta_com(&[
+        ("x/000000/a", inteira),
+        ("x/000001/a", "a\n".repeat(11)),
+        ("x/000002/a", format!("###\na\n{linha}\n")),
+    ]);
+    let mut origens = vec![origem("x/000000/a", Grupo::Historico, "a", Some("c0"))];
+    origens.extend(duas_partes(Grupo::Historico, false));
+    let json = serde_json::json!([
+        { "RuleID": "r", "File": "x/000000/a", "StartLine": 12, "StartColumn": 2 },
+        { "RuleID": "r", "File": "x/000002/a", "StartLine": 3, "StartColumn": 2 },
+    ])
+    .to_string();
+    let achados = interpretar_relatorio(Some(2), Some(json.as_bytes())).unwrap();
+    let (crit, _) = mapear(&achados, &origens, pasta.path());
+    assert_eq!(resumo(&crit), vec![("a", Some(12), "c0")]);
+    sem_valor_em(&crit, &t);
+}
+
 // ---------------------------------------------------------------------------------------------------
 // Com o Gitleaks real (REPOGUARD_TEST_TOOLS=1)
 // ---------------------------------------------------------------------------------------------------
@@ -913,4 +1058,843 @@ fn evidencia_mascarada_em_ingles() {
     let e = repoguard::modelo::Evidencia::mascarada("gitleaks:github-pat");
     assert!(e.em(Idioma::En).starts_with("[REDACTED:gitleaks:"));
     assert!(!e.em(Idioma::En).contains("MASCARADO"));
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Na emenda dos blocos do Gitleaks (REPOGUARD_TEST_TOOLS=1). O Gitleaks 8.30.1 lê em blocos de
+// 100.000 bytes, estendidos até uma linha em branco ou 25.000 bytes a mais, sem sobreposição: o
+// repo-guard entrega o conteúdo grande em partes.
+// ---------------------------------------------------------------------------------------------------
+
+/// `n` bytes sem segredo: linhas de 80 bytes (`x x x …`), ou uma linha só quando `quebra` é `false`.
+/// Termina sem quebra de linha só se `n` não for múltiplo de 80.
+fn enchimento(n: usize, quebra: bool) -> String {
+    (0..n)
+        .map(|i| {
+            if quebra && i % 80 == 79 {
+                '\n'
+            } else if i % 2 == 0 {
+                'x'
+            } else {
+                ' '
+            }
+        })
+        .collect()
+}
+
+/// Conteúdo em que `trecho` começa exatamente no byte `posicao`, seguido de mais enchimento. Devolve
+/// também a linha (1-based) em que ele começa.
+fn na_posicao(posicao: usize, trecho: &str, quebra: bool) -> (String, u32) {
+    let mut s = enchimento(posicao - 1, quebra);
+    s.push(' ');
+    let linha = s.matches('\n').count() as u32 + 1;
+    s.push_str(trecho);
+    s.push(' ');
+    s.push_str(&enchimento(3_000, quebra));
+    (s, linha)
+}
+
+/// Linhas das críticas de `arquivo`, em ordem.
+fn linhas_de(s: &SaidaValidador, regra: &str, arquivo: &str) -> Vec<u32> {
+    let mut l: Vec<u32> = criticas(s, regra)
+        .iter()
+        .filter(|c| c.local.arquivo.as_deref() == Some(arquivo))
+        .map(|c| c.local.linha.unwrap())
+        .collect();
+    l.sort_unstable();
+    l
+}
+
+/// Um arquivo por posição do token, byte a byte, em volta de cada emenda: a do Gitleaks (100.000, e
+/// 125.000 sem linha em branco) e as das partes do repo-guard.
+fn token_em_cada_byte(teste: &str, quebra: bool) {
+    let Some(bin) = gitleaks(teste) else {
+        return;
+    };
+    let r = RepoTeste::novo();
+    let mut esperado = Vec::new();
+    for emenda in [83_314, 99_698, 100_000, 125_000] {
+        for posicao in emenda - 42..=emenda + 2 {
+            let nome = format!("t{posicao}.txt");
+            let (s, linha) = na_posicao(posicao, &token(posicao as u64), quebra);
+            r.escrever(&nome, s);
+            esperado.push((nome, linha));
+        }
+    }
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    let errados: Vec<_> = esperado
+        .iter()
+        .map(|(n, l)| (n, *l, linhas_de(&s, NO_CODIGO, n)))
+        .filter(|(_, l, achadas)| *achadas != [*l])
+        .collect();
+    assert!(
+        errados.is_empty(),
+        "{} de {} (arquivo, linha, achadas): {:?}",
+        errados.len(),
+        esperado.len(),
+        &errados[..errados.len().min(8)]
+    );
+}
+
+#[test]
+fn token_em_cada_byte_da_emenda_com_linhas() {
+    token_em_cada_byte("token_em_cada_byte_da_emenda_com_linhas", true);
+}
+
+#[test]
+fn token_em_cada_byte_da_emenda_numa_linha_so() {
+    token_em_cada_byte("token_em_cada_byte_da_emenda_numa_linha_so", false);
+}
+
+/// Log sem linha em branco, um token por linha, com LF e com CRLF: todos achados, na linha certa. Uma
+/// linha só de 1 MB: todos achados, na linha 1.
+#[test]
+fn um_megabyte_de_tokens_e_achado_inteiro() {
+    let Some(bin) = gitleaks("um_megabyte_de_tokens_e_achado_inteiro") else {
+        return;
+    };
+    let linhas = |fim: &str| -> String {
+        (1..=11_000u64)
+            .map(|i| {
+                format!(
+                    "2026-12-22T18:09:28.4920911Z linha {i:06} token={} fim{fim}",
+                    token(i)
+                )
+            })
+            .collect()
+    };
+    let uma: String = (1..=5_000u64)
+        .map(|i| format!("{} {} ", token(20_000 + i), "y ".repeat(80)))
+        .collect();
+    assert!(linhas("\n").len() > 1_000_000 && uma.len() > 1_000_000);
+    let r = RepoTeste::novo();
+    r.escrever("lf.log", linhas("\n"));
+    r.escrever("crlf.log", linhas("\r\n"));
+    r.escrever("uma.txt", &uma);
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    let todas: Vec<u32> = (1..=11_000).collect();
+    for nome in ["lf.log", "crlf.log"] {
+        let achadas = linhas_de(&s, NO_CODIGO, nome);
+        assert_eq!(achadas.len(), 11_000, "{nome}");
+        assert_eq!(achadas, todas, "{nome}");
+    }
+    assert_eq!(linhas_de(&s, NO_CODIGO, "uma.txt"), vec![1; 5_000]);
+    assert_eq!(s.cobertura.itens_varridos, 3);
+}
+
+/// Chave privada de várias linhas atravessando a emenda, e dois tokens na mesma linha dentro da
+/// sobreposição (continuam dois).
+#[test]
+fn chave_de_varias_linhas_e_dois_tokens_na_sobreposicao() {
+    let Some(bin) = gitleaks("chave_de_varias_linhas_e_dois_tokens_na_sobreposicao") else {
+        return;
+    };
+    let corpo: String = (0..30u64)
+        .map(|i| format!("{}{}\n", &token(i)[4..], &token(i + 100)[4..]))
+        .collect();
+    let chave = format!(
+        "\n-----BEGIN {0} KEY-----\n{corpo}-----END {0} KEY-----",
+        "PRIVATE"
+    );
+    let r = RepoTeste::novo();
+    let mut esperado = Vec::new();
+    for emenda in [99_698, 100_000, 125_000] {
+        for antes in [10, 1_000, 2_000] {
+            let nome = format!("chave-{}.pem.txt", emenda - antes);
+            let (s, linha) = na_posicao(emenda - antes, &chave, true);
+            r.escrever(&nome, s);
+            esperado.push((nome, vec![linha + 1]));
+        }
+    }
+    let (s, linha) = na_posicao(90_000, &format!("a={} b={}", token(500), token(501)), true);
+    r.escrever("dois.txt", s + &enchimento(40_000, true));
+    esperado.push(("dois.txt".to_string(), vec![linha, linha]));
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    for (nome, linhas) in &esperado {
+        assert_eq!(&linhas_de(&s, NO_CODIGO, nome), linhas, "{nome}");
+    }
+}
+
+/// Os tamanhos exatos (um bloco, um byte a mais, o limite por arquivo), o UTF-16, o histórico e as
+/// notes: o token na emenda ou no fim é achado, na linha do arquivo original.
+#[test]
+fn grande_nos_limites_em_utf16_no_historico_e_em_note() {
+    let Some(bin) = gitleaks("grande_nos_limites_em_utf16_no_historico_e_em_note") else {
+        return;
+    };
+    let r = RepoTeste::novo();
+    let mut esperado = Vec::new();
+    for tamanho in [99_999, 100_000, 100_001, 5_000_000] {
+        let mut s = enchimento(tamanho - 42, true);
+        s.push(' ');
+        let linha = s.matches('\n').count() as u32 + 1;
+        s.push_str(&token(tamanho as u64));
+        s.push('\n');
+        assert_eq!(s.len(), tamanho);
+        let nome = format!("limite-{tamanho}.txt");
+        r.escrever(&nome, s);
+        esperado.push((nome, linha));
+    }
+    let (texto, linha) = na_posicao(125_000 - 20, &token(1), true);
+    let mut utf16 = vec![0xFF, 0xFE];
+    utf16.extend(texto.encode_utf16().flat_map(u16::to_le_bytes));
+    r.escrever("utf16.txt", utf16);
+    esperado.push(("utf16.txt".to_string(), linha));
+    let (antigo, linha_antiga) = na_posicao(125_000 - 20, &token(2), true);
+    r.escrever("antigo.log", &antigo);
+    r.commit("com o antigo");
+    r.remover("antigo.log");
+    r.commit("sem o antigo");
+    let (nota, linha_da_nota) = na_posicao(125_000 - 20, &token(3), true);
+    // Pela entrada padrão: a nota não cabe na linha de comando.
+    r.git_entrada(&["notes", "add", "-f", "-F", "-"], nota.as_bytes());
+
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    for (nome, linha) in &esperado {
+        assert_eq!(linhas_de(&s, NO_CODIGO, nome), [*linha], "{nome}");
+    }
+    assert_eq!(linhas_de(&s, NO_HISTORICO, "antigo.log"), [linha_antiga]);
+    assert_eq!(
+        linhas_de(&s, NO_HISTORICO, "refs/notes/commits"),
+        [linha_da_nota]
+    );
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Arquivos que o Gitleaks 8.30.1 ignora pelo nome ou pelos primeiros bytes (REPOGUARD_TEST_TOOLS=1)
+// ---------------------------------------------------------------------------------------------------
+
+/// Um nome por padrão de caminho de `[allowlist] paths` (config/gitleaks.toml da v8.30.1) que um
+/// nome de arquivo pode casar, e um por extensão que `archives.Identify` toma por compactado. Ao subir
+/// a versão do Gitleaks: releia as duas listas, atualize `src/nomes_gitleaks.rs` e esta.
+const IGNORADOS_PELO_NOME: &[&str] = &[
+    "x.gitleaks.toml",
+    "a.bmp",
+    "b.gif",
+    "c.jpg",
+    "d.jpeg",
+    "e.png",
+    "LOGO.SVG",
+    "f.tif",
+    "g.tiff",
+    "h.eot",
+    "i.otf",
+    "j.ttf",
+    "k.woff",
+    "l.woff2",
+    "m.doc",
+    "n.docx",
+    "o.xls",
+    "p.xlsx",
+    "notas.pdf",
+    "config.bin",
+    "q.socket",
+    "r.vsidx",
+    "s.v2",
+    "t.suo",
+    "u.wsuo",
+    "v.xdll",
+    "w.pdb",
+    "x.exe",
+    "y.gltf",
+    "go.mod",
+    "go.work",
+    "gradlew",
+    "gradlew.bat",
+    "gradle.lockfile",
+    "mvnw",
+    "mvnw.cmd",
+    "node_modules",
+    "deno.lock",
+    "npm-shrinkwrap.json",
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "bower_components",
+    "angular-config.js",
+    "bootstrap.min.js",
+    "jquery-ui.js",
+    "jquery.min.js.map",
+    "plotly.js",
+    "swagger-ui.js",
+    "javascript.json",
+    "Pipfile.lock",
+    "poetry.lock",
+    "pacote-1.0.dist-info",
+    "z.gem",
+    "Database.refactorlog",
+    "a.br",
+    ".browserslistrc",
+    "a.bz2",
+    "dados.gz",
+    "a.lz4",
+    "a.lz",
+    "a.mz",
+    "a.sz",
+    "a.s2",
+    "a.xz",
+    "a.zz",
+    "a.zst",
+    "a.rar",
+    "a.7z",
+    "a.tar.txt",
+    "a.zip",
+];
+
+#[test]
+fn texto_com_nome_que_o_gitleaks_ignora_e_varrido() {
+    let Some(bin) = gitleaks("texto_com_nome_que_o_gitleaks_ignora_e_varrido") else {
+        return;
+    };
+    let r = RepoTeste::novo();
+    for (i, nome) in IGNORADOS_PELO_NOME.iter().enumerate() {
+        r.escrever(nome, format!("token={}\n", token(3_000 + i as u64)));
+    }
+    // UTF-16: a cópia em UTF-8 também muda de nome.
+    let mut utf16 = vec![0xFF, 0xFE];
+    utf16.extend(
+        format!("a=1\nb={}\n", token(2_999))
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes),
+    );
+    r.escrever("utf16.svg", utf16);
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    let perdidos: Vec<&&str> = IGNORADOS_PELO_NOME
+        .iter()
+        .filter(|n| linhas_de(&s, NO_CODIGO, n) != [1])
+        .collect();
+    assert!(perdidos.is_empty(), "perdidos: {perdidos:?}");
+    assert_eq!(linhas_de(&s, NO_CODIGO, "utf16.svg"), [2]);
+}
+
+/// Regras do Gitleaks que dependem do caminho continuam valendo, mesmo quando o nome também é um dos
+/// ignorados (`.tar.` e `.br` no meio do nome).
+#[test]
+fn regras_que_olham_o_caminho_nao_se_perdem() {
+    let Some(bin) = gitleaks("regras_que_olham_o_caminho_nao_se_perdem") else {
+        return;
+    };
+    let aleatorio = &token(4_000)[4..];
+    let senha = format!("password = \"{}\"\n", aleatorio[..16].to_lowercase());
+    let k8s = format!("kind: Secret\ndata:\n  password: {}\n", &aleatorio[..24]);
+    let nuget = format!("<add key=\"Password\" value=\"{}\" />\n", &aleatorio[..20]);
+    let php = format!("\"secret_key\" => \"sk_{}\"\n", &aleatorio[..29]);
+    let casos = [
+        ("main.tf", &senha, "hashicorp-tf-password"),
+        ("a.br.tf", &senha, "hashicorp-tf-password"),
+        ("main.tar.hcl", &senha, "hashicorp-tf-password"),
+        ("deploy.yml", &k8s, "kubernetes-secret-yaml"),
+        ("deploy.tar.yaml", &k8s, "kubernetes-secret-yaml"),
+        ("nuget.config", &nuget, "nuget-config-password"),
+        ("a.br.nuget.config", &nuget, "nuget-config-password"),
+        ("index.php", &php, "freemius-secret-key"),
+        ("a.zip.php", &php, "freemius-secret-key"),
+        ("cert.p12", &senha, "pkcs12-file"),
+        ("cert.tar.pfx", &senha, "pkcs12-file"),
+    ];
+    let r = RepoTeste::novo();
+    for (nome, conteudo, _) in casos {
+        r.escrever(nome, conteudo);
+    }
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    let perdidos: Vec<&str> = casos
+        .iter()
+        .filter(|(nome, _, regra)| {
+            !criticas(&s, NO_CODIGO).iter().any(|c| {
+                c.local.arquivo.as_deref() == Some(nome)
+                    && c.evidencia.em(Idioma::En) == format!("[REDACTED:gitleaks:{regra}]")
+            })
+        })
+        .map(|c| c.0)
+        .collect();
+    assert!(perdidos.is_empty(), "perdidos: {perdidos:?}");
+}
+
+/// O Gitleaks pula, pelos primeiros bytes, o que toma por `application/*`: o texto é varrido assim
+/// mesmo, na linha certa, pequeno, grande ou em note.
+#[test]
+fn texto_que_parece_binario_pelos_primeiros_bytes_e_varrido() {
+    let Some(bin) = gitleaks("texto_que_parece_binario_pelos_primeiros_bytes_e_varrido") else {
+        return;
+    };
+    let inicios = [
+        "%PDF-1.4",
+        "PK\u{3}\u{4}",
+        "{\\rtf1",
+        "MZ",
+        "%!PS",
+        "BZh9",
+        "SQLi",
+        "CWS",
+        "Cr24",
+        "MSCF",
+        "!<arch>",
+        "LZIP",
+    ];
+    let r = RepoTeste::novo();
+    for (i, inicio) in inicios.iter().enumerate() {
+        let t = token(5_000 + i as u64);
+        r.escrever(&format!("{i}.txt"), format!("{inicio}\nx={t}\n"));
+    }
+    r.escrever(
+        "grande.txt",
+        format!("MZ\n{}x={}\n", "a b\n".repeat(40_000), token(5_100)),
+    );
+    r.commit("um");
+    r.nota(&format!("%PDF\nx={}", token(5_200)));
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    let perdidos: Vec<&&str> = inicios
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| linhas_de(&s, NO_CODIGO, &format!("{i}.txt")) != [2])
+        .map(|(_, p)| p)
+        .collect();
+    assert!(perdidos.is_empty(), "perdidos: {perdidos:?}");
+    assert_eq!(linhas_de(&s, NO_CODIGO, "grande.txt"), [40_002]);
+    assert_eq!(linhas_de(&s, NO_HISTORICO, "refs/notes/commits"), [2]);
+}
+
+/// O que não é varrido é dito: binário e os tipos que só dão achado falso saem na cobertura, por
+/// grupo, sem mudar o veredito.
+#[test]
+fn binario_e_tipo_com_achado_falso_saem_na_cobertura() {
+    let Some(bin) = gitleaks("binario_e_tipo_com_achado_falso_saem_na_cobertura") else {
+        return;
+    };
+    let r = RepoTeste::novo();
+    r.escrever("README.md", "# x\n");
+    r.escrever("a.png", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR");
+    r.escrever("img/b.PNG", b"\0\0");
+    let t = token(6_000);
+    r.escrever("go.sum", format!("{t}\n"));
+    r.escrever("sub/go.work.sum", format!("{t}\n"));
+    r.escrever("gradle/verification-metadata.xml", format!("{t}\n"));
+    r.commit("um");
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+    assert_eq!(s.cobertura.itens_varridos, 3);
+    let fora: Vec<(String, &str)> = s
+        .cobertura
+        .fora
+        .iter()
+        .map(|f| (f.o_que.em(Idioma::En), f.motivo.chave()))
+        .collect();
+    let esperado = [
+        ("*.png (2 files)", "secrets.binary_content"),
+        ("go.sum (1 file)", "secrets.noisy_kind"),
+        ("go.work.sum (1 file)", "secrets.noisy_kind"),
+        ("verification-metadata.xml (1 file)", "secrets.noisy_kind"),
+    ];
+    assert_eq!(fora, esperado.map(|(o, m)| (o.to_string(), m)).to_vec());
+
+    let o = comum::repoguard()
+        .current_dir(r.caminho())
+        .env("REPOGUARD_DENYLIST", r.caminho().join("nao-existe.yml"))
+        .args(["scan", "--private", "--format", "json"])
+        .output()
+        .unwrap();
+    let j: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let conector = j["validators"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["id"] == "secrets")
+        .unwrap();
+    assert_eq!(conector["status"], "ok", "{conector}");
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Cortes em conteúdo difícil: nunca menos achados que sem partir, e o que não se varre é dito.
+// ---------------------------------------------------------------------------------------------------
+
+fn base64(dados: &[u8]) -> String {
+    const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::new();
+    for c in dados.chunks(3) {
+        let n = c
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+        for i in 0..4 {
+            s.push(if i <= c.len() {
+                A[(n >> (18 - 6 * i) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    s
+}
+
+/// Base64 (e base64 de base64) numa linha longa: o corte no meio do bloco não desalinha a
+/// decodificação.
+#[test]
+fn base64_numa_linha_longa_cortada_e_decodificado() {
+    let Some(bin) = gitleaks("base64_numa_linha_longa_cortada_e_decodificado") else {
+        return;
+    };
+    let r = RepoTeste::novo();
+    let mut nomes = Vec::new();
+    for (i, camadas) in [1, 1, 1, 1, 2, 2, 2, 2].into_iter().enumerate() {
+        let antes = i % 4;
+        let mut claro = enchimento(78_000 - 1, false);
+        claro.push(' ');
+        claro.push_str(&token(7_000 + i as u64));
+        claro.push(' ');
+        claro.push_str(&enchimento(2_000, false));
+        let mut bloco = base64(claro.as_bytes());
+        if camadas == 2 {
+            bloco = base64(bloco.as_bytes());
+        }
+        let nome = format!("b{camadas}-{antes}.json");
+        r.escrever(
+            &nome,
+            format!("{}{{\"d\":\"{bloco}\"}}", "\n".repeat(antes)),
+        );
+        nomes.push((nome, antes as u32 + 1));
+    }
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    let errados: Vec<_> = nomes
+        .iter()
+        .map(|(n, l)| (n, *l, linhas_de(&s, NO_CODIGO, n)))
+        .filter(|(_, l, a)| *a != [*l])
+        .collect();
+    assert!(errados.is_empty(), "{errados:?}");
+}
+
+/// Uma assinatura que só aparece no lugar certo depois do cabeçalho (`CD001` no byte 32.769 da parte
+/// escrita) não faz o Gitleaks pular a parte.
+#[test]
+fn parte_que_vira_aplicacao_depois_do_cabecalho_e_varrida() {
+    let Some(bin) = gitleaks("parte_que_vira_aplicacao_depois_do_cabecalho_e_varrida") else {
+        return;
+    };
+    let r = RepoTeste::novo();
+    let mut pdf = format!("%PDF\n{}", enchimento(60_000, true)).into_bytes();
+    pdf[32_468..32_473].copy_from_slice(b"CD001");
+    pdf.extend(format!(" {} ", token(7_100)).bytes());
+    r.escrever("pequeno.txt", pdf);
+    // A segunda parte começa numa quebra de linha perto de 83.000.
+    let grande = enchimento(150_000, true);
+    r.escrever("grande.txt", &grande);
+    let m = repoguard::materializar::materializar(&escopo_de(&r), 1 << 30).unwrap();
+    let segunda = m
+        .origens
+        .iter()
+        .filter(|o| o.local.arquivo.as_deref() == Some("grande.txt"))
+        .filter_map(|o| o.parte)
+        .nth(1)
+        .unwrap();
+    let inicio = segunda.linhas_antes as usize * 80;
+    let mut grande = grande.into_bytes();
+    grande[inicio + 32_468..inicio + 32_473].copy_from_slice(b"CD001");
+    grande.splice(130_000..130_000, format!(" {} ", token(7_101)).bytes());
+    r.escrever("grande.txt", grande);
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    assert_eq!(linhas_de(&s, NO_CODIGO, "pequeno.txt").len(), 1);
+    assert_eq!(linhas_de(&s, NO_CODIGO, "grande.txt").len(), 1);
+}
+
+/// Com a pasta temporária dentro de `node_modules/` ou `vendor/github.com/`, que o Gitleaks ignora
+/// pelo caminho, a varredura acha o mesmo.
+#[test]
+fn pasta_temporaria_em_caminho_ignorado_pelo_gitleaks() {
+    if gitleaks("pasta_temporaria_em_caminho_ignorado_pelo_gitleaks").is_none() {
+        return;
+    }
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", format!("x={}\n", token(7_200)));
+    r.commit("um");
+    let fora = tempfile::tempdir().unwrap();
+    for pasta in ["node_modules", "vendor/github.com/x"] {
+        let tmp = fora.path().join(pasta).join("tmp");
+        std::fs::create_dir_all(&tmp).unwrap();
+        let o = comum::repoguard()
+            .current_dir(r.caminho())
+            .env("REPOGUARD_DENYLIST", r.caminho().join("nao-existe.yml"))
+            .env("TMPDIR", &tmp)
+            .env("TMP", &tmp)
+            .env("TEMP", &tmp)
+            .args(["scan", "--private", "--format", "json"])
+            .output()
+            .unwrap();
+        let j: Value = serde_json::from_slice(&o.stdout).unwrap();
+        let achados = j["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["rule"] == NO_CODIGO && f["file"] == "a.txt")
+            .count();
+        assert_eq!(achados, 1, "{pasta}: {}", j["findings"]);
+    }
+}
+
+/// Chave privada maior que a sobreposição, em linhas e numa linha só (`\n` escapado, como numa conta
+/// de serviço), em várias posições em volta dos cortes.
+#[test]
+fn chave_privada_maior_que_a_sobreposicao_e_achada() {
+    let Some(bin) = gitleaks("chave_privada_maior_que_a_sobreposicao_e_achada") else {
+        return;
+    };
+    let chave = |linhas: u64, quebra: &str| {
+        let corpo: String = (0..linhas)
+            .map(|i| format!("{}{}{quebra}", &token(i)[4..], &token(i + 900)[4..]))
+            .collect();
+        format!(
+            "-----BEGIN {0} KEY-----{quebra}{corpo}-----END {0} KEY-----",
+            "PRIVATE"
+        )
+    };
+    let r = RepoTeste::novo();
+    let mut nomes = Vec::new();
+    // ~18 KB e ~55 KB.
+    for tamanho in [250u64, 750] {
+        for posicao in [5_000, 20_000, 40_000, 60_000, 82_000, 90_000] {
+            for (sufixo, quebra) in [("linhas", "\n"), ("uma", "\\n")] {
+                let nome = format!("{tamanho}-{posicao}-{sufixo}.txt");
+                let (mut s, linha) = na_posicao(posicao, &chave(tamanho, quebra), quebra == "\n");
+                s.push_str(&enchimento(90_000, quebra == "\n"));
+                r.escrever(&nome, s);
+                nomes.push((nome, linha));
+            }
+        }
+    }
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    let errados: Vec<_> = nomes
+        .iter()
+        .map(|(n, l)| (n, *l, linhas_de(&s, NO_CODIGO, n)))
+        .filter(|(_, l, a)| *a != [*l])
+        .collect();
+    assert!(errados.is_empty(), "{errados:?}");
+}
+
+/// Regra que olha só o caminho (`.p12`): o achado não tem linha e sai uma vez, como sem partir.
+#[test]
+fn achado_sem_linha_de_um_conteudo_partido_sai_uma_vez() {
+    let Some(bin) = gitleaks("achado_sem_linha_de_um_conteudo_partido_sai_uma_vez") else {
+        return;
+    };
+    let r = RepoTeste::novo();
+    r.escrever("cert.p12", enchimento(270_000, true));
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    let c = criticas(&s, NO_CODIGO);
+    assert_eq!(c.len(), 1, "{:?}", s.criticas);
+    assert_eq!(c[0].local.linha, None);
+}
+
+/// `İ` vira `i` na minúscula do Go: `a.zİp` é compactado para o Gitleaks.
+#[test]
+fn nome_com_i_maiusculo_turco_e_varrido() {
+    let Some(bin) = gitleaks("nome_com_i_maiusculo_turco_e_varrido") else {
+        return;
+    };
+    let r = RepoTeste::novo();
+    r.escrever("a.z\u{130}p", format!("x={}\n", token(7_300)));
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    assert_eq!(linhas_de(&s, NO_CODIGO, "a.z\u{130}p"), [1]);
+}
+
+/// Cada assinatura `application/*`, também as de bytes fora do ASCII e as que ficam no meio: o texto
+/// é varrido.
+#[test]
+fn cada_assinatura_de_aplicacao_e_varrida() {
+    let Some(bin) = gitleaks("cada_assinatura_de_aplicacao_e_varrida") else {
+        return;
+    };
+    let r = RepoTeste::novo();
+    for (i, (_, inicio)) in comum::assinaturas().into_iter().enumerate() {
+        let mut c = inicio;
+        c.extend(format!("\nx={}\n", token(7_400 + i as u64)).bytes());
+        r.escrever(&format!("{i:02}.txt"), c);
+    }
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    let perdidos: Vec<&str> = comum::assinaturas()
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| linhas_de(&s, NO_CODIGO, &format!("{i:02}.txt")).len() != 1)
+        .map(|(_, a)| a.0)
+        .collect();
+    assert!(perdidos.is_empty(), "perdidos: {perdidos:?}");
+}
+
+/// Só há `go.sum`: nada foi lido, então `secrets` fica não verificado (saída 2).
+#[test]
+fn so_go_sum_e_nao_verificado() {
+    if gitleaks("so_go_sum_e_nao_verificado").is_none() {
+        return;
+    }
+    let r = RepoTeste::novo();
+    r.escrever("go.sum", "x\n");
+    r.commit("um");
+    let o = comum::repoguard()
+        .current_dir(r.caminho())
+        .env("REPOGUARD_DENYLIST", r.caminho().join("nao-existe.yml"))
+        .args(["scan", "--private", "--format", "json"])
+        .output()
+        .unwrap();
+    let j: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let conector = j["validators"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["id"] == "secrets")
+        .unwrap();
+    assert_eq!(conector["status"], "not_verified", "{conector}");
+    assert_eq!(o.status.code(), Some(2));
+}
+
+/// A sobreposição repete achados no relatório: ele pode passar do limite da saída de um processo sem
+/// que o mesmo conteúdo, inteiro, passasse.
+#[cfg(unix)]
+#[test]
+fn relatorio_maior_que_o_limite_de_saida_de_processo_e_lido() {
+    use std::os::unix::fs::PermissionsExt;
+    // Um Gitleaks de mentira que grava 70 MiB de relatório com um achado.
+    let d = tempfile::tempdir().unwrap();
+    let falso = d.path().join("gitleaks-falso");
+    std::fs::write(
+        &falso,
+        "#!/bin/sh\nwhile [ \"$1\" != --report-path ]; do shift; done\n\
+         { printf '['; head -c 73400320 /dev/zero | tr '\\0' ' ';\n\
+           printf '{\"RuleID\":\"r\",\"File\":\"arvore/000001/a.txt\",\"StartLine\":1}]'; } > \"$2\"\n\
+         exit 2\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&falso, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "x\n");
+    let s = varrer(&escopo_de(&r), Some(&falso)).unwrap();
+    assert_eq!(criticas(&s, NO_CODIGO).len(), 1, "{:?}", s.nao_verificados);
+}
+
+/// Um arquivo de uma linha só com um bloco codificado maior que 24 KB que tem outro bloco dentro, fora
+/// de fase, ou `%2B`/`%2F` no meio: os cortes da linha não perdem o que o Gitleaks acha no inteiro.
+#[test]
+fn formas_codificadas_dentro_de_outra_numa_linha_longa_sao_achadas() {
+    let Some(bin) = gitleaks("formas_codificadas_dentro_de_outra_numa_linha_longa_sao_achadas")
+    else {
+        return;
+    };
+    let r = RepoTeste::novo();
+    let mut nomes = Vec::new();
+    for i in 0..8u64 {
+        let recuo = "a".repeat(i as usize % 4);
+        let claro = format!("{}{} {} fim", recuo, "u ".repeat(20_000), token(8_000 + i));
+        let dentro = base64(
+            format!(
+                "{{\"k\":\"{recuo}\",\"b\":\"{}\"}}",
+                base64(claro.as_bytes())
+            )
+            .as_bytes(),
+        );
+        let nome = format!("aninhado{i}.json");
+        let fora = "v ".repeat(10_000 + i as usize * 1_000);
+        r.escrever(
+            &nome,
+            format!("{{\"v\":\"{fora}\",\"a\":\"{dentro}\",\"w\":\"{fora}\"}}"),
+        );
+        nomes.push(nome);
+        // `>>>` e `???` em base64 são cheios de `+` e `/`.
+        let claro = format!(
+            "{}{} {} fim",
+            recuo,
+            "~>?".repeat(9_000 + i as usize * 100),
+            token(8_100 + i)
+        );
+        let por_cento = base64(claro.as_bytes())
+            .replace('+', "%2B")
+            .replace('/', "%2F");
+        let nome = format!("porcento{i}.txt");
+        let fora = "v ".repeat(10_000 + i as usize * 1_000);
+        r.escrever(&nome, format!("{recuo}{fora} d={por_cento} {fora}"));
+        nomes.push(nome);
+    }
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    let errados: Vec<_> = nomes
+        .iter()
+        .map(|n| (n, linhas_de(&s, NO_CODIGO, n)))
+        .filter(|(_, a)| a.is_empty())
+        .collect();
+    assert!(errados.is_empty(), "{errados:?}");
+}
+
+/// Uma linha longa com a cópia inteira: o que ela e as partes veem sai uma vez, também além do primeiro
+/// bloco do Gitleaks (onde a coluna dele recomeça) e no histórico.
+#[test]
+fn linha_longa_com_copia_inteira_nao_repete_achado() {
+    let Some(bin) = gitleaks("linha_longa_com_copia_inteira_nao_repete_achado") else {
+        return;
+    };
+    let linha = |fim: &str| {
+        let e = enchimento(60_000, false);
+        format!(
+            "{e} {} {} {e} {e} {} {e} {} {e}{fim}",
+            token(1),
+            token(2),
+            token(3),
+            token(4)
+        )
+    };
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", linha(""));
+    r.commit("um");
+    r.escrever("outro.txt", "y\n");
+    r.commit("dois");
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    assert_eq!(
+        linhas_de(&s, NO_CODIGO, "a.txt"),
+        [1, 1, 1, 1],
+        "{:?}",
+        s.criticas
+    );
+    // Uma versão antiga idêntica não aparece de novo; uma que muda longe dos segredos é outra linha,
+    // como sem partir.
+    r.escrever("a.txt", linha(" mudou"));
+    r.commit("tres");
+    r.escrever("a.txt", "limpo\n");
+    r.commit("quatro");
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    let commits: std::collections::BTreeSet<_> = criticas(&s, NO_HISTORICO)
+        .iter()
+        .map(|c| c.local.commit.clone())
+        .collect();
+    assert_eq!(commits.len(), 2, "{:?}", s.criticas);
+    assert_eq!(criticas(&s, NO_HISTORICO).len(), 2, "{:?}", s.criticas);
+}
+
+/// Mais achados do que um relatório de 64 MiB comporta: o mesmo erro de relatório grande demais, e até
+/// esse número o resultado sai.
+#[cfg(unix)]
+#[test]
+fn achados_demais_sao_relatorio_grande_demais() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "x\n");
+    for (n, cabe) in [(170_000, true), (170_001, false)] {
+        let falso = d.path().join(format!("gitleaks-falso-{n}"));
+        std::fs::write(
+            &falso,
+            format!(
+                "#!/bin/sh\nwhile [ \"$1\" != --report-path ]; do shift; done\n\
+                 awk 'BEGIN {{ printf \"[\"; for (i = 1; i <= {n}; i++) printf \
+                 \"%s{{\\\"RuleID\\\":\\\"r\\\",\\\"File\\\":\\\"arvore/000001/a.txt\\\",\\\"StartLine\\\":%d}}\", \
+                 (i > 1 ? \",\" : \"\"), i; printf \"]\" }}' > \"$2\"\nexit 2\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&falso, std::fs::Permissions::from_mode(0o755)).unwrap();
+        match varrer(&escopo_de(&r), Some(&falso)) {
+            Ok(s) => {
+                assert!(cabe);
+                assert_eq!(criticas(&s, NO_CODIGO).len(), n);
+            }
+            Err(e) => {
+                assert!(!cabe);
+                assert_eq!(e.chave(), "secrets.report_too_large");
+                assert!(t(Idioma::En, &e).contains("64 MiB"));
+            }
+        }
+    }
 }

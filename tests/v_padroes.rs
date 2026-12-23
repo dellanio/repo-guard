@@ -71,6 +71,7 @@ fn origem(rel: &str) -> Origem {
             linha: None,
             commit: None,
         },
+        parte: None,
     }
 }
 

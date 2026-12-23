@@ -1714,7 +1714,7 @@ fn waiver_do_conteudo_so_aceita_o_que_um_limite_deixou_de_fora() {
 fn gitleaks_falso(pasta: &Path, corpo: &str) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let p = pasta.join("gitleaks-falso");
-    // $2 é a pasta varrida e $6 o relatório.
+    // A pasta atual é a varrida ($2 é `.`), e $6 o relatório.
     std::fs::write(&p, format!("#!/bin/sh\n{corpo}\n")).unwrap();
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
     p
@@ -1752,7 +1752,7 @@ fn um_lote_que_falha_nao_esconde_os_outros() {
     // O primeiro lote falha; nos outros, um achado no primeiro arquivo de cada um.
     let bin = gitleaks_falso(
         d.path(),
-        r#"case "$2" in */0000) exit 1;; esac
+        r#"case "$(pwd)" in */0000) exit 1;; esac
 f=$(find "$2" -name '*.txt' | sort | head -n 1)
 printf '[{"RuleID":"regra","File":"%s","StartLine":2}]' "$f" > "$6"; exit 2"#,
     );
@@ -1905,4 +1905,42 @@ fn sequencia_com_parametros_sem_letra_valida_devolve_o_texto() {
         );
     let r = colher(f);
     assert_eq!(texto_de(&r.c.itens[0]), "cor fim\n");
+}
+
+/// A pasta temporária sob um `node_modules/`, que o Gitleaks ignora pelo caminho: o segredo aparece
+/// mesmo assim. Roda em outro processo, para o `TMPDIR` não valer para os outros testes.
+#[test]
+fn pasta_temporaria_sob_node_modules_nao_esconde_nada() {
+    const FILHO: &str = "REPOGUARD_TESTE_TMPDIR";
+    let Some(bin) = gitleaks("pasta_temporaria_sob_node_modules") else {
+        return;
+    };
+    if std::env::var_os(FILHO).is_some() {
+        assert!(std::env::temp_dir().ends_with("node_modules/tmp"));
+        let chave = segredo(42);
+        let f = Falso::vazio().com(
+            ISSUES,
+            200,
+            json!([issue(12, "t", &format!("token: {chave}"), false)]),
+        );
+        let r = rodar(f, Some(bin), lista(&["nada-disso"]));
+        assert_eq!(achados(&r).len(), 1, "{}", nao_verificados(&r));
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let tmp = d.path().join("node_modules").join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let s = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "pasta_temporaria_sob_node_modules_nao_esconde_nada",
+        ])
+        .env(FILHO, "1")
+        .env("TMPDIR", &tmp)
+        .env("TMP", &tmp)
+        .env("TEMP", &tmp)
+        .output()
+        .unwrap();
+    let saida = String::from_utf8_lossy(&s.stdout);
+    assert!(s.status.success() && saida.contains("1 passed"), "{saida}");
 }

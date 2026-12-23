@@ -10,6 +10,7 @@ pub mod ferramentas;
 pub mod i18n;
 pub mod materializar;
 pub mod modelo;
+pub mod nomes_gitleaks;
 pub mod padroes_proibidos;
 pub mod politica;
 pub mod relatorio;
