@@ -151,9 +151,9 @@ pub(crate) enum Relatorio {
     Censurado,
     /// Só a regra, o arquivo, a linha e a coluna, por um modelo nosso, para textos de desconhecidos. O
     /// `--redact` faz o Gitleaks guardar uma cópia da linha inteira para cada achado (linha × achados:
-    /// gigabytes com uma linha longa cheia deles); sem ele, e sem o valor, o trecho e a linha no modelo, a
-    /// linha é só uma fatia do arquivo lido e a memória quase não cresce com os achados. Lê textos de até
-    /// 6 MB: cabe o de 5 MB com a primeira linha neutra.
+    /// gigabytes com uma linha longa cheia deles). Sem ele, e sem o valor, o trecho e a linha no modelo, a
+    /// memória cresce uns 1,3 a 1,7 KB por achado, e é o tamanho do lote que a limita. O stderr dele não sai
+    /// nem na depuração. Lê textos de até 6 MB: cabe o de 5 MB com a primeira linha neutra.
     SemValores,
 }
 
@@ -223,8 +223,14 @@ pub(crate) fn rodar_gitleaks(
     interpretar_relatorio(s.codigo, bytes.as_deref()).map_err(|e| {
         if depuracao() {
             // Saída de depuração: o motivo vai em inglês, com o stderr do Gitleaks.
-            let err = String::from_utf8_lossy(&s.stderr);
-            let err: String = err.chars().take(2000).collect();
+            // Sem `--redact` o stderr pode citar o que foi lido: não sai.
+            let err: String = match formato {
+                Relatorio::Censurado => String::from_utf8_lossy(&s.stderr)
+                    .chars()
+                    .take(2000)
+                    .collect(),
+                Relatorio::SemValores => "left out: it may quote the content".to_string(),
+            };
             msg::secrets_rejected_with_stderr(t(Idioma::En, &e), err)
         } else {
             e

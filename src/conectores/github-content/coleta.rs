@@ -32,11 +32,12 @@ pub const PAGINAS: u32 = 100;
 /// O começo de um arquivo de Release que decide se ele é texto.
 const AMOSTRA: usize = 8 << 10;
 
-/// Quantos bytes de partes vão em cada subpasta de `txt`: cada uma é uma chamada do Gitleaks. Um lote cheio
-/// de segredos gasta ~1,3 GB no Gitleaks (com quase cinco vezes mais, gastava 5 GB) e esconde menos dos outros.
-/// O texto inteiro custa bem mais por byte (o Gitleaks guarda a linha de cada achado): as cópias vão em lotes
-/// de no máximo um arquivo dele ([`LIMITE_ARQUIVO_BYTES`]), e um que falhe não leva as partes junto.
-const LOTE_BYTES: u64 = 150 * 96_000;
+/// Quantos bytes de partes vão em cada subpasta de `txt`: cada uma é uma chamada do Gitleaks, e um lote que
+/// falha esconde menos dos outros. A memória dele cresce uns 1,3 a 1,7 KB por achado, e é este tamanho que a
+/// limita: com o dobro, 13,2 MB em que cada valor é pego por 5 regras (1,16 milhão de achados) levavam
+/// 1,83 GB. O texto inteiro vai em lotes à parte, de no máximo um arquivo dele ([`LIMITE_ARQUIVO_BYTES`]), e
+/// um que falhe não leva as partes junto.
+const LOTE_BYTES: u64 = 75 * 96_000;
 
 /// A subpasta em que se está gravando, e quantos bytes ela já tem.
 #[derive(Default)]

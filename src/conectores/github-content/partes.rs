@@ -115,6 +115,9 @@ impl Ansi {
             .corpo
             .split(|c| !c.is_ascii_digit())
             .any(|d| d.len() >= DIGITOS_DE_DADO);
+        // Modo privado (`ESC[?25h`, `ESC[?2004l`): comum.
+        let privado = matches!(b, b'h' | b'l')
+            && matches!(self.corpo.as_slice(), [b'?', d @ ..] if d.iter().all(u8::is_ascii_digit));
         if corrida {
             if self.preservar {
                 self.devolver(saida);
@@ -122,7 +125,7 @@ impl Ansi {
             } else {
                 self.ambiguo = true;
             }
-        } else if n == 0 || !matches!(b, b'm' | b'K' | b'H' | b'G' | b'J') {
+        } else if n == 0 || !(privado || matches!(b, b'm' | b'K' | b'H' | b'G' | b'J')) {
             // Com parâmetros, só cor, apagar e posicionar o cursor são comuns: outra letra depois deles pode
             // ser a primeira do texto que segue uma sequência quebrada.
             self.fim_sem_parametro(b, saida);

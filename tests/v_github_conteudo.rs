@@ -1756,14 +1756,14 @@ fn um_lote_que_falha_nao_esconde_os_outros() {
 f=$(find "$2" -name '*.txt' | sort | head -n 1)
 printf '[{"RuleID":"regra","File":"%s","StartLine":2}]' "$f" > "$6"; exit 2"#,
     );
-    // Cada comentário é uma parte de 20.301 bytes: o primeiro lote, de 14.400.000, leva 709.
+    // Cada comentário é uma parte de 20.301 bytes: o primeiro lote, de 7.200.000, leva 354.
     let corpo = "x".repeat(19_999) + "\n";
     let comentarios: Vec<_> = (1..=1500).map(|i| comentario(i, 12, &corpo)).collect();
     let f = Falso::vazio().com(COMENTARIOS, 200, json!(comentarios));
     let r = rodar(f, Some(bin), lista(&["nada-disso"]));
     assert!(!r.avaliacao.criticas.is_empty(), "{}", nao_verificados(&r));
     let n = nao_verificados(&r);
-    assert!(n.contains("709 items not searched"), "{n}");
+    assert!(n.contains("354 items not searched"), "{n}");
     let como = repoguard::i18n::t(Idioma::En, &r.avaliacao.nao_verificados[0].como_resolver);
     assert!(
         como.contains("run the command again") && !como.contains("doctor"),
@@ -2333,4 +2333,57 @@ fn sequencia_quebrada_antes_de_um_segredo_nao_come_a_primeira_letra() {
         assert_eq!(r.c.itens[0].partes.len(), 1, "{antes:?}");
         assert!(texto_de(&r.c.itens[0]).contains(&token), "{antes:?}");
     }
+}
+
+#[test]
+fn modo_privado_de_terminal_sai_numa_passagem_so() {
+    let token = segredo(78);
+    for antes in [
+        "\u{1b}[?25l",
+        "\u{1b}[?25h",
+        "\u{1b}[?2004h",
+        "\u{1b}[?1049l",
+    ] {
+        let f = Falso::vazio()
+            .com(RUNS, 200, runs(&[70], 1))
+            .com(&jobs(70), 200, json!({"jobs": [job(80, "success")]}))
+            .baixa(&log(80), format!("x {antes}{token} fim\n"));
+        let r = colher(f);
+        assert_eq!(r.c.itens[0].partes.len(), 1, "{antes:?}");
+        assert_eq!(
+            texto_de(&r.c.itens[0]),
+            format!("x {token} fim\n"),
+            "{antes:?}"
+        );
+    }
+}
+
+/// Com `REPOGUARD_DEBUG`, o stderr do Gitleaks não sai quando o relatório é o sem valores: ele pode citar o
+/// que foi lido. A variável é do processo, então o teste se roda de novo num processo filho.
+#[cfg(unix)]
+#[test]
+fn o_stderr_do_gitleaks_nao_sai_nem_com_depuracao() {
+    if std::env::var_os("REPOGUARD_TESTE_DEPURAR").is_none() {
+        let s = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "o_stderr_do_gitleaks_nao_sai_nem_com_depuracao",
+                "--nocapture",
+            ])
+            .env("REPOGUARD_TESTE_DEPURAR", "1")
+            .env("REPOGUARD_DEBUG", "1")
+            .output()
+            .unwrap();
+        let saida = String::from_utf8_lossy(&s.stdout);
+        assert!(s.status.success() && saida.contains("1 passed"), "{saida}");
+        return;
+    }
+    let d = tempfile::tempdir().unwrap();
+    let bin = gitleaks_falso(d.path(), r#"cat *.txt >&2; echo lixo > "$6"; exit 2"#);
+    let valor = segredo(79);
+    let f = Falso::vazio().com(ISSUES, 200, json!([issue(1, "t", &valor, false)]));
+    let r = rodar(f, Some(bin), lista(&["nada-disso"]));
+    let saida = nao_verificados(&r) + &renderizar(&r, Formato::Json);
+    assert!(!saida.contains(&valor), "o valor saiu");
+    assert!(saida.contains("left out"), "não disse que ficou de fora");
 }
