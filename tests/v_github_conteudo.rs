@@ -47,7 +47,7 @@ fn colher(f: Falso) -> Colhido {
 fn texto_de(i: &Item) -> String {
     i.partes
         .iter()
-        .filter(|p| p.nome.is_none())
+        .filter(|p| p.nome.is_none() && !p.inteiro)
         .map(|p| {
             let t = std::fs::read_to_string(&p.arquivo).unwrap();
             t.split_once('\n').unwrap().1.to_string()
@@ -532,8 +532,8 @@ fn texto_grande_vira_partes_com_sobreposicao() {
         let conteudo = std::fs::read_to_string(&p.arquivo).unwrap();
         assert_eq!(p.arquivo.extension().unwrap(), "txt");
         let (primeira, corpo) = conteudo.split_once('\n').unwrap();
-        assert!(primeira.bytes().all(|b| b == b'#') && primeira.len() >= 600);
-        assert!(corpo.len() <= 96_000, "{}", corpo.len());
+        assert!(primeira.bytes().all(|b| b == b'#') && primeira.len() >= 300);
+        assert!(conteudo.len() <= 100_000, "{}", conteudo.len());
         let inicio = limpo.find(corpo).unwrap();
         assert!(inicio == 0 || limpo.as_bytes()[inicio - 1] == b'\n');
         assert_eq!(
@@ -1471,8 +1471,8 @@ fn arquivo_baixado_pela_metade_e_contado() {
 #[test]
 fn a_linha_neutra_nunca_deixa_a_assinatura_iso_no_lugar() {
     let mut texto = "a\n".repeat(20_000).into_bytes();
-    // A primeira linha tem 600 `#` e a quebra: o byte 32168 do texto cai em 32769 do arquivo.
-    texto[32_769 - 601..32_769 - 601 + 5].copy_from_slice(b"CD001");
+    // A primeira linha tem 300 `#` e a quebra: o byte 32468 do texto cai em 32769 do arquivo.
+    texto[32_769 - 301..32_769 - 301 + 5].copy_from_slice(b"CD001");
     let f = Falso::vazio()
         .com(RUNS, 200, runs(&[70], 1))
         .com(&jobs(70), 200, json!({"jobs": [job(80, "success")]}))
@@ -1756,12 +1756,14 @@ fn um_lote_que_falha_nao_esconde_os_outros() {
 f=$(find "$2" -name '*.txt' | sort | head -n 1)
 printf '[{"RuleID":"regra","File":"%s","StartLine":2}]' "$f" > "$6"; exit 2"#,
     );
-    let comentarios: Vec<_> = (1..=1500).map(|i| comentario(i, 12, "x")).collect();
+    // Cada comentário é uma parte de 20.301 bytes: o primeiro lote, de 14.400.000, leva 709.
+    let corpo = "x".repeat(19_999) + "\n";
+    let comentarios: Vec<_> = (1..=1500).map(|i| comentario(i, 12, &corpo)).collect();
     let f = Falso::vazio().com(COMENTARIOS, 200, json!(comentarios));
     let r = rodar(f, Some(bin), lista(&["nada-disso"]));
     assert!(!r.avaliacao.criticas.is_empty(), "{}", nao_verificados(&r));
     let n = nao_verificados(&r);
-    assert!(n.contains("149 items not searched"), "{n}");
+    assert!(n.contains("709 items not searched"), "{n}");
     let como = repoguard::i18n::t(Idioma::En, &r.avaliacao.nao_verificados[0].como_resolver);
     assert!(
         como.contains("run the command again") && !como.contains("doctor"),
@@ -1943,4 +1945,247 @@ fn pasta_temporaria_sob_node_modules_nao_esconde_nada() {
         .unwrap();
     let saida = String::from_utf8_lossy(&s.stdout);
     assert!(s.status.success() && saida.contains("1 passed"), "{saida}");
+}
+
+// ---- Os cortes do `secrets`, também aqui ----
+
+fn base64(dados: &[u8]) -> String {
+    const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::new();
+    for c in dados.chunks(3) {
+        let n = c
+            .iter()
+            .enumerate()
+            .fold(0u32, |n, (i, &b)| n | u32::from(b) << (16 - 8 * i));
+        for i in 0..4 {
+            s.push(if i <= c.len() {
+                A[(n >> (18 - 6 * i) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    s
+}
+
+fn enchimento(n: usize, quebra: bool) -> String {
+    (0..n)
+        .map(|i| {
+            if quebra && i % 80 == 79 {
+                '\n'
+            } else if i % 2 == 0 {
+                'x'
+            } else {
+                ' '
+            }
+        })
+        .collect()
+}
+
+/// Uma issue por texto, na ordem; devolve a evidência dos segredos de cada número.
+fn varrer_issues(bin: PathBuf, textos: &[String]) -> Vec<Vec<String>> {
+    let issues: Vec<_> = textos
+        .iter()
+        .enumerate()
+        .map(|(i, t)| issue(i as u64 + 1, "t", t, false))
+        .collect();
+    let f = Falso::vazio().com(ISSUES, 200, json!(issues));
+    let r = rodar(f, Some(bin), lista(&["nada-disso"]));
+    let v = achados(&r);
+    (1..=textos.len())
+        .map(|i| {
+            v.iter()
+                .filter(|a| a.1 == format!("issues/{i}"))
+                .map(|a| a.2.clone())
+                .collect()
+        })
+        .collect()
+}
+
+/// Os números das issues em que o segredo não saiu numa linha só.
+fn sem_uma_linha(achadas: &[Vec<String>]) -> Vec<(usize, &Vec<String>)> {
+    achadas
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| a.is_empty() || !a.iter().all(|e| e.ends_with(": 1 line")))
+        .map(|(i, a)| (i + 1, a))
+        .collect()
+}
+
+#[test]
+fn segredo_codificado_numa_linha_longa_cortada_e_achado() {
+    let Some(bin) = gitleaks("codificado_na_linha_longa") else {
+        return;
+    };
+    let mut textos = Vec::new();
+    for i in 0..8u64 {
+        let recuo = "a".repeat(i as usize % 4);
+        // Base64 e base64 de base64 atravessando o corte.
+        let claro = format!(
+            "{} {} {}",
+            enchimento(77_999, false),
+            segredo(7_000 + i),
+            enchimento(2_000, false)
+        );
+        let mut bloco = base64(claro.as_bytes());
+        if i >= 4 {
+            bloco = base64(bloco.as_bytes());
+        }
+        textos.push(format!("{recuo}{{\"d\":\"{bloco}\"}}"));
+        // Aninhado num JSON, e com `%2B`/`%2F`.
+        let claro = format!("{recuo}{} {} fim", "u ".repeat(20_000), segredo(8_000 + i));
+        let dentro = base64(
+            format!(
+                "{{\"k\":\"{recuo}\",\"b\":\"{}\"}}",
+                base64(claro.as_bytes())
+            )
+            .as_bytes(),
+        );
+        let fora = "v ".repeat(10_000 + i as usize * 1_000);
+        textos.push(format!(
+            "{{\"v\":\"{fora}\",\"a\":\"{dentro}\",\"w\":\"{fora}\"}}"
+        ));
+        let claro = format!(
+            "{recuo}{} {} fim",
+            "~>?".repeat(9_000 + i as usize * 100),
+            segredo(8_100 + i)
+        );
+        let por_cento = base64(claro.as_bytes())
+            .replace('+', "%2B")
+            .replace('/', "%2F");
+        textos.push(format!("{recuo}{fora} d={por_cento} {fora}"));
+    }
+    let achadas = varrer_issues(bin, &textos);
+    let errados = sem_uma_linha(&achadas);
+    assert!(errados.is_empty(), "{errados:?}");
+}
+
+#[test]
+fn chave_privada_maior_que_a_sobreposicao_e_achada_no_conteudo() {
+    let Some(bin) = gitleaks("chave_maior_que_a_sobreposicao") else {
+        return;
+    };
+    let chave = |linhas: u64, quebra: &str| {
+        let corpo: String = (0..linhas)
+            .map(|i| format!("{}{}{quebra}", &segredo(i)[4..], &segredo(i + 900)[4..]))
+            .collect();
+        format!(
+            "-----BEGIN {0} KEY-----{quebra}{corpo}-----END {0} KEY-----",
+            "PRIVATE"
+        )
+    };
+    let mut textos = Vec::new();
+    // ~18 KB e ~55 KB.
+    for tamanho in [250u64, 750] {
+        for posicao in [5_000, 20_000, 40_000, 60_000, 82_000, 90_000] {
+            for quebra in ["\n", "\\n"] {
+                textos.push(format!(
+                    "{} {} {}",
+                    enchimento(posicao, quebra == "\n"),
+                    chave(tamanho, quebra),
+                    enchimento(90_000, quebra == "\n")
+                ));
+            }
+        }
+    }
+    let achadas = varrer_issues(bin, &textos);
+    let errados = sem_uma_linha(&achadas);
+    assert!(errados.is_empty(), "{errados:?}");
+}
+
+#[test]
+fn assinatura_no_deslocamento_da_parte_nao_a_esconde() {
+    let Some(bin) = gitleaks("assinatura_no_deslocamento") else {
+        return;
+    };
+    let mut pdf = format!("%PDF\n{}", enchimento(60_000, true)).into_bytes();
+    pdf[32_468..32_473].copy_from_slice(b"CD001");
+    pdf.extend(format!(" {} ", segredo(7_100)).bytes());
+    // A segunda parte começa na quebra de linha antes de `fim_da_primeira - 16 KiB`.
+    let mut grande = enchimento(150_000, true).into_bytes();
+    let inicio = (99_697 / 80 * 80 - (16 << 10)) / 80 * 80;
+    grande[inicio + 32_468..inicio + 32_473].copy_from_slice(b"CD001");
+    grande.splice(130_000..130_000, format!(" {} ", segredo(7_101)).bytes());
+    let textos = [pdf, grande].map(|t| String::from_utf8(t).unwrap());
+    let achadas = varrer_issues(bin, &textos);
+    let errados = sem_uma_linha(&achadas);
+    assert!(errados.is_empty(), "{errados:?}");
+}
+
+#[test]
+fn a_copia_inteira_nao_muda_linhas_nem_contagens() {
+    let Some(bin) = gitleaks("copia_inteira") else {
+        return;
+    };
+    let com_token = |de: u64, n: u64| -> String {
+        (de..de + n)
+            .map(|i| format!("linha token: {}\n", segredo(i)))
+            .collect()
+    };
+    // 3.000 linhas, uma linha longa com 3 segredos (o corte cai nela), mais 3.000 linhas.
+    let e = enchimento(60_000, false);
+    let longa = format!(
+        "{e} {} {e} {e} {} {e} {} {e}\n",
+        segredo(1),
+        segredo(2),
+        segredo(3)
+    );
+    let texto = com_token(10_000, 3_000) + &longa + &com_token(20_000, 3_000);
+    let f = Falso::vazio().com(ISSUES, 200, json!([issue(12, "t", &texto, false)]));
+    let colhido = colher(f);
+    let partes = &colhido.c.itens[0].partes;
+    assert_eq!(partes.iter().filter(|p| p.inteiro).count(), 1);
+    let achadas = varrer_issues(bin, &[texto]);
+    let pat = achadas[0]
+        .iter()
+        .find(|e| e.contains("github-pat"))
+        .unwrap();
+    assert!(pat.ends_with(": 6001 lines"), "{achadas:?}");
+}
+
+#[test]
+fn copia_inteira_so_ate_o_limite_do_gitleaks_e_so_com_corte_no_meio_da_linha() {
+    let inteiras = |texto: String| {
+        let f = Falso::vazio()
+            .com(RUNS, 200, runs(&[70], 1))
+            .com(&jobs(70), 200, json!({"jobs": [job(80, "success")]}))
+            .baixa(&log(80), texto);
+        let r = colher(f);
+        let partes = &r.c.itens[0].partes;
+        assert!(partes.len() > 1);
+        partes.iter().filter(|p| p.inteiro).count()
+    };
+    assert_eq!(inteiras("y".repeat(5_000_000)), 1);
+    assert_eq!(inteiras("y".repeat(5_000_001)), 0);
+    assert_eq!(inteiras("y\n".repeat(100_000)), 0);
+}
+
+/// A cópia inteira custa ao Gitleaks a memória do texto sem partir: vai em lotes dela, de no máximo um
+/// arquivo dele ao todo, procurados depois das partes. Um lote de cópia que falha não leva as partes junto.
+#[test]
+fn as_copias_vao_em_lotes_separados_e_depois_das_partes() {
+    let jobs_feitos: Vec<_> = (80..83).map(|i| job(i, "success")).collect();
+    let mut f = Falso::vazio().com(RUNS, 200, runs(&[70], 1)).com(
+        &jobs(70),
+        200,
+        json!({ "jobs": jobs_feitos }),
+    );
+    for (i, tamanho) in [(80, 3_000_000), (81, 3_000_000), (82, 1_000_000)] {
+        f = f.baixa(&log(i), "y".repeat(tamanho));
+    }
+    let r = colher(f);
+    let partes: Vec<_> = r.c.itens.iter().flat_map(|i| &i.partes).collect();
+    let pasta = |p: &&repoguard::conectores::conteudo_github::coleta::Parte| {
+        p.arquivo.parent().unwrap().to_path_buf()
+    };
+    let de_partes: std::collections::BTreeSet<_> =
+        partes.iter().filter(|p| !p.inteiro).map(pasta).collect();
+    let mut de_copias = std::collections::BTreeMap::new();
+    for p in partes.iter().filter(|p| p.inteiro) {
+        *de_copias.entry(pasta(p)).or_insert(0) += std::fs::metadata(&p.arquivo).unwrap().len();
+    }
+    assert_eq!(de_copias.len(), 2, "{de_copias:?}");
+    assert!(de_copias.values().all(|&n| n <= 5_000_000), "{de_copias:?}");
+    let ultima = de_partes.iter().next_back().unwrap();
+    assert!(de_copias.keys().all(|c| c > ultima), "{de_copias:?}");
 }

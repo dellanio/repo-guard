@@ -19,7 +19,7 @@ use crate::modelo::{
     Cobertura, ConferirAMao, Critica, Evidencia, Grupo, Local, NaoVerificado, Texto, Visibilidade,
 };
 use crate::validador::{Contexto, SaidaValidador, Validador};
-use coleta::{Coleta, Compactado, Item, Limites, Nome, TipoItem, coletar};
+use coleta::{Coleta, Compactado, Item, Limites, Nome, Parte, TipoItem, coletar};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -137,6 +137,10 @@ fn buscar_termos(
                 faltou = Some(msg::github_content_search_deadline());
                 break;
             }
+            // A cópia inteira repete o que as partes já têm.
+            if parte.inteiro {
+                continue;
+            }
             if parte.inicio == 0 {
                 buscar(&linha, numero, nome);
                 linha.clear();
@@ -171,8 +175,8 @@ fn buscar_termos(
     faltou
 }
 
-/// As partes por lote (a subpasta) e pelo nome do arquivo: o item, a linha base e o nome livre.
-type Lotes<'a> = BTreeMap<&'a Path, HashMap<&'a OsStr, (usize, u64, Option<Nome>)>>;
+/// As partes por lote (a subpasta) e pelo nome do arquivo: o item e a parte.
+type Lotes<'a> = BTreeMap<&'a Path, HashMap<&'a OsStr, (usize, &'a Parte)>>;
 
 /// O que a busca de segredos deixou.
 #[derive(Default)]
@@ -194,10 +198,7 @@ fn buscar_segredos(
     for (i, item) in c.itens.iter().enumerate() {
         for p in &item.partes {
             if let (Some(lote), Some(arquivo)) = (p.arquivo.parent(), p.arquivo.file_name()) {
-                lotes
-                    .entry(lote)
-                    .or_default()
-                    .insert(arquivo, (i, p.linha_base, p.nome));
+                lotes.entry(lote).or_default().insert(arquivo, (i, p));
             }
         }
     }
@@ -220,18 +221,24 @@ fn buscar_segredos(
                 continue;
             }
         };
-        busca.nomes.extend(partes.values().filter_map(|p| p.2));
+        busca.nomes.extend(partes.values().filter_map(|p| p.1.nome));
         for a in &lidos {
             let regra = segredos::regra_segura(&a.rule_id);
             let origem = Path::new(&a.file).file_name().and_then(|n| partes.get(n));
-            let Some(&(i, base, nome)) = origem else {
+            let Some(&(i, parte)) = origem else {
                 sem_origem += 1;
                 regra_sem_origem = regra;
                 continue;
             };
-            // A linha 1 do arquivo é a neutra: a linha do Gitleaks menos um é a do texto.
-            let linha = base + u64::from(a.start_line.unwrap_or(2).saturating_sub(1));
-            achados.entry((i, regra)).or_default().insert((nome, linha));
+            // Numa parte, a linha 1 é a neutra: a linha do Gitleaks menos um é a do texto. Na cópia
+            // inteira, é a própria.
+            let neutra = u32::from(!parte.inteiro);
+            let linha = parte.linha_base
+                + u64::from(a.start_line.unwrap_or(1 + neutra).saturating_sub(neutra));
+            achados
+                .entry((i, regra))
+                .or_default()
+                .insert((parte.nome, linha));
         }
     }
     if let Some(motivo) = falha {
@@ -507,7 +514,6 @@ impl Validador for Conteudo {
 #[cfg(test)]
 mod testes {
     use super::*;
-    use crate::conectores::conteudo_github::coleta::Parte;
     use crate::config::Denylist;
 
     #[test]
@@ -522,6 +528,7 @@ mod testes {
                     arquivo: dir.path().join("sumiu.txt"),
                     linha_base: 0,
                     inicio: 0,
+                    inteiro: false,
                     nome: None,
                 }],
                 sem_tag: None,
@@ -539,5 +546,38 @@ mod testes {
             motivo.map(|m| m.chave()),
             Some(msg::github_content_unread_text().chave())
         );
+    }
+
+    #[test]
+    fn a_busca_de_termos_ignora_a_copia_inteira() {
+        let dir = tempfile::tempdir().unwrap();
+        let arquivo = dir.path().join("000001.txt");
+        // A primeira linha de uma parte é a neutra: o termo fica na segunda.
+        std::fs::write(&arquivo, "a\nx\n").unwrap();
+        let c = Coleta {
+            itens: vec![Item {
+                tipo: TipoItem::Issue,
+                local: "issues/1".to_string(),
+                link: String::new(),
+                partes: vec![Parte {
+                    arquivo,
+                    linha_base: 0,
+                    inicio: 0,
+                    inteiro: true,
+                    nome: None,
+                }],
+                sem_tag: None,
+            }],
+            ..Default::default()
+        };
+        let denylist = compilar(&Denylist {
+            literais: vec!["x".to_string()],
+            ..Default::default()
+        })
+        .unwrap();
+        let prazo = Instant::now() + Duration::from_secs(60);
+        let mut achados = Achados::new();
+        assert!(buscar_termos(&c, &denylist, prazo, &mut achados).is_none());
+        assert!(achados.is_empty());
     }
 }

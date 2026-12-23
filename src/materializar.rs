@@ -21,7 +21,7 @@
 //!   conteúdo maior que um bloco vai em partes menores que ele, com `SOBREPOSICAO_BYTES` repetidos,
 //!   cada uma na sua pasta numerada, e `Origem.parte` diz onde a parte começa no original. Conteúdo
 //!   binário (NUL nos primeiros 8 KiB) vai inteiro: partido, o Gitleaks passaria a varrer o que pula.
-//!   O corte não desalinha um bloco base64 ou hexadecimal (`trechos`) e não separa o começo de uma
+//!   O corte não desalinha um bloco base64 ou hexadecimal (`Cortador`) e não separa o começo de uma
 //!   chave privada do resto dela.
 //! - Em `materializar_ate`, o que o Gitleaks pularia calado (`nomes_gitleaks`) é entregue com nome neutro
 //!   ou depois de uma primeira linha neutra; o binário vai como está e sai em `fora`, por grupo, como
@@ -137,11 +137,14 @@ fn rotulo_de_binario(nome: &str) -> String {
 }
 
 /// Onde começa a corrida de bytes de `classe` que termina em `posicao`. Guarda a última resposta, para
-/// um bloco de megabytes não ser relido desde o começo a cada parte.
+/// um bloco de megabytes não ser relido desde o começo a cada parte. As posições são do conteúdo inteiro;
+/// de cada vez só se vê a janela que começa em `base`.
 struct Corrida {
     classe: fn(&u8) -> bool,
     inicio: usize,
     visto: usize,
+    /// Onde começa a corrida que termina em `base`, o começo da janela.
+    antes: usize,
 }
 
 impl Corrida {
@@ -150,21 +153,37 @@ impl Corrida {
             classe,
             inicio: 0,
             visto: 0,
+            antes: 0,
         }
     }
 
-    fn comprimento(&mut self, c: &[u8], posicao: usize) -> usize {
+    fn comprimento(&mut self, janela: &[u8], base: usize, posicao: usize) -> usize {
         if posicao < self.inicio || posicao > self.visto {
-            let de = if posicao > self.visto { self.visto } else { 0 };
-            match c[de..posicao].iter().rposition(|b| !(self.classe)(b)) {
+            let de = if posicao > self.visto {
+                self.visto
+            } else {
+                base
+            };
+            match janela[de - base..posicao - base]
+                .iter()
+                .rposition(|b| !(self.classe)(b))
+            {
                 Some(i) => self.inicio = de + i + 1,
+                // Sem quebra desde o começo da janela: a corrida vem de antes dela.
+                None if de == base => self.inicio = self.antes,
                 // Sem quebra desde o que já foi visto: a corrida de lá continua.
-                None if de == 0 => self.inicio = 0,
                 None => {}
             }
             self.visto = posicao;
         }
         posicao - self.inicio
+    }
+
+    /// A janela, que começava em `base`, passa a começar em `novo`.
+    fn avancar(&mut self, janela: &[u8], base: usize, novo: usize) {
+        self.antes = novo - self.comprimento(janela, base, novo);
+        self.inicio = self.antes;
+        self.visto = novo;
     }
 }
 
@@ -190,9 +209,14 @@ fn chave_aberta(c: &[u8], de: usize, fim: usize) -> Option<usize> {
     None
 }
 
-/// Os trechos `(início, fim)` em que um conteúdo maior que um bloco é partido. Cada um cabe num bloco
-/// com o cabeçalho, repete ao menos `SOBREPOSICAO_BYTES` do anterior e começa e termina numa quebra de
-/// linha quando há uma a menos de `FOLGA_DO_CORTE` do corte.
+/// Maior trecho do conteúdo numa parte: com o cabeçalho e o `#` a mais que ele pode ganhar, cabe num
+/// bloco do Gitleaks.
+pub(crate) const MAXIMO_DA_PARTE: usize = BLOCO_GITLEAKS_BYTES - 2 - CABECALHO_DA_PARTE.len();
+
+/// As regras de corte, uma parte por vez sobre uma janela do conteúdo: servem a um arquivo inteiro na
+/// memória e a um texto lido aos pedaços. Cada parte cabe num bloco com o cabeçalho, repete ao menos
+/// `SOBREPOSICAO_BYTES` da anterior e começa e termina numa quebra de linha quando há uma a menos de
+/// `FOLGA_DO_CORTE` do corte.
 ///
 /// Sem quebra de linha perto, a parte é menor (`PARTE_SEM_QUEBRA_BYTES`): o Gitleaks guarda a linha
 /// inteira de cada achado, e a memória cresce com linha × achados. O corte no meio da linha recua até um
@@ -202,50 +226,91 @@ fn chave_aberta(c: &[u8], de: usize, fim: usize) -> Option<usize> {
 /// Uma chave privada aberta puxa o começo da parte seguinte para o `BEGIN` dela (até `CHAVE_ATRAS`
 /// antes), e a parte que a contém é a grande. Todo passo avança ao menos
 /// `PARTE_SEM_QUEBRA_BYTES - SOBREPOSICAO_BYTES - 2 * FOLGA_DO_CORTE` (15.424 bytes).
-fn trechos(conteudo: &[u8]) -> Vec<(usize, usize)> {
-    // Dois bytes de folga: o cabeçalho e o `#` a mais que ele pode ganhar.
-    let maximo = BLOCO_GITLEAKS_BYTES - 2 - CABECALHO_DA_PARTE.len();
-    let mut base64 = Corrida::nova(|b| b.is_ascii_alphanumeric() || b"_/+-".contains(b));
-    let mut hexa = Corrida::nova(u8::is_ascii_hexdigit);
-    let na_linha = |corte: usize| {
-        conteudo[corte - FOLGA_DO_CORTE..corte]
-            .iter()
-            .rposition(|&b| b == b'\n')
-            .map(|i| corte - FOLGA_DO_CORTE + i + 1)
-    };
-    let mut alinhado = |corte: usize| {
-        // Uma corrida hexadecimal longa que não é o começo do bloco base64 manda no alinhamento.
-        let hex = hexa.comprimento(conteudo, corte);
-        let corrida = if hex >= 32 {
-            hex
-        } else {
-            base64.comprimento(conteudo, corte)
+pub(crate) struct Cortador {
+    /// Onde a janela começa no conteúdo.
+    base: usize,
+    base64: Corrida,
+    hexa: Corrida,
+}
+
+impl Default for Cortador {
+    fn default() -> Self {
+        Cortador {
+            base: 0,
+            base64: Corrida::nova(|b| b.is_ascii_alphanumeric() || b"_/+-".contains(b)),
+            hexa: Corrida::nova(u8::is_ascii_hexdigit),
+        }
+    }
+}
+
+impl Cortador {
+    /// `janela` é o conteúdo a partir do começo desta parte, maior que `MAXIMO_DA_PARTE`. Devolve onde a
+    /// parte termina e onde a seguinte começa, dentro da janela; a próxima chamada recebe o conteúdo a
+    /// partir daí.
+    pub(crate) fn cortar(&mut self, janela: &[u8]) -> (usize, usize) {
+        let base = self.base;
+        let na_linha = |corte: usize| {
+            janela[corte - FOLGA_DO_CORTE..corte]
+                .iter()
+                .rposition(|&b| b == b'\n')
+                .map(|i| corte - FOLGA_DO_CORTE + i + 1)
         };
-        corte - corrida % ALINHAMENTO
-    };
-    let mut trechos = Vec::new();
-    let mut inicio = 0;
-    while conteudo.len() - inicio > maximo {
-        let grande = inicio + maximo;
+        let (base64, hexa) = (&mut self.base64, &mut self.hexa);
+        let mut alinhado = |corte: usize| {
+            // Uma corrida hexadecimal longa que não é o começo do bloco base64 manda no alinhamento.
+            let hex = hexa.comprimento(janela, base, base + corte);
+            let corrida = if hex >= 32 {
+                hex
+            } else {
+                base64.comprimento(janela, base, base + corte)
+            };
+            corte - corrida % ALINHAMENTO
+        };
+        let grande = MAXIMO_DA_PARTE;
         let fim = na_linha(grande).unwrap_or_else(|| {
-            let curto = inicio + PARTE_SEM_QUEBRA_BYTES;
+            let curto = PARTE_SEM_QUEBRA_BYTES;
             let curto = na_linha(curto).unwrap_or_else(|| alinhado(curto));
-            if chave_aberta(conteudo, inicio, curto).is_some() {
+            if chave_aberta(janela, 0, curto).is_some() {
                 alinhado(grande)
             } else {
                 curto
             }
         });
-        trechos.push((inicio, fim));
         let alvo = fim - SOBREPOSICAO_BYTES;
         let proximo = na_linha(alvo).unwrap_or_else(|| alinhado(alvo));
-        let de = (inicio + SOBREPOSICAO_BYTES).max(proximo.saturating_sub(CHAVE_ATRAS));
-        inicio = chave_aberta(conteudo, de, fim)
+        let de = SOBREPOSICAO_BYTES.max(proximo.saturating_sub(CHAVE_ATRAS));
+        let proximo = chave_aberta(janela, de, fim)
             .filter(|&chave| chave < proximo)
             .unwrap_or(proximo);
+        self.base64.avancar(janela, base, base + proximo);
+        self.hexa.avancar(janela, base, base + proximo);
+        self.base += proximo;
+        (fim, proximo)
+    }
+}
+
+/// Os trechos `(início, fim)` em que um conteúdo maior que um bloco é partido ([`Cortador`]).
+pub(crate) fn trechos(conteudo: &[u8]) -> Vec<(usize, usize)> {
+    let mut cortador = Cortador::default();
+    let mut trechos = Vec::new();
+    let mut inicio = 0;
+    while conteudo.len() - inicio > MAXIMO_DA_PARTE {
+        let (fim, proximo) = cortador.cortar(&conteudo[inicio..]);
+        trechos.push((inicio, inicio + fim));
+        inicio += proximo;
     }
     trechos.push((inicio, conteudo.len()));
     trechos
+}
+
+/// Junta a `bytes` o cabeçalho e o trecho: a parte como é escrita.
+pub(crate) fn com_cabecalho(trecho: &[u8], bytes: &mut Vec<u8>) {
+    bytes.extend_from_slice(CABECALHO_DA_PARTE);
+    bytes.extend_from_slice(trecho);
+    // Há assinaturas longe do começo (`CD001` no byte 32.769): o que vale é o que foi escrito.
+    while parece_aplicacao(bytes) {
+        bytes.insert(0, b'#');
+    }
 }
 
 /// A pasta materializada e o que se sabe sobre ela. A pasta é apagada quando o valor sai de escopo.
@@ -430,12 +495,9 @@ impl Montagem {
             };
             bytes.clear();
             if parte.com_cabecalho {
-                bytes.extend_from_slice(CABECALHO_DA_PARTE);
-            }
-            bytes.extend_from_slice(&conteudo[inicio..fim]);
-            // Há assinaturas longe do começo (`CD001` no byte 32.769): o que vale é o que foi escrito.
-            while parte.com_cabecalho && parece_aplicacao(&bytes) {
-                bytes.insert(0, b'#');
+                com_cabecalho(&conteudo[inicio..fim], &mut bytes);
+            } else {
+                bytes.extend_from_slice(&conteudo[inicio..fim]);
             }
             self.gravar_um(pasta, nome, &bytes, local.clone(), Some(parte))?;
         }

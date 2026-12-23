@@ -1,24 +1,15 @@
 //! Do texto baixado aos arquivos que os detectores leem: sem BOM e sem as sequências ANSI, em UTF-8, em
-//! partes de no máximo [`MAXIMO`] bytes com [`SOBREPOSICAO`] entre elas, cada uma com uma primeira linha
-//! neutra. Tudo em streaming: nunca há mais de uma parte na memória.
+//! partes cortadas pelas regras do `secrets` ([`Cortador`]), cada uma com a primeira linha neutra dele; e,
+//! quando um corte cai no meio de uma linha, também inteiro. Tudo em streaming: na memória ficam uma parte
+//! e, até o limite por arquivo do Gitleaks, o texto inteiro.
 
-use std::io::{self, Read, Write};
+use crate::materializar::{
+    BLOCO_GITLEAKS_BYTES, Cortador, LIMITE_ARQUIVO_BYTES, MAXIMO_DA_PARTE, com_cabecalho,
+};
+use crate::nomes_gitleaks::parece_aplicacao;
+use std::io::{self, Read};
 use std::path::PathBuf;
 
-/// Maior conteúdo de uma parte. O Gitleaks (v8.30.1, `sources/file.go`) lê o arquivo em blocos de
-/// `defaultBufferSize` = 100.000 bytes e só estende o bloco até uma linha em branco: um segredo na borda
-/// de um bloco, em texto sem linha em branco, se perde. A primeira leitura de um arquivo comum traz o
-/// arquivo todo quando ele cabe no bloco, então cada parte, com a linha neutra, fica abaixo disso.
-pub const MAXIMO: usize = 96_000;
-/// Quanto uma parte repete do fim da anterior: o que cruza o corte é achado inteiro numa delas.
-pub const SOBREPOSICAO: usize = 16 << 10;
-/// Até quanto a retomada recua além disso para começar no começo de uma linha.
-const JANELA: usize = 4 << 10;
-/// A primeira linha de cada parte. O Gitleaks pula sem avisar o arquivo que parece binário pelos
-/// primeiros bytes (e há assinaturas em deslocamentos como o 257 do `tar`).
-const NEUTRA: usize = 600;
-/// Onde o ISO 9660 põe a assinatura dele, longe da linha neutra.
-const POSICAO_ISO: usize = 32_769;
 /// Maior sequência ANSI retirada: uma sem fim não engole o texto.
 const MAXIMO_ANSI: usize = 64;
 /// Tantos dígitos seguidos não são parâmetro de cor nem de cursor.
@@ -31,6 +22,8 @@ pub struct Gravada {
     pub linha_base: u64,
     /// Onde o conteúdo desta parte começa no texto filtrado, em bytes; zero abre um texto.
     pub inicio: u64,
+    /// O texto inteiro, sem cabeçalho, gravado além das partes quando um corte cai no meio de uma linha.
+    pub inteiro: bool,
 }
 
 /// O que [`partir`] fez.
@@ -249,40 +242,53 @@ impl Utf32 {
     }
 }
 
-/// Onde cortar uma parte cheia: depois da última quebra de linha da segunda metade, ou no limite.
-fn corte(b: &[u8]) -> usize {
-    b[MAXIMO / 2..MAXIMO]
-        .iter()
-        .rposition(|&c| c == b'\n')
-        .map_or(MAXIMO, |i| MAXIMO / 2 + i + 1)
-}
-
-/// Onde a parte seguinte começa: [`SOBREPOSICAO`] antes do corte, recuado ao começo da linha quando há um
-/// por perto.
-fn retomada(b: &[u8], corte: usize) -> usize {
-    let de = corte - SOBREPOSICAO;
-    b[de - JANELA..de]
-        .iter()
-        .rposition(|&c| c == b'\n')
-        .map_or(de, |i| de - JANELA + i + 1)
-}
-
-fn gravar(caminho: PathBuf, conteudo: &[u8], linha_base: u64, inicio: u64) -> io::Result<Gravada> {
-    let mut neutra = NEUTRA;
-    let iso = POSICAO_ISO - neutra - 1;
-    if conteudo.get(iso..iso + 5) == Some(b"CD001") {
-        neutra += 8;
-    }
-    let mut f = std::fs::File::create(&caminho)?;
-    let mut primeira = vec![b'#'; neutra];
-    primeira.push(b'\n');
-    f.write_all(&primeira)?;
-    f.write_all(conteudo)?;
+/// Uma parte como o `secrets` a escreve: o cabeçalho, mais longo enquanto o conjunto parece uma aplicação.
+/// `novo` recebe o tamanho e se é o texto inteiro, e devolve onde gravar.
+fn gravar(
+    novo: &mut dyn FnMut(usize, bool) -> PathBuf,
+    trecho: &[u8],
+    linha_base: u64,
+    inicio: u64,
+) -> io::Result<Gravada> {
+    let mut bytes = Vec::with_capacity(BLOCO_GITLEAKS_BYTES);
+    com_cabecalho(trecho, &mut bytes);
+    let arquivo = novo(bytes.len(), false);
+    std::fs::write(&arquivo, bytes)?;
     Ok(Gravada {
-        arquivo: caminho,
+        arquivo,
         linha_base,
         inicio,
+        inteiro: false,
     })
+}
+
+/// O texto inteiro, sem cabeçalho, para o Gitleaks ler exatamente o que leria sem partir. Um texto que ele
+/// pularia pelos primeiros bytes não vai assim.
+fn gravar_inteiro(
+    novo: &mut dyn FnMut(usize, bool) -> PathBuf,
+    texto: &[u8],
+) -> io::Result<Option<Gravada>> {
+    if parece_aplicacao(texto) {
+        return Ok(None);
+    }
+    let arquivo = novo(texto.len(), true);
+    std::fs::write(&arquivo, texto)?;
+    Ok(Some(Gravada {
+        arquivo,
+        linha_base: 0,
+        inicio: 0,
+        inteiro: true,
+    }))
+}
+
+/// Junta `mais` ao texto inteiro; passado o limite por arquivo do Gitleaks, ele é largado.
+fn acumular(inteiro: &mut Option<Vec<u8>>, mais: &[u8]) {
+    match inteiro {
+        Some(t) if (t.len() + mais.len()) as u64 <= LIMITE_ARQUIVO_BYTES => {
+            t.extend_from_slice(mais);
+        }
+        _ => *inteiro = None,
+    }
 }
 
 /// Grava o texto de `leitor` em partes, com os nomes dados por `novo`. `continuar` é perguntado entre os
@@ -292,7 +298,7 @@ pub fn partir(
     leitor: &mut dyn Read,
     codificacao: Codificacao,
     preservar: bool,
-    novo: &mut dyn FnMut() -> PathBuf,
+    novo: &mut dyn FnMut(usize, bool) -> PathBuf,
     continuar: &dyn Fn() -> bool,
 ) -> io::Result<Partido> {
     let mut partes = Vec::new();
@@ -308,6 +314,10 @@ pub fn partir(
     let mut pedaco = vec![0u8; 64 << 10];
     let mut primeiro = true;
     let mut completo = true;
+    let mut cortador = Cortador::default();
+    // O texto filtrado, enquanto o Gitleaks ainda o leria inteiro, e se algum corte caiu no meio de linha.
+    let mut inteiro = Some(Vec::new());
+    let mut no_meio = false;
     loop {
         if !continuar() {
             completo = false;
@@ -332,6 +342,7 @@ pub fn partir(
                 Codificacao::Utf32 { .. } => lido.get(4..).unwrap_or_default(),
             };
         }
+        let ja = buf.len();
         match codificacao {
             Codificacao::Bytes => ansi.filtrar(lido, &mut buf),
             Codificacao::Utf16 { le } => {
@@ -340,26 +351,106 @@ pub fn partir(
             }
             Codificacao::Utf32 { le } => ansi.filtrar(&utf32.converter(lido, le), &mut buf),
         }
-        while buf.len() > MAXIMO {
-            let fim = corte(&buf);
-            partes.push(gravar(novo(), &buf[..fim], linha_base, posicao)?);
-            let inicio = retomada(&buf, fim);
-            linha_base += linhas(&buf[..inicio]);
-            posicao += inicio as u64;
-            buf.drain(..inicio);
+        acumular(&mut inteiro, &buf[ja..]);
+        while buf.len() > MAXIMO_DA_PARTE {
+            let (fim, proximo) = cortador.cortar(&buf);
+            partes.push(gravar(novo, &buf[..fim], linha_base, posicao)?);
+            no_meio |= buf[fim - 1] != b'\n' || buf[proximo - 1] != b'\n';
+            linha_base += linhas(&buf[..proximo]);
+            posicao += proximo as u64;
+            buf.drain(..proximo);
         }
         if n == 0 {
             break;
         }
     }
     // O texto acabou no meio de uma sequência.
+    let ja = buf.len();
     ansi.devolver(&mut buf);
+    acumular(&mut inteiro, &buf[ja..]);
     if !buf.is_empty() {
-        partes.push(gravar(novo(), &buf, linha_base, posicao)?);
+        partes.push(gravar(novo, &buf, linha_base, posicao)?);
+    }
+    if let Some(texto) = inteiro.filter(|_| no_meio && completo) {
+        partes.extend(gravar_inteiro(novo, &texto)?);
     }
     Ok(Partido {
         partes,
         completo,
         ambiguo: ansi.ambiguo,
     })
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use crate::materializar::trechos;
+
+    /// Texto sem BOM nem ANSI com linhas curtas e longas, blocos base64 e hexadecimais e chaves abertas.
+    fn gerado(semente: u64) -> Vec<u8> {
+        let mut x = semente.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut sorteio = move |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        let chave = format!("-----BEGIN {} KEY-----", "PRIVATE");
+        let fim = format!("-----END {} KEY-----", "PRIVATE");
+        let mut t = Vec::new();
+        let tamanho = 100_000 + sorteio(600_000) as usize;
+        while t.len() < tamanho {
+            let teto = [80, 3_000, 30_000, 250_000][sorteio(4) as usize];
+            let n = 1 + sorteio(teto) as usize;
+            match sorteio(6) {
+                0 => {
+                    t.extend((0..n / 40).flat_map(|_| b"uma linha curta qualquer de um log.....\n"))
+                }
+                1 => t.extend(std::iter::repeat_n(b'Q', n)),
+                2 => t.extend(std::iter::repeat_n(b'7', n)),
+                3 => t.extend((0..n / 3).flat_map(|_| b"u. ")),
+                4 => t.extend_from_slice(chave.as_bytes()),
+                _ => t.extend_from_slice(fim.as_bytes()),
+            }
+            if sorteio(3) == 0 {
+                t.push(b'\n');
+            }
+        }
+        t
+    }
+
+    #[test]
+    fn os_cortes_sao_os_do_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        for semente in 0..60 {
+            let texto = gerado(semente);
+            let mut n = 0;
+            let mut novo = |_: usize, _: bool| {
+                n += 1;
+                dir.path().join(format!("{semente}-{n}"))
+            };
+            let partido = partir(
+                &mut texto.as_slice(),
+                Codificacao::Bytes,
+                false,
+                &mut novo,
+                &|| true,
+            )
+            .unwrap();
+            let daqui: Vec<(usize, usize)> = partido
+                .partes
+                .iter()
+                .filter(|p| !p.inteiro)
+                .map(|p| {
+                    let c = std::fs::read(&p.arquivo).unwrap();
+                    let cabecalho = c.iter().position(|&b| b == b'\n').unwrap() + 1;
+                    let inicio = p.inicio as usize;
+                    let fim = inicio + c.len() - cabecalho;
+                    assert_eq!(&c[cabecalho..], &texto[inicio..fim]);
+                    (inicio, fim)
+                })
+                .collect();
+            assert_eq!(daqui, trechos(&texto), "semente {semente}");
+        }
+    }
 }

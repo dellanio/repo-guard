@@ -15,6 +15,7 @@ use crate::conectores::github::{
     ACTIONS, CONTENTS, ISSUES, METADATA, PULLS, motivo_da_falha, motivo_da_recusa,
 };
 use crate::i18n::{Msg, msg};
+use crate::materializar::LIMITE_ARQUIVO_BYTES;
 use crate::modelo::{NaoVerificado, Texto};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -31,9 +32,30 @@ pub const PAGINAS: u32 = 100;
 /// O começo de um arquivo de Release que decide se ele é texto.
 const AMOSTRA: usize = 8 << 10;
 
-/// Quantas partes vão em cada subpasta de `txt`: cada uma é uma chamada do Gitleaks. 150 partes são ~14 MB: um
-/// lote cheio de segredos gasta ~1,3 GB no Gitleaks (com 700 gastava 5 GB) e esconde menos dos outros.
-const POR_LOTE: u64 = 150;
+/// Quantos bytes de partes vão em cada subpasta de `txt`: cada uma é uma chamada do Gitleaks. Um lote cheio
+/// de segredos gasta ~1,3 GB no Gitleaks (com quase cinco vezes mais, gastava 5 GB) e esconde menos dos outros.
+/// O texto inteiro custa bem mais por byte (o Gitleaks guarda a linha de cada achado): as cópias vão em lotes
+/// de no máximo um arquivo dele ([`LIMITE_ARQUIVO_BYTES`]), e um que falhe não leva as partes junto.
+const LOTE_BYTES: u64 = 150 * 96_000;
+
+/// A subpasta em que se está gravando, e quantos bytes ela já tem.
+#[derive(Default)]
+struct Lote {
+    numero: u64,
+    bytes: u64,
+}
+
+impl Lote {
+    /// Conta mais um arquivo de `tamanho` e devolve o número da subpasta dele, de no máximo `teto` bytes.
+    fn entrar(&mut self, tamanho: u64, teto: u64) -> u64 {
+        if self.bytes > 0 && self.bytes + tamanho > teto {
+            self.numero += 1;
+            self.bytes = 0;
+        }
+        self.bytes += tamanho;
+        self.numero
+    }
+}
 
 /// Extensões de arquivo compactado: há formatos sem assinatura no começo.
 const COMPACTADOS: &[&str] = &[
@@ -88,6 +110,8 @@ pub struct Parte {
     pub nome: Option<Nome>,
     /// Onde esta parte começa no texto dela; zero abre um texto.
     pub inicio: u64,
+    /// O texto inteiro, sem cabeçalho: só o Gitleaks o lê.
+    pub inteiro: bool,
 }
 
 /// `local`: parte do link depois do repositório, como `issues/12#issuecomment-34`. Vai para `Local.arquivo`.
@@ -163,6 +187,9 @@ struct Coletor<'a> {
     baixado: u64,
     /// O próximo número de arquivo na pasta.
     n: u64,
+    /// As subpastas de `txt` das partes e as dos textos inteiros, que são procuradas depois.
+    lotes: Lote,
+    copias: Lote,
     /// Números que são pull requests, do mais novo ao mais antigo.
     prs: Vec<u64>,
     e_pr: HashSet<u64>,
@@ -381,18 +408,25 @@ impl<'a> Coletor<'a> {
         let mut preservar = false;
         loop {
             leitor.rewind().ok()?;
-            let n = &mut self.n;
+            let (n, lotes, copias) = (&mut self.n, &mut self.lotes, &mut self.copias);
             let lido = partir(
                 leitor,
                 codificacao,
                 preservar,
-                &mut || {
-                    let lote = pasta.join(format!("{:04}", (*n + 1) / POR_LOTE));
-                    if !lote.is_dir() {
+                &mut |tamanho, inteiro| {
+                    let subpasta = pasta.join(if inteiro {
+                        format!(
+                            "c{:04}",
+                            copias.entrar(tamanho as u64, LIMITE_ARQUIVO_BYTES)
+                        )
+                    } else {
+                        format!("{:04}", lotes.entrar(tamanho as u64, LOTE_BYTES))
+                    });
+                    if !subpasta.is_dir() {
                         // A falha aparece ao gravar o arquivo.
-                        let _ = std::fs::create_dir(&lote);
+                        let _ = std::fs::create_dir(&subpasta);
                     }
-                    Coletor::novo_caminho(n, &lote, "txt")
+                    Coletor::novo_caminho(n, &subpasta, "txt")
                 },
                 // Um texto curto é sempre gravado inteiro; o prazo só corta o que é grande.
                 &{
@@ -409,6 +443,7 @@ impl<'a> Coletor<'a> {
                 arquivo: g.arquivo,
                 linha_base: g.linha_base,
                 inicio: g.inicio,
+                inteiro: g.inteiro,
                 nome,
             }));
             if preservar || !lido.ambiguo {
@@ -1016,6 +1051,8 @@ pub fn coletar(api: &Api, alvo: &Alvo, area: &AreaDeDownload, l: &Limites) -> Co
         parada: None,
         baixado: 0,
         n: 0,
+        lotes: Lote::default(),
+        copias: Lote::default(),
         prs: Vec::new(),
         e_pr: HashSet::new(),
         arquivos: Vec::new(),
