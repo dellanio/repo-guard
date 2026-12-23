@@ -212,7 +212,8 @@ fn buscar_segredos(
             Err(msg::github_content_search_deadline())
         } else {
             let teto = TIMEOUT_FERRAMENTA.max(resta);
-            segredos::rodar_gitleaks(bin, lote, prazo, teto).map(|(achados, _)| achados)
+            let memoria = segredos::MEMORIA_GITLEAKS;
+            segredos::rodar_gitleaks(bin, lote, prazo, teto, memoria).map(|(achados, _)| achados)
         };
         let lidos = match lidos {
             Ok(l) => l,

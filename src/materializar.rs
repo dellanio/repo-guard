@@ -57,10 +57,10 @@ use std::time::{Duration, Instant, SystemTime};
 /// Limite total de bytes materializados numa varredura.
 pub const LIMITE_MATERIALIZACAO_BYTES: u64 = 1 << 30;
 
-/// Limite por arquivo materializado. O `--max-target-megabytes 5` do Gitleaks 8.30.1 pula, com só um
-/// aviso no log, arquivo acima de 5.000.000 bytes (observado: 5.000.001 é pulado, 5.000.000 não). Um
-/// arquivo entre isso e os 5 MiB do `LIMITE_BLOB_BYTES` seria materializado e não varrido; por isso ele
-/// vira `ItemFora` aqui, com o motivo, em vez de sumir calado.
+/// Limite por arquivo materializado, em 5.000.000 bytes. O Gitleaks 8.30.1 pula, com só um aviso no log,
+/// arquivo acima do `--max-target-megabytes` (milhões de bytes): o conector passa 6, para o texto de 5 MB
+/// ainda caber depois da primeira linha neutra. O que passa de 5 MB vira `ItemFora` aqui, com o motivo, em
+/// vez de ir à ferramenta.
 pub const LIMITE_ARQUIVO_BYTES: u64 = 5_000_000;
 
 /// Bloco de leitura do Gitleaks 8.30.1 (`defaultBufferSize` de `sources/file.go`): até este tamanho o

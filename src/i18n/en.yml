@@ -402,6 +402,7 @@ tools.shell_refused: "a .bat/.cmd script was refused: repo-guard never runs thro
 tools.not_started: "the tool did not start: {error}"
 tools.timed_out: "timed out"
 tools.output_over_limit: "the tool output went over {limit} MiB"
+tools.memory_over_limit: "memory use above {limit} MiB; the process was stopped"
 tools.follow_failed: "failed to follow the tool: {error}"
 tools.reader_no_data: "output reader ended without data"
 tools.no_package: "the manifest has no package of {tool} for the platform {platform}"

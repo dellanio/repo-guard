@@ -2141,6 +2141,27 @@ fn cada_lote_a_mais_pede_mais_tempo_ao_executor() {
     let falso = gitleaks_falso(d.path(), limpo);
     varrer(&escopo_de(&r), Some(&falso)).unwrap();
     assert!(chamadas(d.path()) > 1);
-    let esperado = (chamadas(d.path()) as u64 - 1) * 1_000;
+    // Um segundo por chamada a mais, e a folga que cada chamada exige para começar.
+    let esperado = (chamadas(d.path()) as u64 - 1) * 1_000 + 5_000;
     assert_eq!(pedido.load(Ordering::SeqCst), esperado);
+}
+
+/// Um Gitleaks que passa do limite de memória é morto, e a busca falha, mesmo com o código de "achados":
+/// nunca um resultado.
+#[cfg(target_os = "linux")]
+#[test]
+fn gitleaks_acima_do_limite_de_memoria_derruba_a_busca() {
+    use repoguard::conectores::segredos::varrer_com_memoria;
+    let d = tempfile::tempdir().unwrap();
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "x\n");
+    r.commit("um");
+    let falso = gitleaks_falso(
+        d.path(),
+        r#"echo '[]' > "$rel"
+x=$(head -c 300000000 /dev/zero | tr '\0' a); sleep 5; exit 0"#,
+    );
+    let e = varrer_com_memoria(&escopo_de(&r), Some(&falso), 100 << 20).unwrap_err();
+    assert_eq!(e.chave(), "secrets.memory_over_limit");
+    assert!(t(Idioma::En, &e).contains("100 MiB"));
 }

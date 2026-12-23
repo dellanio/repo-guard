@@ -13,7 +13,7 @@ use assert_cmd::Command as CmdTeste;
 use repoguard::ferramentas::base_osv::{ECOSSISTEMAS_OSV, atualizar};
 use repoguard::ferramentas::executar::{
     ErroProcesso, LIMITE_SAIDA_BYTES, VARIAVEIS_PERMITIDAS, pasta_pessoal_isolada, rodar,
-    rodar_com_limite, rodar_em,
+    rodar_com_limite, rodar_em, rodar_em_com_memoria,
 };
 use repoguard::ferramentas::instalar::{
     ErroInstalacao, LIMITE_PACOTE_BYTES, baixar_https, instalar_em,
@@ -1515,4 +1515,99 @@ fn manifesto_companheiros_e_membro_em_pasta() {
         ok.ferramentas[0].pacotes[0].companheiros.as_deref(),
         Some(&["a.so".to_string(), "b.so".to_string()][..])
     );
+}
+
+// ---- O limite de memória da execução (Linux, por `/proc`; Windows, pelo Job Object) ----
+
+const SINAL_NETO_COM_MEMORIA: &str = "neto-com-memoria.txt";
+
+/// Pede 400 MiB e usa cada página. Sem eles (o limite do Job no Windows recusa o pedido), sai com 2, como
+/// um programa Go sem memória.
+fn gastar_memoria() -> Vec<u8> {
+    let tamanho = 400 << 20;
+    let mut v: Vec<u8> = Vec::new();
+    if v.try_reserve_exact(tamanho).is_err() {
+        std::process::exit(2);
+    }
+    v.resize(tamanho, 1);
+    std::hint::black_box(v)
+}
+
+#[test]
+#[ignore = "auxiliar: só faz algo quando um teste o chama com a marca"]
+fn auxiliar_gasta_memoria() {
+    if chamado_como_auxiliar() {
+        let v = gastar_memoria();
+        std::thread::sleep(Duration::from_secs(3));
+        std::fs::write(SINAL_NETO_COM_MEMORIA, [v[0]]).unwrap();
+        std::thread::sleep(Duration::from_secs(90));
+    }
+}
+
+#[test]
+#[ignore = "auxiliar: só faz algo quando um teste o chama com a marca"]
+#[allow(
+    clippy::zombie_processes,
+    reason = "o neto precisa sobreviver ao filho; quem o encerra é a execução sob teste"
+)]
+fn auxiliar_cria_neto_que_gasta_memoria() {
+    if chamado_como_auxiliar() {
+        let (exe, args) = auxiliar("auxiliar_gasta_memoria");
+        Command::new(exe)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_secs(90));
+    }
+}
+
+/// Acima do limite, a árvore morre e o erro é o da memória, seja o filho ou um neto quem a usa.
+#[cfg(any(target_os = "linux", windows))]
+#[test]
+fn memoria_acima_do_limite_mata_a_arvore() {
+    for nome in [
+        "auxiliar_gasta_memoria",
+        "auxiliar_cria_neto_que_gasta_memoria",
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let (exe, args) = auxiliar(nome);
+        let inicio = Instant::now();
+        let e = rodar_em_com_memoria(
+            &exe,
+            &args,
+            tmp.path(),
+            Duration::from_secs(30),
+            &[],
+            150 << 20,
+        );
+        // No Windows o neto que não consegue a memória sai, e o filho segue até o prazo: o erro é o mesmo.
+        match e {
+            Err(ErroProcesso::MemoriaAcimaDoLimite { limite }) => assert_eq!(limite, 150 << 20),
+            e => panic!("{nome}: {e:?}"),
+        }
+        assert!(inicio.elapsed() < Duration::from_secs(25), "{nome}");
+        std::thread::sleep(Duration::from_secs(5));
+        assert!(!tmp.path().join(SINAL_NETO_COM_MEMORIA).exists(), "{nome}");
+    }
+}
+
+/// Abaixo do limite, nada muda: o código de saída e a saída são os do filho.
+#[test]
+fn memoria_abaixo_do_limite_nao_muda_nada() {
+    let tmp = TempDir::new().unwrap();
+    let (exe, args) = auxiliar("auxiliar_fala_muito");
+    let s = rodar_em_com_memoria(
+        &exe,
+        &args,
+        tmp.path(),
+        Duration::from_secs(60),
+        &[],
+        1 << 30,
+    )
+    .unwrap();
+    assert_eq!(s.codigo, Some(0));
+    assert!(s.stdout.len() >= 2 << 20);
 }

@@ -381,6 +381,7 @@ tools.shell_refused: "已拒绝 .bat/.cmd 脚本：repo-guard 从不通过 shell
 tools.not_started: "工具未能启动：{error}"
 tools.timed_out: "已超时"
 tools.output_over_limit: "工具输出超过了 {limit} MiB"
+tools.memory_over_limit: "内存占用超过 {limit} MiB，进程已终止"
 tools.follow_failed: "无法跟踪工具：{error}"
 tools.reader_no_data: "输出读取器结束时没有数据"
 tools.no_package: "清单中没有适用于平台 {platform} 的 {tool} 包"
