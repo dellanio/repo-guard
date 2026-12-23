@@ -47,6 +47,11 @@ const MAX_NOME: usize = 80;
 const TERMO: &str = "private term";
 const REGRA_SEGREDO: &str = "github-content.secret";
 const REGRA_TERMO: &str = "github-content.private-term";
+/// O texto inteiro de um texto cujas partes deram mais achados que isto não é procurado: o Gitleaks guarda a
+/// linha de cada achado, e um só de 4,9 MB numa linha, com 98 mil tokens, levava 4,4 GB. Medido no 8.30.1
+/// com esse arquivo: 20 mil achados, 0,9 GB; 40 mil, 1,8 GB. As partes contam os da sobreposição duas vezes,
+/// então o texto tem no máximo estes.
+const ACHADOS_DA_COPIA: u64 = 20_000;
 const ARQUIVO_DENYLIST: &str = "owner-denylist.yml";
 
 /// O validador do comando `github content`.
@@ -183,6 +188,8 @@ type Lotes<'a> = BTreeMap<&'a Path, HashMap<&'a OsStr, (usize, &'a Parte)>>;
 struct Busca {
     /// Os nomes que o Gitleaks leu (nenhum, se houve achado sem item).
     nomes: HashSet<Nome>,
+    /// Os itens com um texto que não foi procurado inteiro por ter achados demais nas partes.
+    copias_fora: BTreeSet<usize>,
 }
 
 /// Roda o Gitleaks sobre cada lote de partes e leva cada achado ao item. Um lote que falha não esconde os
@@ -206,9 +213,35 @@ fn buscar_segredos(
     let mut nao_buscados: BTreeSet<usize> = BTreeSet::new();
     let mut falha = None;
     let (mut sem_origem, mut regra_sem_origem) = (0u64, String::new());
-    for (lote, partes) in &lotes {
+    // Por texto, quantos achados as partes deram, e os textos com alguma parte não buscada. Os lotes das
+    // cópias vêm depois de todos os das partes (`c…` depois dos dígitos).
+    let mut das_partes: HashMap<u64, u64> = HashMap::new();
+    let mut sem_contagem: HashSet<u64> = HashSet::new();
+    for (lote, mut partes) in lotes {
+        // Uma cópia que não vai ser procurada sai da pasta antes da chamada: o Gitleaks nem a lê.
+        let mut preso = false;
+        partes.retain(|arquivo, &mut (i, p)| {
+            if !p.inteiro {
+                return true;
+            }
+            let muitos = das_partes.get(&p.texto).copied().unwrap_or(0) > ACHADOS_DA_COPIA;
+            // O aviso das partes não buscadas já cobre o texto delas.
+            if !(muitos || sem_contagem.contains(&p.texto)) {
+                return true;
+            }
+            if muitos {
+                busca.copias_fora.insert(i);
+            }
+            preso |= std::fs::remove_file(lote.join(arquivo)).is_err();
+            false
+        });
+        if partes.is_empty() && !preso {
+            continue;
+        }
         let resta = prazo.saturating_duration_since(Instant::now());
-        let lidos = if resta < Duration::from_secs(5) {
+        let lidos = if preso {
+            Err(msg::github_content_unread_text())
+        } else if resta < Duration::from_secs(5) {
             Err(msg::github_content_search_deadline())
         } else {
             segredos::rodar_gitleaks(bin, lote, prazo, TIMEOUT_FERRAMENTA.max(resta))
@@ -217,6 +250,7 @@ fn buscar_segredos(
             Ok(l) => l,
             Err(motivo) => {
                 nao_buscados.extend(partes.values().map(|p| p.0));
+                sem_contagem.extend(partes.values().map(|p| p.1.texto));
                 falha.get_or_insert(motivo);
                 continue;
             }
@@ -230,6 +264,9 @@ fn buscar_segredos(
                 regra_sem_origem = regra;
                 continue;
             };
+            if !parte.inteiro {
+                *das_partes.entry(parte.texto).or_default() += 1;
+            }
             // Numa parte, a linha 1 é a neutra: a linha do Gitleaks menos um é a do texto. Na cópia
             // inteira, é a própria.
             let neutra = u32::from(!parte.inteiro);
@@ -371,7 +408,7 @@ impl Validador for Conteudo {
             ));
         }
 
-        let busca = match &self.gitleaks {
+        let mut busca = match &self.gitleaks {
             Some(bin) => buscar_segredos(
                 &c,
                 bin,
@@ -409,7 +446,7 @@ impl Validador for Conteudo {
 
         // Os nomes que o Gitleaks leu, e os que alguma busca pegou. Com a busca de termos pela metade, nenhum
         // nome passa por conferido.
-        let mut conferidos = busca.nomes;
+        let mut conferidos = std::mem::take(&mut busca.nomes);
         if termos_incompletos {
             conferidos.clear();
         }
@@ -422,6 +459,16 @@ impl Validador for Conteudo {
             let tag = Nome::Tag(release);
             conferidos.contains(&tag) && !pegos.contains(&tag)
         };
+
+        for &i in &busca.copias_fora {
+            let item = &c.itens[i];
+            let (_, link) = local_e_link(item, &tag_limpa);
+            saida.nao_verificados.push(nv(
+                Texto::Msg(msg::github_content_whole_text(item.tipo.nome(), link)),
+                msg::github_content_too_many(ACHADOS_DA_COPIA),
+                msg::github_content_fix_whole_text(),
+            ));
+        }
 
         for ((i, regra), linhas) in &achados {
             let item = &c.itens[*i];
@@ -529,6 +576,7 @@ mod testes {
                     linha_base: 0,
                     inicio: 0,
                     inteiro: false,
+                    texto: 1,
                     nome: None,
                 }],
                 sem_tag: None,
@@ -564,6 +612,7 @@ mod testes {
                     linha_base: 0,
                     inicio: 0,
                     inteiro: true,
+                    texto: 1,
                     nome: None,
                 }],
                 sem_tag: None,

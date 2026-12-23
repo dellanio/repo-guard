@@ -38,21 +38,45 @@ const AMOSTRA: usize = 8 << 10;
 /// de no máximo um arquivo dele ([`LIMITE_ARQUIVO_BYTES`]), e um que falhe não leva as partes junto.
 const LOTE_BYTES: u64 = 150 * 96_000;
 
-/// A subpasta em que se está gravando, e quantos bytes ela já tem.
+/// Teto do [`peso`] de um lote de partes. Medido com o Gitleaks 8.30.1: um log de 4,9 MB numa linha só, cheio
+/// de tokens, levava 9,3 GB num lote só; com este teto, 1,6 GB.
+const PESO_DO_LOTE: u64 = 1_000_000_000;
+
+/// Quanto uma parte pode custar de memória ao Gitleaks, que guarda a linha de cada achado: a soma, por linha,
+/// do tamanho dela vezes os achados que podem caber nela. Só um trecho longo sem espaço pode ser um segredo
+/// (um bloco codificado pode trazer vários). Linhas curtas e texto comum quase não pesam.
+fn peso(parte: &[u8]) -> u64 {
+    parte
+        .split(|&b| b == b'\n')
+        .map(|linha| {
+            let cabem: u64 = linha
+                .split(|&b| !(b.is_ascii_alphanumeric() || b"_+/=.~%-".contains(&b)))
+                .filter(|t| t.len() >= 16)
+                .map(|t| 1 + t.len() as u64 / 50)
+                .sum();
+            linha.len() as u64 * cabem
+        })
+        .sum()
+}
+
+/// A subpasta em que se está gravando, e quantos bytes e quanto peso ela já tem.
 #[derive(Default)]
 struct Lote {
     numero: u64,
     bytes: u64,
+    peso: u64,
 }
 
 impl Lote {
-    /// Conta mais um arquivo de `tamanho` e devolve o número da subpasta dele, de no máximo `teto` bytes.
-    fn entrar(&mut self, tamanho: u64, teto: u64) -> u64 {
-        if self.bytes > 0 && self.bytes + tamanho > teto {
+    /// Conta mais um arquivo e devolve o número da subpasta dele, de no máximo `teto` bytes e
+    /// [`PESO_DO_LOTE`]; um arquivo que passa sozinho do teto vai só.
+    fn entrar(&mut self, tamanho: u64, peso: u64, teto: u64) -> u64 {
+        if self.bytes > 0 && (self.bytes + tamanho > teto || self.peso + peso > PESO_DO_LOTE) {
             self.numero += 1;
-            self.bytes = 0;
+            (self.bytes, self.peso) = (0, 0);
         }
         self.bytes += tamanho;
+        self.peso += peso;
         self.numero
     }
 }
@@ -112,6 +136,8 @@ pub struct Parte {
     pub inicio: u64,
     /// O texto inteiro, sem cabeçalho: só o Gitleaks o lê.
     pub inteiro: bool,
+    /// Qual texto é: as partes e a cópia de um mesmo texto têm o mesmo número.
+    pub texto: u64,
 }
 
 /// `local`: parte do link depois do repositório, como `issues/12#issuecomment-34`. Vai para `Local.arquivo`.
@@ -190,6 +216,8 @@ struct Coletor<'a> {
     /// As subpastas de `txt` das partes e as dos textos inteiros, que são procuradas depois.
     lotes: Lote,
     copias: Lote,
+    /// Quantos textos já foram partidos: o número de cada um.
+    textos: u64,
     /// Números que são pull requests, do mais novo ao mais antigo.
     prs: Vec<u64>,
     e_pr: HashSet<u64>,
@@ -413,14 +441,14 @@ impl<'a> Coletor<'a> {
                 leitor,
                 codificacao,
                 preservar,
-                &mut |tamanho, inteiro| {
+                &mut |bytes, inteiro| {
                     let subpasta = pasta.join(if inteiro {
-                        format!(
-                            "c{:04}",
-                            copias.entrar(tamanho as u64, LIMITE_ARQUIVO_BYTES)
-                        )
+                        // A memória das cópias é limitada na busca, pelos achados das partes.
+                        let tamanho = bytes.len() as u64;
+                        format!("c{:04}", copias.entrar(tamanho, 0, LIMITE_ARQUIVO_BYTES))
                     } else {
-                        format!("{:04}", lotes.entrar(tamanho as u64, LOTE_BYTES))
+                        let tamanho = bytes.len() as u64;
+                        format!("{:04}", lotes.entrar(tamanho, peso(bytes), LOTE_BYTES))
                     });
                     if !subpasta.is_dir() {
                         // A falha aparece ao gravar o arquivo.
@@ -439,11 +467,14 @@ impl<'a> Coletor<'a> {
             )
             .ok()?;
             completo &= lido.completo;
+            self.textos += 1;
+            let texto = self.textos;
             partes.extend(lido.partes.into_iter().map(|g| Parte {
                 arquivo: g.arquivo,
                 linha_base: g.linha_base,
                 inicio: g.inicio,
                 inteiro: g.inteiro,
+                texto,
                 nome,
             }));
             if preservar || !lido.ambiguo {
@@ -1053,6 +1084,7 @@ pub fn coletar(api: &Api, alvo: &Alvo, area: &AreaDeDownload, l: &Limites) -> Co
         n: 0,
         lotes: Lote::default(),
         copias: Lote::default(),
+        textos: 0,
         prs: Vec::new(),
         e_pr: HashSet::new(),
         arquivos: Vec::new(),

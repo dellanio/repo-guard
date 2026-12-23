@@ -243,16 +243,16 @@ impl Utf32 {
 }
 
 /// Uma parte como o `secrets` a escreve: o cabeçalho, mais longo enquanto o conjunto parece uma aplicação.
-/// `novo` recebe o tamanho e se é o texto inteiro, e devolve onde gravar.
+/// `novo` recebe o que vai ser gravado e se é o texto inteiro, e devolve onde.
 fn gravar(
-    novo: &mut dyn FnMut(usize, bool) -> PathBuf,
+    novo: &mut dyn FnMut(&[u8], bool) -> PathBuf,
     trecho: &[u8],
     linha_base: u64,
     inicio: u64,
 ) -> io::Result<Gravada> {
     let mut bytes = Vec::with_capacity(BLOCO_GITLEAKS_BYTES);
     com_cabecalho(trecho, &mut bytes);
-    let arquivo = novo(bytes.len(), false);
+    let arquivo = novo(&bytes, false);
     std::fs::write(&arquivo, bytes)?;
     Ok(Gravada {
         arquivo,
@@ -265,13 +265,13 @@ fn gravar(
 /// O texto inteiro, sem cabeçalho, para o Gitleaks ler exatamente o que leria sem partir. Um texto que ele
 /// pularia pelos primeiros bytes não vai assim.
 fn gravar_inteiro(
-    novo: &mut dyn FnMut(usize, bool) -> PathBuf,
+    novo: &mut dyn FnMut(&[u8], bool) -> PathBuf,
     texto: &[u8],
 ) -> io::Result<Option<Gravada>> {
     if parece_aplicacao(texto) {
         return Ok(None);
     }
-    let arquivo = novo(texto.len(), true);
+    let arquivo = novo(texto, true);
     std::fs::write(&arquivo, texto)?;
     Ok(Some(Gravada {
         arquivo,
@@ -298,7 +298,7 @@ pub fn partir(
     leitor: &mut dyn Read,
     codificacao: Codificacao,
     preservar: bool,
-    novo: &mut dyn FnMut(usize, bool) -> PathBuf,
+    novo: &mut dyn FnMut(&[u8], bool) -> PathBuf,
     continuar: &dyn Fn() -> bool,
 ) -> io::Result<Partido> {
     let mut partes = Vec::new();
@@ -425,7 +425,7 @@ mod testes {
         for semente in 0..60 {
             let texto = gerado(semente);
             let mut n = 0;
-            let mut novo = |_: usize, _: bool| {
+            let mut novo = |_: &[u8], _: bool| {
                 n += 1;
                 dir.path().join(format!("{semente}-{n}"))
             };
