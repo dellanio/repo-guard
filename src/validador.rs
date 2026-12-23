@@ -9,8 +9,10 @@ use crate::modelo::{
     Categoria, Cobertura, ConferirAMao, Critica, NaoVerificado, Perfil, Texto, Visibilidade,
 };
 use crate::stack::Stack;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -367,6 +369,26 @@ fn aplicar_mensagem(ident: Ident, msg: Mensagem, ini: Instant) -> ResultadoValid
     }
 }
 
+thread_local! {
+    /// Onde a thread de um validador deixa o tempo a mais que pede, em milissegundos.
+    static PEDIDOS_DE_TEMPO: RefCell<Option<Arc<AtomicU64>>> = const { RefCell::new(None) };
+}
+
+/// Os pedidos de [`pedir_mais_tempo`] desta thread passam a ser somados em `em`, em milissegundos.
+pub fn receber_pedidos_de_tempo(em: Arc<AtomicU64>) {
+    PEDIDOS_DE_TEMPO.with(|p| *p.borrow_mut() = Some(em));
+}
+
+/// O validador que descobre, já rodando, que o trabalho é maior pede tempo além do tempo-limite do
+/// executor. Vale só para ele, e quanto pedir é dele limitar. Fora de um executor, não faz nada.
+pub fn pedir_mais_tempo(quanto: Duration) {
+    PEDIDOS_DE_TEMPO.with(|p| {
+        if let Some(em) = p.borrow().as_ref() {
+            em.fetch_add(quanto.as_millis() as u64, Ordering::SeqCst);
+        }
+    });
+}
+
 /// Roda os validadores em paralelo (uma thread cada) e aplica a regra de cobertura.
 /// A ordem do resultado é a de `VALIDADORES_ESPERADOS`, depois os demais por id.
 pub fn executar_todos(
@@ -409,9 +431,12 @@ pub fn executar_todos(
         let id_esperado = id.to_string();
         let ident_pronta: Arc<Mutex<Option<Ident>>> = Arc::new(Mutex::new(None));
         let (ident_t, id_t) = (Arc::clone(&ident_pronta), id_esperado.clone());
+        let a_mais = Arc::new(AtomicU64::new(0));
+        let a_mais_t = Arc::clone(&a_mais);
         let spawn = std::thread::Builder::new()
             .name(format!("validador:{id}"))
             .spawn(move || {
+                receber_pedidos_de_tempo(a_mais_t);
                 // id, ferramenta e versão são lidos aqui dentro: pânico neles vira `nao_verificado`.
                 let (ident, panico_ident) = ler_identidade(vt.as_ref(), &id_t);
                 if let Ok(mut g) = ident_t.lock() {
@@ -448,12 +473,21 @@ pub fn executar_todos(
             );
             continue;
         }
-        pendentes.push((id_esperado, ident_pronta, rx, ini));
+        pendentes.push((id_esperado, ident_pronta, rx, ini, a_mais));
     }
 
-    for (id_esperado, ident_pronta, rx, ini) in pendentes {
-        let restante = timeout.saturating_sub(ini.elapsed());
-        let recebido = rx.recv_timeout(restante);
+    for (id_esperado, ident_pronta, rx, ini, a_mais) in pendentes {
+        // O tempo a mais é lido de novo a cada vez que o prazo vence: o validador pode tê-lo pedido
+        // enquanto se esperava.
+        let recebido = loop {
+            let limite = timeout + Duration::from_millis(a_mais.load(Ordering::SeqCst));
+            match rx.recv_timeout(limite.saturating_sub(ini.elapsed())) {
+                Err(mpsc::RecvTimeoutError::Timeout)
+                    if ini.elapsed()
+                        < timeout + Duration::from_millis(a_mais.load(Ordering::SeqCst)) => {}
+                r => break r,
+            }
+        };
         let ident = ident_pronta
             .lock()
             .ok()

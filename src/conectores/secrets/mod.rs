@@ -17,7 +17,8 @@
 //!   a coluna: o valor, o trecho e a linha nunca são escritos, e nunca entram numa estrutura do
 //!   repo-guard. O stderr do Gitleaks não sai, nem na depuração. A evidência é
 //!   `[REDACTED:gitleaks:<regra>]`;
-//! - a memória dele cresce com os achados de uma chamada: a pasta vai em lotes de até `LOTE_BYTES`.
+//! - a memória dele cresce com os achados de uma chamada: a pasta é materializada em lotes de até
+//!   `LOTE_BYTES`, e cada lote é uma chamada, com a pasta atual na pasta do lote.
 //!
 //! Códigos de saída (`--exit-code 2`): `0` = sem achados, `2` = achados; qualquer outro, sinal, timeout
 //! ou relatório que não concorde com o código é falha (o núcleo transforma em `nao_verificado`).
@@ -30,10 +31,10 @@ use crate::ferramentas::{self, Ferramenta};
 use crate::i18n::{Idioma, Msg, msg, t};
 use crate::materializar::{
     LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, Origem, Parte, limpar_pastas_velhas,
-    materializar_ate,
+    materializar_em_lotes,
 };
 use crate::modelo::{Critica, Evidencia, Grupo, NaoVerificado, Texto};
-use crate::validador::{Contexto, SaidaValidador, Validador, depuracao};
+use crate::validador::{Contexto, SaidaValidador, Validador, depuracao, pedir_mais_tempo};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -56,6 +57,12 @@ const CODIGO_ACHADOS: i32 = 2;
 /// trave além do prazo ainda pode fazer o executor desistir e o processo sair com a pasta no disco;
 /// por isso cada varredura começa apagando as pastas do repo-guard com mais de `IDADE_PASTA_VELHA`.
 const ORCAMENTO: Duration = Duration::from_secs(110);
+/// Tempo a mais por lote além do primeiro: cada chamada do Gitleaks gasta uns 0,4 s só para começar (o
+/// dobro fica para máquina lenta). Somado ao `ORCAMENTO` e pedido também ao executor.
+const FOLGA_POR_LOTE: Duration = Duration::from_secs(1);
+/// Teto do tempo a mais: o conector fica em no máximo 290 s (`ORCAMENTO` + 180 s), e o executor o espera por
+/// no máximo 300 s (120 s + 180 s).
+const FOLGA_MAXIMA: Duration = Duration::from_secs(180);
 /// Idade a partir da qual uma pasta temporária do repo-guard é considerada abandonada.
 const IDADE_PASTA_VELHA: Duration = Duration::from_secs(3600);
 /// Tempo mínimo que precisa sobrar para valer a pena iniciar o Gitleaks.
@@ -105,21 +112,37 @@ impl Validador for Segredos {
 /// Materializa o escopo, roda o Gitleaks `bin` sobre a pasta e mapeia os achados, tudo dentro de
 /// `ORCAMENTO`. `None` (Gitleaks ausente) é `Err` com a instrução do `doctor --install`.
 pub fn varrer(escopo: &Escopo, bin: Option<&Path>) -> Result<SaidaValidador, Msg> {
-    varrer_ate(escopo, bin, Instant::now() + ORCAMENTO)
+    varrer_com(escopo, bin, Instant::now() + ORCAMENTO, true)
 }
 
 /// Como `varrer`, com o prazo explícito. Se o prazo vencer na materialização, a pasta parcial não é
 /// varrida: é apagada e o resultado é `Err` de tempo esgotado (o núcleo transforma em
-/// `nao_verificado`).
+/// `nao_verificado`). Este prazo não é estendido pelos lotes.
 pub fn varrer_ate(
     escopo: &Escopo,
     bin: Option<&Path>,
     prazo: Instant,
 ) -> Result<SaidaValidador, Msg> {
+    varrer_com(escopo, bin, prazo, false)
+}
+
+/// Quanto os lotes de uma materialização somam ao prazo.
+fn folga_dos_lotes(lotes: usize) -> Duration {
+    let a_mais = u32::try_from(lotes.saturating_sub(1)).unwrap_or(u32::MAX);
+    FOLGA_POR_LOTE.saturating_mul(a_mais).min(FOLGA_MAXIMA)
+}
+
+fn varrer_com(
+    escopo: &Escopo,
+    bin: Option<&Path>,
+    mut prazo: Instant,
+    estender: bool,
+) -> Result<SaidaValidador, Msg> {
     let bin = bin.ok_or_else(msg_ausente)?;
     limpar_pastas_velhas(&std::env::temp_dir(), SystemTime::now(), IDADE_PASTA_VELHA);
     let esgotado = msg::secrets_materialization_timeout;
-    let mut m = materializar_ate(escopo, LIMITE_MATERIALIZACAO_BYTES, Some(prazo))?;
+    let mut m =
+        materializar_em_lotes(escopo, LIMITE_MATERIALIZACAO_BYTES, Some(prazo), LOTE_BYTES)?;
     if m.esgotado {
         return Err(esgotado());
     }
@@ -136,7 +159,13 @@ pub fn varrer_ate(
         return Ok(saida);
     }
 
-    let achados = buscar_em_lotes(bin, &m.origens, m.pasta.path(), prazo)?;
+    let lotes = lotes(&m.origens);
+    if estender {
+        let folga = folga_dos_lotes(lotes.len());
+        prazo += folga;
+        pedir_mais_tempo(folga);
+    }
+    let achados = buscar_em_lotes(bin, &lotes, &m.origens, m.pasta.path(), prazo)?;
     let (criticas, nao_verificados) = mapear_ate(&achados, &m.origens, m.pasta.path(), Some(prazo));
     if criticas.len() > MAXIMO_ACHADOS {
         return Err(achados_demais());
@@ -150,74 +179,42 @@ fn achados_demais() -> Msg {
     msg::secrets_report_too_large(LIMITE_SAIDA_BYTES >> 20)
 }
 
-/// A parte de `relativo_na_pasta` que é só daquele arquivo: a pasta numerada dele, ou a nota.
-fn unidade(relativo: &str) -> &str {
-    match relativo.match_indices('/').nth(1) {
-        Some((i, _)) => &relativo[..i],
-        None => relativo,
+/// Os lotes das origens, na ordem em que foram gravados.
+fn lotes(origens: &[Origem]) -> Vec<&str> {
+    let mut lotes: Vec<&str> = origens
+        .iter()
+        .filter_map(|o| o.relativo_na_pasta.split_once('/').map(|(lote, _)| lote))
+        .collect();
+    lotes.dedup();
+    lotes
+}
+
+/// O caminho como o Gitleaks o vê, sem a pasta do lote na frente. O número do arquivo é único na
+/// materialização inteira: dois lotes não se confundem.
+fn sem_lote(relativo: &str) -> &str {
+    match relativo.split_once('/') {
+        Some((lote, resto)) if lote.bytes().all(|b| b.is_ascii_digit()) => resto,
+        _ => relativo,
     }
 }
 
-/// Divide as origens, na ordem delas, em trechos de até `LOTE_BYTES` (um arquivo maior vai sozinho).
-fn lotes<'a>(origens: &'a [Origem], pasta: &Path) -> Result<Vec<Vec<&'a str>>, Msg> {
-    let mut lotes = vec![Vec::new()];
-    let mut bytes = 0;
-    for o in origens {
-        let tamanho = std::fs::metadata(pasta.join(&o.relativo_na_pasta))
-            .map_err(msg::secrets_temp_folder_failed)?
-            .len();
-        if bytes > 0 && bytes + tamanho > LOTE_BYTES {
-            lotes.push(Vec::new());
-            bytes = 0;
-        }
-        bytes += tamanho;
-        if let Some(lote) = lotes.last_mut() {
-            lote.push(unidade(&o.relativo_na_pasta));
-        }
-    }
-    Ok(lotes)
-}
-
-/// Muda cada unidade de `de` para `para`, no mesmo caminho relativo.
-fn mover(unidades: &[&str], de: &Path, para: &Path) -> Result<(), Msg> {
-    for u in unidades {
-        let destino = para.join(u);
-        if let Some(pai) = destino.parent() {
-            std::fs::create_dir_all(pai).map_err(msg::secrets_temp_folder_failed)?;
-        }
-        std::fs::rename(de.join(u), destino).map_err(msg::secrets_temp_folder_failed)?;
-    }
-    Ok(())
-}
-
-/// Roda o Gitleaks sobre a pasta materializada, um lote por vez, e junta os achados. Um lote que falha é a
-/// falha da busca inteira. Quando os achados já lidos bastam para a recusa por `MAXIMO_ACHADOS`, os lotes
-/// que faltam não são lidos: os lotes seguem a ordem das origens, e o que vem depois só acrescenta
-/// críticas ao que [`mapear_ate`] já deu.
-///
-/// Cada lote é movido para uma subpasta, que só tem `arvore/`, `historico/` e `notes/`, e volta depois: o
-/// Gitleaks vê os mesmos caminhos relativos, e nenhuma configuração do alvo na raiz.
+/// Roda o Gitleaks sobre cada lote da pasta materializada e junta os achados. Um lote que falha é a falha
+/// da busca inteira. Quando os achados já lidos bastam para a recusa por `MAXIMO_ACHADOS`, os lotes que
+/// faltam não são lidos: os lotes seguem a ordem das origens, e o que vem depois só acrescenta críticas ao
+/// que [`mapear_ate`] já deu.
 fn buscar_em_lotes(
     bin: &Path,
+    lotes: &[&str],
     origens: &[Origem],
     pasta: &Path,
     prazo: Instant,
 ) -> Result<Vec<AchadoGitleaks>, Msg> {
-    let lotes = lotes(origens, pasta)?;
-    let do_lote = pasta.join("lote");
     let mut achados = Vec::new();
     let mut bytes_do_relatorio = 0;
     // Quantos achados lidos pedem o próximo exame: cresce aos poucos, para o exame não custar caro.
     let mut examinar = MAXIMO_ACHADOS + 1;
-    for (i, unidades) in lotes.iter().enumerate() {
-        let (lidos, bytes) = if lotes.len() == 1 {
-            rodar_gitleaks(bin, pasta, prazo, TIMEOUT_FERRAMENTA)?
-        } else {
-            mover(unidades, pasta, &do_lote)?;
-            let lidos = rodar_gitleaks(bin, &do_lote, prazo, TIMEOUT_FERRAMENTA);
-            mover(unidades, &do_lote, pasta)?;
-            lidos?
-        };
+    for (i, lote) in lotes.iter().enumerate() {
+        let (lidos, bytes) = rodar_gitleaks(bin, &pasta.join(lote), prazo, TIMEOUT_FERRAMENTA)?;
         achados.extend(lidos);
         bytes_do_relatorio += bytes;
         if bytes_do_relatorio > LIMITE_RELATORIO_BYTES {
@@ -500,7 +497,7 @@ pub fn mapear_ate(
     let tabela: HashMap<&str, (usize, &Origem)> = origens
         .iter()
         .enumerate()
-        .map(|(i, o)| (o.relativo_na_pasta.as_str(), (i, o)))
+        .map(|(i, o)| (sem_lote(&o.relativo_na_pasta), (i, o)))
         .collect();
     // (origem, linha no arquivo da pasta, coluna no original, regra, origem, linha no original)
     let mut mapeados: Vec<(usize, u32, u64, String, &Origem, u32)> = Vec::new();

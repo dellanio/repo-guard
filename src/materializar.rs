@@ -26,6 +26,9 @@
 //! - Em `materializar_ate`, o que o Gitleaks pularia calado (`nomes_gitleaks`) é entregue com nome neutro
 //!   ou depois de uma primeira linha neutra; o binário vai como está e sai em `fora`, por grupo, como
 //!   conteúdo que pode não ter sido varrido; os tipos que só dão achado falso não vão, e saem em `fora`.
+//! - Em lotes (`materializar_em_lotes`), cada arquivo é gravado em `<pasta>/<lote>/arvore/<nnnnnn>/…`: o
+//!   lote (`0001`, `0002`…) junta os arquivos na ordem em que saem, até o total de bytes pedido. A raiz de
+//!   cada lote só tem as pastas acima, e o número do arquivo continua único na materialização inteira.
 //! - A tabela `origens` leva cada arquivo materializado de volta ao grupo, caminho e commit originais.
 //! - O blob do histórico idêntico (SHA-256) ao arquivo atual no mesmo caminho não é materializado: a
 //!   crítica do arquivo atual já cobre, e a correção dela manda limpar o histórico.
@@ -348,6 +351,11 @@ struct Montagem {
     total: u64,
     limite: u64,
     contador: u64,
+    /// Bytes que um lote pode ter; `None` grava tudo na raiz, sem lotes.
+    lote_bytes: Option<u64>,
+    /// O lote em que se está gravando, a partir de 1, e os bytes que ele já tem.
+    lote: u32,
+    no_lote: u64,
     /// Arquivos, blobs e notas materializados (cópias em UTF-8 e partes não contam).
     itens: u64,
     /// Rótulos do binário entregue como está, para agrupar em `fora`.
@@ -517,10 +525,20 @@ impl Montagem {
     ) -> Result<(), Msg> {
         self.contador += 1;
         let numero = format!("{:06}", self.contador);
-        let relativo = match nome {
+        let mut relativo = match nome {
             Some(n) => format!("{pasta}/{numero}/{n}"),
             None => format!("{pasta}/{numero}.txt"),
         };
+        if let Some(maximo) = self.lote_bytes {
+            // Um arquivo maior que o lote vai sozinho.
+            let bytes = conteudo.len() as u64;
+            if self.lote == 0 || (self.no_lote > 0 && self.no_lote + bytes > maximo) {
+                self.lote += 1;
+                self.no_lote = 0;
+            }
+            self.no_lote += bytes;
+            relativo = format!("{:04}/{relativo}", self.lote);
+        }
         let destino = relativo
             .split('/')
             .fold(self.raiz.clone(), |p, c| p.join(c));
@@ -581,6 +599,25 @@ pub fn materializar_ate(
     limite_bytes: u64,
     prazo: Option<Instant>,
 ) -> Result<Materializado, Msg> {
+    montar(escopo, limite_bytes, prazo, None)
+}
+
+/// Como `materializar_ate`, com os arquivos gravados em lotes de até `lote_bytes` (ver o topo do módulo).
+pub fn materializar_em_lotes(
+    escopo: &Escopo,
+    limite_bytes: u64,
+    prazo: Option<Instant>,
+    lote_bytes: u64,
+) -> Result<Materializado, Msg> {
+    montar(escopo, limite_bytes, prazo, Some(lote_bytes))
+}
+
+fn montar(
+    escopo: &Escopo,
+    limite_bytes: u64,
+    prazo: Option<Instant>,
+    lote_bytes: Option<u64>,
+) -> Result<Materializado, Msg> {
     let pasta = tempfile::Builder::new()
         .prefix(".repoguard-mat-")
         .tempdir()
@@ -592,6 +629,9 @@ pub fn materializar_ate(
         total: 0,
         limite: limite_bytes,
         contador: 0,
+        lote_bytes,
+        lote: 0,
+        no_lote: 0,
         itens: 0,
         binarios: Vec::new(),
         codificados: Vec::new(),
@@ -865,6 +905,9 @@ pub fn materializar_arvore(
         total: 0,
         limite: limite_bytes,
         contador: 0,
+        lote_bytes: None,
+        lote: 0,
+        no_lote: 0,
         itens: 0,
         binarios: Vec::new(),
         codificados: Vec::new(),

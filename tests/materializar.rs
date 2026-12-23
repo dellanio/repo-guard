@@ -12,7 +12,7 @@ use repoguard::materializar::{
     BLOCO_GITLEAKS_BYTES, CABECALHO_DA_PARTE, CONFIGS_DE_FERRAMENTA, LIMITE_ARQUIVO_BYTES,
     LIMITE_MATERIALIZACAO_BYTES, Materializado, SOBREPOSICAO_BYTES, caminho_da_ferramenta,
     e_config_de_ferramenta, limpar_pastas_velhas, materializar, materializar_arvore,
-    materializar_ate, nome_portavel,
+    materializar_ate, materializar_em_lotes, nome_portavel,
 };
 use repoguard::modelo::{Grupo, Texto};
 use std::collections::BTreeSet;
@@ -1388,4 +1388,43 @@ fn bloco_no_byte_zero_que_termina_na_sobreposicao() {
     let (_r, m) = materializar_um("uma.txt", &s);
     let trechos = trechos_de_uma_linha(&m, "uma.txt");
     assert_eq!(trechos[1].0 % 1_024, 0, "{trechos:?}");
+}
+
+/// Em lotes, cada arquivo já é gravado na pasta do seu lote, pelos bytes gravados: a raiz de cada lote só
+/// tem as nossas pastas, o número do arquivo continua único no total, e o caminho da origem leva o lote.
+#[test]
+fn em_lotes_cada_arquivo_e_gravado_na_pasta_do_seu_lote() {
+    let r = RepoTeste::novo();
+    for i in 0..5 {
+        r.escrever(&format!("{i}.txt"), "x".repeat(400));
+    }
+    r.escrever("grande.txt", "y".repeat(2_500));
+    r.escrever(".gitleaksignore", "z\n");
+    r.commit("um");
+    r.nota("uma nota");
+    let m =
+        materializar_em_lotes(&escopo_de(&r), LIMITE_MATERIALIZACAO_BYTES, None, 1_000).unwrap();
+    let mut bytes = std::collections::BTreeMap::new();
+    let mut numeros = BTreeSet::new();
+    for o in &m.origens {
+        let (lote, resto) = o.relativo_na_pasta.split_once('/').unwrap();
+        assert!(lote.bytes().all(|b| b.is_ascii_digit()), "{lote}");
+        let mut partes = resto.split('/');
+        assert!(["arvore", "historico", "notes"].contains(&partes.next().unwrap()));
+        assert!(numeros.insert(partes.next().unwrap().trim_end_matches(".txt").to_string()));
+        let n = conteudo(&m, &o.relativo_na_pasta).len();
+        bytes
+            .entry(lote.to_string())
+            .or_insert_with(Vec::new)
+            .push(n);
+    }
+    assert!(bytes.len() > 2, "{bytes:?}");
+    for tamanhos in bytes.values() {
+        // Um arquivo maior que o lote vai sozinho.
+        assert!(
+            tamanhos.iter().sum::<usize>() <= 1_000 || tamanhos.len() == 1,
+            "{bytes:?}"
+        );
+    }
+    assert_eq!(raiz(&m), bytes.keys().cloned().collect());
 }

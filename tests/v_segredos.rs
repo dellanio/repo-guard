@@ -1957,6 +1957,7 @@ fn a_pasta_vai_em_lotes_com_a_raiz_so_com_as_nossas_pastas() {
         d.path(),
         &format!(
             r#"ls -A >> '{d}/raizes'
+ls -A .. > '{d}/lotes.$$'
 find . -type f | sed 's|^\./||' >> '{d}/vistos'
 find . -type f | sed 's|^\./||' | awk 'BEGIN {{ printf "[" }} {{ printf "%s{{\"RuleID\":\"r\",\"File\":\"%s\",\"StartLine\":1}}", (NR > 1 ? "," : ""), $0 }} END {{ printf "]" }}' > "$rel"
 du -sbL --apparent-size . | cut -f1 >> '{d}/tamanhos'
@@ -1971,6 +1972,16 @@ exit 2"#,
     let raizes = std::fs::read_to_string(d.path().join("raizes")).unwrap();
     for n in raizes.lines() {
         assert!(["arvore", "historico", "notes"].contains(&n), "{n}");
+    }
+    // Cada lote foi gravado no lugar dele antes da primeira chamada: nada muda de pasta depois.
+    let todos: Vec<String> = (1..=chamadas(d.path()))
+        .map(|i| format!("{i:04}"))
+        .collect();
+    for e in std::fs::read_dir(d.path()).unwrap().flatten() {
+        if e.file_name().to_string_lossy().starts_with("lotes.") {
+            let lidos = std::fs::read_to_string(e.path()).unwrap();
+            assert_eq!(lidos.lines().collect::<Vec<_>>(), todos);
+        }
     }
     let vistos = std::fs::read_to_string(d.path().join("vistos")).unwrap();
     let unicos: std::collections::BTreeSet<_> = vistos.lines().collect();
@@ -2097,4 +2108,39 @@ fn segredos_de_todos_os_lotes_saem() {
     assert_eq!(linhas_de(&s, NO_HISTORICO, "d.txt"), [250_001]);
     assert_eq!(linhas_de(&s, NO_HISTORICO, "refs/notes/commits"), [1]);
     assert_eq!(s.criticas.len(), 4, "{:?}", s.criticas);
+}
+
+/// O tempo que `varrer` pede ao executor: um segundo por lote além do primeiro. Com um prazo de quem chama,
+/// nada é pedido.
+#[cfg(unix)]
+#[test]
+fn cada_lote_a_mais_pede_mais_tempo_ao_executor() {
+    use repoguard::validador::receber_pedidos_de_tempo;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::Duration;
+    let pedido = Arc::new(AtomicU64::new(0));
+    receber_pedidos_de_tempo(Arc::clone(&pedido));
+    let limpo = r#"echo '[]' > "$rel"; exit 0"#;
+
+    let d = tempfile::tempdir().unwrap();
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "x\n");
+    r.commit("um");
+    varrer(&escopo_de(&r), Some(&gitleaks_falso(d.path(), limpo))).unwrap();
+    assert_eq!(pedido.load(Ordering::SeqCst), 0);
+
+    let r = repo_de_varios_lotes();
+    let d = tempfile::tempdir().unwrap();
+    let falso = gitleaks_falso(d.path(), limpo);
+    let prazo = Instant::now() + Duration::from_secs(60);
+    varrer_ate(&escopo_de(&r), Some(&falso), prazo).unwrap();
+    assert_eq!(pedido.load(Ordering::SeqCst), 0);
+
+    let d = tempfile::tempdir().unwrap();
+    let falso = gitleaks_falso(d.path(), limpo);
+    varrer(&escopo_de(&r), Some(&falso)).unwrap();
+    assert!(chamadas(d.path()) > 1);
+    let esperado = (chamadas(d.path()) as u64 - 1) * 1_000;
+    assert_eq!(pedido.load(Ordering::SeqCst), esperado);
 }
