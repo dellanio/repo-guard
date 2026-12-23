@@ -1495,13 +1495,13 @@ fn binario_e_tipo_com_achado_falso_saem_na_cobertura() {
         .output()
         .unwrap();
     let j: Value = serde_json::from_slice(&o.stdout).unwrap();
-    let secrets = j["validators"]
+    let conector = j["validators"]
         .as_array()
         .unwrap()
         .iter()
         .find(|v| v["id"] == "secrets")
         .unwrap();
-    assert_eq!(secrets["status"], "ok", "{secrets}");
+    assert_eq!(conector["status"], "ok", "{conector}");
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -1734,13 +1734,13 @@ fn so_go_sum_e_nao_verificado() {
         .output()
         .unwrap();
     let j: Value = serde_json::from_slice(&o.stdout).unwrap();
-    let secrets = j["validators"]
+    let conector = j["validators"]
         .as_array()
         .unwrap()
         .iter()
         .find(|v| v["id"] == "secrets")
         .unwrap();
-    assert_eq!(secrets["status"], "not_verified", "{secrets}");
+    assert_eq!(conector["status"], "not_verified", "{conector}");
     assert_eq!(o.status.code(), Some(2));
 }
 
@@ -1891,7 +1891,7 @@ fn achados_demais_sao_relatorio_grande_demais() {
                 assert_eq!(criticas(&s, NO_CODIGO).len(), n);
             }
             Err(e) => {
-                assert!(!cabe, "{e:?}");
+                assert!(!cabe);
                 assert_eq!(e.chave(), "secrets.report_too_large");
                 assert!(t(Idioma::En, &e).contains("64 MiB"));
             }
