@@ -46,7 +46,7 @@ enum Comando {
         #[arg(value_name = "RULE")]
         regra: String,
     },
-    /// Check a repository's settings on GitHub (the only command that talks to api.github.com).
+    /// Check a repository on GitHub: its settings and what it publishes outside Git.
     Github {
         #[command(subcommand)]
         acao: AcaoGithub,
@@ -133,6 +133,9 @@ fn executar() -> ExitCode {
         Comando::Github {
             acao: AcaoGithub::Check(a),
         } => a.caminho.clone(),
+        Comando::Github {
+            acao: AcaoGithub::Content(a),
+        } => a.comum.caminho.clone(),
         Comando::Artifact {
             acao: AcaoArtifact::Check(a),
         } => a.caminho.clone(),
@@ -150,6 +153,9 @@ fn executar() -> ExitCode {
         Comando::Github {
             acao: AcaoGithub::Check(a),
         } => cli::github::cmd_github_check(a, idioma),
+        Comando::Github {
+            acao: AcaoGithub::Content(a),
+        } => cli::github::cmd_github_content(a, idioma),
         Comando::Artifact {
             acao: AcaoArtifact::Check(a),
         } => cli::artifact::cmd_artifact_check(a, idioma),

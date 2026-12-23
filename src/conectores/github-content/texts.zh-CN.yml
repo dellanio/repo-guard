@@ -1,0 +1,43 @@
+github-content.secret:
+  title: "Git 之外公开的密钥 (GitHub)"
+  why: "议题、拉取请求、评论、审查、Release 或 Actions 日志中的凭据，任何能读到的人都可以使用，重写 Git 历史也不会把它删除。"
+  how_to_fix: "先吊销并轮换该密钥。然后在 GitHub 上编辑或删除该条目（包括其编辑历史）；删除日志或 Release 文件。"
+
+github-content.private-term:
+  title: "Git 之外公开的 denylist 词语 (GitHub)"
+  why: "所有者标记为私密的词语出现在 GitHub 随仓库一起公开的内容中。"
+  how_to_fix: "在 GitHub 上编辑或删除该条目（包括其编辑历史）；删除日志或 Release 文件。"
+
+messages:
+  github-content.area: "GitHub 上的内容：{what}"
+  github-content.deadline: "下载时间已用完"
+  github-content.search_deadline: "搜索时间已用完"
+  github-content.next_outside_api: "列表的下一页位于 api.github.com 之外，未跟随"
+  github-content.log_forbidden: "令牌无法读取 Actions 日志 (HTTP 403)：需要 `{permission}`"
+  github-content.redirect_refused: "下载被重定向到既不是 GitHub 下载主机也不是日志存储主机的地址；未跟随该重定向"
+  github-content.download_failed: "某次下载未能完成：{error}"
+  github-content.fix_retry: "重新运行该命令；如果仍然出现，请手动检查这部分内容"
+  github-content.ev_secret:
+    other: "gitleaks 规则 {rule} 在 {kind} {link} 中发现密钥：{count} 行"
+  github-content.ev_term:
+    other: "{kind} {link} 中出现私有列表中的词语：{count} 行"
+  github-content.not_searched:
+    other: "密钥搜索：有 {count} 个条目未搜索"
+  github-content.left_out_error: "因错误、时间或 API 限制而未读取：{kinds}"
+  github-content.secret_search: "密钥搜索"
+  github-content.fix_gitleaks: "运行 `repoguard doctor --install`，然后重新运行该命令"
+  github-content.text_search: "已下载的文本"
+  github-content.unread_text: "无法从临时文件夹读取某个已下载的文本"
+  github-content.left_out:
+    other: "有 {count} 个条目未读取"
+  github-content.left_out_reason: "因数量或大小限制而未读取：{kinds}"
+  github-content.fix_left_out: "提高 `--runs`（最多 1000）或 `public_releases`（最多 100），或手动检查；带 `id: github-content` 的豁免只接受因限制而未读取的内容"
+  github-content.files_not_read:
+    other: "{count} 个 Release 文件未读取：压缩或二进制文件"
+  github-content.open_files: "请打开并手动检查：{names}"
+  github-content.edit_history_area: "议题、拉取请求、评论和 Release 的编辑历史"
+  github-content.edit_history: "GitHub 可能保留已编辑条目的早期版本，本命令不读取这些版本：请手动检查编辑过的条目"
+  github-content.read: "已读取 GitHub 内容：{repository}(可见性 {visibility})；未检查仓库设置"
+  github-content.history_not_scanned: "未扫描本地仓库：`github content` 只读取 GitHub 上 Git 之外公开的内容"
+  github-content.temp_folder_failed: "无法创建临时文件夹：{error}"
+  github-content.temp_folder_left: "无法删除临时文件夹 {folder}；请手动删除"

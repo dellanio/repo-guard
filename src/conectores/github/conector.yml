@@ -215,6 +215,8 @@ rules:
     how_to_verify: "repoguard github check OWNER/REPO --public --format json (filter rule `github.inventory.*`)"
     sources: []
 messages:
+  github.area_content: "what the repository publishes outside Git"
+  github.content_command: "run `repoguard github content {repository}` to search it for secrets and private terms"
   github.invalid_target: "invalid GitHub repository `{value}`: use OWNER/REPO"
   github.not_validated_missing: "GitHub not validated: repository does not exist"
   github.not_validated_failed: "GitHub not validated: {repository} could not be read (see not_verified)"

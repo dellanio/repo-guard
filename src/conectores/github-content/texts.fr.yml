@@ -1,0 +1,48 @@
+github-content.secret:
+  title: "Secret publié hors de Git (GitHub)"
+  why: "Un identifiant dans une issue, une pull request, un commentaire, une revue, une Release ou un journal d'Actions peut être utilisé par quiconque peut le lire, et réécrire l'historique Git ne le supprime pas."
+  how_to_fix: "Révoquez et remplacez d'abord le secret. Modifiez ou supprimez ensuite l'élément sur GitHub, y compris son historique de modifications ; supprimez le journal ou le fichier de la Release."
+
+github-content.private-term:
+  title: "Terme de la denylist publié hors de Git (GitHub)"
+  why: "Un terme que le propriétaire a marqué comme privé apparaît dans un contenu que GitHub publie avec le dépôt."
+  how_to_fix: "Modifiez ou supprimez l'élément sur GitHub, y compris son historique de modifications ; supprimez le journal ou le fichier de la Release."
+
+messages:
+  github-content.area: "Contenu sur GitHub : {what}"
+  github-content.deadline: "le temps des téléchargements est écoulé"
+  github-content.search_deadline: "le temps de la recherche est écoulé"
+  github-content.next_outside_api: "la page suivante de la liste est hors d'api.github.com et n'a pas été suivie"
+  github-content.log_forbidden: "le jeton ne peut pas lire les journaux d'Actions (HTTP 403) : il lui faut `{permission}`"
+  github-content.redirect_refused: "le téléchargement a été redirigé vers un hôte qui n'est ni celui des téléchargements ni celui des journaux de GitHub ; la redirection n'a pas été suivie"
+  github-content.download_failed: "un téléchargement n'a pas pu aboutir : {error}"
+  github-content.fix_retry: "relancez la commande ; si cela se répète, vérifiez ce contenu à la main"
+  github-content.ev_secret:
+    one: "secret trouvé par la règle {rule} de gitleaks dans {kind} {link} : {count} ligne"
+    other: "secret trouvé par la règle {rule} de gitleaks dans {kind} {link} : {count} lignes"
+  github-content.ev_term:
+    one: "terme de la liste privée dans {kind} {link} : {count} ligne"
+    other: "terme de la liste privée dans {kind} {link} : {count} lignes"
+  github-content.not_searched:
+    one: "recherche de secrets : {count} élément non examiné"
+    other: "recherche de secrets : {count} éléments non examinés"
+  github-content.left_out_error: "non lus à cause d'une erreur, du temps ou de la limite de l'API : {kinds}"
+  github-content.secret_search: "recherche de secrets"
+  github-content.fix_gitleaks: "lancez `repoguard doctor --install`, puis relancez la commande"
+  github-content.text_search: "les textes téléchargés"
+  github-content.unread_text: "un texte téléchargé n'a pas pu être lu dans le dossier temporaire"
+  github-content.left_out:
+    one: "{count} élément laissé de côté"
+    other: "{count} éléments laissés de côté"
+  github-content.left_out_reason: "laissés de côté par une limite : {kinds}"
+  github-content.fix_left_out: "augmentez `--runs` (jusqu'à 1000) ou `public_releases` (jusqu'à 100), ou vérifiez-les à la main ; un waiver avec `id: github-content` accepte ce qu'une limite a laissé de côté"
+  github-content.files_not_read:
+    one: "{count} fichier de Release non lu : compressé ou binaire"
+    other: "{count} fichiers de Release non lus : compressés ou binaires"
+  github-content.open_files: "ouvrez-les et vérifiez-les à la main : {names}"
+  github-content.edit_history_area: "historique de modifications des issues, pull requests, commentaires et Releases"
+  github-content.edit_history: "GitHub peut conserver les versions antérieures d'un élément modifié, que cette commande ne lit pas : vérifiez à la main les éléments modifiés"
+  github-content.read: "Contenu GitHub lu : {repository} (visibilité {visibility}) ; les paramètres du dépôt n'ont pas été vérifiés"
+  github-content.history_not_scanned: "dépôt local non analysé : `github content` ne lit que ce que GitHub publie hors de Git"
+  github-content.temp_folder_failed: "impossible de créer le dossier temporaire : {error}"
+  github-content.temp_folder_left: "le dossier temporaire {folder} n'a pas pu être supprimé ; supprimez-le à la main"

@@ -10,13 +10,19 @@ mod comum;
 
 use base64::Engine as _;
 use comum::android as a;
+use comum::conteudo as c;
 use comum::documentos as d;
 use comum::midia as m;
+use repoguard::area_temporaria::DonoDaArea;
 use repoguard::conectores::actions::workflow;
 use repoguard::conectores::android_artifact::{artefato, axml, der, manifesto, proto, versao};
 use repoguard::conectores::android_build::gradle;
 use repoguard::conectores::cadeia;
+use repoguard::conectores::conteudo_github::coleta::{Limites, coletar};
 use repoguard::conectores::dependencies::ecossistemas;
+use repoguard::conectores::github::alvo::Alvo as Alvo_;
+use repoguard::conectores::github::api::Api;
+use repoguard::conectores::github::http::{Resposta, Token};
 use repoguard::conectores::licenses::dependencias;
 use repoguard::conectores::metadados::formatos;
 use repoguard::conectores::{
@@ -912,6 +918,76 @@ fn grupo_artefato() -> Vec<Alvo> {
     ]
 }
 
+// ---- github content: o que estranhos escreveram --------------------------------------------------
+
+/// Coleta um repositório falso preparado por `com` e devolve quantas partes foram gravadas.
+fn coletar_conteudo(com: impl FnOnce(c::Falso) -> c::Falso) -> usize {
+    let cliente = com(c::Falso::vazio());
+    let token = Token::novo(c::TOKEN_FALSO);
+    let api = Api::new(&cliente, token.as_ref());
+    let dono = DonoDaArea::criar_com_prefixo(".repoguard-robustez-").unwrap();
+    let limites = Limites {
+        prazo: Instant::now() + TETO,
+        por_arquivo: MAXIMO as u64,
+        total: 1 << 20,
+        runs: 5,
+        releases: 5,
+    };
+    let alvo = Alvo_::ler("dono/repo").unwrap();
+    let col = coletar(&api, &alvo, &dono.area(), &limites);
+    col.itens.iter().map(|i| i.partes.len()).sum()
+}
+
+fn resposta(corpo: &[u8]) -> Resposta {
+    Resposta {
+        status: 200,
+        corpo: String::from_utf8_lossy(corpo).into_owned(),
+        ..Default::default()
+    }
+}
+
+fn grupo_conteudo() -> Vec<Alvo> {
+    let issues = serde_json::json!([c::issue(1, "t", "corpo\u{1b}[31m", true)]).to_string();
+    let releases = serde_json::json!([c::release(
+        1,
+        "v1",
+        "r",
+        serde_json::json!([c::arquivo(9, "a.txt", 9)])
+    )])
+    .to_string();
+    let log: &[u8] = b"\xef\xbb\xbf2026 \x1b[31mlinha\x1b[0m\r\nfim\n";
+    let utf16: Vec<u8> = std::iter::once(0xfeffu16)
+        .chain("linha um\nlinha dois\n".encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let arquivo = |b: &[u8]| {
+        let b = b.to_vec();
+        coletar_conteudo(move |f| {
+            f.com(
+                c::RELEASES,
+                200,
+                serde_json::json!([c::release(
+                    1,
+                    "v1",
+                    "",
+                    serde_json::json!([c::arquivo(9, "a.txt", 9)])
+                )]),
+            )
+            .baixa(&c::asset(9), b)
+        })
+    };
+    vec![
+        alvo("lista de issues", issues, |b| {
+            coletar_conteudo(|f| f.com_resposta(c::ISSUES, resposta(b)))
+        }),
+        alvo("lista de releases", releases, |b| {
+            coletar_conteudo(|f| f.com_resposta(c::RELEASES, resposta(b)))
+        }),
+        alvo("arquivo de texto", log, arquivo),
+        alvo("arquivo em UTF-16", utf16, arquivo),
+    ]
+}
+
 // ---- testes ------------------------------------------------------------------------------------
 
 macro_rules! grupos {
@@ -950,4 +1026,5 @@ grupos!(
     texto_e_utf16 => grupo_texto,
     artefato => grupo_artefato,
     cadeia_de_suprimentos => grupo_cadeia,
+    conteudo_do_github => grupo_conteudo,
 );

@@ -80,7 +80,7 @@ output is a verdict, a list of findings with levels, and an explicit list of wha
    never called by repo-guard. (Two bundled tools may call it themselves; they are confined to a copy of the
    working tree, see section 11.)
 4. **Nothing leaves the machine by default.** `scan` is offline. The only network use is on explicit commands:
-   `github check` (and `scan --github`), `artifact check --github`, and `doctor --install` / `--update-db`.
+   `github check` (and `scan --github`), `github content`, `artifact check --github`, and `doctor --install` / `--update-db`.
 5. **The target cannot weaken the scan.** Files that configure scanners (`.gitleaks.toml`, `.gitleaksignore`,
    `.semgrepignore`, `.safe-anything-ignore`, `osv-scanner.toml`, `zizmor.yml`, `actionlint.yml`) are never
    handed to the tools, and each withheld file is listed in the coverage. Inline suppression is turned off
@@ -203,7 +203,7 @@ The connectors implemented in 1.x are listed below.
 | Universal, publication | `personal-data`, `metadata`, `authors`, `licenses`, `privacy` |
 | Universal, administrative | `ai-traces`, `hygiene`, `waivers` |
 | Android | `android-manifest`, `android-build`, `android-webview`, `android-pipeline`, `android-artifact` |
-| GitHub | `github` (repository settings through the REST API) |
+| GitHub | `github` (repository settings through the REST API), `github-content` (what is published outside Git) |
 
 Several connectors are written in Rust with no external tool: `forbidden-files`, `personal-data`, `metadata`,
 `authors`, `licenses`, `privacy`, `ai-traces`, `hidden-text`, `supply-chain`, `hygiene`, `loose-suppressions`,
@@ -355,6 +355,11 @@ catalog and `repoguard explain <rule>` prints the full text of any rule, with it
   missing permission. A repository that is not given, or that does not exist, ends the report with a note and
   does not change the verdict. The token comes from `GH_TOKEN`, `GITHUB_TOKEN` or `gh auth token`, is only used
   to read (listing collaborators needs push access) and never appears in logs or reports.
+- **GitHub content** (`github content`) downloads what the repository publishes outside Git to a temporary
+  folder, runs Gitleaks and the private-list search over it, and deletes it. Evidence is the kind of item, its
+  link and the kind of secret, never the value, the term or the text. Log downloads follow one redirect, only
+  to GitHub's log storage host and without the token. Whatever a limit, the time or an error leaves out is
+  `not_verified`, in every profile.
 
 When a value that the connector needs comes from outside the repository (`${VAR}`, `process.env`, an include
 outside the root, a secret manager), that single item is never `ok`: it becomes a `manual_review` entry with
@@ -504,8 +509,10 @@ The README lists limitations per connector; the ones that shape the design are:
 - **Licenses.** Dependency licenses are read from npm and Composer lockfiles and, for Gradle, Maven (direct
   dependencies only) and Cargo, from the local caches of the package managers, so they depend on what the
   machine has cached.
-- **GitHub.** Only `api.github.com` is supported (not GitHub Enterprise Server); the content of issues,
-  comments and Actions logs is not scanned.
+- **GitHub.** Only `api.github.com` is supported (not GitHub Enterprise Server). `github check` and `scan` do
+  not read the content of issues, comments or Actions logs; `github content` does, but not Discussions, the
+  wiki, Projects, workflow artifacts, job summaries and annotations, edit history, deleted items, the inside
+  of compressed files or images.
 - **Artifacts.** `.apk` and `.aab` only. An AAB signature is never verified cryptographically.
 - **Metadata** covers PNG, JPEG, WebP, HEIC, AVIF, MP4, MOV, M4V, M4A, PDF, OOXML, OpenDocument and Jupyter
   notebooks. Old binary Office files, SVG, GIF, TIFF, documents embedded in documents and most timed metadata
@@ -527,7 +534,6 @@ Directions, in no committed order and without dates:
 - Containers and infrastructure as code, Firebase rules and SBOM-related checks.
 - Further repository checks: code of conduct, issue and PR templates, `CODEOWNERS`, repository metadata,
   Release notes and provenance checks, CodeQL, OpenSSF Scorecard.
-- Scanning the content of Actions logs, issues and comments in public mode.
 - Translations of the rule texts by the community.
 
 Compiling third-party tools and hosting them in repo-guard's own Releases, applying GitHub configuration, and

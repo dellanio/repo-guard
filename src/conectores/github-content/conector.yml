@@ -1,0 +1,63 @@
+id: github-content
+kind: core
+category: security
+status: active
+rules:
+  - id: github-content.secret
+    level: critical
+    public_only: false
+    title: "Secret published outside Git (GitHub)"
+    why: "A credential in an issue, pull request, comment, review, Release or Actions log can be used by anyone who can read it, and rewriting the Git history does not remove it."
+    how_to_fix: "Revoke and rotate the secret first. Then edit or delete the item on GitHub, including its edit history; delete the log or the Release file."
+    how_to_verify: "repoguard github content OWNER/REPO --format json (filter rule `github-content.secret`)"
+    sources:
+      - "https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository"
+      - "https://docs.github.com/en/code-security/secret-scanning/introduction/about-secret-scanning"
+      - "https://cwe.mitre.org/data/definitions/798.html"
+  - id: github-content.private-term
+    level: high
+    category: publication
+    public_only: false
+    title: "Denylist term published outside Git (GitHub)"
+    why: "A term the owner marked as private appears in content that GitHub publishes with the repository."
+    how_to_fix: "Edit or delete the item on GitHub, including its edit history; delete the log or the Release file."
+    how_to_verify: "repoguard github content OWNER/REPO --format json (filter rule `github-content.private-term`)"
+    sources: []
+messages:
+  github-content.area: "GitHub content: {what}"
+  github-content.deadline: "the time for downloads ran out"
+  github-content.search_deadline: "the time for the search ran out"
+  github-content.next_outside_api: "the next page of the list is outside api.github.com and was not followed"
+  github-content.log_forbidden: "the token cannot read Actions logs (HTTP 403): it needs `{permission}`"
+  github-content.redirect_refused: "the download was redirected to a host that is not GitHub's download or log storage; the redirect was not followed"
+  github-content.download_failed: "a download could not be completed: {error}"
+  github-content.fix_retry: "run the command again; if it repeats, check that content by hand"
+  github-content.ev_secret:
+    one: "secret found by gitleaks rule {rule} in {kind} {link}: {count} line"
+    other: "secret found by gitleaks rule {rule} in {kind} {link}: {count} lines"
+  github-content.ev_term:
+    one: "term of the private list in {kind} {link}: {count} line"
+    other: "term of the private list in {kind} {link}: {count} lines"
+  github-content.not_searched:
+    one: "secret search: {count} item not searched"
+    other: "secret search: {count} items not searched"
+  github-content.left_out_error: "not read because of an error, the time or the API limit: {kinds}"
+  github-content.secret_search: "secret search"
+  github-content.fix_gitleaks: "run `repoguard doctor --install`, then run the command again"
+  github-content.text_search: "the downloaded texts"
+  github-content.unread_text: "a downloaded text could not be read from the temporary folder"
+  github-content.left_out:
+    one: "{count} item left out"
+    other: "{count} items left out"
+  github-content.left_out_reason: "left out by a limit: {kinds}"
+  github-content.fix_left_out: "raise `--runs` (up to 1000) or `public_releases` (up to 100), or check them by hand; a waiver with `id: github-content` accepts what a limit left out"
+  github-content.files_not_read:
+    one: "{count} Release file not read: compressed or binary"
+    other: "{count} Release files not read: compressed or binary"
+  github-content.open_files: "open and check by hand: {names}"
+  github-content.edit_history_area: "edit history of issues, pull requests, comments and Releases"
+  github-content.edit_history: "GitHub may keep earlier versions of an edited item, which this command does not read: check edited items by hand"
+  github-content.read: "GitHub content read: {repository} (visibility {visibility}); repository settings were not checked"
+  github-content.history_not_scanned: "local repository not scanned: `github content` reads only what GitHub publishes outside Git"
+  github-content.temp_folder_failed: "could not create the temporary folder: {error}"
+  github-content.temp_folder_left: "the temporary folder {folder} could not be deleted; delete it by hand"

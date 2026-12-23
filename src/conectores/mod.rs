@@ -35,6 +35,10 @@ pub mod android_webview;
 mod arquivos_proibidos;
 #[path = "authors/mod.rs"]
 mod autores;
+/// Dono de núcleo (`kind: core`): o que o repositório publica fora do Git, lido só pelo comando
+/// `github content`.
+#[path = "github-content/mod.rs"]
+pub mod conteudo_github;
 /// Público para os testes dos detectores puros de dados pessoais.
 #[path = "personal-data/mod.rs"]
 pub mod dados_pessoais;

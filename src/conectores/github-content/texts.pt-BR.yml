@@ -1,0 +1,48 @@
+github-content.secret:
+  title: "Segredo publicado fora do Git (GitHub)"
+  why: "Uma credencial numa issue, num pull request, comentário, revisão, Release ou log de Actions pode ser usada por quem puder ler, e reescrever o histórico do Git não a remove."
+  how_to_fix: "Revogue e troque o segredo primeiro. Depois edite ou apague o item no GitHub, inclusive o histórico de edições; apague o log ou o arquivo do Release."
+
+github-content.private-term:
+  title: "Termo da denylist publicado fora do Git (GitHub)"
+  why: "Um termo que o dono marcou como privado aparece em conteúdo que o GitHub publica com o repositório."
+  how_to_fix: "Edite ou apague o item no GitHub, inclusive o histórico de edições; apague o log ou o arquivo do Release."
+
+messages:
+  github-content.area: "Conteúdo no GitHub: {what}"
+  github-content.deadline: "o tempo dos downloads acabou"
+  github-content.search_deadline: "o tempo da busca acabou"
+  github-content.next_outside_api: "a próxima página da lista está fora de api.github.com e não foi seguida"
+  github-content.log_forbidden: "o token não pode ler os logs do Actions (HTTP 403): precisa de `{permission}`"
+  github-content.redirect_refused: "o download foi redirecionado para um host que não é o de download nem o de logs do GitHub; o redirecionamento não foi seguido"
+  github-content.download_failed: "um download não pôde ser concluído: {error}"
+  github-content.fix_retry: "rode o comando de novo; se repetir, confira esse conteúdo à mão"
+  github-content.ev_secret:
+    one: "segredo achado pela regra {rule} do gitleaks em {kind} {link}: {count} linha"
+    other: "segredo achado pela regra {rule} do gitleaks em {kind} {link}: {count} linhas"
+  github-content.ev_term:
+    one: "termo da lista privada em {kind} {link}: {count} linha"
+    other: "termo da lista privada em {kind} {link}: {count} linhas"
+  github-content.not_searched:
+    one: "busca de segredos: {count} item não buscado"
+    other: "busca de segredos: {count} itens não buscados"
+  github-content.left_out_error: "não lidos por um erro, pelo tempo ou pelo limite da API: {kinds}"
+  github-content.secret_search: "busca de segredos"
+  github-content.fix_gitleaks: "rode `repoguard doctor --install` e depois o comando de novo"
+  github-content.text_search: "os textos baixados"
+  github-content.unread_text: "um texto baixado não pôde ser lido da pasta temporária"
+  github-content.left_out:
+    one: "{count} item ficou de fora"
+    other: "{count} itens ficaram de fora"
+  github-content.left_out_reason: "deixados de fora por um limite: {kinds}"
+  github-content.fix_left_out: "aumente `--runs` (até 1000) ou `public_releases` (até 100), ou confira à mão; um waiver com `id: github-content` aceita o que um limite deixou de fora"
+  github-content.files_not_read:
+    one: "{count} arquivo de Release não lido: compactado ou binário"
+    other: "{count} arquivos de Release não lidos: compactados ou binários"
+  github-content.open_files: "abra e confira à mão: {names}"
+  github-content.edit_history_area: "histórico de edições de issues, pull requests, comentários e Releases"
+  github-content.edit_history: "o GitHub pode guardar versões anteriores de um item editado, que este comando não lê: confira à mão os itens editados"
+  github-content.read: "Conteúdo do GitHub lido: {repository} (visibilidade {visibility}); as configurações do repositório não foram conferidas"
+  github-content.history_not_scanned: "repositório local não varrido: o `github content` lê só o que o GitHub publica fora do Git"
+  github-content.temp_folder_failed: "não foi possível criar a pasta temporária: {error}"
+  github-content.temp_folder_left: "a pasta temporária {folder} não pôde ser apagada; apague à mão"

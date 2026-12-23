@@ -116,6 +116,8 @@ github.inventory.*:
   how_to_fix: "审查该清单，并在发布前删除或归档不应公开的内容。"
 
 messages:
+  github.area_content: "仓库在 Git 之外公开的内容"
+  github.content_command: "运行 `repoguard github content {repository}` 在其中搜索密钥和私有词语"
   github.invalid_target: "无效的 GitHub 仓库 `{value}`：请使用 OWNER/REPO"
   github.not_validated_missing: "未验证 GitHub：仓库不存在"
   github.not_validated_failed: "未验证 GitHub：无法读取 {repository}(见 not_verified)"

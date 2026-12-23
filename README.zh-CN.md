@@ -14,7 +14,7 @@
 [![Binary](https://img.shields.io/badge/Binary-Single%20executable-success.svg?style=flat)](#-下载与快速开始)
 [![Scan](https://img.shields.io/badge/Scan-100%25%20offline-blue.svg?style=flat)](#-安全与隐私模型)
 [![License](https://img.shields.io/badge/License-Apache--2.0-green.svg?style=flat)](LICENSE)
-[![Checks](https://img.shields.io/badge/Checks-129%20rules%20%C2%B7%2024%20connectors-6f42c1.svg?style=flat)](#概览)
+[![Checks](https://img.shields.io/badge/Checks-131%20rules%20%C2%B7%2025%20connectors-6f42c1.svg?style=flat)](#概览)
 
 *在推送之前、仓库公开之前或在 CI 中运行它。repo-guard 只读取仓库，从不运行仓库中的任何内容，并告诉你是否可以安全发布。*
 
@@ -45,7 +45,7 @@
 
 **repo-guard**（`repoguard`）是一个单文件命令行程序，它对仓库运行一组检查，并回答一个问题：**这个仓库可以发布吗？**
 
-repo-guard 提供 **24 个连接器和 129 条规则**，通过三个命令使用：`repoguard scan`（仓库本身，离线）、`repoguard github check`（GitHub 上的仓库设置）和 `repoguard artifact check`（已发布的 APK 和 AAB 文件）。
+repo-guard 提供 **25 个连接器和 131 条规则**，通过四个命令使用：`repoguard scan`（仓库本身，离线）、`repoguard github check`（GitHub 上的仓库设置）、`repoguard github content`（仓库在 Git 之外公开的内容）和 `repoguard artifact check`（已发布的 APK 和 AAB 文件）。
 
 1. **检查 Git 保存的一切内容：** 当前工作树、历史中的每一次提交以及 Git Notes。
 2. **运行原生检查和固定版本的外部扫描器**（Gitleaks、Opengrep、Safe Anything、zizmor、actionlint 和 OSV-Scanner），每个都相互隔离、离线运行并有时间限制。
@@ -179,9 +179,10 @@ repoguard 1.0.0 — 档位 standard，可见性：私有
 | [`android-webview`](#android-manifestandroid-buildandroid-webview-和-android-pipelineandroid-源码无外部工具) | 文件访问、JavaScript 桥、调试、薄弱的 CSP | 原生 | 检测到 Android 技术栈 | 5 |
 | [`android-pipeline`](#android-manifestandroid-buildandroid-webview-和-android-pipelineandroid-源码无外部工具) | 用 debug 任务构建或回退到 debug 的发布 | 原生 | 检测到 Android 技术栈 | 2 |
 | [`github`](#githubgithub-仓库设置github-rest-api) | 分支保护、密钥扫描、Dependabot、Actions 令牌、规则集、code scanning、部署密钥、webhook、清单 | 原生（GitHub REST API） | `github check`、`scan --github` | 23 |
+| [`github-content`](#github-contentgit-之外公开的内容) | Git 之外公开的内容：议题、拉取请求、评论、审查、Release 和 Actions 日志 | 原生（GitHub REST API）+ Gitleaks 8.30.1 | `github content` | 2 |
 | [`android-artifact`](#android-artifact已发布的-apk-和-aab无外部工具apksigner-可选) | 已发布的 APK 和 AAB 中的调试证书、debuggable 标志和薄弱的签名 | 原生（`apksigner` 可选） | `artifact check`、`scan --github` | 6 |
 
-**合计：24 个连接器，129 条规则。**
+**合计：25 个连接器，131 条规则。**
 
 `actions.zizmor.*`、`patterns.*` 和 `dependencies.cve` 是规则族：具体的规则 id 来自外部工具（zizmor、Safe Anything、OSV-Scanner），因此上面的数量把每个规则族只算一次。`github.inventory.*` 也是一个规则族。
 
@@ -486,7 +487,7 @@ allowed_git_emails:
 
 #### `github`：GitHub 仓库设置（GitHub REST API）
 
-只有在你指定仓库时才运行：`repoguard github check OWNER/REPO` 或 `repoguard scan --github OWNER/REPO`（`.repoguard.yml` 中的 `github.repo` 只是 `github check` 的默认目标）。它读取默认分支的经典保护及其生效的 rulesets、`security_and_analysis`（包括非提供商模式和有效性检查）、Dependabot 警报、Actions 令牌的默认权限、fork pull request 的审批策略、self-hosted runner、`v*` 发布标签的 rulesets Immutable Releases、部署密钥、仓库 webhook、是否要求将 actions 固定到 SHA，以及有写入权限的外部协作者。在公开报告中，它还会检查默认分支上的 code scanning。使用 `--public` 时，它还会列出发布前清单；当 GitHub 仍显示仓库为私有时，会查找会随仓库一同公开的 issue、已关闭的 pull request、评论和旧的 Actions 运行记录。
+只有在你指定仓库时才运行：`repoguard github check OWNER/REPO` 或 `repoguard scan --github OWNER/REPO`（`.repoguard.yml` 中的 `github.repo` 只是 `github check` 和 `github content` 的默认目标）。它读取默认分支的经典保护及其生效的 rulesets、`security_and_analysis`（包括非提供商模式和有效性检查）、Dependabot 警报、Actions 令牌的默认权限、fork pull request 的审批策略、self-hosted runner、`v*` 发布标签的 rulesets Immutable Releases、部署密钥、仓库 webhook、是否要求将 actions 固定到 SHA，以及有写入权限的外部协作者。在公开报告中，它还会检查默认分支上的 code scanning。使用 `--public` 时，它还会列出发布前清单；当 GitHub 仍显示仓库为私有时，会查找会随仓库一同公开的 issue、已关闭的 pull request、评论和旧的 Actions 运行记录。在公开报告中，当存在 Actions 运行、议题、拉取请求或评论时，它还会在 `manual_review` 中提醒运行 `repoguard github content`；该提醒不改变结论。
 
 - **令牌：** 依次为 `GH_TOKEN`、`GITHUB_TOKEN`、`gh auth token` 的输出（`gh` 二进制在时间限制内运行，不经过 shell）。大多数检查（经典保护、Dependabot 警报、Actions 权限与 SHA 固定、fork 审批、runner、Immutable Releases、`security_and_analysis`、code scanning 默认设置和部署密钥）需要 `Administration: read`（fine-grained 令牌）、`repo` 范围（经典令牌）或管理员权限。code scanning 分析需要 `Code scanning alerts: read`，webhook 需要 `Webhooks: read`（经典令牌：`repo`），协作者列表需要对仓库的写入权限（fine-grained 令牌：`Metadata: read`；经典令牌：`repo` 和 `read:org`）；组织仓库还要求令牌的用户是组织成员。rulesets、仓库的编程语言、issue、pull request 和 Actions 运行记录用读取权限即可。令牌绝不会出现在日志、错误或报告中。
 - **没有令牌或没有权限：** 每个无法读取的设置都会成为部分 `not_verified`，并写明缺少的权限，绝不会是 `ok`。在 `production` 下它影响结论，在 `--public` 下影响 `can_publish`；在 `standard` 下，只有完全无法读取的仓库才会让结论变为 `not_verified`。
@@ -525,6 +526,24 @@ allowed_git_emails:
 | `github.human-review` | ⚪ | 合并前不要求人工审查。 |
 | `github.outside-collaborators` | ⚪ | 有多少外部协作者可以写入。 |
 | `github.inventory.*` | ⚪ 🌐 | 发布前清单：`actions-runs`、`issues`、`pull-requests`、`comments`、`wiki` 和 `pages`（只列出存在的内容）。 |
+
+#### `github-content`：Git 之外公开的内容
+
+通过 `repoguard github content OWNER/REPO` 运行（`.repoguard.yml` 中的 `github.repo` 是默认目标）。它把仓库在 Git 之外公开的内容下载到临时文件夹，用 Gitleaks 搜索密钥并搜索私有列表中的词语，然后删除该文件夹。发现项给出条目类型、链接、密钥类型和行数，绝不给出密钥值、词语或正文。
+
+- **读取的内容：** 议题和拉取请求（标题和正文）及其评论、审查评论、审查和提交评论，Release（名称、正文、标签、附件名称和标注，以及文本附件的内容），以及最新的 Actions 运行的作业日志。
+- **不读取的内容：** Discussions、wiki、Projects、工作流构件、作业摘要和注解、编辑历史、已删除的条目、标签（labels）、里程碑、运行标题、作业名称、分支名称、压缩文件内部和图片。压缩和二进制的 Release 文件合并计入一个 `manual_review` 条目，最多列出其中 20 个（名称或 id，以及大小）；由于这些文件未被读取，安全摘要此时最多为 `safe_with_remarks`，仅此一项时退出码仍为 `0`。
+- **令牌：** 来源与 `github check` 相同，只发送到 `api.github.com`；日志下载会重定向到 GitHub 的日志存储主机，不带令牌。细粒度令牌需要 `Metadata: read`、`Issues: read`、`Pull requests: read`、`Contents: read` 和 `Actions: read`；经典令牌读公开仓库不需要任何权限范围，读私有仓库需要 `repo`。只有能写入仓库的令牌才能看到草稿 Release。没有令牌时，GitHub 每小时只允许 60 次请求，且不提供日志。
+- **请求数和时间：** 仓库本身一次，每个列表每 100 个条目一次，每个拉取请求一次（审查），每次 Actions 运行一次（作业），每个作业一次（日志），每个 Release 文件一次。下载在 8 分钟后停止，整个检查在 10 分钟后停止。
+- **限制：** 每个列表最多 100 页，`--runs` 次运行（默认 50），`public_releases` 个 Release（默认 20，最多 100），每个日志或 Release 文件 100 MB，每次执行共 1 GiB。未读取的内容为 `not_verified`，绝不为 `ok`，并在所有配置档中计入结论。因限制而未读取的内容在一个条目中按类型计数（未查看的运行记为 `actions-run`，日志记为 `actions-log`），在页数上限处被截断的列表另有自己的条目。带 `id: github-content` 和 `scope: repository` 的豁免只接受这两类。它不接受因时间、API 速率限制或错误而未读取的内容、无法读取或被拒绝的列表、无法搜索的文本，也不接受缺少 Gitleaks 或私有列表。因此，运行次数超过 `--runs` 的仓库会以 `2` 退出，直到调高该值或添加豁免。
+- **分批搜索：** Gitleaks 分批扫描下载的文本。某一批失败（例如匹配过多）时，会报告为未搜索密钥的条目，其他批次的结果照常有效。私有词语搜索在 Gitleaks 之前运行，最多 3 分钟，且最多占剩余时间的一半；任一搜索未能及时覆盖的内容为 `not_verified`。
+- **缺少工具或列表：** 没有 Gitleaks 时，密钥搜索为 `not_verified`。没有私有列表时，公开仓库在发布方面为 `not_verified`，私有仓库则在 `manual_review` 中得到一个条目。
+- **豁免：** `file:` 填写发现项中显示的位置，例如 `issues/12#issuecomment-34`，只覆盖该条目。
+
+| 规则 | 严重级别 | 目的 |
+|---|:---:|---|
+| `github-content.secret` | 🔴 | 议题、拉取请求、评论、审查、Release 或 Actions 日志中的密钥。 |
+| `github-content.private-term` | 🟠 | 这些内容中出现私有列表中的词语。 |
 
 #### `android-artifact`：已发布的 APK 和 AAB（无外部工具；`apksigner` 可选）
 
@@ -718,6 +737,10 @@ repoguard explain secrets.secret-in-history
 repoguard github check OWNER/REPO
 repoguard github check OWNER/REPO --public
 
+# 在议题、拉取请求、评论、审查、Release 和 Actions 日志中搜索密钥和私有词语
+repoguard github content OWNER/REPO
+repoguard github content OWNER/REPO --runs 200
+
 # 在同一份报告中扫描并验证 GitHub（scan 联网的唯一方式）
 repoguard scan --public --github OWNER/REPO
 
@@ -759,6 +782,10 @@ repoguard doctor --update-db
 ### `github check` 选项
 
 `repoguard github check [OWNER/REPO]` 接受 `--path <文件夹>`（读取 `.repoguard.yml` 的位置，默认 `.`）、`--public` · `--private`、`--profile`、`--format`、`--out` 和 `--fail-on`，与 `scan` 相同。其报告格式相同，本地覆盖范围为空（`"history": "not_scanned"`）。
+
+### `github content` 选项
+
+`repoguard github content [OWNER/REPO]` 接受 `github check` 的全部选项，另有 `--runs <N>`：读取最新的多少次 Actions 运行的日志（默认 50，范围 0 到 1000）。
 
 ### `artifact check` 选项
 
@@ -855,13 +882,14 @@ cargo test --locked
 
 ## ⚠️ 限制
 
-- 目前所有连接器都会运行。`github` 只在使用 `github check` 或 `scan --github` 时运行，`android-artifact` 只在使用 `artifact check` 或 `scan --github` 时运行。
+- 目前所有连接器都会运行。`github` 只在使用 `github check` 或 `scan --github` 时运行，`github-content` 只在使用 `github content` 时运行，`android-artifact` 只在使用 `artifact check` 或 `scan --github` 时运行。
 - Android 源码连接器是启发式的。`android-webview` 看不到写成提前返回（`if (!BuildConfig.DEBUG) return`）或否定判断的 `else` 分支的保护，因此会把它们报告为未受保护；它只在同一文件或同一目录中查找桥接类；完全没有 CSP 的 HTML 不算问题。`android-build` 不会跟踪通过变量、`ext` 块或 convention plugin 传递的值（它们会成为 `not_verified`），看不到像 `android.buildTypes.release.minifyEnabled = false` 这样的单行设置，也不读取 `gradle.properties`。`android-manifest` 读取的是源清单而不是合并后的清单：看不到构建时从库合并进来的清单，`release` 清单用 `tools:replace` 覆盖 `main` 的属性也不会消除 `main` 上的问题。因只监听系统广播而被豁免的 receiver 仍会收到其他应用发来的显式 `Intent`，因此其 `onReceive` 必须检查 action；该连接器不会读取代码来确认这一点。`android-pipeline` 只读取 GitHub Actions，不跟进可复用工作流或脚本。
 - 在应用代码中，`secure-defaults` 只能看到写在代码里的 TLS 设置。程序运行时才读取的值（环境变量、配置文件）不会被检查。这包括从环境变量读取的密钥交换组列表。
 - `secure-defaults` 不会跟随对本身不是候选文件的相对 `include`（例如 nginx 中的 `include snippets/tls.inc;`）。对仓库之外文件的 `include` 同样不会被跟随：它会列在 `coverage.excluded`（覆盖范围之外）下，不影响结论。
 - `secrets` 扫描的是范围的扁平化临时副本，因此 Gitleaks 默认的文件夹排除规则（如 `node_modules/` 和 `vendor/`）不会生效。这只会增加发现。Gitleaks 还会按文件名和开头字节跳过文件（`package-lock.json`、`*.svg`、`*.pdf`、`gradlew`、`*.gz` 等）：这些文本会以中性名称或在中性首行之后交给它，因此会被扫描；对 PDF 或压缩文件而言，扫描的是原始字节，而不是其内部压缩的内容。这类内容以及 UTF-32 文本也会在覆盖范围中列为可能未扫描。有两类内容不会被扫描，并列在覆盖范围中：`go.sum`、`go.work.sum` 和 `verification-metadata.xml`（其中的校验和会被 Gitleaks 当作密钥上报），以及二进制内容（前 8 KiB 中含 NUL 字节），Gitleaks 可能不会扫描它。超过 5,000,000 字节的文件会被跳过，并连同原因列在覆盖范围中。超过 100,000 字节的内容会分成相互重叠 16 KiB 的若干部分交给 Gitleaks，避免密钥丢失在它的读取块之间；二进制内容（前 8 KiB 中含 NUL 字节）仍整体传递，因此位于其两个读取块之间的密钥可能无法发现。长于 16 KiB（无论是否经过编码）且跨两个部分的密钥也可能无法发现；私钥若起始于切分点之前最多 64 KiB 且能放入一个部分，则保持完整。当切分点落在一行中间时，整个内容也会完整地交给它一次，因此切分不会丢失 Gitleaks 在未切分内容中能发现的东西。
 - 检测到但没有专属连接器的技术栈，评估结果为部分评估。
-- `github` 只与 `api.github.com` 通信（不支持 GitHub Enterprise Server），并且不跟随重定向，因此重命名的仓库需要使用新名称。Dependabot 警报和 Immutable Releases 端点返回的 404 只有在令牌拥有仓库管理员权限时才算“已关闭”；否则记为 `not_verified` 或 `manual_review` 项。组织共享的 runner 不会出现在仓库端点中，会归入 `manual_review`。列表最多读取 10 页和 20 个标签 ruleset。不读取组织的 webhook 和组织的 secrets。CodeQL 对工作流文件的分析不算作一种语言。没有默认设置时，没有推送的仓库需要定时分析才能保持在 90 天之内，已归档的仓库也不例外。待接受的邀请不计为协作者；对 code scanning 而言，任意工具的分析都算数，无论它覆盖了什么。不扫描 issue、评论和 Actions 日志的内容。
+- `github` 只与 `api.github.com` 通信（不支持 GitHub Enterprise Server），并且不跟随重定向，因此重命名的仓库需要使用新名称。Dependabot 警报和 Immutable Releases 端点返回的 404 只有在令牌拥有仓库管理员权限时才算“已关闭”；否则记为 `not_verified` 或 `manual_review` 项。组织共享的 runner 不会出现在仓库端点中，会归入 `manual_review`。列表最多读取 10 页和 20 个标签 ruleset。不读取组织的 webhook 和组织的 secrets。CodeQL 对工作流文件的分析不算作一种语言。没有默认设置时，没有推送的仓库需要定时分析才能保持在 90 天之内，已归档的仓库也不例外。待接受的邀请不计为协作者；对 code scanning 而言，任意工具的分析都算数，无论它覆盖了什么。`github check` 不扫描议题、评论和 Actions 日志的内容：那是 `github content` 的工作。
+- `github content` 不读取 Discussions、wiki、Projects、工作流构件、作业摘要和注解、编辑历史、已删除的条目、标签（labels）、里程碑、运行标题、作业名称、分支名称、压缩文件内部和图片；没有令牌时每小时限 60 次请求，且不读取日志。文本按与 `secrets` 相同的方式切分成若干部分交给 Gitleaks：长于 16 KiB（无论是否经过编码）且跨两个部分的密钥可能无法发现；私钥若起始于切分点之前最多 64 KiB 且能放入一个部分，则保持完整。当切分点落在一行中间时，整个内容也会完整地交给它一次，因此切分不会丢失 Gitleaks 在未切分内容中能发现的东西；仅限不超过 5,000,000 字节的内容，因为 Gitleaks 会跳过更大的文件。充斥密钥的文本可能耗尽搜索时间；其余内容将报告为未搜索。紧接在损坏的终端转义序列之后的密钥或私有词条可能丢失首字母而被漏掉。
 - `android-artifact` 只读取 `.apk` 和 `.aab`（不读取 `.apks`、`.xapk` 或 v4 签名文件），不运行 MobSF，目前也没有针对导出组件的规则。AAB 的签名从不进行密码学验证。当清单以资源引用的形式给出 `debuggable` 或 `allowBackup` 时，不解析其值，该项为部分 `not_verified`；缺少 `allowBackup` 时按开启处理，与平台一致。
 - 仅存在于历史中的内容（大型二进制文件、云客户端配置）暂不评估，会显示在 `manual_review` 中。
 - `sast`、`patterns`、`actions` 以及 `secure-defaults` 的代码部分只查看工作树（已跟踪的文件，以及 Git 没有忽略的未跟踪文件），不查看历史。`secrets`、`forbidden-files`、`personal-data`、`authors`、`ai-traces` 和 `metadata` 会查看历史。

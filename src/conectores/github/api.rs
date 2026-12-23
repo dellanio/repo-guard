@@ -1,8 +1,11 @@
 //! GET na REST API do GitHub sobre um `ClienteHttp`: classificação do status, JSON, paginação pelo
 //! cabeçalho `Link` (com teto e só dentro de `api.github.com`) e contagem por `rel="last"`.
 
-use super::http::{BASE_API, ClienteHttp, ErroHttp, Token};
+use super::http::{BASE_API, ClienteHttp, ErroDownload, ErroHttp, Token};
 use serde_json::Value;
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 /// Teto de páginas lidas numa lista.
 pub const MAX_PAGINAS: usize = 10;
@@ -57,6 +60,21 @@ pub enum Falha {
 #[derive(Clone, Debug)]
 pub enum Lista {
     Itens { itens: Vec<Value>, truncada: bool },
+    Recusada(Lido),
+}
+
+/// Como terminou uma lista percorrida página a página.
+#[derive(Clone, Debug)]
+pub enum Fim {
+    /// Não há mais páginas.
+    Completa,
+    /// Há mais: o teto de páginas.
+    Truncada,
+    /// O `next` aponta para fora de `api.github.com` e não é seguido.
+    ForaDaApi,
+    /// Quem visita pediu para parar.
+    Interrompida,
+    /// Uma página não foi 2xx.
     Recusada(Lido),
 }
 
@@ -140,45 +158,104 @@ impl<'a> Api<'a> {
     /// Junta as páginas de uma lista (o próprio array, ou o array em `chave`), seguindo `rel="next"` até
     /// `MAX_PAGINAS`. Um `next` fora de `api.github.com` não é seguido e marca a lista como truncada.
     pub fn paginar(&self, caminho: &str, chave: Option<&str>) -> Result<Lista, Falha> {
+        self.paginar_ate(caminho, chave, MAX_PAGINAS as u32)
+    }
+
+    /// Como [`Api::paginar`], com o teto de páginas dado.
+    pub fn paginar_ate(
+        &self,
+        caminho: &str,
+        chave: Option<&str>,
+        paginas: u32,
+    ) -> Result<Lista, Falha> {
         let mut itens = Vec::new();
+        let fim = self.percorrer(caminho, paginas, &mut |json| {
+            let lista = match chave {
+                Some(k) => json.get(k),
+                None => Some(json),
+            };
+            let a = lista.and_then(Value::as_array).ok_or(Falha::JsonInvalido)?;
+            itens.extend(a.iter().cloned());
+            Ok(true)
+        })?;
+        Ok(match fim {
+            Fim::Recusada(l) => Lista::Recusada(l),
+            fim => Lista::Itens {
+                itens,
+                truncada: !matches!(fim, Fim::Completa),
+            },
+        })
+    }
+
+    /// Entrega o JSON de cada página de `caminho` a `visitar`, seguindo `rel="next"` até `paginas`.
+    /// `visitar` devolve `false` para parar antes da próxima. Nada fica guardado aqui.
+    pub fn percorrer(
+        &self,
+        caminho: &str,
+        paginas: u32,
+        visitar: &mut dyn FnMut(&Value) -> Result<bool, Falha>,
+    ) -> Result<Fim, Falha> {
         let mut proximo = Some(caminho.to_string());
-        let mut paginas = 0;
+        let mut lidas = 0;
         while let Some(c) = proximo.take() {
-            if paginas == MAX_PAGINAS {
-                return Ok(Lista::Itens {
-                    itens,
-                    truncada: true,
-                });
+            if lidas == paginas {
+                return Ok(Fim::Truncada);
             }
             let l = self.get(&c)?;
             if !l.sucesso() {
-                return Ok(Lista::Recusada(l));
+                return Ok(Fim::Recusada(l));
             }
-            paginas += 1;
-            let lista = match chave {
-                Some(k) => l.json.get(k),
-                None => Some(&l.json),
-            };
-            match lista.and_then(Value::as_array) {
-                Some(a) => itens.extend(a.iter().cloned()),
-                None => return Err(Falha::JsonInvalido),
-            }
+            lidas += 1;
+            let continuar = visitar(&l.json)?;
             if let Some(url) = link_rel(l.link.as_deref(), "next") {
+                if !continuar {
+                    return Ok(Fim::Interrompida);
+                }
                 match caminho_da_api(&url) {
                     Some(p) => proximo = Some(p),
-                    None => {
-                        return Ok(Lista::Itens {
-                            itens,
-                            truncada: true,
-                        });
-                    }
+                    None => return Ok(Fim::ForaDaApi),
                 }
             }
         }
-        Ok(Lista::Itens {
-            itens,
-            truncada: false,
-        })
+        Ok(Fim::Completa)
+    }
+
+    /// O asset de um Release em `destino`, com o token desta execução ([`ClienteHttp::baixar`]).
+    pub fn baixar(
+        &self,
+        caminho: &str,
+        destino: &Path,
+        limite: u64,
+        cancelar: &AtomicBool,
+    ) -> Result<u64, ErroDownload> {
+        self.cliente
+            .baixar(caminho, self.token, destino, limite, cancelar)
+    }
+
+    /// Como [`Api::baixar`], sem durar mais que `tempo`.
+    pub fn baixar_ate(
+        &self,
+        caminho: &str,
+        destino: &Path,
+        limite: u64,
+        cancelar: &AtomicBool,
+        tempo: Duration,
+    ) -> Result<u64, ErroDownload> {
+        self.cliente
+            .baixar_ate(caminho, self.token, destino, limite, cancelar, tempo)
+    }
+
+    /// O log de um job em `destino` ([`ClienteHttp::baixar_log`]).
+    pub fn baixar_log(
+        &self,
+        caminho: &str,
+        destino: &Path,
+        limite: u64,
+        cancelar: &AtomicBool,
+        tempo: Duration,
+    ) -> Result<u64, ErroDownload> {
+        self.cliente
+            .baixar_log(caminho, self.token, destino, limite, cancelar, tempo)
     }
 
     /// Conta os itens de uma lista pedida com `per_page=1`: a página de `rel="last"`; sem ela e com

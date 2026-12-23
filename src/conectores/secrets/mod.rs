@@ -62,11 +62,11 @@ const MAX_REGRA: usize = 80;
 
 pub struct Segredos;
 
-fn gitleaks() -> Option<&'static Ferramenta> {
+pub(crate) fn gitleaks() -> Option<&'static Ferramenta> {
     ferramentas::buscar(FERRAMENTA)
 }
 
-fn msg_ausente() -> Msg {
+pub(crate) fn msg_ausente() -> Msg {
     msg::secrets_gitleaks_missing(gitleaks().map_or("", |g| g.versao))
 }
 
@@ -127,6 +127,52 @@ pub fn varrer_ate(
         return Ok(saida);
     }
 
+    let achados = rodar_gitleaks(
+        bin,
+        m.pasta.path(),
+        prazo,
+        TIMEOUT_FERRAMENTA,
+        Relatorio::Censurado,
+    )?;
+    let (criticas, nao_verificados) = mapear_ate(&achados, &m.origens, m.pasta.path(), Some(prazo));
+    if criticas.len() > MAXIMO_ACHADOS {
+        return Err(msg::secrets_report_too_large(LIMITE_SAIDA_BYTES >> 20));
+    }
+    saida.criticas = criticas;
+    saida.nao_verificados.extend(nao_verificados);
+    Ok(saida)
+}
+
+/// O que o relatório do Gitleaks leva.
+#[derive(Clone, Copy)]
+pub(crate) enum Relatorio {
+    /// O JSON dele, com o valor censurado (`--redact`): o `secrets`, que lê só arquivos de até um bloco ou
+    /// do próprio repositório.
+    Censurado,
+    /// Só a regra, o arquivo, a linha e a coluna, por um modelo nosso, para textos de desconhecidos. O
+    /// `--redact` faz o Gitleaks guardar uma cópia da linha inteira para cada achado (linha × achados:
+    /// gigabytes com uma linha longa cheia deles). Sem ele, e sem o valor, o trecho e a linha no modelo, a
+    /// memória cresce uns 1,3 a 1,7 KB por achado, e é o tamanho do lote que a limita. O stderr dele não sai
+    /// nem na depuração. Lê textos de até 6 MB: cabe o de 5 MB com a primeira linha neutra.
+    SemValores,
+}
+
+/// O modelo de [`Relatorio::SemValores`]: os campos de [`AchadoGitleaks`], e mais nenhum.
+const MODELO_SEM_VALORES: &str = concat!(
+    r#"[{{ range $i, $f := . }}{{ if $i }},{{ end }}{"RuleID":{{ toJson $f.RuleID }},"File":{{ toJson $f.File }},"#,
+    r#""StartLine":{{ $f.StartLine }},"StartColumn":{{ $f.StartColumn }}}{{ end }}]"#,
+);
+
+/// Roda o Gitleaks `bin` sobre `pasta`, isolado como descrito acima, até `prazo` e por no máximo `teto`, e
+/// devolve os achados do relatório. `pasta` é a pasta atual dele, varrida como `.`: a raiz dela não pode
+/// ter configuração do Gitleaks.
+pub(crate) fn rodar_gitleaks(
+    bin: &Path,
+    pasta: &Path,
+    prazo: Instant,
+    teto: Duration,
+    formato: Relatorio,
+) -> Result<Vec<AchadoGitleaks>, Msg> {
     // Pasta auxiliar irmã da materializada: pasta pessoal isolada, relatório e ignore vazio.
     let aux = tempfile::Builder::new()
         .prefix(".repoguard-gitleaks-")
@@ -139,14 +185,17 @@ pub fn varrer_ate(
     std::fs::write(&ignore, b"").map_err(msg::secrets_temp_folder_failed)?;
     let ambiente = pasta_pessoal_isolada(aux.path()).map_err(msg::secrets_temp_folder_failed)?;
 
-    let args: Vec<OsString> = vec![
+    let (nome_do_formato, maximo) = match formato {
+        Relatorio::Censurado => ("json", "5"),
+        Relatorio::SemValores => ("template", "6"),
+    };
+    let mut args: Vec<OsString> = vec![
         "dir".into(),
         ".".into(),
         "--report-format".into(),
-        "json".into(),
+        nome_do_formato.into(),
         "--report-path".into(),
         relatorio.clone().into(),
-        "--redact".into(),
         "--no-banner".into(),
         "--exit-code".into(),
         CODIGO_ACHADOS.to_string().into(),
@@ -154,40 +203,39 @@ pub fn varrer_ate(
         ignore.into(),
         "--ignore-gitleaks-allow".into(),
         "--max-target-megabytes".into(),
-        "5".into(),
+        maximo.into(),
     ];
+    match formato {
+        Relatorio::Censurado => args.push("--redact".into()),
+        Relatorio::SemValores => {
+            let modelo = aux_absoluta.join("relatorio.tmpl");
+            std::fs::write(&modelo, MODELO_SEM_VALORES).map_err(msg::secrets_temp_folder_failed)?;
+            args.extend(["--report-template".into(), modelo.into()]);
+        }
+    }
     let resta = prazo.saturating_duration_since(Instant::now());
     if resta < MINIMO_FERRAMENTA {
-        return Err(esgotado());
+        return Err(msg::secrets_materialization_timeout());
     }
-    let s = rodar_em(
-        bin,
-        &args,
-        m.pasta.path(),
-        resta.min(TIMEOUT_FERRAMENTA),
-        &ambiente,
-    )
-    .map_err(msg::secrets_run_failed)?;
+    let s =
+        rodar_em(bin, &args, pasta, resta.min(teto), &ambiente).map_err(msg::secrets_run_failed)?;
     let bytes = ler_relatorio(&relatorio)?;
-    let achados = interpretar_relatorio(s.codigo, bytes.as_deref()).map_err(|e| {
+    interpretar_relatorio(s.codigo, bytes.as_deref()).map_err(|e| {
         if depuracao() {
             // Saída de depuração: o motivo vai em inglês, com o stderr do Gitleaks.
-            let err = String::from_utf8_lossy(&s.stderr);
-            let err: String = err.chars().take(2000).collect();
+            // Sem `--redact` o stderr pode citar o que foi lido: não sai.
+            let err: String = match formato {
+                Relatorio::Censurado => String::from_utf8_lossy(&s.stderr)
+                    .chars()
+                    .take(2000)
+                    .collect(),
+                Relatorio::SemValores => "left out: it may quote the content".to_string(),
+            };
             msg::secrets_rejected_with_stderr(t(Idioma::En, &e), err)
         } else {
             e
         }
-    })?;
-    // O relatório pode ter centenas de MiB: não fica na memória durante o mapeamento.
-    drop(bytes);
-    let (criticas, nao_verificados) = mapear_ate(&achados, &m.origens, m.pasta.path(), Some(prazo));
-    if criticas.len() > MAXIMO_ACHADOS {
-        return Err(msg::secrets_report_too_large(LIMITE_SAIDA_BYTES >> 20));
-    }
-    saida.criticas = criticas;
-    saida.nao_verificados.extend(nao_verificados);
-    Ok(saida)
+    })
 }
 
 /// Limite do relatório do Gitleaks: seis vezes o da saída de um processo, porque as partes repetem
@@ -257,7 +305,7 @@ pub fn interpretar_relatorio(
 }
 
 /// `RuleID` só com `[A-Za-z0-9._-]` e no máximo `MAX_REGRA` caracteres (vai para a evidência).
-fn regra_segura(r: &str) -> String {
+pub(crate) fn regra_segura(r: &str) -> String {
     let s: String = r
         .chars()
         .take(MAX_REGRA)

@@ -7,7 +7,7 @@
 pub mod detectores;
 
 use crate::conectores::metadados::formatos::caminhos_sao_do_metadata;
-use crate::denylist::{DenylistCompilada, compilar};
+use crate::denylist::{DenylistCompilada, compilar, sem_cr};
 use crate::escopo::{Escopo, EstadoHistorico};
 use crate::i18n::{Msg, msg};
 use crate::modelo::{
@@ -103,7 +103,7 @@ impl Acumulador {
         na_arvore: bool,
     ) {
         for (i, linha) in bytes.split(|&b| b == b'\n').enumerate() {
-            let linha = linha.strip_suffix(b"\r").unwrap_or(linha);
+            let linha = sem_cr(linha);
             let numero = u32::try_from(i + 1).ok();
             for a in detectar_linha_em(linha, denylist, !origem.lockfile) {
                 self.achado(&a, &linha[a.inicio..a.fim], numero, origem, na_arvore);

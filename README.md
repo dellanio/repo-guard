@@ -14,7 +14,7 @@
 [![Binary](https://img.shields.io/badge/Binary-Single%20executable-success.svg?style=flat)](#-download--getting-started)
 [![Scan](https://img.shields.io/badge/Scan-100%25%20offline-blue.svg?style=flat)](#-security--privacy-model)
 [![License](https://img.shields.io/badge/License-Apache--2.0-green.svg?style=flat)](LICENSE)
-[![Checks](https://img.shields.io/badge/Checks-129%20rules%20%C2%B7%2024%20connectors-6f42c1.svg?style=flat)](#at-a-glance)
+[![Checks](https://img.shields.io/badge/Checks-131%20rules%20%C2%B7%2025%20connectors-6f42c1.svg?style=flat)](#at-a-glance)
 
 *Run it before you push, before you open the repository to the public, or in CI. repo-guard reads the repository, never runs anything from it, and tells you whether it is safe to publish.*
 
@@ -45,7 +45,7 @@ Each of these needs a different tool, a different configuration and a different 
 
 **repo-guard** (`repoguard`) is a single command-line binary that runs a set of checks against a repository and answers one question: **can this be published?**
 
-repo-guard ships **24 connectors and 129 rules** behind three commands: `repoguard scan` (the repository, offline), `repoguard github check` (the repository's settings on GitHub) and `repoguard artifact check` (published APK and AAB files).
+repo-guard ships **25 connectors and 131 rules** behind four commands: `repoguard scan` (the repository, offline), `repoguard github check` (the repository's settings on GitHub), `repoguard github content` (what it publishes outside Git) and `repoguard artifact check` (published APK and AAB files).
 
 1. **It inspects everything Git keeps:** the current tree, every commit in the history and the Git Notes.
 2. **It runs native checks and pinned external scanners** (Gitleaks, Opengrep, Safe Anything, zizmor, actionlint and OSV-Scanner), each one isolated, offline and with a time limit.
@@ -179,9 +179,10 @@ Each finding has a rule id, a severity, an explanation (`why`), a fix (`how_to_f
 | [`android-webview`](#android-manifest-android-build-android-webview-and-android-pipeline-android-source-no-external-tool) | File access, JavaScript bridges, debugging, weak CSP | native | Android stack detected | 5 |
 | [`android-pipeline`](#android-manifest-android-build-android-webview-and-android-pipeline-android-source-no-external-tool) | Releases built with debug tasks or with a debug fallback | native | Android stack detected | 2 |
 | [`github`](#github-github-repository-settings-github-rest-api) | Branch protection, secret scanning, Dependabot, Actions token, rulesets, code scanning, deploy keys, webhooks, inventory | native (GitHub REST API) | `github check`, `scan --github` | 23 |
+| [`github-content`](#github-content-what-is-published-outside-git) | What is published outside Git: issues, pull requests, comments, reviews, Releases and Actions logs | native (GitHub REST API) + Gitleaks 8.30.1 | `github content` | 2 |
 | [`android-artifact`](#android-artifact-published-apk-and-aab-no-external-tool-apksigner-optional) | Debug certificate, debuggable flag and weak signature in published APK and AAB | native (`apksigner` optional) | `artifact check`, `scan --github` | 6 |
 
-**Total: 24 connectors, 129 rules.**
+**Total: 25 connectors, 131 rules.**
 
 `actions.zizmor.*`, `patterns.*` and `dependencies.cve` are families: their concrete rule ids come from the external tool (zizmor, Safe Anything, OSV-Scanner), so the count above lists each family once. `github.inventory.*` is a family too.
 
@@ -486,7 +487,7 @@ These connectors own the Android findings of Safe Anything (`mobile.android-debu
 
 #### `github`: GitHub repository settings (GitHub REST API)
 
-Runs only when you name the repository: `repoguard github check OWNER/REPO` or `repoguard scan --github OWNER/REPO` (`github.repo` in `.repoguard.yml` is the default target of `github check` only). It reads the default branch's classic protection together with its effective rulesets, `security_and_analysis` (including non-provider patterns and validity checks), Dependabot alerts, the default permission of the Actions token, the fork pull request approval policy, self-hosted runners, the rulesets of the `v*` release tags, Immutable Releases, deploy keys, repository webhooks, whether actions must be pinned to a SHA, and outside collaborators with write access. In a public report it also checks code scanning on the default branch. With `--public` it also lists a pre-publication inventory and, when GitHub still says the repository is private, looks for issues, closed pull requests, comments and old Actions runs that would become public with it.
+Runs only when you name the repository: `repoguard github check OWNER/REPO` or `repoguard scan --github OWNER/REPO` (`github.repo` in `.repoguard.yml` is the default target of `github check` and `github content` only). It reads the default branch's classic protection together with its effective rulesets, `security_and_analysis` (including non-provider patterns and validity checks), Dependabot alerts, the default permission of the Actions token, the fork pull request approval policy, self-hosted runners, the rulesets of the `v*` release tags, Immutable Releases, deploy keys, repository webhooks, whether actions must be pinned to a SHA, and outside collaborators with write access. In a public report it also checks code scanning on the default branch. With `--public` it also lists a pre-publication inventory and, when GitHub still says the repository is private, looks for issues, closed pull requests, comments and old Actions runs that would become public with it. In a public report, when there are Actions runs, issues, pull requests or comments, it also reminds you in `manual_review` to run `repoguard github content`; the reminder does not change the verdict.
 
 - **Token:** `GH_TOKEN`, then `GITHUB_TOKEN`, then the output of `gh auth token` (the `gh` binary runs with a time limit and no shell). Most checks (classic protection, Dependabot alerts, Actions permissions and SHA pinning, fork approval, runners, Immutable Releases, `security_and_analysis`, code scanning default setup and deploy keys) need `Administration: read` (fine-grained token), the `repo` scope (classic token) or an admin. Code scanning analyses need `Code scanning alerts: read`, webhooks need `Webhooks: read` (classic token: `repo`), and the collaborator list needs write access to the repository (fine-grained token: `Metadata: read`; classic token: `repo` and `read:org`); for the repository of an organization, the token's user must be a member of the organization. Rulesets, the repository languages, issues, pull requests and Actions runs work with read access. The token never appears in a log, an error or a report.
 - **Without a token or without permission:** each setting that cannot be read is a partial `not_verified` that names the missing permission, never `ok`. It weighs on the verdict with `production` and on `can_publish` with `--public`; with `standard`, only a repository that could not be read at all makes the verdict `not_verified`.
@@ -525,6 +526,24 @@ Runs only when you name the repository: `repoguard github check OWNER/REPO` or `
 | `github.human-review` | ⚪ | Human review not required before merging. |
 | `github.outside-collaborators` | ⚪ | How many outside collaborators can write. |
 | `github.inventory.*` | ⚪ 🌐 | Pre-publication inventory: `actions-runs`, `issues`, `pull-requests`, `comments`, `wiki` and `pages` (only what exists). |
+
+#### `github-content`: what is published outside Git
+
+Runs with `repoguard github content OWNER/REPO` (`github.repo` in `.repoguard.yml` is the default target). It downloads to a temporary folder what the repository publishes outside Git, searches it with Gitleaks and for the terms of [the private denylist](#the-private-denylist), and deletes the folder. A finding gives the kind of item, its link, the kind of secret and the number of lines, never the value, the term or the text.
+
+- **What it reads:** issues and pull requests (title and text), their comments, review comments, reviews and commit comments, Releases (name, text, tag, asset names and labels, and the content of text assets), and the job logs of the newest Actions runs.
+- **What it does not read:** Discussions, the wiki, Projects, workflow artifacts, job summaries and annotations, edit history, deleted items, labels, milestones, run titles, job names, branch names, the inside of compressed files, and images. Compressed and binary Release files are counted in one `manual_review` item that names up to 20 of them (name or id, and size); since they were not read, the security summary is then `safe_with_remarks` at best, and that alone leaves the exit code at `0`.
+- **Token:** the same sources as `github check`, sent only to `api.github.com`; a log download is redirected to a GitHub log storage host, without the token. A fine-grained token needs `Metadata: read`, `Issues: read`, `Pull requests: read`, `Contents: read` and `Actions: read`; a classic token needs no scope for a public repository and `repo` for a private one. Draft Releases are only visible to a token that can write to the repository. Without a token, GitHub allows 60 requests an hour and no logs.
+- **Requests and time:** one for the repository, one per 100 items of each list, one per pull request (reviews), one per Actions run (jobs), one per job (log) and one per Release file. Downloads stop after 8 minutes and the whole check after 10.
+- **Limits:** up to 100 pages per list, `--runs` runs (default 50), `public_releases` Releases (default 20, at most 100), 100 MB per log or Release file and 1 GiB per invocation. What was not read is `not_verified`, never `ok`, and weighs in every profile. What a limit left out is counted by kind in one item (`actions-run` for runs not looked at, `actions-log` for logs), and a list cut at the page limit has its own item. A waiver with `id: github-content` and `scope: repository` accepts those two only. It does not accept what the time, the API rate limit or an error left out, a list that could not be read or was refused, a text that could not be searched, or a missing Gitleaks or private list. So a repository with more runs than `--runs` exits with `2` until you raise it or waive it.
+- **Search in batches:** Gitleaks runs over the downloaded text in batches. A batch that fails (for example, one with too many matches) is reported as items not searched for secrets, and the other batches still count. The search for private terms runs before Gitleaks, for at most 3 minutes and at most half of the time left; what either search did not reach in time is `not_verified`.
+- **Missing tool or list:** without Gitleaks, the secret search is `not_verified`. Without the private list, a public repository is `not_verified` on the publication side, and a private one gets a `manual_review` item.
+- **Waivers:** `file:` takes the location shown in the finding, such as `issues/12#issuecomment-34`, and covers only that item.
+
+| Rule | Severity | Objective |
+|---|:---:|---|
+| `github-content.secret` | 🔴 | A secret in an issue, pull request, comment, review, Release or Actions log. |
+| `github-content.private-term` | 🟠 | A term of the private list in that content. |
 
 #### `android-artifact`: published APK and AAB (no external tool; `apksigner` optional)
 
@@ -718,6 +737,10 @@ repoguard explain secrets.secret-in-history
 repoguard github check OWNER/REPO
 repoguard github check OWNER/REPO --public
 
+# Search issues, pull requests, comments, reviews, Releases and Actions logs for secrets and private terms
+repoguard github content OWNER/REPO
+repoguard github content OWNER/REPO --runs 200
+
 # Scan and validate GitHub in the same report (the only way scan goes online)
 repoguard scan --public --github OWNER/REPO
 
@@ -759,6 +782,10 @@ repoguard doctor --update-db
 ### `github check` options
 
 `repoguard github check [OWNER/REPO]` takes `--path <folder>` (where `.repoguard.yml` is read from, default `.`), `--public` · `--private`, `--profile`, `--format`, `--out` and `--fail-on`, as `scan` does. Its report has the same format, with the local coverage empty (`"history": "not_scanned"`).
+
+### `github content` options
+
+`repoguard github content [OWNER/REPO]` takes the options of `github check` plus `--runs <N>`: how many of the newest Actions runs have their logs read (default 50, from 0 to 1000).
 
 ### `artifact check` options
 
@@ -855,13 +882,14 @@ The tests that run the real tools (Gitleaks, Opengrep, Safe Anything, zizmor, ac
 
 ## ⚠️ Limitations
 
-- Every connector runs today. `github` runs only with `github check` or `scan --github`, and `android-artifact` only with `artifact check` or `scan --github`.
+- Every connector runs today. `github` runs only with `github check` or `scan --github`, `github-content` only with `github content`, and `android-artifact` only with `artifact check` or `scan --github`.
 - The Android source connectors are heuristic. `android-webview` does not see a guard written as an early return (`if (!BuildConfig.DEBUG) return`) or as the `else` of a negated test, so it reports those as unguarded; it finds the bridge class only in the same file or folder; HTML with no CSP at all is not a finding. `android-build` does not follow values through variables, `ext` blocks or convention plugins (they come out as `not_verified`), does not see a one-line setting such as `android.buildTypes.release.minifyEnabled = false`, and does not read `gradle.properties`. `android-manifest` reads the source manifests, not the merged one: manifests merged in from libraries are not seen, and a `release` manifest that overrides an attribute of `main` with `tools:replace` does not clear the finding on `main`. A receiver exempted because it listens only to system broadcasts still receives explicit intents from other apps, so its `onReceive` must check the action; the connector does not read the code to confirm that. `android-pipeline` reads GitHub Actions only, and does not follow reusable workflows or scripts.
 - In application code, `secure-defaults` only sees TLS settings written in the code itself. A value read when the program runs (an environment variable, a configuration file) is not checked. This includes a key-exchange group list read from an environment variable.
 - `secure-defaults` does not follow a relative `include` of a file that is not itself a candidate (for example `include snippets/tls.inc;` in nginx). An `include` of a file outside the repository is not followed either: it is listed under `coverage.excluded` (out of coverage) and does not change the verdict.
 - `secrets` scans a flattened temporary copy of the scope, so Gitleaks' default folder exclusions (such as `node_modules/` and `vendor/`) do not apply. That can only add findings. Gitleaks also skips files by name and by their first bytes (`package-lock.json`, `*.svg`, `*.pdf`, `gradlew`, `*.gz` and others): text is handed to it under a neutral name or after a neutral first line, so it is searched; of a PDF or a compressed file that means its raw bytes, not what is compressed inside. Such content, and UTF-32 text, is also listed in the coverage as possibly not searched. Two things are not, and are listed in the coverage: `go.sum`, `go.work.sum` and `verification-metadata.xml`, whose checksums Gitleaks reports as secrets, and binary content (a NUL byte in its first 8 KiB), which Gitleaks may not search. Files over 5,000,000 bytes are skipped and listed in the coverage with the reason. Content larger than 100,000 bytes is handed to Gitleaks in parts that overlap by 16 KiB, so a secret is not lost between its read blocks; binary content (a NUL byte in its first 8 KiB) goes whole, and a secret that sits between two blocks of it can be missed. So can a secret longer than 16 KiB (encoded or not) that falls between two parts; a private key is kept whole when it starts at most 64 KiB before the cut and fits in one part. When a cut falls in the middle of a line, the whole content is also handed over once, so splitting does not lose what Gitleaks finds in the unsplit content.
 - Detected stacks without their own connector come out as a partial evaluation.
-- `github` talks only to `api.github.com` (GitHub Enterprise Server is not supported) and does not follow redirects, so a renamed repository needs its new name. A 404 from the Dependabot alerts and Immutable Releases endpoints counts as "off" only when the token has admin rights on the repository; otherwise it is `not_verified` or a `manual_review` item. Runners shared by an organization are not listed by the repository endpoint and go to `manual_review`. Lists are read up to 10 pages and 20 tag rulesets. Organization webhooks and organization secrets are not read. CodeQL's analysis of workflow files is not counted as a language. Without default setup, a repository with no pushes needs a scheduled analysis to stay within 90 days, and an archived repository is not exempt. Pending invitations are not counted as collaborators, and for code scanning an analysis from any tool counts, whatever it covers. The content of issues, comments and Actions logs is not scanned.
+- `github` talks only to `api.github.com` (GitHub Enterprise Server is not supported) and does not follow redirects, so a renamed repository needs its new name. A 404 from the Dependabot alerts and Immutable Releases endpoints counts as "off" only when the token has admin rights on the repository; otherwise it is `not_verified` or a `manual_review` item. Runners shared by an organization are not listed by the repository endpoint and go to `manual_review`. Lists are read up to 10 pages and 20 tag rulesets. Organization webhooks and organization secrets are not read. CodeQL's analysis of workflow files is not counted as a language. Without default setup, a repository with no pushes needs a scheduled analysis to stay within 90 days, and an archived repository is not exempt. Pending invitations are not counted as collaborators, and for code scanning an analysis from any tool counts, whatever it covers. `github check` does not scan the content of issues, comments or Actions logs: that is `github content`.
+- `github content` does not read Discussions, the wiki, Projects, workflow artifacts, job summaries and annotations, edit history, deleted items, labels, milestones, run titles, job names, branch names, the inside of compressed files or images, and without a token it is limited to 60 requests an hour and reads no logs. Text is handed to Gitleaks in parts, cut as in `secrets`: a secret longer than 16 KiB (encoded or not) that falls between two parts can be missed; a private key is kept whole when it starts at most 64 KiB before the cut and fits in one part. When a cut falls in the middle of a line, the whole content is also handed over once, so splitting does not lose what Gitleaks finds in the unsplit content; only for content up to 5,000,000 bytes, because Gitleaks skips larger files. A text packed with secrets can use up the search time; the rest is then reported as not searched. A secret or private term glued to a broken terminal escape sequence may lose its first letter and be missed.
 - `android-artifact` reads `.apk` and `.aab` only (not `.apks`, `.xapk` or the v4 signature file), does not run MobSF, and has no rule for exported components yet. An AAB's signature is never verified cryptographically. When the manifest gives `debuggable` or `allowBackup` as a resource reference, the value is not resolved and the item is a partial `not_verified`; an absent `allowBackup` counts as on, as the platform does.
 - Content that exists only in history (large binaries, cloud client config) is not evaluated yet and shows up in `manual_review`.
 - `sast`, `patterns`, `actions` and the code part of `secure-defaults` look only at the working tree (tracked files, and untracked files that Git does not ignore), not at history. `secrets`, `forbidden-files`, `personal-data`, `authors`, `ai-traces` and `metadata` do look at history.

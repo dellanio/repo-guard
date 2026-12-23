@@ -28,10 +28,11 @@ pub const ID: &str = "github";
 
 /// Permissões nomeadas nas mensagens (token fine-grained; o clássico precisa do escopo `repo`).
 const ADMIN: &str = "Administration: read";
-const METADATA: &str = "Metadata: read";
-const ISSUES: &str = "Issues: read";
-const PULLS: &str = "Pull requests: read";
-const ACTIONS: &str = "Actions: read";
+pub(crate) const METADATA: &str = "Metadata: read";
+pub(crate) const ISSUES: &str = "Issues: read";
+pub(crate) const PULLS: &str = "Pull requests: read";
+pub(crate) const ACTIONS: &str = "Actions: read";
+pub(crate) const CONTENTS: &str = "Contents: read";
 
 /// Teto de rulesets de tag lidos em detalhe.
 const MAX_RULESETS: usize = 20;
@@ -317,6 +318,16 @@ impl Validador for Github {
     }
 }
 
+impl Github {
+    /// O repositório lido na consulta inicial, ou o motivo de ela ter falhado.
+    pub fn repositorio(&self) -> Result<&Repositorio, &Msg> {
+        match &self.estado {
+            Estado::Pronto(r) => Ok(r),
+            Estado::Falhou(m) => Err(m),
+        }
+    }
+}
+
 /// O "como resolver" da consulta inicial que falhou (token, nome novo, …) no lugar do genérico que o
 /// executor põe no `not_verified` inteiro. `como` vem de [`Github::como_resolver`] quando
 /// [`Github::falhou`].
@@ -324,8 +335,17 @@ pub fn ajustar_como_resolver(
     resultados: &mut [crate::validador::ResultadoValidador],
     como: Option<Msg>,
 ) {
+    ajustar_como_resolver_de(ID, resultados, como);
+}
+
+/// Como [`ajustar_como_resolver`], para o validador `id` que depende da mesma consulta inicial.
+pub(crate) fn ajustar_como_resolver_de(
+    id: &str,
+    resultados: &mut [crate::validador::ResultadoValidador],
+    como: Option<Msg>,
+) {
     let Some(como) = como else { return };
-    for r in resultados.iter_mut().filter(|r| r.id == ID) {
+    for r in resultados.iter_mut().filter(|r| r.id == id) {
         if let crate::validador::EstadoValidador::NaoVerificado(n) = &mut r.estado {
             n.como_resolver = como.clone();
         }
@@ -334,7 +354,7 @@ pub fn ajustar_como_resolver(
 
 // ---- Motivos de não verificado ----
 
-fn motivo_da_falha(f: &Falha) -> (Msg, Msg) {
+pub(crate) fn motivo_da_falha(f: &Falha) -> (Msg, Msg) {
     match f {
         Falha::Rede(ErroHttp::TempoEsgotado) => (msg::github_timeout(), msg::github_fix_retry()),
         Falha::Rede(ErroHttp::Conexao) => (msg::github_network_failed(), msg::github_fix_retry()),
@@ -369,7 +389,7 @@ fn detalhe(l: &Lido) -> String {
 
 /// Uma resposta 4xx sem significado próprio: falta token, falta permissão (403/404) ou outra recusa, que
 /// guarda o texto do GitHub e o endpoint. Nenhuma delas manda "tentar mais tarde".
-fn motivo_da_recusa(l: &Lido, permissao: &str, tem_token: bool) -> (Msg, Msg) {
+pub(crate) fn motivo_da_recusa(l: &Lido, permissao: &str, tem_token: bool) -> (Msg, Msg) {
     if !tem_token {
         (msg::github_needs_token(permissao), msg::github_fix_token())
     } else if pede_sso(l) {
@@ -461,7 +481,7 @@ pub fn verificar(api: &Api, repo: &Repositorio, publico: bool, hoje: NaiveDate) 
         v.runners();
         v.tags_de_release();
         v.releases_imutaveis();
-        v.inventario_e_armadilha();
+        v.inventario_e_armadilha(publico);
     }
     verificar_protecoes(&mut v, hoje);
     v.saida
@@ -1083,7 +1103,7 @@ impl Verificacao<'_> {
         }
     }
 
-    fn inventario_e_armadilha(&mut self) {
+    fn inventario_e_armadilha(&mut self, publico: bool) {
         let o = |resto: &str| msg::github_area_count(format!("/repos/{}{resto}", self.repo.alvo));
         let mut falhas: Vec<NaoVerificado> = Vec::new();
         let mut anota = |r: Result<Quantia, Box<NaoVerificado>>| match r {
@@ -1186,6 +1206,20 @@ impl Verificacao<'_> {
                 "pages",
                 Evidencia::msg(msg::github_ev_inventory_pages()),
             );
+        }
+
+        // O que o inventário conta, o `github content` varre.
+        let a_varrer = [execucoes, issues, prs, comentarios]
+            .iter()
+            .any(|n| n.is_some_and(|n| n.n > 0));
+        if publico && a_varrer {
+            self.saida.conferir_a_mao.push(ConferirAMao {
+                validador: ID.to_string(),
+                o_que: Texto::Msg(msg::github_area_content()),
+                motivo: msg::github_content_command(&self.repo.alvo),
+                arquivo: None,
+                linha: None,
+            });
         }
 
         // Armadilha: a API ainda diz privado e o relatório é público.

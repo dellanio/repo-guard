@@ -249,6 +249,7 @@ impl RepoTeste {
     }
 }
 pub mod android;
+pub mod conteudo;
 pub mod documentos;
 pub mod midia;
 

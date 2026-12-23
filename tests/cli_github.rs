@@ -107,3 +107,38 @@ fn ajuda_lista_o_comando_e_a_flag() {
     );
     assert!(ajuda.contains("[OWNER/REPO]"), "{ajuda}");
 }
+
+#[test]
+fn github_content_sem_alvo_imprime_a_nota_e_sai_com_2() {
+    let d = tempfile::tempdir().unwrap();
+    let s = rg(d.path())
+        .args(["github", "content", "--format", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(s.status.code(), Some(2), "{}", texto(&s.stderr));
+    let v: Value = serde_json::from_str(&texto(&s.stdout)).unwrap();
+    assert_eq!(v["github"]["validated"], false);
+    assert_eq!(v["github"]["note"], "GitHub not validated: not provided");
+}
+
+#[test]
+fn runs_invalido_e_erro_de_uso() {
+    let d = tempfile::tempdir().unwrap();
+    for runs in ["--runs=1001", "--runs=-1", "--runs=muitos"] {
+        // Sem alvo: nada pode tocar a rede.
+        let s = rg(d.path())
+            .args(["github", "content", runs])
+            .output()
+            .unwrap();
+        assert_eq!(s.status.code(), Some(3), "{runs}: {}", texto(&s.stderr));
+        assert!(texto(&s.stderr).contains("--runs"), "{}", texto(&s.stderr));
+        assert!(s.stdout.is_empty());
+    }
+    for runs in ["0", "1000"] {
+        let s = rg(d.path())
+            .args(["github", "content", "--runs", runs])
+            .output()
+            .unwrap();
+        assert_eq!(s.status.code(), Some(2), "{runs}");
+    }
+}
