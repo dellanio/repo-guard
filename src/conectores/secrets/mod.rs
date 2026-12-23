@@ -179,7 +179,12 @@ pub fn varrer_ate(
             e
         }
     })?;
+    // O relatório pode ter centenas de MiB: não fica na memória durante o mapeamento.
+    drop(bytes);
     let (criticas, nao_verificados) = mapear_ate(&achados, &m.origens, m.pasta.path(), Some(prazo));
+    if criticas.len() > MAXIMO_ACHADOS {
+        return Err(msg::secrets_report_too_large(LIMITE_SAIDA_BYTES >> 20));
+    }
     saida.criticas = criticas;
     saida.nao_verificados.extend(nao_verificados);
     Ok(saida)
@@ -189,6 +194,12 @@ pub fn varrer_ate(
 /// trechos (no pior caso medido, menos de seis vezes o conteúdo) e, com eles, os achados. Assim o que
 /// cabia sem partir continua cabendo.
 const LIMITE_RELATORIO_BYTES: usize = 6 * LIMITE_SAIDA_BYTES;
+
+/// Quantos achados um relatório do tamanho do limite da saída de um processo (64 MiB) comporta, com
+/// folga: o menor achado que o Gitleaks 8.30.1 escreve tem uns 410 bytes, o que dá 163 mil. Acima disso o
+/// conteúdo inteiro também passaria do limite, e sem este teto um repositório pequeno e cheio de tokens
+/// levaria o repo-guard a gigabytes para montar o relatório.
+const MAXIMO_ACHADOS: usize = 170_000;
 
 /// Lê o relatório, se existir, até `LIMITE_RELATORIO_BYTES`.
 fn ler_relatorio(caminho: &Path) -> Result<Option<Vec<u8>>, Msg> {
@@ -330,6 +341,17 @@ fn no_original(a: &AchadoGitleaks, parte: &Parte) -> (u32, u64) {
     (parte.linhas_antes + da_parte, coluna + antes)
 }
 
+/// `(origem, linha no arquivo dela)` da linha que representa um achado entre versões.
+fn linha_comparada<'a>(
+    inteiras: &HashMap<u64, (usize, &'a Origem)>,
+    (i, na_pasta, o, linha): (usize, u32, &'a Origem, u32),
+) -> (usize, u32, &'a str) {
+    match o.parte.and_then(|p| inteiras.get(&p.conteudo)) {
+        Some(&(j, inteira)) if linha > 0 => (j, linha, &inteira.relativo_na_pasta),
+        _ => (i, na_pasta, &o.relativo_na_pasta),
+    }
+}
+
 /// Leva os achados às origens. Achado sem origem conhecida nunca some: vira `nao_verificado`, um por
 /// regra. No histórico, achados com o mesmo `(arquivo, regra, linha)` **e a mesma linha, byte a byte,**
 /// em várias versões viram uma crítica só, no commit mais antigo (a materialização vai dos pais para os
@@ -338,7 +360,10 @@ fn no_original(a: &AchadoGitleaks, parte: &Parte) -> (u32, u64) {
 /// resultado sai na ordem das origens, depois por linha e regra.
 ///
 /// Nas partes de um conteúdo grande a linha é a do original, e um achado da sobreposição sai uma vez
-/// só: para o mesmo conteúdo, regra, linha e coluna, vale a maior quantidade achada numa parte.
+/// só: para o mesmo conteúdo, regra, linha e coluna, vale a maior quantidade achada numa parte. A cópia
+/// inteira do conteúdo (`Parte::inteiro`) não tem coluna comparável (o Gitleaks a recomeça em cada bloco
+/// dele): para a mesma regra e linha, ela só soma o que passa do que as partes já deram. No histórico, a
+/// linha que se compara entre versões é a dessa cópia, quando ela existe: a linha inteira.
 pub fn mapear(
     achados: &[AchadoGitleaks],
     origens: &[Origem],
@@ -382,12 +407,19 @@ pub fn mapear_ate(
     }
     mapeados.sort_by(|a, b| (a.0, a.1, &a.3, a.2).cmp(&(b.0, b.1, &b.3, b.2)));
 
+    // De onde sai a linha que se compara entre versões: da cópia inteira do conteúdo, se houver.
+    let inteiras: HashMap<u64, (usize, &Origem)> = origens
+        .iter()
+        .enumerate()
+        .filter_map(|(i, o)| o.parte.filter(|p| p.inteiro).map(|p| (p.conteudo, (i, o))))
+        .collect();
     // Linhas pedidas por arquivo do histórico: cada arquivo é lido uma vez, na primeira vez em que
-    // aparece (os achados estão ordenados por origem).
+    // aparece.
     let mut pedidas: HashMap<usize, BTreeSet<u32>> = HashMap::new();
-    for (i, na_pasta, _, _, o, _) in &mapeados {
-        if o.local.grupo == Grupo::Historico && *na_pasta > 0 {
-            pedidas.entry(*i).or_default().insert(*na_pasta);
+    for &(i, na_pasta, _, _, o, linha) in &mapeados {
+        let (j, n, _) = linha_comparada(&inteiras, (i, na_pasta, o, linha));
+        if o.local.grupo == Grupo::Historico && n > 0 {
+            pedidas.entry(j).or_default().insert(n);
         }
     }
     let mut cache: HashMap<usize, HashMap<u32, [u8; 32]>> = HashMap::new();
@@ -397,9 +429,20 @@ pub fn mapear_ate(
     // parte trouxe.
     let mut saidos: HashMap<(u64, String, u32, u64), u32> = HashMap::new();
     let mut na_parte: HashMap<(usize, String, u32, u64), u32> = HashMap::new();
+    // Quantos de cada (conteúdo, regra, linha) as partes deram e a cópia inteira trouxe.
+    let mut das_partes: HashMap<(u64, String, u32), u32> = HashMap::new();
+    let mut na_inteira: HashMap<(u64, String, u32), u32> = HashMap::new();
     let mut criticas = Vec::new();
     for (i, na_pasta, coluna, regra, o, linha) in mapeados {
-        if let Some(parte) = o.parte {
+        if let Some(parte) = o.parte.filter(|p| p.inteiro) {
+            // A cópia inteira vem depois das partes na tabela de origens.
+            let chave = (parte.conteudo, regra.clone(), linha);
+            let n = na_inteira.entry(chave.clone()).or_default();
+            *n += 1;
+            if *n <= das_partes.get(&chave).copied().unwrap_or(0) {
+                continue;
+            }
+        } else if let Some(parte) = o.parte {
             let n = na_parte
                 .entry((i, regra.clone(), linha, coluna))
                 .or_default();
@@ -411,19 +454,23 @@ pub fn mapear_ate(
                 continue;
             }
             *ja = *n;
+            *das_partes
+                .entry((parte.conteudo, regra.clone(), linha))
+                .or_default() += 1;
         }
         let grupo = o.local.grupo;
-        let hash = if grupo != Grupo::Historico || na_pasta == 0 {
+        let (j, n, relativo) = linha_comparada(&inteiras, (i, na_pasta, o, linha));
+        let hash = if grupo != Grupo::Historico || n == 0 {
             None
-        } else if let Some(h) = cache.get(&i) {
-            h.get(&na_pasta).copied()
+        } else if let Some(h) = cache.get(&j) {
+            h.get(&n).copied()
         } else if prazo.is_some_and(|p| Instant::now() >= p) {
             None
         } else {
-            let linhas = pedidas.remove(&i).unwrap_or_default();
-            let h = hashes_das_linhas(pasta, &o.relativo_na_pasta, &linhas);
-            let r = h.get(&na_pasta).copied();
-            cache.insert(i, h);
+            let linhas = pedidas.remove(&j).unwrap_or_default();
+            let h = hashes_das_linhas(pasta, relativo, &linhas);
+            let r = h.get(&n).copied();
+            cache.insert(j, h);
             r
         };
         if let Some(hash) = hash {

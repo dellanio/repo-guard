@@ -610,6 +610,7 @@ fn duas_partes(grupo: Grupo, numa_linha: bool) -> Vec<Origem> {
                 linhas_antes: if numa_linha { 0 } else { i * 10 },
                 bytes_antes_na_linha: if numa_linha { u64::from(i) * 1_000 } else { 0 },
                 com_cabecalho: i > 0,
+                inteiro: false,
             });
             o
         })
@@ -627,6 +628,33 @@ fn achados_de(
         })
         .collect();
     interpretar_relatorio(Some(2), Some(Value::from(json).to_string().as_bytes())).unwrap()
+}
+
+/// A cópia inteira de um conteúdo partido (coluna sem conversão) soma só o que passa do que as partes
+/// já deram para a mesma regra e linha.
+#[test]
+fn copia_inteira_so_soma_o_que_as_partes_nao_deram() {
+    let mut origens = duas_partes(Grupo::NaoRastreado, true);
+    let mut inteira = origem("x/000003/a", Grupo::NaoRastreado, "a", None);
+    inteira.parte = Some(Parte {
+        conteudo: 1,
+        linhas_antes: 0,
+        bytes_antes_na_linha: 0,
+        com_cabecalho: false,
+        inteiro: true,
+    });
+    origens.push(inteira);
+    let achados = achados_de(&[
+        (1, 1, 1_501, "r"),
+        (2, 2, 502, "r"),
+        // O mesmo, mais um que só a cópia inteira viu, e uma regra que só ela viu.
+        (3, 1, 7, "r"),
+        (3, 1, 90, "r"),
+        (3, 1, 90, "s"),
+    ]);
+    let (crit, nao) = mapear(&achados, &origens, Path::new("."));
+    assert!(nao.is_empty());
+    assert_eq!(linhas_mapeadas(&crit), [1, 1, 1]);
 }
 
 fn linhas_mapeadas(crit: &[Critica]) -> Vec<u32> {
@@ -1738,4 +1766,135 @@ fn relatorio_maior_que_o_limite_de_saida_de_processo_e_lido() {
     r.escrever("a.txt", "x\n");
     let s = varrer(&escopo_de(&r), Some(&falso)).unwrap();
     assert_eq!(criticas(&s, NO_CODIGO).len(), 1, "{:?}", s.nao_verificados);
+}
+
+/// Um arquivo de uma linha só com um bloco codificado maior que 24 KB que tem outro bloco dentro, fora
+/// de fase, ou `%2B`/`%2F` no meio: os cortes da linha não perdem o que o Gitleaks acha no inteiro.
+#[test]
+fn formas_codificadas_dentro_de_outra_numa_linha_longa_sao_achadas() {
+    let Some(bin) = gitleaks("formas_codificadas_dentro_de_outra_numa_linha_longa_sao_achadas")
+    else {
+        return;
+    };
+    let r = RepoTeste::novo();
+    let mut nomes = Vec::new();
+    for i in 0..8u64 {
+        let recuo = "a".repeat(i as usize % 4);
+        let claro = format!("{}{} {} fim", recuo, "u ".repeat(20_000), token(8_000 + i));
+        let dentro = base64(
+            format!(
+                "{{\"k\":\"{recuo}\",\"b\":\"{}\"}}",
+                base64(claro.as_bytes())
+            )
+            .as_bytes(),
+        );
+        let nome = format!("aninhado{i}.json");
+        let fora = "v ".repeat(10_000 + i as usize * 1_000);
+        r.escrever(
+            &nome,
+            format!("{{\"v\":\"{fora}\",\"a\":\"{dentro}\",\"w\":\"{fora}\"}}"),
+        );
+        nomes.push(nome);
+        // `>>>` e `???` em base64 são cheios de `+` e `/`.
+        let claro = format!(
+            "{}{} {} fim",
+            recuo,
+            "~>?".repeat(9_000 + i as usize * 100),
+            token(8_100 + i)
+        );
+        let por_cento = base64(claro.as_bytes())
+            .replace('+', "%2B")
+            .replace('/', "%2F");
+        let nome = format!("porcento{i}.txt");
+        let fora = "v ".repeat(10_000 + i as usize * 1_000);
+        r.escrever(&nome, format!("{recuo}{fora} d={por_cento} {fora}"));
+        nomes.push(nome);
+    }
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    let errados: Vec<_> = nomes
+        .iter()
+        .map(|n| (n, linhas_de(&s, NO_CODIGO, n)))
+        .filter(|(_, a)| a.is_empty())
+        .collect();
+    assert!(errados.is_empty(), "{errados:?}");
+}
+
+/// Uma linha longa com a cópia inteira: o que ela e as partes veem sai uma vez, também além do primeiro
+/// bloco do Gitleaks (onde a coluna dele recomeça) e no histórico.
+#[test]
+fn linha_longa_com_copia_inteira_nao_repete_achado() {
+    let Some(bin) = gitleaks("linha_longa_com_copia_inteira_nao_repete_achado") else {
+        return;
+    };
+    let linha = |fim: &str| {
+        let e = enchimento(60_000, false);
+        format!(
+            "{e} {} {} {e} {e} {} {e} {} {e}{fim}",
+            token(1),
+            token(2),
+            token(3),
+            token(4)
+        )
+    };
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", linha(""));
+    r.commit("um");
+    r.escrever("outro.txt", "y\n");
+    r.commit("dois");
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    assert_eq!(
+        linhas_de(&s, NO_CODIGO, "a.txt"),
+        [1, 1, 1, 1],
+        "{:?}",
+        s.criticas
+    );
+    // Uma versão antiga idêntica não aparece de novo; uma que muda longe dos segredos é outra linha,
+    // como sem partir.
+    r.escrever("a.txt", linha(" mudou"));
+    r.commit("tres");
+    r.escrever("a.txt", "limpo\n");
+    r.commit("quatro");
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    let commits: std::collections::BTreeSet<_> = criticas(&s, NO_HISTORICO)
+        .iter()
+        .map(|c| c.local.commit.clone())
+        .collect();
+    assert_eq!(commits.len(), 2, "{:?}", s.criticas);
+    assert_eq!(criticas(&s, NO_HISTORICO).len(), 2, "{:?}", s.criticas);
+}
+
+/// Mais achados do que um relatório de 64 MiB comporta: o mesmo erro de relatório grande demais, e até
+/// esse número o resultado sai.
+#[cfg(unix)]
+#[test]
+fn achados_demais_sao_relatorio_grande_demais() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "x\n");
+    for (n, cabe) in [(170_000, true), (170_001, false)] {
+        let falso = d.path().join(format!("gitleaks-falso-{n}"));
+        std::fs::write(
+            &falso,
+            format!(
+                "#!/bin/sh\nwhile [ \"$1\" != --report-path ]; do shift; done\n\
+                 awk 'BEGIN {{ printf \"[\"; for (i = 1; i <= {n}; i++) printf \
+                 \"%s{{\\\"RuleID\\\":\\\"r\\\",\\\"File\\\":\\\"arvore/000001/a.txt\\\",\\\"StartLine\\\":%d}}\", \
+                 (i > 1 ? \",\" : \"\"), i; printf \"]\" }}' > \"$2\"\nexit 2\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&falso, std::fs::Permissions::from_mode(0o755)).unwrap();
+        match varrer(&escopo_de(&r), Some(&falso)) {
+            Ok(s) => {
+                assert!(cabe);
+                assert_eq!(criticas(&s, NO_CODIGO).len(), n);
+            }
+            Err(e) => {
+                assert!(!cabe, "{e:?}");
+                assert_eq!(e.chave(), "secrets.report_too_large");
+                assert!(t(Idioma::En, &e).contains("64 MiB"));
+            }
+        }
+    }
 }

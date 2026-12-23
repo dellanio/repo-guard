@@ -890,6 +890,14 @@ fn conferir_partes(
     origens: &[&repoguard::materializar::Origem],
     original: &[u8],
 ) {
+    type Origens<'a> = Vec<&'a repoguard::materializar::Origem>;
+    let (inteiras, origens): (Origens, Origens) = origens
+        .iter()
+        .copied()
+        .partition(|o| o.parte.unwrap().inteiro);
+    for o in inteiras {
+        assert_eq!(conteudo(m, &o.relativo_na_pasta), original);
+    }
     assert!(origens.len() > 1, "{origens:?}");
     let (mut fim, mut inicio_anterior) = (0, 0);
     let mut pastas = BTreeSet::new();
@@ -1166,6 +1174,7 @@ fn binario_vai_como_esta_e_o_que_nao_e_varrido_sai_em_fora() {
 fn trechos_de_uma_linha(m: &Materializado, arquivo: &str) -> Vec<(usize, usize)> {
     origem(m, Grupo::Rastreado, arquivo)
         .iter()
+        .filter(|o| !o.parte.unwrap().inteiro)
         .map(|o| {
             let parte = o.parte.unwrap();
             let bytes = conteudo(m, &o.relativo_na_pasta);
@@ -1335,4 +1344,48 @@ fn prazo_vence_entre_as_partes_de_um_arquivo() {
         }
     }
     panic!("o prazo nunca venceu entre as partes");
+}
+
+/// Corte no meio de uma linha: o conteúdo vai também inteiro uma vez, com o mesmo nome e id, sem
+/// cabeçalho. Cortes só em quebras de linha, e o que o Gitleaks pularia inteiro, não.
+#[test]
+fn linha_partida_no_meio_leva_tambem_o_conteudo_inteiro() {
+    let uma = vec![b'x'; 300_000];
+    let mista = [linhas_numeradas(200_000), vec![b'x'; 300_000]].concat();
+    for (nome, c, inteiros) in [
+        ("uma.txt", uma.clone(), 1),
+        ("mista.txt", mista, 1),
+        ("linhas.txt", linhas_numeradas(300_000), 0),
+        ("pdf.txt", [&b"%PDF "[..], &uma].concat(), 0),
+    ] {
+        let (_r, m) = materializar_um(nome, &c);
+        let o = origem(&m, Grupo::Rastreado, nome);
+        let inteiro: Vec<_> = o.iter().filter(|o| o.parte.unwrap().inteiro).collect();
+        assert_eq!(inteiro.len(), inteiros, "{nome}");
+        for i in inteiro {
+            let p = i.parte.unwrap();
+            assert_eq!((p.linhas_antes, p.bytes_antes_na_linha), (0, 0));
+            assert!(!p.com_cabecalho);
+            assert_eq!(p.conteudo, o[0].parte.unwrap().conteudo);
+            assert_eq!(conteudo(&m, &i.relativo_na_pasta), c);
+        }
+    }
+    let r = RepoTeste::novo();
+    r.escrever("uma.min.js", &uma);
+    r.commit("um");
+    let m = materializar(&escopo_de(&r), uma.len() as u64).unwrap();
+    assert_eq!(m.cobertura.itens_varridos, 1);
+    assert!(m.origens.iter().any(|o| o.parte.unwrap().inteiro));
+}
+
+/// O primeiro bloco base64 começa no byte 0 e termina entre o começo da segunda parte e o fim da
+/// primeira: o alinhamento volta a medir a corrida desde o começo.
+#[test]
+fn bloco_no_byte_zero_que_termina_na_sobreposicao() {
+    let mut s = vec![b'Q'; 30_000];
+    s.push(b' ');
+    s.resize(300_000, b'Q');
+    let (_r, m) = materializar_um("uma.txt", &s);
+    let trechos = trechos_de_uma_linha(&m, "uma.txt");
+    assert_eq!(trechos[1].0 % 1_024, 0, "{trechos:?}");
 }

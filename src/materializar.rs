@@ -118,6 +118,8 @@ pub struct Parte {
     pub bytes_antes_na_linha: u64,
     /// A parte começa por `CABECALHO_DA_PARTE`, uma linha que não é do original.
     pub com_cabecalho: bool,
+    /// O conteúdo inteiro, gravado além das partes quando um corte cai no meio de uma linha.
+    pub inteiro: bool,
 }
 
 /// Conteúdo binário pela regra do Git: um NUL nos primeiros 8 KiB.
@@ -197,7 +199,8 @@ fn chave_aberta(c: &[u8], de: usize, fim: usize) -> Option<usize> {
 /// decodificação, de até cinco camadas, não desalinhar.
 ///
 /// Uma chave privada aberta puxa o começo da parte seguinte para o `BEGIN` dela (até `CHAVE_ATRAS`
-/// antes), e a parte que a contém é a grande. Todo passo avança ao menos 16 KiB.
+/// antes), e a parte que a contém é a grande. Todo passo avança ao menos
+/// `PARTE_SEM_QUEBRA_BYTES - SOBREPOSICAO_BYTES - 2 * FOLGA_DO_CORTE` (15.424 bytes).
 fn trechos(conteudo: &[u8]) -> Vec<(usize, usize)> {
     // Dois bytes de folga: o cabeçalho e o `#` a mais que ele pode ganhar.
     let maximo = BLOCO_GITLEAKS_BYTES - 2 - CABECALHO_DA_PARTE.len();
@@ -387,10 +390,27 @@ impl Montagem {
         } else {
             trechos(conteudo)
         };
-        for (inicio, fim) in trechos {
+        // Com um corte no meio de uma linha, o alinhamento é só um palpite: o conteúdo vai também inteiro,
+        // uma vez, para o Gitleaks ler exatamente o que leria sem partir. As partes acrescentam o que isso
+        // perde nas emendas dele. Com o cabeçalho não há o que repetir: inteiro, ele pularia o conteúdo.
+        let no_meio = |p: usize| p > 0 && p < conteudo.len() && conteudo[p - 1] != b'\n';
+        let inteiro = !cabecalho && trechos.iter().any(|&(i, f)| no_meio(i) || no_meio(f));
+        let trechos = trechos.into_iter().map(Some).chain(inteiro.then_some(None));
+        for trecho in trechos {
             if self.venceu() {
                 break;
             }
+            let Some((inicio, fim)) = trecho else {
+                let parte = Parte {
+                    conteudo: id,
+                    linhas_antes: 0,
+                    bytes_antes_na_linha: 0,
+                    com_cabecalho: false,
+                    inteiro: true,
+                };
+                self.gravar_um(pasta, nome, conteudo, local.clone(), Some(parte))?;
+                continue;
+            };
             for (i, _) in conteudo[lido..inicio]
                 .iter()
                 .enumerate()
@@ -405,6 +425,7 @@ impl Montagem {
                 linhas_antes,
                 bytes_antes_na_linha: (inicio - linha) as u64,
                 com_cabecalho: inicio > 0 || cabecalho,
+                inteiro: false,
             };
             bytes.clear();
             if parte.com_cabecalho {
