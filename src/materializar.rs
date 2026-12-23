@@ -218,8 +218,9 @@ pub(crate) const MAXIMO_DA_PARTE: usize = BLOCO_GITLEAKS_BYTES - 2 - CABECALHO_D
 /// `SOBREPOSICAO_BYTES` da anterior e começa e termina numa quebra de linha quando há uma a menos de
 /// `FOLGA_DO_CORTE` do corte.
 ///
-/// Sem quebra de linha perto, a parte é menor (`PARTE_SEM_QUEBRA_BYTES`): o Gitleaks guarda a linha
-/// inteira de cada achado, e a memória cresce com linha × achados. O corte no meio da linha recua até um
+/// Sem quebra de linha perto, a parte é menor (`PARTE_SEM_QUEBRA_BYTES`). O tamanho vem de quando o
+/// Gitleaks copiava a linha inteira em cada achado (linha × achados de memória) e fica: mudá-lo mudaria
+/// onde as partes começam. O corte no meio da linha recua até um
 /// múltiplo de `ALINHAMENTO` do começo do bloco base64 (ou hexadecimal) em que cairia, para a
 /// decodificação, de até cinco camadas, não desalinhar.
 ///

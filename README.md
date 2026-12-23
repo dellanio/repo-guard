@@ -111,7 +111,7 @@ Add `--lang pt-BR|es|fr|zh-CN` for another language, and `--format json` or `--f
 - 🛡️ **Never executes the scanned repository:** no build scripts, no hooks, no `git` binary. Git is read in-process with [gix](https://github.com/GitoxideLabs/gitoxide).
 - 🔌 **Offline scan by default:** `scan` never touches the network unless you pass `--github OWNER/REPO`; `github.repo` in `.repoguard.yml` alone never makes it go online. Besides that, only `github check` (which reads `api.github.com`) and `doctor` (`--install` and `--update-db`) use the network.
 - 🔐 **Verified external tools:** a built-in manifest pins each tool's version, URL and SHA-256 per platform. The hash is checked before the package is opened; a mismatch installs nothing.
-- 🙈 **Secrets never leave the scanner:** Gitleaks runs with `--redact`, and the report shows `[REDACTED:gitleaks:<rule>]` instead of the value.
+- 🙈 **Secrets never leave the scanner:** Gitleaks writes only the rule, file, line and column of each finding, never the value, and the report shows `[REDACTED:gitleaks:<rule>]` in its place.
 - 🚫 **The scanned repository cannot switch checks off in silence:** its `.gitleaks.toml`, `.gitleaksignore` and inline Gitleaks suppressions are ignored. `disabled:` and `ignored:` in `.repoguard.yml` exist, but what they take out of the scan comes out as `not_verified` (exit code `2`), never as `safe`. To accept it, use a waiver with an author, a reason and an expiry date (90 days at most).
 - 🧭 **Public or private aware:** some checks only matter when the repository is, or is about to become, public.
 - 🧩 **One folder per check:** every connector lives in `src/conectores/<id>/` with its rules in YAML; the catalog is generated at build time. See the [connector guide](docs/connectors.md).
@@ -863,7 +863,7 @@ The language changes only the text written for people. JSON keys, rule ids, enum
 - **Offline scan:** `scan` makes no network connections. `doctor` is the only command that uses the network (`--install` and `--update-db`), and it only fetches the URLs in the built-in manifest and the OSV database zips from `osv-vulnerabilities.storage.googleapis.com`.
 - **Verified downloads:** HTTPS only, a 200 MiB cap for tools, the SHA-256 checked before extraction, and an atomic install. The OSV database zips have no published checksum (see Limitations).
 - **Isolated tools:** external tools run with a cleared environment, a 100-second time limit, 64 MiB output caps, and a working folder outside the scanned repository.
-- **Redacted secrets:** secret values are redacted by Gitleaks before repo-guard reads the result. No report format shows absolute paths.
+- **Redacted secrets:** the Gitleaks result that repo-guard reads never contains secret values. No report format shows absolute paths.
 - **No telemetry:** nothing is sent anywhere. The private denylist stays on your machine (`%LOCALAPPDATA%\repoguard\owner-denylist.yml` on Windows, `~/.config/repoguard/owner-denylist.yml` on Linux, or `REPOGUARD_DENYLIST`).
 
 ---

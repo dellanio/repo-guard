@@ -45,6 +45,9 @@ Changes that matter to people who use repo-guard. The format follows
 
 ### Fixed
 
+- `scan` no longer lets the content of a repository drive Gitleaks to gigabytes of memory (long lines or
+  large folders full of token-like values): the report it asks for no longer copies the matched line, and large
+  repositories are searched in several runs. Findings are the same.
 - A line crafted with very many user paths no longer makes the scan take minutes.
 - `secrets` could miss a secret that sat on the edge between two of Gitleaks' read blocks, and report no
   finding for it, in files, past versions and Git Notes larger than about 100,000 bytes. It is not known

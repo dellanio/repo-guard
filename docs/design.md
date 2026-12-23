@@ -88,7 +88,7 @@ output is a verdict, a list of findings with levels, and an explicit list of wha
    exception mechanism is the waiver (section 8). `disabled:` and `ignored:` in `.repoguard.yml` are not an
    exception: what they take out of the scan is `not_verified` until a waiver accepts it.
 6. **Evidence is masked.** The report shows the file, line and kind of a finding, never the secret, the
-   personal value or the conversation. Secrets are redacted by the scanner before repo-guard reads them. The
+   personal value or the conversation. The scanner never writes a secret value into the result repo-guard reads. The
    mask applies identically in text, JSON and Markdown, so pasting a report into a pull request leaks nothing.
 7. **One owner per rule.** Every rule belongs to exactly one connector, and only that connector emits it. The
    same problem never becomes two findings. A finding emitted outside its owner is an internal error and turns
@@ -293,8 +293,9 @@ itself is unchanged. The code informs the caller and never blocks anything by it
 Only the principles and contracts that shape the design are summarized here; the README holds the per-rule
 catalog and `repoguard explain <rule>` prints the full text of any rule, with its primary sources.
 
-- **Secrets** are searched in the tree, the history and the Git Notes, with Gitleaks run with redaction on a
-  copy and without any configuration from the target.
+- **Secrets** are searched in the tree, the history and the Git Notes, with Gitleaks run on a
+  copy, without any configuration from the target, and with a report that holds only rule, file, line and
+  column. Large copies go in several runs, which bounds its memory.
 - **Forbidden files** covers signing keys, environment files, build artifacts, large binaries, cloud client
   configuration (public scans) and the traces of AI agents (instruction files, session folders, transcripts,
   MCP configuration), in the tree or anywhere in history. A local agent folder that is ignored, outside the

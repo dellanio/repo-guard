@@ -1898,3 +1898,203 @@ fn achados_demais_sao_relatorio_grande_demais() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------------
+// A memória do Gitleaks: o relatório sem valores e os lotes
+// ---------------------------------------------------------------------------------------------------
+
+/// Um Gitleaks de mentira em `pasta`: `corpo` recebe o relatório em `$rel`, e a pasta atual é a varrida.
+#[cfg(unix)]
+fn gitleaks_falso(pasta: &Path, corpo: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let p = pasta.join("gitleaks-falso");
+    std::fs::write(
+        &p,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{d}/pedidos'\n\
+             while [ \"$1\" != --report-path ]; do shift; done\nrel=\"$2\"\n{corpo}\n",
+            d = pasta.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    p
+}
+
+/// Repositório com mais do que um lote: `a.txt` pequeno, que vem primeiro, e três textos de 4 MB.
+#[cfg(unix)]
+fn repo_de_varios_lotes() -> RepoTeste {
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", "x\n");
+    for nome in ["b.txt", "c.txt", "d.txt"] {
+        r.escrever(nome, "uma linha comum\n".repeat(250_000));
+    }
+    r.commit("um");
+    r
+}
+
+#[cfg(unix)]
+fn chamadas(d: &Path) -> usize {
+    std::fs::read_to_string(d.join("pedidos"))
+        .unwrap()
+        .lines()
+        .count()
+}
+
+/// Cada lote é uma chamada, sem `--redact`; a raiz dele só tem as nossas pastas; todo arquivo vai em um
+/// lote e um só; e o achado de qualquer lote volta à sua origem, também o da nota.
+#[cfg(unix)]
+#[test]
+fn a_pasta_vai_em_lotes_com_a_raiz_so_com_as_nossas_pastas() {
+    let d = tempfile::tempdir().unwrap();
+    let r = repo_de_varios_lotes();
+    r.escrever(".gitleaks.toml", "x\n");
+    r.escrever(".gitleaksignore", "x\n");
+    r.escrever("d.txt", "outra linha\n");
+    r.commit("dois");
+    r.nota("uma nota");
+    let falso = gitleaks_falso(
+        d.path(),
+        &format!(
+            r#"ls -A >> '{d}/raizes'
+find . -type f | sed 's|^\./||' >> '{d}/vistos'
+find . -type f | sed 's|^\./||' | awk 'BEGIN {{ printf "[" }} {{ printf "%s{{\"RuleID\":\"r\",\"File\":\"%s\",\"StartLine\":1}}", (NR > 1 ? "," : ""), $0 }} END {{ printf "]" }}' > "$rel"
+du -sbL --apparent-size . | cut -f1 >> '{d}/tamanhos'
+exit 2"#,
+            d = d.path().display()
+        ),
+    );
+    let s = varrer(&escopo_de(&r), Some(&falso)).unwrap();
+    assert!(chamadas(d.path()) > 1);
+    let pedidos = std::fs::read_to_string(d.path().join("pedidos")).unwrap();
+    assert!(!pedidos.contains("--redact"), "{pedidos}");
+    let raizes = std::fs::read_to_string(d.path().join("raizes")).unwrap();
+    for n in raizes.lines() {
+        assert!(["arvore", "historico", "notes"].contains(&n), "{n}");
+    }
+    let vistos = std::fs::read_to_string(d.path().join("vistos")).unwrap();
+    let unicos: std::collections::BTreeSet<_> = vistos.lines().collect();
+    assert_eq!(unicos.len(), vistos.lines().count());
+    for tamanho in std::fs::read_to_string(d.path().join("tamanhos"))
+        .unwrap()
+        .lines()
+    {
+        // Folga para o tamanho das próprias pastas.
+        assert!(tamanho.parse::<u64>().unwrap() < 12_000_000, "{tamanho}");
+    }
+    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+    for arquivo in [
+        "a.txt",
+        "b.txt",
+        "c.txt",
+        "d.txt",
+        ".gitleaks.toml",
+        ".gitleaksignore",
+    ] {
+        assert!(
+            !linhas_de(&s, NO_CODIGO, arquivo).is_empty(),
+            "{arquivo}: {:?}",
+            s.criticas.len()
+        );
+    }
+    assert!(!linhas_de(&s, NO_HISTORICO, "d.txt").is_empty());
+    assert!(!linhas_de(&s, NO_HISTORICO, "refs/notes/commits").is_empty());
+}
+
+/// Um lote que falha derruba o resultado inteiro: nunca um `ok` pela metade.
+#[cfg(unix)]
+#[test]
+fn um_lote_que_falha_derruba_a_busca_inteira() {
+    let d = tempfile::tempdir().unwrap();
+    let r = repo_de_varios_lotes();
+    let falso = gitleaks_falso(
+        d.path(),
+        &format!(
+            r#"if [ "$(wc -l < '{d}/pedidos')" -gt 1 ]; then exit 1; fi
+echo '[]' > "$rel"; exit 0"#,
+            d = d.path().display()
+        ),
+    );
+    let e = varrer(&escopo_de(&r), Some(&falso)).unwrap_err();
+    assert_eq!(e.chave(), "secrets.exit_code_failure");
+}
+
+/// O relatório com `n` achados, todos no arquivo `arquivo`, cada um numa linha.
+#[cfg(unix)]
+fn relatorio_de(n: usize, arquivo: &str) -> String {
+    format!(
+        "awk 'BEGIN {{ printf \"[\"; for (i = 1; i <= {n}; i++) printf \
+         \"%s{{\\\"RuleID\\\":\\\"r\\\",\\\"File\\\":\\\"{arquivo}\\\",\\\"StartLine\\\":%d}}\", \
+         (i > 1 ? \",\" : \"\"), i; printf \"]\" }}' > \"$rel\"\nexit 2"
+    )
+}
+
+/// Com achados que já bastam para a recusa, os lotes que faltam não são lidos.
+#[cfg(unix)]
+#[test]
+fn achados_demais_param_nos_lotes_que_faltam() {
+    let d = tempfile::tempdir().unwrap();
+    let r = repo_de_varios_lotes();
+    let falso = gitleaks_falso(d.path(), &relatorio_de(170_001, "arvore/000001/a.txt"));
+    let e = varrer(&escopo_de(&r), Some(&falso)).unwrap_err();
+    assert_eq!(e.chave(), "secrets.report_too_large");
+    assert!(t(Idioma::En, &e).contains("64 MiB"));
+    assert_eq!(chamadas(d.path()), 1);
+}
+
+/// Quem decide a recusa são os achados mapeados, não os do relatório: os que não viram crítica não a
+/// antecipam.
+#[cfg(unix)]
+#[test]
+fn achados_sem_origem_nao_antecipam_a_recusa() {
+    let d = tempfile::tempdir().unwrap();
+    let r = repo_de_varios_lotes();
+    let falso = gitleaks_falso(d.path(), &relatorio_de(170_001, "/fora"));
+    let s = varrer(&escopo_de(&r), Some(&falso)).unwrap();
+    assert!(chamadas(d.path()) > 1);
+    assert_eq!(s.nao_verificados.len(), 1);
+}
+
+/// O limite do relatório vale para a soma dos lotes.
+#[cfg(unix)]
+#[test]
+fn o_limite_do_relatorio_vale_para_a_soma_dos_lotes() {
+    let d = tempfile::tempdir().unwrap();
+    let r = repo_de_varios_lotes();
+    let falso = gitleaks_falso(
+        d.path(),
+        "{ printf '['; head -c 110000000 /dev/zero | tr '\\0' ' '; printf ']'; } > \"$rel\"; exit 0",
+    );
+    let e = varrer(&escopo_de(&r), Some(&falso)).unwrap_err();
+    assert_eq!(e.chave(), "secrets.report_too_large");
+    assert!(t(Idioma::En, &e).contains("192 MiB"));
+}
+
+/// Com o Gitleaks de verdade: os segredos de todos os lotes saem, na linha certa, a configuração do
+/// repositório não vale em lote nenhum, e a versão antiga igual no histórico não se repete.
+#[test]
+fn segredos_de_todos_os_lotes_saem() {
+    let Some(bin) = gitleaks("segredos_de_todos_os_lotes_saem") else {
+        return;
+    };
+    let r = RepoTeste::novo();
+    let comum = "uma linha comum\n".repeat(250_000);
+    let nomes = ["b.txt", "c.txt", "d.txt"];
+    for (i, nome) in nomes.iter().enumerate() {
+        r.escrever(nome, format!("{comum}t = {}\n", token(70 + i as u64)));
+    }
+    r.commit("um");
+    r.escrever(
+        ".gitleaks.toml",
+        "[extend]\nuseDefault = true\n[allowlist]\npaths = ['''.*''']\n",
+    );
+    r.escrever("d.txt", format!("{comum}limpo\n"));
+    r.commit("dois");
+    r.nota(&format!("t = {}", token(80)));
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    assert_eq!(linhas_de(&s, NO_CODIGO, "b.txt"), [250_001]);
+    assert_eq!(linhas_de(&s, NO_CODIGO, "c.txt"), [250_001]);
+    assert_eq!(linhas_de(&s, NO_HISTORICO, "d.txt"), [250_001]);
+    assert_eq!(linhas_de(&s, NO_HISTORICO, "refs/notes/commits"), [1]);
+    assert_eq!(s.criticas.len(), 4, "{:?}", s.criticas);
+}

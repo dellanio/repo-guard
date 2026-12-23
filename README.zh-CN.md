@@ -111,7 +111,7 @@ repoguard 1.0.0 — 档位 standard，可见性：私有
 - 🛡️ **从不执行被扫描的仓库：** 不运行构建脚本，不触发钩子，也不调用 `git` 二进制文件。Git 通过 [gix](https://github.com/GitoxideLabs/gitoxide) 在进程内读取。
 - 🔌 **默认离线扫描：** 除非传入 `--github OWNER/REPO`，`scan` 从不访问网络；仅有 `.repoguard.yml` 中的 `github.repo` 绝不会让它联网。除此之外，只有 `github check`（读取 `api.github.com`）和 `doctor`（`--install` 和 `--update-db`）会使用网络。
 - 🔐 **经过验证的外部工具：** 内置清单为每个平台固定了每个工具的版本、URL 和 SHA-256。在打开安装包之前先校验哈希，不匹配则不安装任何内容。
-- 🙈 **密钥不会离开扫描器：** Gitleaks 以 `--redact` 运行，报告中显示 `[REDACTED:gitleaks:<rule>]` 而不是原始值。
+- 🙈 **密钥不会离开扫描器：** Gitleaks 只写出每个发现的规则、文件、行和列，从不写出值，报告中用 `[REDACTED:gitleaks:<rule>]` 代替。
 - 🚫 **被扫描的仓库无法悄悄关闭检查：** 其 `.gitleaks.toml`、`.gitleaksignore` 以及行内的 Gitleaks 抑制注释都会被忽略。`.repoguard.yml` 中的 `disabled:` 和 `ignored:` 确实存在，但它们从扫描中去掉的内容会显示为 `not_verified`（退出码 `2`），绝不会是 `safe`。要接受它，请使用带有作者、原因和到期日期（最长 90 天）的 waiver。
 - 🧭 **区分公开与私有：** 有些检查只有在仓库已经公开或即将公开时才有意义。
 - 🧩 **每项检查一个文件夹：** 每个连接器位于 `src/conectores/<id>/`，规则用 YAML 编写；目录在构建时生成。参见[连接器指南](docs/connectors.md)。
@@ -863,7 +863,7 @@ language: pt-BR   # en（默认）、pt-BR、es、fr 或 zh-CN
 - **离线扫描：** `scan` 不建立任何网络连接。`doctor` 是唯一使用网络的命令（`--install` 和 `--update-db`），并且只获取内置清单中的 URL，以及 `osv-vulnerabilities.storage.googleapis.com` 上的 OSV 数据库 zip。
 - **经过验证的下载：** 仅限 HTTPS，工具的上限为 200 MiB，解压前校验 SHA-256，并以原子方式安装。OSV 数据库的 zip 没有公布校验和（参见下文“限制”）。
 - **隔离的工具：** 外部工具在清空的环境中运行，时间限制为 100 秒，输出上限为 64 MiB，工作目录位于被扫描仓库之外。
-- **已脱敏的密钥：** 密钥值在 repo-guard 读取结果之前就已由 Gitleaks 脱敏。任何报告格式都不会显示绝对路径。
+- **已脱敏的密钥：** repo-guard 读取的 Gitleaks 结果从不包含密钥值。任何报告格式都不会显示绝对路径。
 - **无遥测：** 不会向任何地方发送数据。私有黑名单保存在你的机器上（Windows 上为 `%LOCALAPPDATA%\repoguard\owner-denylist.yml`，Linux 上为 `~/.config/repoguard/owner-denylist.yml`，或通过 `REPOGUARD_DENYLIST` 指定）。
 
 ---

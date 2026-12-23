@@ -111,7 +111,7 @@ Ajoutez `--lang pt-BR|es|fr|zh-CN` pour une autre langue, et `--format json` ou 
 - 🛡️ **N'exécute jamais le dépôt analysé :** pas de scripts de build, pas de hooks, pas de binaire `git`. Git est lu dans le processus avec [gix](https://github.com/GitoxideLabs/gitoxide).
 - 🔌 **Analyse hors ligne par défaut :** `scan` ne touche jamais au réseau, sauf avec `--github PROPRIÉTAIRE/DÉPÔT` ; `github.repo` dans `.repoguard.yml` seul ne le met jamais en ligne. En dehors de cela, seuls `github check` (qui lit `api.github.com`) et `doctor` (`--install` et `--update-db`) utilisent le réseau.
 - 🔐 **Outils externes vérifiés :** un manifeste intégré fige la version, l'URL et le SHA-256 de chaque outil par plateforme. Le hash est vérifié avant l'ouverture du paquet ; en cas de différence, rien n'est installé.
-- 🙈 **Les secrets ne quittent jamais le scanner :** Gitleaks s'exécute avec `--redact`, et le rapport affiche `[REDACTED:gitleaks:<rule>]` à la place de la valeur.
+- 🙈 **Les secrets ne quittent jamais le scanner :** Gitleaks n'écrit que la règle, le fichier, la ligne et la colonne de chaque résultat, jamais la valeur, et le rapport affiche `[REDACTED:gitleaks:<rule>]` à sa place.
 - 🚫 **Le dépôt analysé ne peut pas désactiver les vérifications en silence :** ses fichiers `.gitleaks.toml` et `.gitleaksignore` et ses suppressions Gitleaks en ligne sont ignorés. `disabled:` et `ignored:` dans `.repoguard.yml` existent, mais ce qu'ils retirent de l'analyse ressort comme `not_verified` (code `2`), jamais comme `safe`. Pour l'accepter, utilisez un waiver avec un auteur, un motif et une date d'expiration (90 jours au maximum).
 - 🧭 **Sensible à la visibilité publique ou privée :** certaines vérifications n'ont d'intérêt que si le dépôt est, ou va devenir, public.
 - 🧩 **Un dossier par vérification :** chaque connecteur vit dans `src/conectores/<id>/` avec ses règles en YAML ; le catalogue est généré à la compilation. Voir le [guide des connecteurs](docs/connectors.md).
@@ -863,7 +863,7 @@ La langue ne change que le texte écrit pour les humains. Les clés du JSON, les
 - **Analyse hors ligne :** `scan` n'établit aucune connexion réseau. `doctor` est la seule commande qui utilise le réseau (`--install` et `--update-db`), et elle ne récupère que les URL du manifeste intégré et les zips de la base OSV sur `osv-vulnerabilities.storage.googleapis.com`.
 - **Téléchargements vérifiés :** HTTPS uniquement, plafond de 200 MiB pour les outils, SHA-256 vérifié avant l'extraction, et installation atomique. Les zips de la base OSV n'ont pas de somme de contrôle publiée (voir Limitations).
 - **Outils isolés :** les outils externes s'exécutent avec un environnement vidé, une limite de temps de 100 secondes, des sorties plafonnées à 64 MiB et un dossier de travail situé hors du dépôt analysé.
-- **Secrets masqués :** les valeurs des secrets sont masquées par Gitleaks avant que repo-guard ne lise le résultat. Aucun format de rapport n'affiche de chemins absolus.
+- **Secrets masqués :** le résultat de Gitleaks que lit repo-guard ne contient jamais les valeurs des secrets. Aucun format de rapport n'affiche de chemins absolus.
 - **Aucune télémétrie :** rien n'est envoyé nulle part. La liste de refus privée reste sur votre machine (`%LOCALAPPDATA%\repoguard\owner-denylist.yml` sous Windows, `~/.config/repoguard/owner-denylist.yml` sous Linux, ou `REPOGUARD_DENYLIST`).
 
 ---
