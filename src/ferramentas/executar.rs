@@ -17,6 +17,8 @@
 //! - Linux: a cada `INTERVALO_MEMORIA` somam-se `RssAnon` e `VmSwap` dos processos do grupo, por `/proc`. É a
 //!   memória que o processo de fato ocupa e o sistema não pode descartar: `VmSize` contaria o que o Go só
 //!   reserva, e `VmRSS`, as páginas de arquivo. Entre duas leituras o processo pode passar um pouco do limite.
+//!   Onde o `status` não tem `RssAnon`, conta o `VmRSS`; se `/proc` não puder ser lido, não há limite. O
+//!   descendente que escapa do grupo (acima) também fica fora da soma.
 //! - Windows: o Job Object limita a memória comprometida (`JOB_OBJECT_LIMIT_JOB_MEMORY`): o sistema recusa o
 //!   que passar, e a porta de conclusão do Job avisa.
 //! - Outro Unix, sem `/proc`: não há limite.
@@ -608,7 +610,22 @@ mod arvore {
         }
     }
 
-    /// `RssAnon` mais `VmSwap`, em bytes, dos processos do grupo. O que não se lê (um processo que acabou de
+    /// Os bytes que o `status` de um processo conta: `RssAnon` mais `VmSwap`. Sem a linha `RssAnon` (kernel
+    /// antes do 4.5, gVisor), vale o `VmRSS`, que conta também as páginas de arquivo.
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    pub(super) fn memoria_do_status(status: &str) -> u64 {
+        let campo = |nome: &str| {
+            status
+                .lines()
+                .find_map(|l| l.strip_prefix(nome))
+                .and_then(|v| v.split_ascii_whitespace().next())
+                .and_then(|v| v.parse::<u64>().ok())
+        };
+        let residente = campo("RssAnon:").or_else(|| campo("VmRSS:")).unwrap_or(0);
+        (residente + campo("VmSwap:").unwrap_or(0)) << 10
+    }
+
+    /// A soma de [`memoria_do_status`] dos processos do grupo. O que não se lê (um processo que acabou de
     /// sair) conta zero.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     fn memoria_do_grupo(grupo: libc::pid_t) -> u64 {
@@ -644,20 +661,24 @@ mod arvore {
             let Ok(estado) = std::fs::read(pasta.join("status")) else {
                 continue;
             };
-            for linha in String::from_utf8_lossy(&estado).lines() {
-                if let Some(valor) = linha
-                    .strip_prefix("RssAnon:")
-                    .or_else(|| linha.strip_prefix("VmSwap:"))
-                {
-                    let kib: u64 = valor
-                        .split_ascii_whitespace()
-                        .next()
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(0);
-                    total += kib << 10;
-                }
-            }
+            total += memoria_do_status(&String::from_utf8_lossy(&estado));
         }
         total
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "android")))]
+mod testes {
+    use super::arvore::memoria_do_status;
+
+    #[test]
+    fn a_memoria_sai_do_status_com_ou_sem_rssanon() {
+        let novo =
+            "Name:\tx\nVmRSS:\t  900 kB\nRssAnon:\t  100 kB\nRssFile:\t 800 kB\nVmSwap:\t 20 kB\n";
+        assert_eq!(memoria_do_status(novo), 120 << 10);
+        // Kernel antes do 4.5 e gVisor: sem `RssAnon`, vale o `VmRSS`.
+        let antigo = "Name:\tx\nVmRSS:\t  900 kB\nVmSwap:\t 20 kB\n";
+        assert_eq!(memoria_do_status(antigo), 920 << 10);
+        assert_eq!(memoria_do_status("Name:\tx\nState:\tZ (zombie)\n"), 0);
     }
 }

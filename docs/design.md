@@ -296,7 +296,8 @@ catalog and `repoguard explain <rule>` prints the full text of any rule, with it
 - **Secrets** are searched in the tree, the history and the Git Notes, with Gitleaks run on a
   copy, without any configuration from the target, and with a report that holds only rule, file, line and
   column. What bounds its memory is a limit on the process (3 GB; Linux and Windows): over it, the search
-  fails and is not verified. Large copies go in several runs, which keeps ordinary content far below the limit.
+  fails and is not verified. On Linux it needs a readable `/proc`, and a child that opens its own session
+  escapes the measurement. Large copies go in several runs, which keeps ordinary content far below the limit.
 - **Forbidden files** covers signing keys, environment files, build artifacts, large binaries, cloud client
   configuration (public scans) and the traces of AI agents (instruction files, session folders, transcripts,
   MCP configuration), in the tree or anywhere in history. A local agent folder that is ignored, outside the
