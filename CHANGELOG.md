@@ -6,7 +6,7 @@ Changes that matter to people who use repo-guard. The format follows
 
 ## [Unreleased]
 
-## [1.1.2] - 2026-12-23
+## [1.1.2] - 2026-12-27
 
 This version carries security fixes and also new checks: a repository that passed with 1.1.1 may now fail or
 become not verified. If your CI depends on the result, read "Added" before you upgrade.
