@@ -17,11 +17,14 @@ use crate::config::{AgentePermitido, AlcanceWaiver, ConfigProjeto, Waiver};
 use crate::escopo::{Escopo, EstadoHistorico, Ignorado};
 use crate::ferramentas::checagem::FerramentaAusente;
 use crate::i18n::{Idioma, Msg, msg, t};
-use crate::modelo::{Categoria, ConferirAMao, ItemFora, NaoVerificado, Perfil, Visibilidade};
-use crate::politica::{Avaliacao, CriticaAvaliada, EstadoCritica, Tipo, Veredito};
+use crate::modelo::{
+    Categoria, ConferirAMao, ItemFora, NaoVerificado, Perfil, Texto, Visibilidade,
+};
+use crate::politica::{Avaliacao, CriticaAvaliada, EstadoCritica, Lacuna, Tipo, Veredito, lacunas};
 use crate::stack::Stack;
 use crate::validador::{EstadoValidador, ResultadoValidador};
 use serde::Serialize;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -494,6 +497,70 @@ pub(crate) fn linha_ferramentas_ausentes(r: &Relatorio) -> Option<String> {
             &r.ferramentas_ausentes,
         )),
     ))
+}
+
+/// `complete` ou `partial`: `partial` quando há lacuna obrigatória que nenhum waiver aceitou.
+pub(crate) fn status_da_cobertura(lacunas: &[Lacuna]) -> &'static str {
+    if lacunas.iter().any(|l| l.obrigatoria && !l.aceita) {
+        "partial"
+    } else {
+        "complete"
+    }
+}
+
+/// Os ecossistemas sem base OSV: os vistos antes de rodar e os que os não verificados citam (a base que
+/// não carregou na hora).
+pub(crate) fn bases_que_faltam(antes: &[String], lacunas: &[Lacuna]) -> Vec<String> {
+    let mut v: BTreeSet<String> = antes.iter().cloned().collect();
+    let por_ecossistema = msg::dependencies_database_missing().chave();
+    let todas = msg::dependencies_database_missing_all("").chave();
+    for l in lacunas {
+        let n = l.item;
+        if n.motivo.chave() == por_ecossistema {
+            if let Texto::Msg(o_que) = &n.o_que {
+                v.extend(o_que.args().iter().map(|(_, eco)| eco.clone()));
+            }
+        } else if n.motivo.chave() == todas {
+            for (_, ecos) in n.motivo.args() {
+                v.extend(ecos.split(", ").map(str::to_string));
+            }
+        }
+    }
+    v.into_iter().collect()
+}
+
+/// A linha de cobertura do resumo (sem o rótulo), ou `None` se não há lacuna obrigatória.
+pub(crate) fn linha_cobertura(
+    idioma: Idioma,
+    lacunas: &[Lacuna],
+    bases_antes: &[String],
+) -> Option<String> {
+    let abertas: Vec<&Lacuna> = lacunas
+        .iter()
+        .filter(|l| l.obrigatoria && !l.aceita)
+        .collect();
+    let mut conectores: Vec<&str> = Vec::new();
+    for l in &abertas {
+        if !conectores.contains(&l.item.validador.as_str()) {
+            conectores.push(&l.item.validador);
+        }
+    }
+    if conectores.is_empty() {
+        return None;
+    }
+    let mut linha = t(
+        idioma,
+        &msg::report_coverage_gap(conectores.join(", "), conectores.len() as u64),
+    );
+    let velha = msg::dependencies_database_too_old(0, "").chave();
+    let falta_base = conectores.contains(&"dependencies")
+        && (!bases_que_faltam(bases_antes, lacunas).is_empty()
+            || abertas.iter().any(|l| l.item.motivo.chave() == velha));
+    if falta_base {
+        linha.push_str("; ");
+        linha.push_str(&t(idioma, &msg::report_coverage_update_db()));
+    }
+    Some(linha)
 }
 
 pub(crate) fn ressalva(r: &Relatorio) -> String {
