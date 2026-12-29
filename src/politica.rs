@@ -8,6 +8,7 @@ use crate::conectores::conteudo_github;
 use crate::config::{AlcanceWaiver, ConfigProjeto, Waiver};
 use crate::escopo::Ignorado;
 use crate::i18n::{Msg, msg};
+use crate::linha_waiver::LinhasConferidas;
 use crate::modelo::{
     Categoria, Critica, Evidencia, Grupo, Local, NaoVerificado, Nivel, Perfil, Texto,
     VALIDADOR_ESCOPO, Visibilidade,
@@ -201,7 +202,8 @@ fn dependencia_casa(w: &Waiver, c: &Critica) -> bool {
         .is_some_and(|(p, ids)| p == pacote.trim() && ids.iter().any(|i| i == vuln.trim()))
 }
 
-fn waiver_casa(w: &Waiver, c: &Critica) -> bool {
+/// Se o waiver alcança a crítica. O `line_hash` não entra aqui: quem o confere é o `linha_waiver`.
+pub(crate) fn waiver_casa(w: &Waiver, c: &Critica) -> bool {
     if w.id != c.regra {
         return false;
     }
@@ -225,7 +227,6 @@ fn waiver_casa(w: &Waiver, c: &Critica) -> bool {
             linha,
             hash_linha,
         } => {
-            // `hash_linha` não é conferido nesta versão: a crítica não carrega o texto da linha.
             // Fail closed: com `hash_linha` e sem `linha` não há como casar; não vale o arquivo todo.
             let sem_ancora = hash_linha.is_some() && linha.is_none();
             !sem_ancora
@@ -472,7 +473,8 @@ pub fn avaliar(
     avaliar_com_ignorados(resultados, perfil, vis, cfg, fail_on, hoje, &[])
 }
 
-/// Como `avaliar`, sabendo também o que os globs de `ignored` esconderam da varredura.
+/// Como `avaliar`, sabendo também o que os globs de `ignored` esconderam da varredura. Sem a conferência
+/// das linhas, waiver com `line_hash` não aceita nada.
 pub fn avaliar_com_ignorados(
     resultados: &[ResultadoValidador],
     perfil: Perfil,
@@ -481,6 +483,24 @@ pub fn avaliar_com_ignorados(
     fail_on: Option<LimiteFalha>,
     hoje: NaiveDate,
     ignorados: &[Ignorado],
+) -> Avaliacao {
+    let linhas = LinhasConferidas::default();
+    avaliar_com_linhas(
+        resultados, perfil, vis, cfg, fail_on, hoje, ignorados, &linhas,
+    )
+}
+
+/// Como `avaliar_com_ignorados`, com a conferência das linhas dos waivers com `line_hash`.
+#[allow(clippy::too_many_arguments)]
+pub fn avaliar_com_linhas(
+    resultados: &[ResultadoValidador],
+    perfil: Perfil,
+    vis: Visibilidade,
+    cfg: &ConfigProjeto,
+    fail_on: Option<LimiteFalha>,
+    hoje: NaiveDate,
+    ignorados: &[Ignorado],
+    linhas: &LinhasConferidas,
 ) -> Avaliacao {
     let privada = vis == Visibilidade::Privada;
     let limite = limite_do_perfil(perfil);
@@ -492,7 +512,7 @@ pub fn avaliar_com_ignorados(
         .iter()
         .map(|w| situacao_waiver(w, hoje))
         .collect();
-    let waivers_ativos: Vec<usize> = situacoes
+    let mut waivers_ativos: Vec<usize> = situacoes
         .iter()
         .enumerate()
         .filter(|(_, s)| **s == SituacaoWaiver::Valido)
@@ -529,10 +549,10 @@ pub fn avaliar_com_ignorados(
         } else {
             Tipo::Aviso
         };
-        let aceita = waivers_ativos
-            .iter()
-            .copied()
-            .find(|&i| waiver_casa(&cfg.waivers[i], &cand.critica));
+        let aceita = waivers_ativos.iter().copied().find(|&i| {
+            let w = &cfg.waivers[i];
+            waiver_casa(w, &cand.critica) && linhas.permite(i, w, &cand.critica.local)
+        });
         let estado = if let Some(i) = aceita {
             EstadoCritica::Aceita {
                 waiver: i,
@@ -569,6 +589,13 @@ pub fn avaliar_com_ignorados(
         });
     }
     permitidos.sort_unstable();
+    // O waiver que perdeu a linha e não aceitou nada não aparece como ativo.
+    waivers_ativos.retain(|&i| {
+        !linhas.desatualizado(i)
+            || avaliadas
+                .iter()
+                .any(|c| matches!(c.estado, EstadoCritica::Aceita { waiver, .. } if waiver == i))
+    });
 
     // Não verificados (inteiros e parciais), separando os aceitos por waiver de validador.
     let mut todos_nv: Vec<NaoVerificado> = Vec::new();

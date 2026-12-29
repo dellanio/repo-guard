@@ -410,6 +410,9 @@ Besides the rule waiver, four kinds cover what would otherwise stay unverified o
   official-registry address of another package, cannot be waived. The waiver accepts every package of that
   host in its scope. `repoguard waiver add` takes `--host`.
 
+- **A line is tied to its content.** `repoguard waiver add --line` records `line_hash`, and the waiver applies
+  only while that line is the same (in the file, or in that commit's version for a finding in history). If it
+  changed or cannot be read, the waiver does not apply and the report says so.
 - **Maximum 90 days.** An expiry more than 90 days after the scan date makes the waiver invalid.
 - **Always visible.** Every active waiver is listed at the top of the report, right under the summary.
 - **Expired or incomplete waivers do not apply.** The finding returns and an additional finding records the

@@ -15,7 +15,8 @@ An incomplete scan could look complete. It now says so, and `doctor --check` tel
   for complete coverage, `2` for partial and `3` for a configuration error. It takes `--profile`, `--public`
   and `--private`. `doctor` without `--check` is unchanged.
 - The text and Markdown summaries open with a `Coverage:` line when a check required by the profile (or, for a
-  public repository, needed to decide whether it can be published) was not done, whatever the verdict, also with `--out` and `--fail-on never`.
+  public repository, needed to decide whether it can be published) was not done, whatever the verdict, also
+  with `--out` and `--fail-on never`.
 - `github check`, `github content` and `artifact check` report `partial` coverage, with the `Coverage:` line,
   when they exit `2` because nothing was validated or evaluated. In `artifact check`, what was left
   unverified in an artifact is required in every profile.
@@ -32,6 +33,12 @@ An incomplete scan could look complete. It now says so, and `doctor --check` tel
 
 - When `dependencies` had no OSV database at all, or one too old for the `production` profile,
   `how_to_resolve` did not mention `repoguard doctor --update-db`.
+- A waiver with `line` and `line_hash` (what `waiver add --line` writes) no longer accepts a finding after
+  that line changes: the hash was recorded but never checked, so a new problem of the same rule on the same
+  line was accepted. Such a waiver now stops applying when the line changed or cannot be read, the report
+  says so, and a scan that passed may now fail. Check the line, delete the old entry from `.repoguard.yml` and
+  run `repoguard waiver add --file <FILE> --line <N>` again. A waiver written by hand with `line` and no
+  `line_hash` works as before.
 
 ## [1.1.2] - 2026-12-27
 

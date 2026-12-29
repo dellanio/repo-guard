@@ -11,9 +11,9 @@ use crate::escopo::{Escopo, descobrir_raiz};
 use crate::i18n::{Idioma, Msg, msg};
 use crate::modelo::{NaoVerificado, Texto};
 use crate::modelo::{Perfil, Visibilidade};
-use crate::politica::{LimiteFalha, Veredito, avaliar};
+use crate::politica::{LimiteFalha, Veredito};
 use crate::relatorio::{CoberturaEscopo, Relatorio};
-use crate::scan::{ErroScan, nome_perfil};
+use crate::scan::{ErroScan, avaliar_conferindo, nome_perfil};
 use crate::stack::Stack;
 use crate::validador::{Contexto, EstadoValidador, Validador, executar_todos};
 use chrono::NaiveDate;
@@ -116,7 +116,17 @@ pub fn executar_artifact_check(
     if let Some(m) = super::releases::encerrar_area(area_de_download) {
         observacoes.push(m);
     }
-    let mut avaliacao = avaliar(&resultados, perfil, visibilidade, &cfg, o.fail_on, hoje);
+    let mut avaliacao = avaliar_conferindo(
+        &resultados,
+        perfil,
+        visibilidade,
+        &cfg,
+        o.fail_on,
+        hoje,
+        &[],
+        (&raiz, None),
+        &mut observacoes,
+    );
     // Aqui o artefato é o assunto do comando: arquivo ilegível ou só em parte verificado (fora o que um
     // waiver aceitou) nunca deixa o resumo de segurança em "safe".
     let parcial = avaliacao.nao_verificados.iter().any(|n| n.validador == ID);

@@ -364,6 +364,7 @@ waiver.package_and_vulnerability_not_allowed: "--package e --vulnerability só v
 waiver.host_required: "waiver '{id}': precisa de `host` (o host mostrado na evidência)"
 waiver.host_malformed: "waiver '{id}': `host` tem de ser só o host, sem esquema, caminho, porta, usuário ou `*`"
 waiver.host_not_allowed: "waiver '{id}': `host` só vale em supply-chain.insecure-source, .unknown-source, .unpinned-git e .wrapper-unverified"
+waiver.line_changed: "o waiver de {rule} em {file}:{line} está desatualizado: a linha mudou ou não pôde ser lida; confira e refaça com `repoguard waiver add`"
 waiver.host_flag_required: "--host é obrigatório em {rule}: informe o host mostrado na evidência"
 waiver.host_flag_malformed: "--host recebe só o host, sem esquema, caminho, porta, usuário ou `*`"
 waiver.host_flag_not_allowed: "--host só vale em supply-chain.insecure-source, .unknown-source, .unpinned-git e .wrapper-unverified"
