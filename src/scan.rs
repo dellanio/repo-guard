@@ -6,24 +6,25 @@ use crate::conectores::conteudo_github::{self, Conteudo};
 use crate::conectores::github::alvo::Alvo;
 use crate::conectores::github::{self, Acesso, Preparado};
 use crate::conectores::segredos;
-use crate::config::{Denylist, ErroConfig, carregar_config, carregar_denylist};
-use crate::escopo::{Escopo, EstadoHistorico, descobrir_raiz, montar_escopo};
+use crate::config::{ConfigProjeto, Denylist, ErroConfig, carregar_config, carregar_denylist};
+use crate::escopo::{Escopo, EstadoHistorico, Historico, Ignorado, descobrir_raiz, montar_escopo};
 use crate::ferramentas;
 use crate::ferramentas::checagem::{FerramentaAusente, checar};
 use crate::i18n::{Idioma, Msg, msg, t};
+use crate::linha_waiver::conferir_linhas;
 use crate::materializar::limpar_pastas_velhas;
 use crate::modelo::{ConferirAMao, Perfil, Texto, VALIDADOR_ESCOPO, Visibilidade};
-use crate::politica::{LimiteFalha, avaliar, avaliar_com_ignorados};
+use crate::politica::{Avaliacao, LimiteFalha, avaliar_com_linhas};
 use crate::relatorio::{CoberturaEscopo, Relatorio};
 use crate::stack::{self, Stack};
 use crate::validador::{
-    Aplicabilidade, Contexto, EstadoValidador, VALIDADORES_ESPERADOS, Validador, aplicabilidade,
-    executar_todos,
+    Aplicabilidade, Contexto, EstadoValidador, ResultadoValidador, VALIDADORES_ESPERADOS,
+    Validador, aplicabilidade, executar_todos,
 };
 use chrono::NaiveDate;
 use std::collections::HashSet;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -197,6 +198,28 @@ pub fn etapa_historico(
     }
 }
 
+/// Confere as linhas dos waivers com `line_hash`, avalia, e acrescenta às observações os que ficaram
+/// desatualizados. `repositorio` é a raiz e, se houver, o histórico.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn avaliar_conferindo(
+    resultados: &[ResultadoValidador],
+    perfil: Perfil,
+    vis: Visibilidade,
+    cfg: &ConfigProjeto,
+    fail_on: Option<LimiteFalha>,
+    hoje: NaiveDate,
+    ignorados: &[Ignorado],
+    repositorio: (&Path, Option<&Historico>),
+    observacoes: &mut Vec<Msg>,
+) -> Avaliacao {
+    let (raiz, historico) = repositorio;
+    let linhas = conferir_linhas(resultados, cfg, hoje, raiz, historico);
+    observacoes.extend(linhas.observacoes(cfg));
+    avaliar_com_linhas(
+        resultados, perfil, vis, cfg, fail_on, hoje, ignorados, &linhas,
+    )
+}
+
 pub fn executar_scan(o: &OpcoesScan, hoje: NaiveDate) -> Result<Relatorio, ErroScan> {
     executar_scan_com_aviso(o, hoje, &|_| {})
 }
@@ -249,6 +272,7 @@ pub fn executar_github_check(
             nome_perfil(flag),
         ));
     }
+    let raiz_das_linhas = raiz.clone();
     let escopo = Escopo::vazio(raiz);
     let mut cobertura = CoberturaEscopo::de(&escopo);
     cobertura.historico = "not_scanned";
@@ -274,7 +298,17 @@ pub fn executar_github_check(
         .filter(|r| r.id == github::ID)
         .collect();
     github::ajustar_como_resolver(&mut resultados, como_github);
-    let mut avaliacao = avaliar(&resultados, perfil, visibilidade, &cfg, o.fail_on, hoje);
+    let mut avaliacao = avaliar_conferindo(
+        &resultados,
+        perfil,
+        visibilidade,
+        &cfg,
+        o.fail_on,
+        hoje,
+        &[],
+        (&raiz_das_linhas, None),
+        &mut observacoes,
+    );
     if !validado && o.fail_on != Some(LimiteFalha::Nunca) {
         avaliacao.codigo_saida = avaliacao.codigo_saida.max(2);
     }
@@ -358,6 +392,7 @@ pub fn executar_github_content_com(
             nome_perfil(flag),
         ));
     }
+    let raiz_das_linhas = raiz.clone();
     let escopo = Escopo::vazio(raiz);
     let mut cobertura = CoberturaEscopo::de(&escopo);
     cobertura.historico = "not_scanned";
@@ -421,7 +456,17 @@ pub fn executar_github_content_com(
             msg::github_not_validated_failed(alvo)
         };
     }
-    let mut avaliacao = avaliar(&resultados, perfil, visibilidade, &cfg, o.fail_on, hoje);
+    let mut avaliacao = avaliar_conferindo(
+        &resultados,
+        perfil,
+        visibilidade,
+        &cfg,
+        o.fail_on,
+        hoje,
+        &[],
+        (&raiz_das_linhas, None),
+        &mut observacoes,
+    );
     if !validado && o.fail_on != Some(LimiteFalha::Nunca) {
         avaliacao.codigo_saida = avaliacao.codigo_saida.max(2);
     }
@@ -556,13 +601,17 @@ pub fn executar_scan_completo(
     if let Some(g) = github {
         validadores.push(Box::new(g));
     }
-    let mut resultados = executar_todos(validadores, ctx, TEMPO_LIMITE);
+    let mut resultados = executar_todos(validadores, Arc::clone(&ctx), TEMPO_LIMITE);
     // Os validadores voltaram ou estouraram o tempo: os downloads param e a pasta some.
     if let Some(m) = conectores::android_artifact::releases::encerrar_area(area_de_download) {
         observacoes.push(m);
     }
     github::ajustar_como_resolver(&mut resultados, como_github);
-    let avaliacao = avaliar_com_ignorados(
+    let historico = match &ctx.escopo.historico {
+        EstadoHistorico::Completo(h) => Some(h),
+        _ => None,
+    };
+    let avaliacao = avaliar_conferindo(
         &resultados,
         perfil,
         visibilidade,
@@ -570,6 +619,8 @@ pub fn executar_scan_completo(
         o.fail_on,
         hoje,
         &ignorados,
+        (&ctx.escopo.raiz, historico),
+        &mut observacoes,
     );
     conferir_a_mao.extend(
         resultados

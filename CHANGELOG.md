@@ -6,6 +6,15 @@ Changes that matter to people who use repo-guard. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A waiver with `line` and `line_hash` (what `waiver add --line` writes) no longer accepts a finding after
+  that line changes: the hash was recorded but never checked, so a new problem of the same rule on the same
+  line was accepted. Such a waiver now stops applying when the line changed or cannot be read, the report
+  says so, and a scan that passed may now fail. Check the line, delete the old entry from `.repoguard.yml` and
+  run `repoguard waiver add --file <FILE> --line <N>` again. A waiver written by hand with `line` and no
+  `line_hash` works as before.
+
 ## [1.1.2] - 2026-12-27
 
 This version carries security fixes and also new checks: a repository that passed with 1.1.1 may now fail or

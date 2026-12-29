@@ -353,6 +353,7 @@ waiver.package_and_vulnerability_not_allowed: "--package 和 --vulnerability 只
 waiver.host_required: "waiver '{id}'：需要 `host`（证据中显示的主机名）"
 waiver.host_malformed: "waiver '{id}'：`host` 只能是主机名，不含协议、路径、端口、用户或 `*`"
 waiver.host_not_allowed: "waiver '{id}'：`host` 仅适用于 supply-chain.insecure-source、.unknown-source、.unpinned-git 和 .wrapper-unverified"
+waiver.line_changed: "{file}:{line} 处针对 {rule} 的豁免已过时：该行已更改或无法读取；请检查后用 `repoguard waiver add` 重新添加"
 waiver.host_flag_required: "{rule} 必须提供 --host：请填写证据中显示的主机名"
 waiver.host_flag_malformed: "--host 只接受主机名，不含协议、路径、端口、用户或 `*`"
 waiver.host_flag_not_allowed: "--host 仅适用于 supply-chain.insecure-source、.unknown-source、.unpinned-git 和 .wrapper-unverified"
