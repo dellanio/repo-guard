@@ -180,7 +180,7 @@ pub fn diagnosticar(o: &OpcoesScan, hoje: NaiveDate) -> Result<Diagnostico, Erro
         hoje,
         &ignorados,
     );
-    let abertas = lacunas(&avaliacao, perfil, &resultados);
+    let abertas = lacunas(&avaliacao, perfil, visibilidade, &resultados);
 
     // O relatório não leva o caminho local nem caractere de controle vindo do repositório.
     let home = std::env::home_dir();
@@ -337,12 +337,7 @@ impl Diagnostico {
             }
         }
         if !self.denylist {
-            let _ = writeln!(
-                o,
-                "{} {}",
-                tr(msg::doctor_denylist("denylist.yml")),
-                tr(msg::doctor_denylist_missing()).trim()
-            );
+            let _ = writeln!(o, "{}", tr(msg::doctor_check_denylist_missing()));
         }
         let temporaria = match &self.erro_na_pasta_temporaria {
             Some(e) => msg::doctor_check_temp_not_writable(e),

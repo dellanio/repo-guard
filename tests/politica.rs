@@ -1368,3 +1368,33 @@ fn so_o_lembrete_do_email_nao_impede_seguro() {
         );
     }
 }
+
+#[test]
+fn resumo_nao_verificado_sempre_tem_lacuna_obrigatoria() {
+    let mut ids: Vec<&str> = VALIDADORES_ESPERADOS.iter().map(|e| e.id).collect();
+    ids.extend(["github", "github-content", "scope"]);
+    ids.sort_unstable();
+    ids.dedup();
+    for perfil in [Perfil::Poc, Perfil::Padrao, Perfil::Producao] {
+        for vis in [Visibilidade::Privada, Visibilidade::Publica] {
+            for id in &ids {
+                // O validador inteiro não verificado e, à parte, só um item dele.
+                let mut parcial = res(id, EstadoValidador::Ok, vec![]);
+                let mut item = nv(id);
+                item.o_que = Texto::literal("parte");
+                parcial.nao_verificados = vec![item];
+                for r in [sem_nv(id), parcial] {
+                    let resultados = com(todos_ok(), r);
+                    let a = aval(&resultados, perfil, vis, &cfg());
+                    let algum_resumo = a.veredito == Veredito::NaoVerificado
+                        || a.pode_publicar == Some(PodePublicar::NaoVerificado)
+                        || a.administrativo == EstadoAdministrativo::NaoVerificado;
+                    let parcial = lacunas(&a, perfil, vis, &resultados)
+                        .iter()
+                        .any(|l| l.obrigatoria && !l.aceita);
+                    assert!(!algum_resumo || parcial, "{id} {perfil:?} {vis:?}: {a:?}");
+                }
+            }
+        }
+    }
+}

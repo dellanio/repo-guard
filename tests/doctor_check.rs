@@ -190,3 +190,30 @@ fn check_em_outro_idioma() {
     assert!(out.contains("Cobertura:"), "{out}");
     assert!(!out.contains("doctor.check"), "{out}");
 }
+
+#[test]
+fn check_em_publico_concorda_com_o_scan_e_diz_como_criar_a_denylist() {
+    let r = repo_com_lock();
+    let a = Ambiente::novo();
+    let publico = ["--profile", "poc", "--public"];
+    let (_, d) = a.json(r.caminho(), &[&CHECK[..], &publico[..]].concat());
+    let (_, s) = a.json(
+        r.caminho(),
+        &[&["scan", "--format", "json"][..], &publico[..]].concat(),
+    );
+    assert_eq!(d["coverage_status"], s["coverage_status"]);
+    assert_eq!(
+        lacunas_obrigatorias(&d),
+        lacunas_obrigatorias(&s),
+        "{d}\n{s}"
+    );
+    let ids = lacunas_obrigatorias(&d);
+    assert!(ids.contains(&"personal-data".to_string()), "{ids:?}");
+    let (_, out, _) = a.rodar(r.caminho(), &["doctor", "--check"]);
+    let linha = out
+        .lines()
+        .find(|l| l.starts_with("Denylist:"))
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(linha.contains("REPOGUARD_DENYLIST"), "{linha}");
+    assert!(!linha.contains("denylist-inexistente"), "{linha}");
+}

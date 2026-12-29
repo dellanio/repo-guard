@@ -74,7 +74,7 @@ pub(super) fn lista_stacks(r: &Relatorio, v: &[Stack]) -> String {
 }
 
 pub(super) fn cobertura_do_resumo(r: &Relatorio) -> Option<String> {
-    let l = lacunas(&r.avaliacao, r.perfil, &r.resultados);
+    let l = lacunas(&r.avaliacao, r.perfil, r.visibilidade, &r.resultados);
     linha_cobertura(r.idioma, &l, &r.bases_ausentes)
 }
 

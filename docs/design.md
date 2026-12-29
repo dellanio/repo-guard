@@ -291,9 +291,9 @@ itself is unchanged. The code informs the caller and never blocks anything by it
 ### Coverage
 
 Apart from the verdict, the report says whether the scan was complete. `coverage_status` is `partial` when a
-check required by the profile was `not_verified`, wholly or partly, and no valid waiver accepts it. It can be
-`complete` while the exit code is `2`, because publication may also depend on checks the profile does not
-require. When partial, the summary starts with a coverage line, so an `unsafe` verdict does not hide that
+check required by the profile was `not_verified`, wholly or partly, and no valid waiver accepts it. In public
+scans, a check that `can_publish` depends on is required too, even if the profile does not require it, so a
+`not_verified` summary always comes with `partial`. When partial, the summary starts with a coverage line, so an `unsafe` verdict does not hide that
 something was not checked.
 
 `doctor [PATH] --check` answers the same question before a scan, with the same applicability and requirement

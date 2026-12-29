@@ -170,7 +170,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         })
         .collect();
 
-    let abertas = lacunas(a, r.perfil, &r.resultados);
+    let abertas = lacunas(a, r.perfil, r.visibilidade, &r.resultados);
     let lacunas_json = lacunas_em_json(&abertas, idioma);
 
     let conferir: Vec<Value> = r

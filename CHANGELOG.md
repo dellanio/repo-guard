@@ -14,8 +14,8 @@ An incomplete scan could look complete. It now says so, and `doctor --check` tel
   it, would not (and why) or does not apply, without running connectors or using the network. It exits `0`
   for complete coverage, `2` for partial and `3` for a configuration error. It takes `--profile`, `--public`
   and `--private`. `doctor` without `--check` is unchanged.
-- The text and Markdown summaries open with a `Coverage:` line when a check required by the profile was not
-  done, whatever the verdict, also with `--out` and `--fail-on never`.
+- The text and Markdown summaries open with a `Coverage:` line when a check required by the profile (or, for a
+  public repository, needed to decide whether it can be published) was not done, whatever the verdict, also with `--out` and `--fail-on never`.
 - JSON, still `schema_version` 3: `coverage_status`, `coverage_gaps`, `missing_databases`, and in each
   validator `partial` and `findings_omitted`.
 - `scan` warns on stderr, before the connectors run, when the repository has a lockfile of an ecosystem with

@@ -821,7 +821,7 @@ repoguard doctor --update-db
 
 ### 报告格式
 
-`text` 面向人，`markdown` 适合放进拉取请求或 CI 步骤摘要，`json` 面向工具。JSON 带有 `"schema_version": 3`：`manual_review`（需要人工检查的项目）是对象列表，包含 `validator`、`what`、`reason`、`file` 和 `line`；`missing_tools` 列出缺失的工具，包含 `tool`、`version` 和 `connectors`。它还包含 `"language"` 和稳定的 `code` 字段（参见[报告语言](#报告语言)）。`coverage_status`（`complete` 或 `partial`）表示当前配置档的必需检查是否有未完成的；`coverage_gaps` 列出每个缺口，包含 `validator`、`code`、`required`、`how_to_resolve` 和 `accepted`（已由 waiver 接受）；`missing_databases` 列出没有 OSV 数据库的生态；每个校验器带有 `partial`（已运行但仍有内容未检查）和 `findings_omitted`（从列表中截掉的发现项）。
+`text` 面向人，`markdown` 适合放进拉取请求或 CI 步骤摘要，`json` 面向工具。JSON 带有 `"schema_version": 3`：`manual_review`（需要人工检查的项目）是对象列表，包含 `validator`、`what`、`reason`、`file` 和 `line`；`missing_tools` 列出缺失的工具，包含 `tool`、`version` 和 `connectors`。它还包含 `"language"` 和稳定的 `code` 字段（参见[报告语言](#报告语言)）。`coverage_status`（`complete` 或 `partial`）表示当前配置档的必需检查（公开仓库时还包括 `can_publish` 所依赖的检查）是否有未完成的；`coverage_gaps` 列出每个缺口，包含 `validator`、`code`、`required`、`how_to_resolve` 和 `accepted`（已由 waiver 接受）；`missing_databases` 列出没有 OSV 数据库的生态；每个校验器带有 `partial`（已运行但仍有内容未检查）和 `findings_omitted`（从列表中截掉的发现项）。
 
 ### 报告语言
 
