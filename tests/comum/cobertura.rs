@@ -16,7 +16,10 @@ pub const LOCK: &str = "version = 3\n\n[[package]]\nname = \"exemplo\"\nversion 
 pub fn repo_com_lock() -> RepoTeste {
     let r = RepoTeste::novo();
     r.escrever("README.md", "# P\n");
-    r.escrever("Cargo.toml", "[package]\nname = \"exemplo\"\nversion = \"0.1.0\"\n");
+    r.escrever(
+        "Cargo.toml",
+        "[package]\nname = \"exemplo\"\nversion = \"0.1.0\"\n",
+    );
     r.escrever("Cargo.lock", LOCK);
     r.commit("base");
     r

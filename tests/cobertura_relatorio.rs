@@ -55,13 +55,22 @@ fn fail_on_never_e_out_tambem_mostram_a_linha() {
     let a = Ambiente::novo();
     let (codigo, out, _) = a.rodar(r.caminho(), &["scan", "--fail-on", "never"]);
     assert_eq!(codigo, 0);
-    assert!(linha(&out).is_some_and(|l| l.contains("dependencies")), "{out}");
+    assert!(
+        linha(&out).is_some_and(|l| l.contains("dependencies")),
+        "{out}"
+    );
 
     let destino = tempfile::tempdir().unwrap();
     let arquivo = destino.path().join("r.json");
     let (_, out, _) = a.rodar(
         r.caminho(),
-        &["scan", "--format", "json", "--out", arquivo.to_str().unwrap()],
+        &[
+            "scan",
+            "--format",
+            "json",
+            "--out",
+            arquivo.to_str().unwrap(),
+        ],
     );
     let l = linha(&out).unwrap_or_else(|| panic!("{out}"));
     assert!(l.contains("dependencies") && l.contains(COMANDO), "{l}");
@@ -170,7 +179,12 @@ fn lacuna_aceita_por_waiver_nao_torna_parcial() {
         "{v}"
     );
     let (_, out, _) = a.rodar(r.caminho(), &["scan"]);
-    assert!(!out.lines().take_while(|l| !l.starts_with("==")).any(|l| l.starts_with("Coverage:")), "{out}");
+    assert!(
+        !out.lines()
+            .take_while(|l| !l.starts_with("=="))
+            .any(|l| l.starts_with("Coverage:")),
+        "{out}"
+    );
 }
 
 /// Com a base e o OSV-Scanner (falso) no lugar, e o resto aceito por waiver, a cobertura fecha.
