@@ -101,7 +101,7 @@ Administratif : ok
 [...]
 ```
 
-Ajoutez `--lang pt-BR|es|fr|zh-CN` pour une autre langue, et `--format json` ou `--format markdown` pour les outils et les résumés de CI (voir [Formats de rapport](#formats-de-rapport)).
+Ajoutez `--lang pt-BR|es|fr|zh-CN` pour une autre langue, et `--format json` ou `--format markdown` pour les outils et les résumés de CI (voir [Formats de rapport](#formats-de-rapport)). Quand une vérification obligatoire n'est pas faite, le résumé commence par une ligne `Couverture :` qui nomme les connecteurs, quel que soit le verdict.
 
 ---
 
@@ -709,6 +709,8 @@ Missing 1 tool: gitleaks (secrets)
 
 Un écosystème que le dépôt utilise et qui n'a pas de base ressort comme `not_verified`, avec `repoguard doctor --update-db` comme correction, jamais comme `ok`.
 
+Avant de lancer les connecteurs, `scan` avertit sur stderr quand le dépôt a un lockfile d'un écosystème sans base. Il ne télécharge jamais rien.
+
 ---
 
 ## ⌨️ Commandes principales
@@ -762,6 +764,9 @@ repoguard waiver add --rule supply-chain.unknown-source --file package-lock.json
 # Afficher les outils installés et manquants, la liste de refus, ainsi que le profil et la visibilité effectifs
 repoguard doctor
 
+# Dit ce qu'un scan laisserait sans vérification, sans le lancer ni utiliser le réseau
+repoguard doctor --check
+
 # Télécharge ou actualise la base de vulnérabilités OSV (8 écosystèmes, environ 312 Mo)
 repoguard doctor --update-db
 ```
@@ -778,6 +783,10 @@ repoguard doctor --update-db
 | `--fail-on <critical\|high\|medium\|low\|never>` | Ne change que le seuil du code de sortie |
 | `--github <OWNER/REPO>` | Valide aussi les paramètres du dépôt sur GitHub (voir le connecteur `github` plus haut). Sans elle, `scan` reste hors ligne |
 | `--lang <en\|pt-BR\|es\|fr\|zh-CN>` | Langue du rapport et des messages (option globale, valable sur toute commande ; `en` par défaut). Voir [Langue du rapport](#langue-du-rapport) |
+
+### Options de `doctor --check`
+
+`repoguard doctor [PATH] --check` indique, pour chaque connecteur, s'il tournerait, ne tournerait pas (et pourquoi) ou ne s'applique pas, avec les mêmes règles que `scan`. Il vérifie les outils et leur droit d'exécution, la base OSV de chaque écosystème utilisé par le dépôt, la denylist et le dossier temporaire. Il ne lance aucun connecteur et n'utilise pas le réseau. Il accepte `--profile`, `--public` · `--private` et `--format <text|json>`. Il sort avec `0` si la couverture serait complète, `2` si elle serait partielle et `3` en cas d'erreur de configuration. Ce qui dépend du contenu des fichiers (illisibles ou trop grands, outil en échec) n'apparaît que dans `scan`. Sans `--check`, `doctor` fonctionne comme avant.
 
 ### Options de `github check`
 
@@ -812,7 +821,7 @@ repoguard doctor --update-db
 
 ### Formats de rapport
 
-`text` est pour les humains, `markdown` convient à une pull request ou au résumé d'une étape de CI, et `json` est destiné aux outils. Le JSON porte `"schema_version": 3` : `manual_review` (éléments à vérifier à la main) est une liste d'objets avec `validator`, `what`, `reason`, `file` et `line`, et `missing_tools` liste les outils manquants avec `tool`, `version` et `connectors`. Il porte aussi `"language"` et des champs `code` stables (voir [Langue du rapport](#langue-du-rapport)).
+`text` est pour les humains, `markdown` convient à une pull request ou au résumé d'une étape de CI, et `json` est destiné aux outils. Le JSON porte `"schema_version": 3` : `manual_review` (éléments à vérifier à la main) est une liste d'objets avec `validator`, `what`, `reason`, `file` et `line`, et `missing_tools` liste les outils manquants avec `tool`, `version` et `connectors`. Il porte aussi `"language"` et des champs `code` stables (voir [Langue du rapport](#langue-du-rapport)). `coverage_status` (`complete` ou `partial`) indique si une vérification obligatoire du profil n'a pas été faite ; `coverage_gaps` liste chaque lacune avec `validator`, `code`, `required`, `how_to_resolve` et `accepted` (par un waiver) ; `missing_databases` liste les écosystèmes sans base OSV ; chaque validateur a `partial` (il a tourné mais a laissé quelque chose sans vérification) et `findings_omitted` (constats retirés de la liste).
 
 ### Langue du rapport
 

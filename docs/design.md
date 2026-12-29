@@ -288,6 +288,20 @@ agents have operated in the old one.
 `1` wins over `2`. `--fail-on critical|high|medium|low|never` changes only the exit code threshold; the report
 itself is unchanged. The code informs the caller and never blocks anything by itself.
 
+### Coverage
+
+Apart from the verdict, the report says whether the scan was complete. `coverage_status` is `partial` when a
+check required by the profile was `not_verified`, wholly or partly, and no valid waiver accepts it. It can be
+`complete` while the exit code is `2`, because publication may also depend on checks the profile does not
+require. When partial, the summary starts with a coverage line, so an `unsafe` verdict does not hide that
+something was not checked.
+
+`doctor [PATH] --check` answers the same question before a scan, with the same applicability and requirement
+rules: each connector only confirms what it needs (tool and execute permission, OSV database, denylist,
+history, temporary folder). It runs no connector and uses no network, so it cannot foresee gaps that depend on
+file content or on a tool failing. It exits `0` for complete coverage, `2` for partial and `3` for a usage or
+configuration error.
+
 ## 7. What the connectors check
 
 Only the principles and contracts that shape the design are summarized here; the README holds the per-rule

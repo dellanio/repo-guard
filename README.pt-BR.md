@@ -101,7 +101,7 @@ Administrativo: ok
 [...]
 ```
 
-Use `--lang pt-BR|es|fr|zh-CN` para outro idioma, e `--format json` ou `--format markdown` para ferramentas e resumos de CI (veja [Formatos de relatório](#formatos-de-relatório)).
+Use `--lang pt-BR|es|fr|zh-CN` para outro idioma, e `--format json` ou `--format markdown` para ferramentas e resumos de CI (veja [Formatos de relatório](#formatos-de-relatório)). Quando uma verificação obrigatória não é feita, o resumo começa com uma linha `Cobertura:` que cita os conectores, qualquer que seja o veredito.
 
 ---
 
@@ -709,6 +709,8 @@ O `dependencies` lê uma cópia local da base do OSV: um zip por ecossistema (np
 
 Um ecossistema que o repositório usa e que não tem base sai como `not_verified`, com `repoguard doctor --update-db` como correção, nunca como `ok`.
 
+Antes de rodar os conectores, o `scan` avisa no stderr quando o repositório tem lockfile de um ecossistema sem base. Ele nunca baixa nada.
+
 ---
 
 ## ⌨️ Principais comandos
@@ -762,6 +764,9 @@ repoguard waiver add --rule supply-chain.unknown-source --file package-lock.json
 # Mostra as ferramentas instaladas e ausentes, a lista de bloqueio, e o perfil e a visibilidade em vigor
 repoguard doctor
 
+# Diz o que um scan deixaria sem verificar, sem rodá-lo e sem usar a rede
+repoguard doctor --check
+
 # Baixa ou atualiza a base de vulnerabilidades do OSV (8 ecossistemas, cerca de 312 MB)
 repoguard doctor --update-db
 ```
@@ -778,6 +783,10 @@ repoguard doctor --update-db
 | `--fail-on <critical\|high\|medium\|low\|never>` | Muda só o limite do código de saída |
 | `--github <OWNER/REPO>` | Valida também as configurações do repositório no GitHub (veja o conector `github` acima). Sem ela, o `scan` continua offline |
 | `--lang <en\|pt-BR\|es\|fr\|zh-CN>` | Idioma do relatório e das mensagens (opção global, vale em qualquer comando; padrão `en`). Veja [Idioma do relatório](#idioma-do-relatório) |
+
+### Opções do `doctor --check`
+
+`repoguard doctor [PATH] --check` mostra, para cada conector, se ele roda, não roda (e por quê) ou não se aplica, com as mesmas regras do `scan`. Confere as ferramentas e a permissão de execução delas, a base OSV de cada ecossistema que o repositório usa, a denylist e a pasta temporária. Não roda conector nem usa a rede. Aceita `--profile`, `--public` · `--private` e `--format <text|json>`. Sai com `0` se a cobertura seria completa, `2` se seria parcial e `3` em erro de configuração. O que depende do conteúdo dos arquivos (ilegíveis ou grandes demais, ferramenta que falha) só aparece no `scan`. Sem `--check`, o `doctor` funciona como antes.
 
 ### Opções do `github check`
 
@@ -812,7 +821,7 @@ O `1` vale mais que o `2`. Uma checagem desligada com `disabled:` ou arquivos es
 
 ### Formatos de relatório
 
-`text` é para pessoas, `markdown` serve para um pull request ou para o resumo de um passo do CI, e `json` é para ferramentas. O JSON traz `"schema_version": 3`: `manual_review` (itens para conferir manualmente) é uma lista de objetos com `validator`, `what`, `reason`, `file` e `line`, e `missing_tools` lista as ferramentas que faltam com `tool`, `version` e `connectors`. Traz também `"language"` e campos `code` estáveis (veja [Idioma do relatório](#idioma-do-relatório)).
+`text` é para pessoas, `markdown` serve para um pull request ou para o resumo de um passo do CI, e `json` é para ferramentas. O JSON traz `"schema_version": 3`: `manual_review` (itens para conferir manualmente) é uma lista de objetos com `validator`, `what`, `reason`, `file` e `line`, e `missing_tools` lista as ferramentas que faltam com `tool`, `version` e `connectors`. Traz também `"language"` e campos `code` estáveis (veja [Idioma do relatório](#idioma-do-relatório)). `coverage_status` (`complete` ou `partial`) diz se ficou sem fazer alguma verificação obrigatória do perfil; `coverage_gaps` lista cada lacuna com `validator`, `code`, `required`, `how_to_resolve` e `accepted` (por waiver); `missing_databases` lista os ecossistemas sem base OSV; cada validador tem `partial` (rodou, mas deixou algo sem verificar) e `findings_omitted` (achados cortados da lista).
 
 ### Idioma do relatório
 

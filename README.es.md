@@ -101,7 +101,7 @@ Administrativo: ok
 [...]
 ```
 
-Usa `--lang pt-BR|es|fr|zh-CN` para otro idioma, y `--format json` o `--format markdown` para herramientas y resúmenes de CI (consulta [Formatos de informe](#formatos-de-informe)).
+Usa `--lang pt-BR|es|fr|zh-CN` para otro idioma, y `--format json` o `--format markdown` para herramientas y resúmenes de CI (consulta [Formatos de informe](#formatos-de-informe)). Cuando no se hace una verificación obligatoria, el resumen empieza con una línea `Cobertura:` que nombra los conectores, sea cual sea el veredicto.
 
 ---
 
@@ -709,6 +709,8 @@ Missing 1 tool: gitleaks (secrets)
 
 Un ecosistema que el repositorio usa y que no tiene base de datos sale como `not_verified`, con `repoguard doctor --update-db` como corrección, nunca como `ok`.
 
+Antes de ejecutar los conectores, `scan` avisa en stderr cuando el repositorio tiene un lockfile de un ecosistema sin base de datos. Nunca descarga nada.
+
 ---
 
 ## ⌨️ Comandos principales
@@ -762,6 +764,9 @@ repoguard waiver add --rule supply-chain.unknown-source --file package-lock.json
 # Muestra las herramientas instaladas y ausentes, la lista de bloqueo, y el perfil y la visibilidad efectivos
 repoguard doctor
 
+# Dice qué dejaría sin verificar un scan, sin ejecutarlo ni usar la red
+repoguard doctor --check
+
 # Descarga o actualiza la base de datos de vulnerabilidades de OSV (8 ecosistemas, unos 312 MB)
 repoguard doctor --update-db
 ```
@@ -778,6 +783,10 @@ repoguard doctor --update-db
 | `--fail-on <critical\|high\|medium\|low\|never>` | Cambia solo el umbral del código de salida |
 | `--github <OWNER/REPO>` | Valida también la configuración del repositorio en GitHub (consulta el conector `github` más arriba). Sin ella, `scan` sigue sin conexión |
 | `--lang <en\|pt-BR\|es\|fr\|zh-CN>` | Idioma del informe y de los mensajes (opción global, vale en cualquier comando; por defecto `en`). Consulta [Idioma del informe](#idioma-del-informe) |
+
+### Opciones de `doctor --check`
+
+`repoguard doctor [PATH] --check` muestra, para cada conector, si se ejecutaría, no se ejecutaría (y por qué) o no se aplica, con las mismas reglas que `scan`. Comprueba las herramientas y su permiso de ejecución, la base OSV de cada ecosistema que usa el repositorio, la denylist y la carpeta temporal. No ejecuta conectores ni usa la red. Acepta `--profile`, `--public` · `--private` y `--format <text|json>`. Sale con `0` si la cobertura sería completa, `2` si sería parcial y `3` ante un error de configuración. Lo que depende del contenido de los archivos (ilegibles o demasiado grandes, una herramienta que falla) solo aparece en `scan`. Sin `--check`, `doctor` funciona como antes.
 
 ### Opciones de `github check`
 
@@ -812,7 +821,7 @@ repoguard doctor --update-db
 
 ### Formatos de informe
 
-`text` es para personas, `markdown` encaja en un pull request o en el resumen de un paso de CI, y `json` es para herramientas. El JSON incluye `"schema_version": 3`: `manual_review` (elementos que revisar a mano) es una lista de objetos con `validator`, `what`, `reason`, `file` y `line`, y `missing_tools` enumera las herramientas ausentes con `tool`, `version` y `connectors`. También incluye `"language"` y campos `code` estables (consulta [Idioma del informe](#idioma-del-informe)).
+`text` es para personas, `markdown` encaja en un pull request o en el resumen de un paso de CI, y `json` es para herramientas. El JSON incluye `"schema_version": 3`: `manual_review` (elementos que revisar a mano) es una lista de objetos con `validator`, `what`, `reason`, `file` y `line`, y `missing_tools` enumera las herramientas ausentes con `tool`, `version` y `connectors`. También incluye `"language"` y campos `code` estables (consulta [Idioma del informe](#idioma-del-informe)). `coverage_status` (`complete` o `partial`) dice si quedó sin hacer alguna verificación obligatoria del perfil; `coverage_gaps` enumera cada laguna con `validator`, `code`, `required`, `how_to_resolve` y `accepted` (por un waiver); `missing_databases` enumera los ecosistemas sin base OSV; cada validador tiene `partial` (se ejecutó, pero dejó algo sin verificar) y `findings_omitted` (hallazgos recortados de la lista).
 
 ### Idioma del informe
 

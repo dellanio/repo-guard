@@ -6,6 +6,30 @@ Changes that matter to people who use repo-guard. The format follows
 
 ## [Unreleased]
 
+An incomplete scan could look complete. It now says so, and `doctor --check` tells you before you scan.
+
+### Added
+
+- `repoguard doctor [PATH] --check [--format text|json]` says, for each connector, whether a scan would run
+  it, would not (and why) or does not apply, without running connectors or using the network. It exits `0`
+  for complete coverage, `2` for partial and `3` for a configuration error. It takes `--profile`, `--public`
+  and `--private`. `doctor` without `--check` is unchanged.
+- The text and Markdown summaries open with a `Coverage:` line when a check required by the profile was not
+  done, whatever the verdict, also with `--out` and `--fail-on never`.
+- JSON, still `schema_version` 3: `coverage_status`, `coverage_gaps`, `missing_databases`, and in each
+  validator `partial` and `findings_omitted`.
+- `scan` warns on stderr, before the connectors run, when the repository has a lockfile of an ecosystem with
+  no OSV database. It still downloads nothing.
+
+### Changed
+
+- The `personal-data` item about findings cut from the list now gives the total.
+
+### Fixed
+
+- When `dependencies` had no OSV database at all, or one too old for the `production` profile,
+  `how_to_resolve` did not mention `repoguard doctor --update-db`.
+
 ## [1.1.2] - 2026-12-27
 
 This version carries security fixes and also new checks: a repository that passed with 1.1.1 may now fail or
