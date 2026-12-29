@@ -92,6 +92,8 @@ scan.materialization_write_failed: "实体化：无法写入文件：{error}"
 
 report.visibility_assumed_private: "未提供可见性：按私有处理"
 report.github_not_validated: "未验证 GitHub：未提供"
+report.github_fix_provide: "请提供 OWNER/REPO，或在 `.repoguard.yml` 中设置 `github.repo`"
+report.artifact_fix_provide: "请提供 APK 或 AAB 文件，或使用 `--github OWNER/REPO` 指向带有该文件的 Release"
 
 # ---- 报告：文本与 Markdown 渲染器的标签、章节标题和状态词 ----
 

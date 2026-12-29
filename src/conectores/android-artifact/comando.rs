@@ -9,6 +9,7 @@ use crate::conectores::github::alvo::Alvo;
 use crate::config::carregar_config;
 use crate::escopo::{Escopo, descobrir_raiz};
 use crate::i18n::{Idioma, Msg, msg};
+use crate::modelo::{NaoVerificado, Texto};
 use crate::modelo::{Perfil, Visibilidade};
 use crate::politica::{LimiteFalha, Veredito, avaliar};
 use crate::relatorio::{CoberturaEscopo, Relatorio};
@@ -130,6 +131,16 @@ pub fn executar_artifact_check(
     if avaliacao.veredito == Veredito::NaoVerificado && o.fail_on != Some(LimiteFalha::Nunca) {
         avaliacao.codigo_saida = avaliacao.codigo_saida.max(2);
     }
+    // Nenhum artefato avaliado e nada dito sobre isso: a cobertura diz.
+    let lacuna_do_comando = (!avaliado && !parcial).then(|| NaoVerificado {
+        validador: ID.to_string(),
+        o_que: Texto::Msg(msg::validator_whole()),
+        motivo: match resultados.first().map(|r| &r.estado) {
+            Some(EstadoValidador::Pulado(m)) => m.clone(),
+            _ => msg::validator_nothing_scanned(),
+        },
+        como_resolver: msg::report_artifact_fix_provide(),
+    });
     let conferir_a_mao = resultados
         .iter()
         .flat_map(|r| r.conferir_a_mao.iter().cloned())
@@ -150,6 +161,7 @@ pub fn executar_artifact_check(
         observacoes,
         ferramentas_ausentes: vec![],
         bases_ausentes: vec![],
+        lacuna_do_comando,
         config: cfg,
         idioma: o.idioma,
     })

@@ -95,6 +95,8 @@ scan.materialization_write_failed: "materialización: no se pudo escribir un arc
 
 report.visibility_assumed_private: "visibilidad no indicada: se asume privado"
 report.github_not_validated: "GitHub no validado: no indicado"
+report.github_fix_provide: "indique OWNER/REPO o defina `github.repo` en `.repoguard.yml`"
+report.artifact_fix_provide: "indique un archivo APK o AAB, o `--github OWNER/REPO` con un Release que tenga uno"
 
 # ---- Informe: etiquetas, títulos de sección y palabras de estado ----
 

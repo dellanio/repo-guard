@@ -16,6 +16,9 @@ An incomplete scan could look complete. It now says so, and `doctor --check` tel
   and `--private`. `doctor` without `--check` is unchanged.
 - The text and Markdown summaries open with a `Coverage:` line when a check required by the profile (or, for a
   public repository, needed to decide whether it can be published) was not done, whatever the verdict, also with `--out` and `--fail-on never`.
+- `github check`, `github content` and `artifact check` report `partial` coverage, with the `Coverage:` line,
+  when they exit `2` because nothing was validated or evaluated. In `artifact check`, what was left
+  unverified in an artifact is required in every profile.
 - JSON, still `schema_version` 3: `coverage_status`, `coverage_gaps`, `missing_databases`, and in each
   validator `partial` and `findings_omitted`.
 - `scan` warns on stderr, before the connectors run, when the repository has a lockfile of an ecosystem with

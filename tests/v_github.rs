@@ -1203,6 +1203,7 @@ fn github_check_usa_github_repo_do_yml_e_le_a_visibilidade_da_api() {
     let v: Value = serde_json::from_str(&renderizar(&r, Formato::Json)).unwrap();
     assert_eq!(v["github"]["validated"], true);
     assert_eq!(v["visibility"], "public");
+    assert_eq!(v["coverage_status"], "complete");
     let validadores = v["validators"].as_array().unwrap();
     assert_eq!(validadores.len(), 1);
     assert_eq!(validadores[0]["id"], "github");

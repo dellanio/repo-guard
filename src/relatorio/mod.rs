@@ -13,6 +13,7 @@ mod markdown;
 mod texto;
 
 use crate::catalogo;
+use crate::conectores::android_artifact;
 use crate::config::{AgentePermitido, AlcanceWaiver, ConfigProjeto, Waiver};
 use crate::escopo::{Escopo, EstadoHistorico, Ignorado};
 use crate::ferramentas::checagem::FerramentaAusente;
@@ -161,6 +162,9 @@ pub struct Relatorio {
     pub ferramentas_ausentes: Vec<FerramentaAusente>,
     /// Ecossistemas com lockfile no escopo e sem base OSV quando a varredura começou.
     pub bases_ausentes: Vec<String>,
+    /// O que ficou sem verificar sem que um conector o dissesse: o comando que força o código 2 por fora
+    /// (nada validado no GitHub, nenhum artefato avaliado). Só entra na cobertura.
+    pub lacuna_do_comando: Option<NaoVerificado>,
     pub config: ConfigProjeto,
     /// Idioma dos textos para pessoas; o JSON o declara em `language`.
     pub idioma: Idioma,
@@ -212,6 +216,7 @@ fn mapear_textos(r: &Relatorio, l: &dyn Fn(&str) -> String) -> Relatorio {
         })
         .collect();
     n.conferir_a_mao = r.conferir_a_mao.iter().map(|c| conferir(c, &l)).collect();
+    n.lacuna_do_comando = r.lacuna_do_comando.as_ref().map(|x| nao_verificado(x, &l));
     n.cobertura.raiz = l(&r.cobertura.raiz);
     n.cobertura.pedido = r.cobertura.pedido.as_deref().map(l);
     n.cobertura.fora = r.cobertura.fora.iter().map(|f| fora(f, l)).collect();
@@ -497,6 +502,23 @@ pub(crate) fn linha_ferramentas_ausentes(r: &Relatorio) -> Option<String> {
             &r.ferramentas_ausentes,
         )),
     ))
+}
+
+/// As lacunas de cobertura de um relatório: os não verificados da avaliação e a do próprio comando.
+pub(crate) fn lacunas_do_relatorio(r: &Relatorio) -> Vec<Lacuna<'_>> {
+    let mut v = lacunas(&r.avaliacao, r.perfil, r.visibilidade, &r.resultados);
+    // No `artifact check`, o artefato é o assunto do comando: o que ficou dele pesa em qualquer perfil.
+    if r.cobertura.historico == "artifact_only" {
+        for l in &mut v {
+            l.obrigatoria |= l.item.validador == android_artifact::ID;
+        }
+    }
+    v.extend(r.lacuna_do_comando.iter().map(|item| Lacuna {
+        item,
+        obrigatoria: true,
+        aceita: false,
+    }));
+    v
 }
 
 /// `complete` ou `partial`: `partial` quando há lacuna obrigatória que nenhum waiver aceitou.

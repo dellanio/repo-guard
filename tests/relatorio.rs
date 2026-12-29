@@ -113,6 +113,7 @@ fn montar(
         observacoes: vec![],
         ferramentas_ausentes: vec![],
         bases_ausentes: vec![],
+        lacuna_do_comando: None,
         config,
         idioma: Idioma::default(),
     }

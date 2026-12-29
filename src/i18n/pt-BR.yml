@@ -95,6 +95,8 @@ scan.materialization_write_failed: "materialização: não foi possível gravar 
 
 report.visibility_assumed_private: "visibilidade não informada: assumida privada"
 report.github_not_validated: "GitHub não validado: não informado"
+report.github_fix_provide: "informe OWNER/REPO ou defina `github.repo` no `.repoguard.yml`"
+report.artifact_fix_provide: "informe um arquivo APK ou AAB, ou `--github OWNER/REPO` com um Release que tenha um"
 
 # ---- Relatório: rótulos, títulos de seção e palavras de estado do texto e do Markdown ----
 

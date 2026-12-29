@@ -103,6 +103,8 @@ scan.materialization_write_failed: "materialization: could not write a file: {er
 # Remarks and notes of the report.
 report.visibility_assumed_private: "visibility not provided: assumed private"
 report.github_not_validated: "GitHub not validated: not provided"
+report.github_fix_provide: "pass OWNER/REPO, or set `github.repo` in `.repoguard.yml`"
+report.artifact_fix_provide: "pass an APK or AAB file, or `--github OWNER/REPO` with a Release that has one"
 
 # ---- Report: labels, section titles and status words of the text and Markdown renderers ----
 # Contract values (rule ids, profiles, `can_publish = yes|no|not_verified`, finding level and type,
