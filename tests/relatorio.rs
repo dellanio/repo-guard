@@ -215,6 +215,9 @@ fn json_tem_chaves_da_especificacao() {
         "github",
         "not_verified",
         "manual_review",
+        "coverage_status",
+        "coverage_gaps",
+        "missing_databases",
     ];
     for k in esperadas {
         assert!(o.contains_key(k), "falta a chave {k}");

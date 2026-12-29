@@ -82,6 +82,8 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
                 "reason_code": motivo.map(Msg::chave),
                 "duration_ms": v.duracao_ms,
                 "items_scanned": v.cobertura.itens_varridos,
+                "partial": matches!(v.estado, EstadoValidador::Ok | EstadoValidador::ComCriticas)
+                    && !v.nao_verificados.is_empty(),
                 "coverage": {
                     "items_scanned": v.cobertura.itens_varridos,
                     "excluded": itens_fora(&v.cobertura.fora, idioma),
@@ -137,6 +139,20 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
                 "reason": t(idioma, &n.motivo),
                 "how_to_resolve": t(idioma, &n.como_resolver),
                 "accepted": aceito,
+            })
+        })
+        .collect();
+
+    let abertas = lacunas(a, r.perfil, &r.resultados);
+    let lacunas_json: Vec<Value> = abertas
+        .iter()
+        .map(|l| {
+            json!({
+                "validator": l.item.validador,
+                "code": l.item.motivo.chave(),
+                "required": l.obrigatoria,
+                "how_to_resolve": t(idioma, &l.item.como_resolver),
+                "accepted": l.aceita,
             })
         })
         .collect();
@@ -201,6 +217,9 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         "github": { "validated": github_validado(r), "note": t(idioma, &r.nota_github) },
         "not_verified": nao_verificado,
         "manual_review": conferir,
+        "coverage_status": status_da_cobertura(&abertas),
+        "coverage_gaps": lacunas_json,
+        "missing_databases": bases_que_faltam(&r.bases_ausentes, &abertas),
     });
     let mut s = serde_json::to_string_pretty(&doc).expect("o relatório é serializável em JSON");
     s.push('\n');
