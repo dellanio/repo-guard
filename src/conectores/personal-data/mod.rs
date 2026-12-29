@@ -342,7 +342,7 @@ impl Validador for DadosPessoais {
             saida.conferir_a_mao.push(ConferirAMao {
                 validador: ID.to_string(),
                 o_que: Texto::literal(regra.clone()),
-                motivo: msg::personal_data_too_many_findings(*n),
+                motivo: msg::personal_data_too_many_findings(*n, LIMITE_POR_REGRA as u64 + *n),
                 arquivo: None,
                 linha: None,
             });

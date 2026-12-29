@@ -13,6 +13,16 @@ fn item_fora(f: &ItemFora, idioma: Idioma) -> Value {
     })
 }
 
+/// Quantos achados o validador cortou da lista: a soma do que os itens de corte dele informam.
+fn achados_omitidos(v: &ResultadoValidador) -> u64 {
+    let corte = msg::personal_data_too_many_findings(0, 0).chave();
+    v.conferir_a_mao
+        .iter()
+        .filter(|c| c.motivo.chave() == corte)
+        .filter_map(|c| c.motivo.contagem())
+        .sum()
+}
+
 fn itens_fora(fora: &[ItemFora], idioma: Idioma) -> Vec<Value> {
     fora.iter().map(|f| item_fora(f, idioma)).collect()
 }
@@ -84,6 +94,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
                 "items_scanned": v.cobertura.itens_varridos,
                 "partial": matches!(v.estado, EstadoValidador::Ok | EstadoValidador::ComCriticas)
                     && !v.nao_verificados.is_empty(),
+                "findings_omitted": achados_omitidos(v),
                 "coverage": {
                     "items_scanned": v.cobertura.itens_varridos,
                     "excluded": itens_fora(&v.cobertura.fora, idioma),

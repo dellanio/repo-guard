@@ -42,7 +42,7 @@ personal-data.private-term:
 
 messages:
   personal-data.too_many_findings:
-    other: "还有 {count} 条该规则的发现未列出"
+    other: "该规则另有 {count} 个发现未列出（共 {total} 个）"
   personal-data.unread_items:
     other: "{count} 个无法读取的文件或 blob"
   personal-data.fix_unread_items: "检查列为扫描范围之外的文件并手动阅读"

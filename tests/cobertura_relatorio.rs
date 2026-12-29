@@ -96,6 +96,7 @@ fn json_traz_as_lacunas_e_as_bases() {
     let mut esperadas = vec![
         "coverage",
         "duration_ms",
+        "findings_omitted",
         "id",
         "items_scanned",
         "partial",
@@ -111,6 +112,7 @@ fn json_traz_as_lacunas_e_as_bases() {
     assert_eq!(chaves, esperadas);
     assert_eq!(antigo["status"], "not_verified");
     assert_eq!(antigo["partial"], false, "não rodou: não é parcial");
+    assert_eq!(antigo["findings_omitted"], 0);
 }
 
 /// Um conector que rodou e deixou algo sem verificar.
