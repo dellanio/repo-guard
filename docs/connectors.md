@@ -85,6 +85,14 @@ No rule text in Rust code. Translations live next to it (see "Translating" below
 - **`declarative`**: no code. A `run` block runs the single manifest tool and a `rules/` folder holds its
   rules. See [The declarative flavor](#the-declarative-flavor).
 
+## What `doctor --check` asks a connector
+
+`Validador::conferir_requisitos` says, without running the connector, what `executar` would be missing: an
+`Err` when it would fail outright (a tool, a database, a configuration) and partial `not_verified` items for
+the rest. The default says it runs. A connector that needs an external tool, a database, the history or the
+denylist has to implement it, and share the code that builds those items with `executar`, so `scan` and
+`doctor --check` agree. It runs no tool, uses no network and does not search file content.
+
 ## The declarative flavor
 
 A declarative connector has a `conector.yml` and, when it uses its own rules, a `rules/` folder. There is no

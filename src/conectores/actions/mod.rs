@@ -23,6 +23,7 @@ pub mod zizmor;
 
 use crate::conectores::declarativo::ORCAMENTO;
 use crate::escopo::Escopo;
+use crate::ferramentas::checagem::pronta;
 use crate::ferramentas::executar::{TIMEOUT_FERRAMENTA, pasta_pessoal_isolada, rodar_em};
 use crate::ferramentas::{self, Ferramenta};
 use crate::i18n::{Msg, msg};
@@ -30,6 +31,7 @@ use crate::materializar::{
     LIMITE_MATERIALIZACAO_BYTES, Materializado, Origem, caminho_da_ferramenta, materializar_arvore,
 };
 use crate::modelo::{ConferirAMao, Critica, Evidencia, Grupo, ItemFora, NaoVerificado, Texto};
+use crate::validador::requisitos_com;
 use crate::validador::{Contexto, SaidaValidador, Validador};
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
@@ -91,6 +93,21 @@ impl Validador for Actions {
             .iter()
             .chain(ctx.escopo.nao_rastreados.iter())
             .any(|c| workflow::tipo(c).is_some())
+    }
+
+    fn conferir_requisitos(&self, _ctx: &Contexto) -> Result<SaidaValidador, Msg> {
+        let mut lacunas = Vec::new();
+        if let Err(m) = pronta(zizmor(), || {
+            msg::actions_zizmor_missing(versao_de(zizmor()))
+        }) {
+            lacunas.push(parcial(Parte::Zizmor, m));
+        }
+        if let Err(m) = pronta(actionlint(), || {
+            msg::actions_actionlint_missing(versao_de(actionlint()))
+        }) {
+            lacunas.push(parcial(Parte::Actionlint, m));
+        }
+        Ok(requisitos_com(lacunas))
     }
 
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {

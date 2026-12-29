@@ -13,6 +13,7 @@ use crate::modelo::{
 };
 use crate::texto_utf16::para_utf8;
 use crate::validador::{Contexto, SaidaValidador, Validador};
+use crate::validador::{lacunas_de_historico, requisitos_com};
 use detector::{Regra, detectar};
 use std::collections::{BTreeMap, HashSet};
 use std::ops::ControlFlow;
@@ -227,6 +228,10 @@ impl Validador for TextoInvisivel {
 
     fn aplica(&self, _ctx: &Contexto) -> bool {
         true
+    }
+
+    fn conferir_requisitos(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
+        Ok(requisitos_com(lacunas_de_historico(ID, &ctx.escopo, false)))
     }
 
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {

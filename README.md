@@ -101,7 +101,7 @@ Administrative: ok
 [...]
 ```
 
-Add `--lang pt-BR|es|fr|zh-CN` for another language, and `--format json` or `--format markdown` for tooling and CI summaries (see [Report formats](#report-formats)).
+Add `--lang pt-BR|es|fr|zh-CN` for another language, and `--format json` or `--format markdown` for tooling and CI summaries (see [Report formats](#report-formats)). When a required check was not done, the summary opens with a `Coverage:` line that names the connectors, whatever the verdict.
 
 ---
 
@@ -709,6 +709,8 @@ Missing 1 tool: gitleaks (secrets)
 
 An ecosystem that the repository uses and that has no database comes out as `not_verified`, with `repoguard doctor --update-db` as the fix, never as `ok`.
 
+Before the connectors run, `scan` warns on stderr when the repository has a lockfile of an ecosystem with no database. It never downloads anything.
+
 ---
 
 ## ⌨️ Main Commands
@@ -762,6 +764,9 @@ repoguard waiver add --rule supply-chain.unknown-source --file package-lock.json
 # Show installed and missing tools, the denylist, and the effective profile and visibility
 repoguard doctor
 
+# Say what a scan would leave unverified, without running it or using the network
+repoguard doctor --check
+
 # Download or refresh the OSV vulnerability database (8 ecosystems, about 312 MB)
 repoguard doctor --update-db
 ```
@@ -778,6 +783,10 @@ repoguard doctor --update-db
 | `--fail-on <critical\|high\|medium\|low\|never>` | Changes only the exit code threshold |
 | `--github <OWNER/REPO>` | Also validates the repository's settings on GitHub (see the `github` connector above). Without it, `scan` stays offline |
 | `--lang <en\|pt-BR\|es\|fr\|zh-CN>` | Language of the report and messages (global option, works on any command; default `en`). See [Report language](#report-language) |
+
+### `doctor --check` options
+
+`repoguard doctor [PATH] --check` shows, for each connector, whether it would run, would not run (and why) or does not apply, using the same rules as `scan`. It checks the tools and their execute permission, the OSV database of each ecosystem the repository uses, the denylist and the temporary folder. It does not run connectors or use the network. It takes `--profile`, `--public` · `--private` and `--format <text|json>`. It exits `0` if the coverage would be complete, `2` if it would be partial and `3` on a configuration error. What depends on the content of the files (unreadable or too large files, a tool failing) only shows up in `scan`. Without `--check`, `doctor` works as before.
 
 ### `github check` options
 
@@ -812,7 +821,7 @@ repoguard doctor --update-db
 
 ### Report formats
 
-`text` is for people, `markdown` fits a pull request or a CI step summary, and `json` is for tooling. The JSON carries `"schema_version": 3`: `manual_review` (items to check by hand) is a list of objects with `validator`, `what`, `reason`, `file` and `line`, and `missing_tools` lists missing tools with `tool`, `version` and `connectors`. It also carries `"language"` and stable `code` fields (see [Report language](#report-language)).
+`text` is for people, `markdown` fits a pull request or a CI step summary, and `json` is for tooling. The JSON carries `"schema_version": 3`: `manual_review` (items to check by hand) is a list of objects with `validator`, `what`, `reason`, `file` and `line`, and `missing_tools` lists missing tools with `tool`, `version` and `connectors`. It also carries `"language"` and stable `code` fields (see [Report language](#report-language)). `coverage_status` (`complete` or `partial`) says whether a required check of the profile (or, in public scans, one that `can_publish` needs) was left undone; `coverage_gaps` lists each gap with `validator`, `code`, `required`, `how_to_resolve` and `accepted` (by a waiver); `missing_databases` lists the OSV ecosystems without a database; each validator has `partial` (it ran but left something unverified) and `findings_omitted` (findings cut from the list).
 
 ### Report language
 

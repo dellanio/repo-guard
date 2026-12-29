@@ -23,6 +23,7 @@
 //! de `errors[]`) sai de `itens_varridos` e entra em `cobertura.fora`.
 
 use crate::escopo::Escopo;
+use crate::ferramentas::checagem::pronta;
 use crate::ferramentas::executar::{
     LIMITE_SAIDA_BYTES, TIMEOUT_FERRAMENTA, ambiente_isolado_com_git, rodar_em,
 };
@@ -32,6 +33,7 @@ use crate::materializar::{
     LIMITE_MATERIALIZACAO_BYTES, Origem, caminho_da_ferramenta, materializar_arvore,
 };
 use crate::modelo::{Critica, Evidencia, ItemFora, Texto};
+use crate::validador::requisitos_com;
 use crate::validador::{Contexto, SaidaValidador, Validador, esperado};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::Deserialize;
@@ -510,6 +512,14 @@ impl Validador for ValidadorDeclarativo {
 
     fn motivo_nao_aplica(&self) -> Msg {
         msg::validator_no_matching_files()
+    }
+
+    fn conferir_requisitos(&self, _ctx: &Contexto) -> Result<SaidaValidador, Msg> {
+        let f = self.ferramenta_do_manifesto();
+        pronta(f, || {
+            msg::validator_tool_missing(self.0.ferramenta, f.map_or("", |f| f.versao))
+        })?;
+        Ok(requisitos_com(Vec::new()))
     }
 
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {

@@ -74,8 +74,8 @@ rules:
     sources: []
 messages:
   personal-data.too_many_findings:
-    one: "{count} more finding of this rule was not listed"
-    other: "{count} more findings of this rule were not listed"
+    one: "{count} more finding of this rule was not listed ({total} in total)"
+    other: "{count} more findings of this rule were not listed ({total} in total)"
   personal-data.unread_items:
     one: "{count} file or blob that could not be read"
     other: "{count} files or blobs that could not be read"

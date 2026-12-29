@@ -319,6 +319,47 @@ fn nv_pesa(perfil: Perfil, nv: &NaoVerificado, presentes: &[&str]) -> bool {
             && nv.o_que.codigo() == Some(msg::validator_whole().chave()))
 }
 
+/// Um não verificado impede o "pode publicar": o do lado da publicação e o do que expõe o repositório.
+fn pesa_na_publicacao(nv: &NaoVerificado) -> bool {
+    categoria_do_validador(&nv.validador) == Categoria::Publicacao
+        || matches!(
+            nv.validador.as_str(),
+            "secrets" | "forbidden-files" | "ai-traces" | "github" | VALIDADOR_ESCOPO
+        )
+        || nv.validador == conteudo_github::ID
+}
+
+/// Um não verificado, com o que a cobertura precisa saber dele.
+#[derive(Clone, Copy, Debug)]
+pub struct Lacuna<'a> {
+    pub item: &'a NaoVerificado,
+    /// Pode deixar um resumo não verificado: pesa no perfil ou, em público, no "pode publicar".
+    pub obrigatoria: bool,
+    /// Aceita por um waiver válido.
+    pub aceita: bool,
+}
+
+/// Os não verificados de uma avaliação, os aceitos por waiver por último.
+pub fn lacunas<'a>(
+    a: &'a Avaliacao,
+    perfil: Perfil,
+    vis: Visibilidade,
+    resultados: &[ResultadoValidador],
+) -> Vec<Lacuna<'a>> {
+    let presentes: Vec<&str> = resultados.iter().map(|r| r.id.as_str()).collect();
+    a.nao_verificados
+        .iter()
+        .map(|n| (n, false))
+        .chain(a.nao_verificados_aceitos.iter().map(|n| (n, true)))
+        .map(|(item, aceita)| Lacuna {
+            item,
+            obrigatoria: nv_pesa(perfil, item, &presentes)
+                || (vis == Visibilidade::Publica && pesa_na_publicacao(item)),
+            aceita,
+        })
+        .collect()
+}
+
 fn categoria_do_validador(id: &str) -> Categoria {
     // Validador desconhecido: falha fechada, trata como segurança.
     esperado(id).map_or(Categoria::Seguranca, |e| e.categoria)
@@ -678,14 +719,7 @@ pub fn avaliar_com_linhas(
                     }
                 }
         });
-        let nao_verificado = nao_verificados.iter().any(|nv| {
-            categoria_do_validador(&nv.validador) == Categoria::Publicacao
-                || matches!(
-                    nv.validador.as_str(),
-                    "secrets" | "forbidden-files" | "ai-traces" | "github" | VALIDADOR_ESCOPO
-                )
-                || nv.validador == conteudo_github::ID
-        });
+        let nao_verificado = nao_verificados.iter().any(pesa_na_publicacao);
         Some(if impede {
             PodePublicar::Nao
         } else if nao_verificado {

@@ -43,8 +43,8 @@ personal-data.private-term:
 
 messages:
   personal-data.too_many_findings:
-    one: "{count} ocorrência a mais desta regra não foi listada"
-    other: "{count} ocorrências a mais desta regra não foram listadas"
+    one: "{count} outro achado desta regra não foi listado ({total} no total)"
+    other: "{count} outros achados desta regra não foram listados ({total} no total)"
   personal-data.unread_items:
     one: "{count} arquivo ou blob que não pôde ser lido"
     other: "{count} arquivos ou blobs que não puderam ser lidos"

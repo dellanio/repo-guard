@@ -43,8 +43,8 @@ personal-data.private-term:
 
 messages:
   personal-data.too_many_findings:
-    one: "{count} hallazgo más de esta regla no se listó"
-    other: "{count} hallazgos más de esta regla no se listaron"
+    one: "{count} hallazgo más de esta regla no se mostró ({total} en total)"
+    other: "{count} hallazgos más de esta regla no se mostraron ({total} en total)"
   personal-data.unread_items:
     one: "{count} archivo o blob que no se pudo leer"
     other: "{count} archivos o blobs que no se pudieron leer"

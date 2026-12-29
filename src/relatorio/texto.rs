@@ -73,9 +73,17 @@ pub(super) fn lista_stacks(r: &Relatorio, v: &[Stack]) -> String {
     }
 }
 
+pub(super) fn cobertura_do_resumo(r: &Relatorio) -> Option<String> {
+    let l = lacunas_do_relatorio(r);
+    linha_cobertura(r.idioma, &l, &r.bases_ausentes)
+}
+
 pub(super) fn resumo(r: &Relatorio) -> String {
     let tr = |m: Msg| t(r.idioma, &m);
     let mut o = String::new();
+    if let Some(l) = cobertura_do_resumo(r) {
+        let _ = writeln!(o, "{} {l}", tr(msg::report_label_coverage()));
+    }
     let _ = writeln!(
         o,
         "{} {}",

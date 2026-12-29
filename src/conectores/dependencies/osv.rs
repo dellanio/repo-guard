@@ -19,7 +19,8 @@
 //! <arquivo> file and found N packages` prova que um lockfile foi extraído (mesmo com 0 pacotes): o que foi
 //! levado e não tem resultado, essa linha nem erro de extração, a ferramenta nunca leu.
 
-use super::ecossistemas::{Plano, planejar};
+use super::ecossistemas::Plano;
+use super::plano_do_escopo;
 use crate::escopo::Escopo;
 use crate::ferramentas::base_osv::{ler_registro, zip_disponivel};
 use crate::ferramentas::executar::{TIMEOUT_FERRAMENTA, ambiente_isolado_com_git, rodar_em};
@@ -420,6 +421,18 @@ fn idade_em_dias(baixado_em: DateTime<Utc>, agora: DateTime<Utc>) -> u64 {
     (agora - baixado_em).num_days().max(0) as u64
 }
 
+/// Os ecossistemas do plano com base baixada em `base` e os sem ela.
+pub(crate) fn separar_por_base(
+    plano: &Plano,
+    base: &Path,
+) -> (Vec<&'static str>, Vec<&'static str>) {
+    let reg = ler_registro(base);
+    plano
+        .ecossistemas
+        .iter()
+        .partition(|eco| zip_disponivel(base, &reg, eco))
+}
+
 /// Pré-checagem da base em `base` para os ecossistemas do plano:
 /// - ecossistema sem zip registrado: `not_verified` parcial e os lockfiles dele não vão à ferramenta;
 ///   nenhum com base: `Err` (o validador inteiro);
@@ -432,10 +445,7 @@ pub fn conferir_base(
     agora: DateTime<Utc>,
 ) -> Result<ConferenciaBase, Msg> {
     let reg = ler_registro(base);
-    let (com_base, sem_base): (Vec<&'static str>, Vec<&'static str>) = plano
-        .ecossistemas
-        .iter()
-        .partition(|eco| zip_disponivel(base, &reg, eco));
+    let (com_base, sem_base) = separar_por_base(plano, base);
     if com_base.is_empty() && !sem_base.is_empty() {
         return Err(msg::dependencies_database_missing_all(sem_base.join(", ")));
     }
@@ -694,13 +704,7 @@ pub fn varrer_ate(
     prazo: Instant,
 ) -> Result<SaidaValidador, Msg> {
     let bin = bin.ok_or_else(ferramenta_ausente)?;
-    let arquivos: Vec<String> = escopo
-        .rastreados
-        .iter()
-        .chain(&escopo.nao_rastreados)
-        .cloned()
-        .collect();
-    let plano = planejar(&arquivos, &|r| escopo.ler(r));
+    let plano = plano_do_escopo(escopo);
     let conf = conferir_base(&plano, base, perfil, agora)?;
     let mut saida = SaidaValidador {
         criticas: conf.criticas,

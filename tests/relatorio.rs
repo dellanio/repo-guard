@@ -112,6 +112,8 @@ fn montar(
         conferir_a_mao: vec![mao("Restrição de chaves no console do Firebase")],
         observacoes: vec![],
         ferramentas_ausentes: vec![],
+        bases_ausentes: vec![],
+        lacuna_do_comando: None,
         config,
         idioma: Idioma::default(),
     }
@@ -214,6 +216,9 @@ fn json_tem_chaves_da_especificacao() {
         "github",
         "not_verified",
         "manual_review",
+        "coverage_status",
+        "coverage_gaps",
+        "missing_databases",
     ];
     for k in esperadas {
         assert!(o.contains_key(k), "falta a chave {k}");

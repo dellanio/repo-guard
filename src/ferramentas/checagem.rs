@@ -2,10 +2,30 @@
 //! que vão rodar precisam e ainda não estão instaladas. O scan continua; só avisa.
 
 use super::{Ferramenta, buscar, localizar};
-use crate::i18n::{Idioma, msg, t};
+use crate::i18n::{Idioma, Msg, msg, t};
 use crate::validador::{Esperado, Estado};
 use serde::Serialize;
 use std::collections::BTreeMap;
+
+/// O executável de `f` pronto para rodar, sem rodá-lo: `Err` com `ausente` se não está na pasta do
+/// repo-guard e, no Unix, se está lá sem permissão de execução.
+pub(crate) fn pronta(
+    f: Option<&'static Ferramenta>,
+    ausente: impl FnOnce() -> Msg,
+) -> Result<(), Msg> {
+    let Some((f, caminho)) = f.and_then(|f| localizar(f).map(|c| (f, c))) else {
+        return Err(ausente());
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if std::fs::metadata(&caminho).is_ok_and(|m| m.permissions().mode() & 0o111 == 0) {
+            return Err(msg::tools_not_executable(f.nome));
+        }
+    }
+    let _ = (f, caminho);
+    Ok(())
+}
 
 /// Uma ferramenta do manifesto que algum conector aplicável precisa e que não foi encontrada.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -98,5 +118,18 @@ pub fn aviso(idioma: Idioma, ausentes: &[FerramentaAusente]) -> Option<String> {
         "{}\n{}",
         t(idioma, &inicio),
         t(idioma, &msg::scan_install_hint())
+    ))
+}
+
+/// O aviso do stderr das bases OSV que faltam (duas linhas, sem quebra no fim), ou `None`.
+pub fn aviso_bases(idioma: Idioma, ecossistemas: &[&str]) -> Option<String> {
+    if ecossistemas.is_empty() {
+        return None;
+    }
+    let inicio = msg::scan_missing_databases(ecossistemas.join(", "));
+    Some(format!(
+        "{}\n{}",
+        t(idioma, &inicio),
+        t(idioma, &msg::scan_update_db_hint())
     ))
 }

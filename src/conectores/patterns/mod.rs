@@ -39,6 +39,7 @@ use crate::conectores::declarativo::{DECLARATIVOS, ORCAMENTO, conjunto_de_arquiv
 use crate::conectores::padrao_seguro;
 use crate::conectores::{android_manifest, android_webview};
 use crate::escopo::Escopo;
+use crate::ferramentas::checagem::pronta;
 use crate::ferramentas::executar::{TIMEOUT_FERRAMENTA, ambiente_isolado_com_git, rodar_em};
 use crate::ferramentas::{self, Ferramenta};
 use crate::i18n::{Msg, msg};
@@ -48,6 +49,7 @@ use crate::materializar::{
 };
 use crate::modelo::{Critica, Evidencia, ItemFora, NaoVerificado, Nivel, Texto};
 use crate::stack::Stack;
+use crate::validador::requisitos_com;
 use crate::validador::{Contexto, Estado, SaidaValidador, Validador, esperado};
 use globset::GlobSet;
 use serde::Deserialize;
@@ -116,6 +118,13 @@ impl Validador for Padroes {
 
     fn aplica(&self, _ctx: &Contexto) -> bool {
         true
+    }
+
+    fn conferir_requisitos(&self, _ctx: &Contexto) -> Result<SaidaValidador, Msg> {
+        pronta(safe_anything(), || {
+            msg::validator_tool_missing(FERRAMENTA, safe_anything().map_or("", |f| f.versao))
+        })?;
+        Ok(requisitos_com(Vec::new()))
     }
 
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {

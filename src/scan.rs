@@ -3,6 +3,7 @@
 use crate::area_temporaria::{DonoDaArea, pasta_no_relatorio};
 use crate::conectores;
 use crate::conectores::conteudo_github::{self, Conteudo};
+use crate::conectores::dependencies;
 use crate::conectores::github::alvo::Alvo;
 use crate::conectores::github::{self, Acesso, Preparado};
 use crate::conectores::segredos;
@@ -13,13 +14,13 @@ use crate::ferramentas::checagem::{FerramentaAusente, checar};
 use crate::i18n::{Idioma, Msg, msg, t};
 use crate::linha_waiver::conferir_linhas;
 use crate::materializar::limpar_pastas_velhas;
-use crate::modelo::{ConferirAMao, Perfil, Texto, VALIDADOR_ESCOPO, Visibilidade};
+use crate::modelo::{ConferirAMao, NaoVerificado, Perfil, Texto, VALIDADOR_ESCOPO, Visibilidade};
 use crate::politica::{Avaliacao, LimiteFalha, avaliar_com_linhas};
 use crate::relatorio::{CoberturaEscopo, Relatorio};
 use crate::stack::{self, Stack};
 use crate::validador::{
-    Aplicabilidade, Contexto, EstadoValidador, ResultadoValidador, VALIDADORES_ESPERADOS,
-    Validador, aplicabilidade, executar_todos,
+    Aplicabilidade, Contexto, Esperado, EstadoValidador, ResultadoValidador, VALIDADORES_ESPERADOS,
+    Validador, aplicabilidade, esperado, executar_todos,
 };
 use chrono::NaiveDate;
 use std::collections::HashSet;
@@ -221,12 +222,12 @@ pub(crate) fn avaliar_conferindo(
 }
 
 pub fn executar_scan(o: &OpcoesScan, hoje: NaiveDate) -> Result<Relatorio, ErroScan> {
-    executar_scan_com_aviso(o, hoje, &|_| {})
+    executar_scan_com_aviso(o, hoje, &|_, _| {})
 }
 
 /// Visibilidade efetiva (§4.8): flag, `.repoguard.yml`, a API do GitHub, e por fim privada. Devolve
 /// também se foi informada e a observação de quando veio da API.
-fn visibilidade_efetiva(
+pub(crate) fn visibilidade_efetiva(
     flag: Option<Visibilidade>,
     cfg: Option<Visibilidade>,
     api: Option<Visibilidade>,
@@ -241,6 +242,22 @@ fn visibilidade_efetiva(
             ),
             None => (Visibilidade::Privada, false, None),
         },
+    }
+}
+
+/// A lacuna de um comando do GitHub que não validou nada (sem alvo, ou repositório inexistente): o
+/// motivo é a nota da seção GitHub.
+fn nada_validado(id: &str, nota: &Msg) -> NaoVerificado {
+    let como_resolver = if nota.chave() == github::nota_sem_alvo().chave() {
+        msg::report_github_fix_provide()
+    } else {
+        msg::github_fix_target()
+    };
+    NaoVerificado {
+        validador: id.to_string(),
+        o_que: Texto::Msg(msg::validator_whole()),
+        motivo: nota.clone(),
+        como_resolver,
     }
 }
 
@@ -312,6 +329,7 @@ pub fn executar_github_check(
     if !validado && o.fail_on != Some(LimiteFalha::Nunca) {
         avaliacao.codigo_saida = avaliacao.codigo_saida.max(2);
     }
+    let lacuna_do_comando = (!validado).then(|| nada_validado(github::ID, &nota));
     let conferir_a_mao = resultados
         .iter()
         .flat_map(|r| r.conferir_a_mao.iter().cloned())
@@ -331,6 +349,8 @@ pub fn executar_github_check(
         conferir_a_mao,
         observacoes,
         ferramentas_ausentes: vec![],
+        bases_ausentes: vec![],
+        lacuna_do_comando,
         config: cfg,
         idioma: o.idioma,
     })
@@ -470,6 +490,7 @@ pub fn executar_github_content_com(
     if !validado && o.fail_on != Some(LimiteFalha::Nunca) {
         avaliacao.codigo_saida = avaliacao.codigo_saida.max(2);
     }
+    let lacuna_do_comando = (!validado).then(|| nada_validado(conteudo_github::ID, &nota));
     let conferir_a_mao = resultados
         .iter()
         .flat_map(|r| r.conferir_a_mao.iter().cloned())
@@ -489,17 +510,20 @@ pub fn executar_github_content_com(
         conferir_a_mao,
         observacoes,
         ferramentas_ausentes: vec![],
+        bases_ausentes: vec![],
+        lacuna_do_comando,
         config: cfg,
         idioma: o.idioma,
     })
 }
 
-/// Como `executar_scan`, chamando `ao_faltar` com as ferramentas ausentes (lista não vazia) depois de
-/// montar o escopo e detectar as stacks, e antes de rodar os conectores.
+/// Como `executar_scan`, chamando `ao_faltar` com as ferramentas ausentes e os ecossistemas sem base OSV
+/// (ao menos uma das listas não vazia) depois de montar o escopo e detectar as stacks, e antes de rodar os
+/// conectores.
 pub fn executar_scan_com_aviso(
     o: &OpcoesScan,
     hoje: NaiveDate,
-    ao_faltar: &dyn Fn(&[FerramentaAusente]),
+    ao_faltar: &dyn Fn(&[FerramentaAusente], &[&str]),
 ) -> Result<Relatorio, ErroScan> {
     executar_scan_completo(o, hoje, ao_faltar, &Acesso::real)
 }
@@ -509,7 +533,7 @@ pub fn executar_scan_com_aviso(
 pub fn executar_scan_completo(
     o: &OpcoesScan,
     hoje: NaiveDate,
-    ao_faltar: &dyn Fn(&[FerramentaAusente]),
+    ao_faltar: &dyn Fn(&[FerramentaAusente], &[&str]),
     acesso: &dyn Fn() -> Acesso,
 ) -> Result<Relatorio, ErroScan> {
     let raiz = descobrir_raiz(&o.caminho).map_err(ErroScan::Escopo)?;
@@ -530,7 +554,7 @@ pub fn executar_scan_completo(
     let perfil = o.perfil.or(cfg.perfil).unwrap_or(Perfil::Padrao);
 
     let implementados: Vec<&str> = conectores::todos().iter().map(|v| v.id()).collect();
-    let ferramentas_ausentes = checar(VALIDADORES_ESPERADOS, &|e| {
+    let roda = |e: &Esperado| {
         aplicabilidade(
             e,
             &stacks,
@@ -538,9 +562,15 @@ pub fn executar_scan_completo(
             &cfg,
             implementados.contains(&e.id),
         ) == Aplicabilidade::Roda
-    });
-    if !ferramentas_ausentes.is_empty() {
-        ao_faltar(&ferramentas_ausentes);
+    };
+    let ferramentas_ausentes = checar(VALIDADORES_ESPERADOS, &roda);
+    let bases_ausentes = if esperado("dependencies").is_some_and(roda) {
+        dependencies::bases_ausentes(&escopo)
+    } else {
+        Vec::new()
+    };
+    if !ferramentas_ausentes.is_empty() || !bases_ausentes.is_empty() {
+        ao_faltar(&ferramentas_ausentes, &bases_ausentes);
     }
 
     let mut observacoes: Vec<Msg> = obs_visibilidade.into_iter().collect();
@@ -643,6 +673,8 @@ pub fn executar_scan_completo(
         conferir_a_mao,
         observacoes,
         ferramentas_ausentes,
+        bases_ausentes: bases_ausentes.iter().map(|e| e.to_string()).collect(),
+        lacuna_do_comando: None,
         config: cfg,
         idioma: o.idioma,
     })

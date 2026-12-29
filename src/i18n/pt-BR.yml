@@ -95,6 +95,8 @@ scan.materialization_write_failed: "materialização: não foi possível gravar 
 
 report.visibility_assumed_private: "visibilidade não informada: assumida privada"
 report.github_not_validated: "GitHub não validado: não informado"
+report.github_fix_provide: "informe OWNER/REPO ou defina `github.repo` no `.repoguard.yml`"
+report.artifact_fix_provide: "informe um arquivo APK ou AAB, ou `--github OWNER/REPO` com um Release que tenha um"
 
 # ---- Relatório: rótulos, títulos de seção e palavras de estado do texto e do Markdown ----
 
@@ -450,3 +452,22 @@ history.err_unreadable_tag: "tag ilegível: {error}"
 history.err_notes_commit_no_tree: "commit de notas sem árvore: {error}"
 history.err_commit_no_tree: "commit sem árvore: {error}"
 history.err_unreadable_tree: "árvore ilegível: {error}"
+
+scan.missing_databases: "Base OSV ausente: {ecosystems}"
+scan.update_db_hint: "→ rode: repoguard doctor --update-db"
+report.label.coverage: "Cobertura:"
+report.coverage_gap:
+  one: "parcial: {count} conector tem verificação obrigatória não feita ({connectors})"
+  other: "parcial: {count} conectores têm verificações obrigatórias não feitas ({connectors})"
+report.coverage_update_db: "para baixar a base OSV, rode `repoguard doctor --update-db`"
+report.coverage_complete: "completa"
+doctor.check_connectors: "Conectores:"
+doctor.check_runs: "roda"
+doctor.check_runs_partial: "roda, com lacunas"
+doctor.check_will_not_run: "não roda"
+doctor.check_not_applicable: "não se aplica"
+doctor.check_denylist_missing: "Denylist: não existe; crie a denylist do dono com seus termos privados, no caminho que o `repoguard doctor` mostra ou no de REPOGUARD_DENYLIST"
+doctor.check_temp_writable: "Pasta temporária: aceita escrita"
+doctor.check_temp_not_writable: "Pasta temporária: não aceita escrita ({error})"
+doctor.check_databases: "Base OSV usada por este repositório:"
+tools.not_executable: "{tool} está instalada, mas sem permissão de execução"

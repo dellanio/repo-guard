@@ -101,7 +101,7 @@ repoguard 1.0.0 — 档位 standard，可见性：私有
 [...]
 ```
 
-用 `--lang pt-BR|es|fr|zh-CN` 切换其他语言，用 `--format json` 或 `--format markdown` 生成供工具和 CI 摘要使用的输出（见[报告格式](#报告格式)）。
+用 `--lang pt-BR|es|fr|zh-CN` 切换其他语言，用 `--format json` 或 `--format markdown` 生成供工具和 CI 摘要使用的输出（见[报告格式](#报告格式)）。当某项必需的检查没有完成时，无论结论如何，摘要都会以列出相关连接器的 `覆盖情况：` 行开头。
 
 ---
 
@@ -709,6 +709,8 @@ Missing 1 tool: gitleaks (secrets)
 
 仓库用到、但没有数据库的生态会显示为 `not_verified`，修复方法是 `repoguard doctor --update-db`，绝不会是 `ok`。
 
+在运行连接器之前，如果仓库中有某个生态的锁文件而没有对应的数据库，`scan` 会在 stderr 上给出警告。它从不下载任何内容。
+
 ---
 
 ## ⌨️ 主要命令
@@ -762,6 +764,9 @@ repoguard waiver add --rule supply-chain.unknown-source --file package-lock.json
 # 显示已安装和缺失的工具、黑名单，以及生效的配置档和可见性
 repoguard doctor
 
+# 说明一次 scan 会遗漏哪些检查，不运行扫描，也不使用网络
+repoguard doctor --check
+
 # 下载或更新 OSV 漏洞数据库（8 个生态，约 312 MB）
 repoguard doctor --update-db
 ```
@@ -778,6 +783,10 @@ repoguard doctor --update-db
 | `--fail-on <critical\|high\|medium\|low\|never>` | 只改变退出码的阈值 |
 | `--github <OWNER/REPO>` | 同时验证仓库在 GitHub 上的设置（见上文的 `github` 连接器）。不加此选项时，`scan` 保持离线 |
 | `--lang <en\|pt-BR\|es\|fr\|zh-CN>` | 报告和消息的语言（全局选项，对任何命令有效；默认 `en`）。参见[报告语言](#报告语言) |
+
+### `doctor --check` 选项
+
+`repoguard doctor [PATH] --check` 按与 `scan` 相同的规则，显示每个连接器会运行、不会运行（及原因）还是不适用。它检查工具及其执行权限、仓库所用每个生态的 OSV 数据库、denylist 和临时文件夹。它不运行连接器，也不使用网络。支持 `--profile`、`--public` · `--private` 和 `--format <text|json>`。覆盖完整时退出码为 `0`，部分覆盖时为 `2`，配置错误时为 `3`。取决于文件内容的问题（无法读取或过大的文件、工具运行失败）只会在 `scan` 中出现。不带 `--check` 时，`doctor` 的行为与以前相同。
 
 ### `github check` 选项
 
@@ -812,7 +821,7 @@ repoguard doctor --update-db
 
 ### 报告格式
 
-`text` 面向人，`markdown` 适合放进拉取请求或 CI 步骤摘要，`json` 面向工具。JSON 带有 `"schema_version": 3`：`manual_review`（需要人工检查的项目）是对象列表，包含 `validator`、`what`、`reason`、`file` 和 `line`；`missing_tools` 列出缺失的工具，包含 `tool`、`version` 和 `connectors`。它还包含 `"language"` 和稳定的 `code` 字段（参见[报告语言](#报告语言)）。
+`text` 面向人，`markdown` 适合放进拉取请求或 CI 步骤摘要，`json` 面向工具。JSON 带有 `"schema_version": 3`：`manual_review`（需要人工检查的项目）是对象列表，包含 `validator`、`what`、`reason`、`file` 和 `line`；`missing_tools` 列出缺失的工具，包含 `tool`、`version` 和 `connectors`。它还包含 `"language"` 和稳定的 `code` 字段（参见[报告语言](#报告语言)）。`coverage_status`（`complete` 或 `partial`）表示当前配置档的必需检查（公开仓库时还包括 `can_publish` 所依赖的检查）是否有未完成的；`coverage_gaps` 列出每个缺口，包含 `validator`、`code`、`required`、`how_to_resolve` 和 `accepted`（已由 waiver 接受）；`missing_databases` 列出没有 OSV 数据库的生态；每个校验器带有 `partial`（已运行但仍有内容未检查）和 `findings_omitted`（从列表中截掉的发现项）。
 
 ### 报告语言
 

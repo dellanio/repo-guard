@@ -4,11 +4,13 @@
 //! evidência é sempre mascarada.
 
 use crate::conectores::dados_pessoais::detectores::{dominio_ignorado, email_de_servico};
+use crate::denylist::DenylistCompilada;
 use crate::denylist::compilar;
 use crate::escopo::EstadoHistorico;
 use crate::i18n::{Msg, msg};
 use crate::modelo::{Cobertura, Critica, Evidencia, Grupo, Local, NaoVerificado, Texto};
 use crate::validador::{Contexto, SaidaValidador, Validador};
+use crate::validador::{lacunas_de_historico, requisitos_com};
 use std::collections::HashSet;
 
 const ID: &str = "authors";
@@ -28,6 +30,18 @@ fn eh_noreply(email_minusculo: &str) -> bool {
         || email_de_servico(email_minusculo)
 }
 
+/// Sem a lista dos e-mails permitidos, um autor fora dela não é reconhecido.
+fn faltam_os_emails_permitidos(denylist: Option<&DenylistCompilada>) -> Option<NaoVerificado> {
+    denylist
+        .is_none_or(|d| !d.tem_emails_permitidos())
+        .then(|| NaoVerificado {
+            validador: ID.to_string(),
+            o_que: Texto::literal("allowed_git_emails"),
+            motivo: msg::authors_allowed_emails_missing(),
+            como_resolver: msg::authors_fix_allowed_emails(),
+        })
+}
+
 impl Validador for Autores {
     fn id(&self) -> &'static str {
         ID
@@ -35,6 +49,23 @@ impl Validador for Autores {
 
     fn aplica(&self, _ctx: &Contexto) -> bool {
         true
+    }
+
+    fn conferir_requisitos(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
+        let denylist = match &ctx.denylist {
+            Some(d) => Some(compilar(d).map_err(|e| e.mensagem())?),
+            None => None,
+        };
+        // Sem o histórico, nada é conferido.
+        let sem_historico = lacunas_de_historico(ID, &ctx.escopo, false);
+        if !sem_historico.is_empty() {
+            return Ok(SaidaValidador {
+                nao_verificados: sem_historico,
+                ..Default::default()
+            });
+        }
+        let lacunas = faltam_os_emails_permitidos(denylist.as_ref());
+        Ok(requisitos_com(lacunas.into_iter().collect()))
     }
 
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
@@ -100,14 +131,9 @@ impl Validador for Autores {
             }
         }
 
-        if denylist.as_ref().is_none_or(|d| !d.tem_emails_permitidos()) {
-            saida.nao_verificados.push(NaoVerificado {
-                validador: ID.to_string(),
-                o_que: Texto::literal("allowed_git_emails"),
-                motivo: msg::authors_allowed_emails_missing(),
-                como_resolver: msg::authors_fix_allowed_emails(),
-            });
-        }
+        saida
+            .nao_verificados
+            .extend(faltam_os_emails_permitidos(denylist.as_ref()));
         let fora = h.fora().to_vec();
         if !fora.is_empty() {
             saida.nao_verificados.push(NaoVerificado {

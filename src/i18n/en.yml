@@ -103,6 +103,8 @@ scan.materialization_write_failed: "materialization: could not write a file: {er
 # Remarks and notes of the report.
 report.visibility_assumed_private: "visibility not provided: assumed private"
 report.github_not_validated: "GitHub not validated: not provided"
+report.github_fix_provide: "pass OWNER/REPO, or set `github.repo` in `.repoguard.yml`"
+report.artifact_fix_provide: "pass an APK or AAB file, or `--github OWNER/REPO` with a Release that has one"
 
 # ---- Report: labels, section titles and status words of the text and Markdown renderers ----
 # Contract values (rule ids, profiles, `can_publish = yes|no|not_verified`, finding level and type,
@@ -462,3 +464,22 @@ history.err_unreadable_tag: "unreadable tag: {error}"
 history.err_notes_commit_no_tree: "notes commit without a tree: {error}"
 history.err_commit_no_tree: "commit without a tree: {error}"
 history.err_unreadable_tree: "unreadable tree: {error}"
+
+scan.missing_databases: "Missing OSV database: {ecosystems}"
+scan.update_db_hint: "→ run: repoguard doctor --update-db"
+report.label.coverage: "Coverage:"
+report.coverage_gap:
+  one: "partial: {count} connector has a required check not done ({connectors})"
+  other: "partial: {count} connectors have required checks not done ({connectors})"
+report.coverage_update_db: "to download the OSV database, run `repoguard doctor --update-db`"
+report.coverage_complete: "complete"
+doctor.check_connectors: "Connectors:"
+doctor.check_runs: "runs"
+doctor.check_runs_partial: "runs, with gaps"
+doctor.check_will_not_run: "will not run"
+doctor.check_not_applicable: "does not apply"
+doctor.check_denylist_missing: "Denylist: missing; create the owner denylist with your private terms, at the path `repoguard doctor` shows or the one in REPOGUARD_DENYLIST"
+doctor.check_temp_writable: "Temporary folder: writable"
+doctor.check_temp_not_writable: "Temporary folder: not writable ({error})"
+doctor.check_databases: "OSV database used by this repository:"
+tools.not_executable: "{tool} is installed but has no execute permission"

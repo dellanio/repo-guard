@@ -8,20 +8,24 @@
 //! é montado aqui, no idioma do relatório (`t(r.idioma, ...)`), depois da neutralização dos
 //! argumentos e literais. O texto do catálogo nunca passa pela neutralização.
 
-mod json;
+pub(crate) mod json;
 mod markdown;
 mod texto;
 
 use crate::catalogo;
+use crate::conectores::android_artifact;
 use crate::config::{AgentePermitido, AlcanceWaiver, ConfigProjeto, Waiver};
 use crate::escopo::{Escopo, EstadoHistorico, Ignorado};
 use crate::ferramentas::checagem::FerramentaAusente;
 use crate::i18n::{Idioma, Msg, msg, t};
-use crate::modelo::{Categoria, ConferirAMao, ItemFora, NaoVerificado, Perfil, Visibilidade};
-use crate::politica::{Avaliacao, CriticaAvaliada, EstadoCritica, Tipo, Veredito};
+use crate::modelo::{
+    Categoria, ConferirAMao, ItemFora, NaoVerificado, Perfil, Texto, Visibilidade,
+};
+use crate::politica::{Avaliacao, CriticaAvaliada, EstadoCritica, Lacuna, Tipo, Veredito, lacunas};
 use crate::stack::Stack;
 use crate::validador::{EstadoValidador, ResultadoValidador};
 use serde::Serialize;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -156,6 +160,11 @@ pub struct Relatorio {
     pub observacoes: Vec<Msg>,
     /// Ferramentas que conectores aplicáveis precisam e não estão instaladas.
     pub ferramentas_ausentes: Vec<FerramentaAusente>,
+    /// Ecossistemas com lockfile no escopo e sem base OSV quando a varredura começou.
+    pub bases_ausentes: Vec<String>,
+    /// O que ficou sem verificar sem que um conector o dissesse: o comando que força o código 2 por fora
+    /// (nada validado no GitHub, nenhum artefato avaliado). Só entra na cobertura.
+    pub lacuna_do_comando: Option<NaoVerificado>,
     pub config: ConfigProjeto,
     /// Idioma dos textos para pessoas; o JSON o declara em `language`.
     pub idioma: Idioma,
@@ -207,6 +216,7 @@ fn mapear_textos(r: &Relatorio, l: &dyn Fn(&str) -> String) -> Relatorio {
         })
         .collect();
     n.conferir_a_mao = r.conferir_a_mao.iter().map(|c| conferir(c, &l)).collect();
+    n.lacuna_do_comando = r.lacuna_do_comando.as_ref().map(|x| nao_verificado(x, &l));
     n.cobertura.raiz = l(&r.cobertura.raiz);
     n.cobertura.pedido = r.cobertura.pedido.as_deref().map(l);
     n.cobertura.fora = r.cobertura.fora.iter().map(|f| fora(f, l)).collect();
@@ -492,6 +502,87 @@ pub(crate) fn linha_ferramentas_ausentes(r: &Relatorio) -> Option<String> {
             &r.ferramentas_ausentes,
         )),
     ))
+}
+
+/// As lacunas de cobertura de um relatório: os não verificados da avaliação e a do próprio comando.
+pub(crate) fn lacunas_do_relatorio(r: &Relatorio) -> Vec<Lacuna<'_>> {
+    let mut v = lacunas(&r.avaliacao, r.perfil, r.visibilidade, &r.resultados);
+    // No `artifact check`, o artefato é o assunto do comando: o que ficou dele pesa em qualquer perfil.
+    if r.cobertura.historico == "artifact_only" {
+        for l in &mut v {
+            l.obrigatoria |= l.item.validador == android_artifact::ID;
+        }
+    }
+    v.extend(r.lacuna_do_comando.iter().map(|item| Lacuna {
+        item,
+        obrigatoria: true,
+        aceita: false,
+    }));
+    v
+}
+
+/// `complete` ou `partial`: `partial` quando há lacuna obrigatória que nenhum waiver aceitou.
+pub(crate) fn status_da_cobertura(lacunas: &[Lacuna]) -> &'static str {
+    if lacunas.iter().any(|l| l.obrigatoria && !l.aceita) {
+        "partial"
+    } else {
+        "complete"
+    }
+}
+
+/// Os ecossistemas sem base OSV: os vistos antes de rodar e os que os não verificados citam (a base que
+/// não carregou na hora).
+pub(crate) fn bases_que_faltam(antes: &[String], lacunas: &[Lacuna]) -> Vec<String> {
+    let mut v: BTreeSet<String> = antes.iter().cloned().collect();
+    let por_ecossistema = msg::dependencies_database_missing().chave();
+    let todas = msg::dependencies_database_missing_all("").chave();
+    for l in lacunas {
+        let n = l.item;
+        if n.motivo.chave() == por_ecossistema {
+            if let Texto::Msg(o_que) = &n.o_que {
+                v.extend(o_que.args().iter().map(|(_, eco)| eco.clone()));
+            }
+        } else if n.motivo.chave() == todas {
+            for (_, ecos) in n.motivo.args() {
+                v.extend(ecos.split(", ").map(str::to_string));
+            }
+        }
+    }
+    v.into_iter().collect()
+}
+
+/// A linha de cobertura do resumo (sem o rótulo), ou `None` se não há lacuna obrigatória.
+pub(crate) fn linha_cobertura(
+    idioma: Idioma,
+    lacunas: &[Lacuna],
+    bases_antes: &[String],
+) -> Option<String> {
+    let abertas: Vec<&Lacuna> = lacunas
+        .iter()
+        .filter(|l| l.obrigatoria && !l.aceita)
+        .collect();
+    let mut conectores: Vec<&str> = Vec::new();
+    for l in &abertas {
+        if !conectores.contains(&l.item.validador.as_str()) {
+            conectores.push(&l.item.validador);
+        }
+    }
+    if conectores.is_empty() {
+        return None;
+    }
+    let mut linha = t(
+        idioma,
+        &msg::report_coverage_gap(conectores.join(", "), conectores.len() as u64),
+    );
+    let velha = msg::dependencies_database_too_old(0, "").chave();
+    let falta_base = conectores.contains(&"dependencies")
+        && (!bases_que_faltam(bases_antes, lacunas).is_empty()
+            || abertas.iter().any(|l| l.item.motivo.chave() == velha));
+    if falta_base {
+        linha.push_str("; ");
+        linha.push_str(&t(idioma, &msg::report_coverage_update_db()));
+    }
+    Some(linha)
 }
 
 pub(crate) fn ressalva(r: &Relatorio) -> String {

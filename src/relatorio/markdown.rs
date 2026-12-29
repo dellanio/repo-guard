@@ -1,7 +1,8 @@
 //! Saída em Markdown, para colar em PR ou nota.
 
 use super::texto::{
-    descricao_historico, linha_administrativo, linha_publicacao, linha_seguranca, lista_stacks,
+    cobertura_do_resumo, descricao_historico, linha_administrativo, linha_publicacao,
+    linha_seguranca, lista_stacks,
 };
 use super::*;
 use crate::politica::host_do_waiver;
@@ -35,6 +36,9 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
 
     // 1. Resumo
     let _ = writeln!(o, "## {}\n", tr(msg::report_section_summary()));
+    if let Some(l) = cobertura_do_resumo(r) {
+        let _ = writeln!(o, "- **{}** {}", tr(msg::report_label_coverage()), md(&l));
+    }
     let _ = writeln!(
         o,
         "- **{}** {}",

@@ -43,8 +43,8 @@ personal-data.private-term:
 
 messages:
   personal-data.too_many_findings:
-    one: "{count} résultat de plus de cette règle n'a pas été listé"
-    other: "{count} résultats de plus de cette règle n'ont pas été listés"
+    one: "{count} autre résultat de cette règle n'a pas été listé ({total} au total)"
+    other: "{count} autres résultats de cette règle n'ont pas été listés ({total} au total)"
   personal-data.unread_items:
     one: "{count} fichier ou blob illisible"
     other: "{count} fichiers ou blobs illisibles"

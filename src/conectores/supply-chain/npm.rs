@@ -192,7 +192,7 @@ pub(super) fn apelidos_dos_overrides(b: &[u8]) -> Apelidos {
             serde_json::Value::String(s) => {
                 let s = s
                     .strip_prefix('$')
-                    .map_or(Some(s.as_str()), &da_raiz)
+                    .map_or(Some(s.as_str()), da_raiz)
                     .and_then(alvo_npm);
                 apelidos.extend(s.map(|alvo| (nome.to_string(), alvo.to_string())));
             }

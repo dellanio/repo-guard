@@ -6,8 +6,36 @@ Changes that matter to people who use repo-guard. The format follows
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-29
+
+An incomplete scan could look complete. It now says so, and `doctor --check` tells you before you scan. A
+repository that passed with 1.1.2 may now fail if it has a waiver for a line that changed: see "Fixed".
+
+### Added
+
+- `repoguard doctor [PATH] --check [--format text|json]` says, for each connector, whether a scan would run
+  it, would not (and why) or does not apply, without running connectors or using the network. It exits `0`
+  for complete coverage, `2` for partial and `3` for a configuration error. It takes `--profile`, `--public`
+  and `--private`. `doctor` without `--check` is unchanged.
+- The text and Markdown summaries open with a `Coverage:` line when a check required by the profile (or, for a
+  public repository, needed to decide whether it can be published) was not done, whatever the verdict, also
+  with `--out` and `--fail-on never`.
+- `github check`, `github content` and `artifact check` report `partial` coverage, with the `Coverage:` line,
+  when they exit `2` because nothing was validated or evaluated. In `artifact check`, what was left
+  unverified in an artifact is required in every profile.
+- JSON, still `schema_version` 3: `coverage_status`, `coverage_gaps`, `missing_databases`, and in each
+  validator `partial` and `findings_omitted`.
+- `scan` warns on stderr, before the connectors run, when the repository has a lockfile of an ecosystem with
+  no OSV database. It still downloads nothing.
+
+### Changed
+
+- The `personal-data` item about findings cut from the list now gives the total.
+
 ### Fixed
 
+- When `dependencies` had no OSV database at all, or one too old for the `production` profile,
+  `how_to_resolve` did not mention `repoguard doctor --update-db`.
 - A waiver with `line` and `line_hash` (what `waiver add --line` writes) no longer accepts a finding after
   that line changes: the hash was recorded but never checked, so a new problem of the same rule on the same
   line was accepted. Such a waiver now stops applying when the line changed or cannot be read, the report
@@ -158,7 +186,8 @@ Earlier versions could approve a repository that they should not have.
 - Reports in text, JSON and Markdown, in English, Portuguese, Spanish, French and Simplified Chinese.
 - Binaries for Windows x64, Linux x64 and Linux ARM64, with `SHA256SUMS`, an SBOM and build provenance.
 
-[Unreleased]: https://github.com/dellanio/repo-guard/compare/v1.1.2...HEAD
+[Unreleased]: https://github.com/dellanio/repo-guard/compare/v1.1.3...HEAD
+[1.1.3]: https://github.com/dellanio/repo-guard/compare/v1.1.2...v1.1.3
 [1.1.2]: https://github.com/dellanio/repo-guard/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/dellanio/repo-guard/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/dellanio/repo-guard/compare/v1.0.1...v1.1.0

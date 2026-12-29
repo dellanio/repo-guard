@@ -20,6 +20,7 @@ pub mod proto;
 pub mod releases;
 pub mod versao;
 
+use crate::validador::requisitos_com;
 pub use apksigner::ResultadoApksigner;
 use artefato::{Leitura, MAX_ARQUIVO, Parte, Tipo, ler_arquivo};
 use manifesto::Campo;
@@ -458,6 +459,14 @@ impl Validador for AndroidArtifact {
             .get()
             .and_then(|c| c.pulado.clone())
             .unwrap_or_else(msg::validator_not_applicable)
+    }
+
+    fn conferir_requisitos(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
+        let c = self.coletar(ctx);
+        match c.erro.as_ref().or(c.sem_artefato.as_ref()) {
+            Some(m) => Err(m.clone()),
+            None => Ok(requisitos_com(c.nao_verificados.clone())),
+        }
     }
 
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
