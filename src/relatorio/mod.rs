@@ -156,6 +156,8 @@ pub struct Relatorio {
     pub observacoes: Vec<Msg>,
     /// Ferramentas que conectores aplicáveis precisam e não estão instaladas.
     pub ferramentas_ausentes: Vec<FerramentaAusente>,
+    /// Ecossistemas com lockfile no escopo e sem base OSV quando a varredura começou.
+    pub bases_ausentes: Vec<String>,
     pub config: ConfigProjeto,
     /// Idioma dos textos para pessoas; o JSON o declara em `language`.
     pub idioma: Idioma,

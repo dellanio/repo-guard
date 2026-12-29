@@ -5,12 +5,33 @@ pub mod ecossistemas;
 pub mod osv;
 
 use crate::conectores::declarativo::ORCAMENTO;
+use crate::escopo::Escopo;
 use crate::ferramentas::{self, base_osv};
 use crate::i18n::{Msg, msg};
 use crate::validador::{Contexto, SaidaValidador, Validador};
 use std::time::Instant;
 
 pub struct Dependencias;
+
+/// O plano da varredura sobre a árvore de trabalho do escopo.
+pub(crate) fn plano_do_escopo(escopo: &Escopo) -> ecossistemas::Plano {
+    let arquivos: Vec<String> = escopo
+        .rastreados
+        .iter()
+        .chain(&escopo.nao_rastreados)
+        .cloned()
+        .collect();
+    ecossistemas::planejar(&arquivos, &|r| escopo.ler(r))
+}
+
+/// Os ecossistemas com lockfile no escopo e sem base OSV baixada. Sem uma pasta de base válida, nenhum:
+/// o próprio validador diz o erro.
+pub(crate) fn bases_ausentes(escopo: &Escopo) -> Vec<&'static str> {
+    let Ok(base) = base_osv::pasta_base_osv() else {
+        return Vec::new();
+    };
+    osv::separar_por_base(&plano_do_escopo(escopo), &base).1
+}
 
 impl Validador for Dependencias {
     fn id(&self) -> &'static str {

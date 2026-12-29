@@ -149,6 +149,7 @@ pub fn executar_artifact_check(
         conferir_a_mao,
         observacoes,
         ferramentas_ausentes: vec![],
+        bases_ausentes: vec![],
         config: cfg,
         idioma: o.idioma,
     })

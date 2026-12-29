@@ -894,6 +894,7 @@ fn id_igual_em_qualquer_idioma() {
         conferir_a_mao: vec![],
         observacoes: vec![],
         ferramentas_ausentes: vec![],
+        bases_ausentes: vec![],
         config: cfg(),
         idioma,
     };

@@ -112,6 +112,7 @@ fn montar(
         conferir_a_mao: vec![mao("Restrição de chaves no console do Firebase")],
         observacoes: vec![],
         ferramentas_ausentes: vec![],
+        bases_ausentes: vec![],
         config,
         idioma: Idioma::default(),
     }

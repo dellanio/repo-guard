@@ -100,3 +100,16 @@ pub fn aviso(idioma: Idioma, ausentes: &[FerramentaAusente]) -> Option<String> {
         t(idioma, &msg::scan_install_hint())
     ))
 }
+
+/// O aviso do stderr das bases OSV que faltam (duas linhas, sem quebra no fim), ou `None`.
+pub fn aviso_bases(idioma: Idioma, ecossistemas: &[&str]) -> Option<String> {
+    if ecossistemas.is_empty() {
+        return None;
+    }
+    let inicio = msg::scan_missing_databases(ecossistemas.join(", "));
+    Some(format!(
+        "{}\n{}",
+        t(idioma, &inicio),
+        t(idioma, &msg::scan_update_db_hint())
+    ))
+}

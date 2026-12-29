@@ -3,6 +3,7 @@
 use crate::area_temporaria::{DonoDaArea, pasta_no_relatorio};
 use crate::conectores;
 use crate::conectores::conteudo_github::{self, Conteudo};
+use crate::conectores::dependencies;
 use crate::conectores::github::alvo::Alvo;
 use crate::conectores::github::{self, Acesso, Preparado};
 use crate::conectores::segredos;
@@ -17,8 +18,8 @@ use crate::politica::{LimiteFalha, avaliar, avaliar_com_ignorados};
 use crate::relatorio::{CoberturaEscopo, Relatorio};
 use crate::stack::{self, Stack};
 use crate::validador::{
-    Aplicabilidade, Contexto, EstadoValidador, VALIDADORES_ESPERADOS, Validador, aplicabilidade,
-    executar_todos,
+    Aplicabilidade, Contexto, Esperado, EstadoValidador, VALIDADORES_ESPERADOS, Validador,
+    aplicabilidade, esperado, executar_todos,
 };
 use chrono::NaiveDate;
 use std::collections::HashSet;
@@ -198,7 +199,7 @@ pub fn etapa_historico(
 }
 
 pub fn executar_scan(o: &OpcoesScan, hoje: NaiveDate) -> Result<Relatorio, ErroScan> {
-    executar_scan_com_aviso(o, hoje, &|_| {})
+    executar_scan_com_aviso(o, hoje, &|_, _| {})
 }
 
 /// Visibilidade efetiva (§4.8): flag, `.repoguard.yml`, a API do GitHub, e por fim privada. Devolve
@@ -297,6 +298,7 @@ pub fn executar_github_check(
         conferir_a_mao,
         observacoes,
         ferramentas_ausentes: vec![],
+        bases_ausentes: vec![],
         config: cfg,
         idioma: o.idioma,
     })
@@ -444,17 +446,19 @@ pub fn executar_github_content_com(
         conferir_a_mao,
         observacoes,
         ferramentas_ausentes: vec![],
+        bases_ausentes: vec![],
         config: cfg,
         idioma: o.idioma,
     })
 }
 
-/// Como `executar_scan`, chamando `ao_faltar` com as ferramentas ausentes (lista não vazia) depois de
-/// montar o escopo e detectar as stacks, e antes de rodar os conectores.
+/// Como `executar_scan`, chamando `ao_faltar` com as ferramentas ausentes e os ecossistemas sem base OSV
+/// (ao menos uma das listas não vazia) depois de montar o escopo e detectar as stacks, e antes de rodar os
+/// conectores.
 pub fn executar_scan_com_aviso(
     o: &OpcoesScan,
     hoje: NaiveDate,
-    ao_faltar: &dyn Fn(&[FerramentaAusente]),
+    ao_faltar: &dyn Fn(&[FerramentaAusente], &[&str]),
 ) -> Result<Relatorio, ErroScan> {
     executar_scan_completo(o, hoje, ao_faltar, &Acesso::real)
 }
@@ -464,7 +468,7 @@ pub fn executar_scan_com_aviso(
 pub fn executar_scan_completo(
     o: &OpcoesScan,
     hoje: NaiveDate,
-    ao_faltar: &dyn Fn(&[FerramentaAusente]),
+    ao_faltar: &dyn Fn(&[FerramentaAusente], &[&str]),
     acesso: &dyn Fn() -> Acesso,
 ) -> Result<Relatorio, ErroScan> {
     let raiz = descobrir_raiz(&o.caminho).map_err(ErroScan::Escopo)?;
@@ -485,7 +489,7 @@ pub fn executar_scan_completo(
     let perfil = o.perfil.or(cfg.perfil).unwrap_or(Perfil::Padrao);
 
     let implementados: Vec<&str> = conectores::todos().iter().map(|v| v.id()).collect();
-    let ferramentas_ausentes = checar(VALIDADORES_ESPERADOS, &|e| {
+    let roda = |e: &Esperado| {
         aplicabilidade(
             e,
             &stacks,
@@ -493,9 +497,15 @@ pub fn executar_scan_completo(
             &cfg,
             implementados.contains(&e.id),
         ) == Aplicabilidade::Roda
-    });
-    if !ferramentas_ausentes.is_empty() {
-        ao_faltar(&ferramentas_ausentes);
+    };
+    let ferramentas_ausentes = checar(VALIDADORES_ESPERADOS, &roda);
+    let bases_ausentes = if esperado("dependencies").is_some_and(roda) {
+        dependencies::bases_ausentes(&escopo)
+    } else {
+        Vec::new()
+    };
+    if !ferramentas_ausentes.is_empty() || !bases_ausentes.is_empty() {
+        ao_faltar(&ferramentas_ausentes, &bases_ausentes);
     }
 
     let mut observacoes: Vec<Msg> = obs_visibilidade.into_iter().collect();
@@ -592,6 +602,7 @@ pub fn executar_scan_completo(
         conferir_a_mao,
         observacoes,
         ferramentas_ausentes,
+        bases_ausentes: bases_ausentes.iter().map(|e| e.to_string()).collect(),
         config: cfg,
         idioma: o.idioma,
     })

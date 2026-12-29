@@ -1,7 +1,7 @@
 use super::{PerfilArg, erro, erro_texto, visibilidade_da_flag};
 use clap::{ArgGroup, Args, ValueEnum};
 use repoguard::escopo::descobrir_raiz;
-use repoguard::ferramentas::checagem::aviso;
+use repoguard::ferramentas::checagem::{aviso, aviso_bases};
 use repoguard::i18n::{Idioma, msg, t};
 use repoguard::modelo::Nivel;
 use repoguard::politica::LimiteFalha;
@@ -82,9 +82,12 @@ pub fn cmd_scan(a: ArgsScan, idioma: Idioma) -> ExitCode {
         idioma,
         github: a.github,
     };
-    let relatorio = match executar_scan_com_aviso(&opcoes, hoje_utc(), &|ausentes| {
+    let relatorio = match executar_scan_com_aviso(&opcoes, hoje_utc(), &|ausentes, bases| {
         // No stderr, em qualquer formato: o stdout fica só com o relatório.
-        if let Some(a) = aviso(idioma, ausentes) {
+        for a in [aviso(idioma, ausentes), aviso_bases(idioma, bases)]
+            .into_iter()
+            .flatten()
+        {
             eprintln!("{a}");
         }
     }) {

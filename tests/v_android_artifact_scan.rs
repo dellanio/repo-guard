@@ -108,7 +108,7 @@ fn scan_github_em_projeto_android_avalia_o_ultimo_release() {
         idioma: repoguard::i18n::Idioma::En,
         github: Some("dono/app".to_string()),
     };
-    let r = executar_scan_completo(&o, repoguard::scan::hoje_utc(), &|_| {}, &acesso).unwrap();
+    let r = executar_scan_completo(&o, repoguard::scan::hoje_utc(), &|_, _| {}, &acesso).unwrap();
     let a = r
         .resultados
         .iter()
