@@ -1,5 +1,7 @@
-use super::{SAIDA_ERRO, erro, erro_texto, mostrar_erro};
+use super::{PerfilArg, SAIDA_ERRO, erro, erro_texto, mostrar_erro, visibilidade_da_flag};
+use clap::{ArgGroup, Args, ValueEnum};
 use repoguard::config::{caminho_denylist, carregar_config, carregar_denylist};
+use repoguard::diagnostico::diagnosticar;
 use repoguard::escopo::descobrir_raiz;
 use repoguard::ferramentas::base_osv::{
     ECOSSISTEMAS_OSV, agora_utc, atualizar, ler_registro, pasta_base_osv, zip_disponivel,
@@ -12,12 +14,77 @@ use repoguard::ferramentas::{
 };
 use repoguard::i18n::{Idioma, msg, t};
 use repoguard::modelo::{Perfil, Visibilidade};
-use repoguard::scan::{nome_perfil, nome_visibilidade};
+use repoguard::scan::{OpcoesScan, hoje_utc, nome_perfil, nome_visibilidade};
 use repoguard::validador::VALIDADORES_ESPERADOS;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-pub fn cmd_doctor(install: bool, update_db: bool, idioma: Idioma) -> ExitCode {
+#[derive(Clone, Copy, ValueEnum)]
+pub enum FormatoCheck {
+    Text,
+    Json,
+}
+
+#[derive(Args)]
+#[command(group(ArgGroup::new("vis_check").args(["publico", "privado"])))]
+pub struct ArgsCheck {
+    /// With --check: the repository folder (default: the current one).
+    #[arg(value_name = "PATH", requires = "check")]
+    caminho: Option<PathBuf>,
+    /// Say what a scan of the repository would leave unverified, without running the connectors or using the
+    /// network. Exits 0 if the coverage would be complete, 2 if partial and 3 on a configuration error.
+    #[arg(long, conflicts_with_all = ["install", "update_db"])]
+    check: bool,
+    /// With --check: output format.
+    #[arg(long, value_name = "FORMAT", value_enum, requires = "check")]
+    format: Option<FormatoCheck>,
+    /// With --check: the profile, as in `scan`.
+    #[arg(
+        long = "profile",
+        value_name = "PROFILE",
+        value_enum,
+        requires = "check"
+    )]
+    perfil: Option<PerfilArg>,
+    /// With --check: treat the repository as public.
+    #[arg(long = "public", requires = "check")]
+    publico: bool,
+    /// With --check: treat the repository as private.
+    #[arg(long = "private", requires = "check")]
+    privado: bool,
+}
+
+impl ArgsCheck {
+    /// A pasta do repositório do comando.
+    pub fn pasta(&self) -> PathBuf {
+        self.caminho.clone().unwrap_or_else(|| PathBuf::from("."))
+    }
+}
+
+fn cmd_check(a: ArgsCheck, idioma: Idioma) -> ExitCode {
+    let opcoes = OpcoesScan {
+        caminho: a.pasta(),
+        perfil: a.perfil.map(Into::into),
+        visibilidade: visibilidade_da_flag(a.publico, a.privado),
+        fail_on: None,
+        idioma,
+        github: None,
+    };
+    let d = match diagnosticar(&opcoes, hoje_utc()) {
+        Ok(d) => d,
+        Err(e) => return erro_texto(idioma, &e.texto(idioma)),
+    };
+    match a.format {
+        Some(FormatoCheck::Json) => print!("{}", d.json()),
+        _ => print!("{}", d.texto()),
+    }
+    ExitCode::from(d.codigo_saida())
+}
+
+pub fn cmd_doctor(install: bool, update_db: bool, check: ArgsCheck, idioma: Idioma) -> ExitCode {
+    if check.check {
+        return cmd_check(check, idioma);
+    }
     if install || update_db {
         return cmd_install(install, update_db, idioma);
     }

@@ -31,11 +31,13 @@ use crate::conectores::declarativo::{
     self, DECLARATIVOS, Declarativo, Rodada, regras_embutidas, rodar_motor,
 };
 use crate::escopo::Escopo;
+use crate::ferramentas::checagem::pronta;
 use crate::ferramentas::{self, Ferramenta};
 use crate::i18n::{Idioma, Msg, msg};
 use crate::modelo::{
     Cobertura, ConferirAMao, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Texto,
 };
+use crate::validador::requisitos_com;
 use crate::validador::{Contexto, SaidaValidador, Validador};
 use crate::valor_externo;
 use globset::{Glob, GlobSet, GlobSetBuilder};
@@ -507,6 +509,16 @@ struct Configuracao {
     candidatos: usize,
 }
 
+/// O `not_verified` parcial da parte de código.
+fn parte_de_codigo(motivo: Msg) -> NaoVerificado {
+    NaoVerificado {
+        validador: ID.to_string(),
+        o_que: Texto::Msg(msg::secure_defaults_code_part()),
+        motivo,
+        como_resolver: msg::validator_fix_cause(),
+    }
+}
+
 impl PadraoSeguro {
     /// Como `executar`, com o executável do Opengrep em `bin` (`None`: ausente). Público para os testes.
     pub fn executar_com(&self, ctx: &Contexto, bin: Option<&Path>) -> Result<SaidaValidador, Msg> {
@@ -529,12 +541,7 @@ impl PadraoSeguro {
             Ok(c) => juntar(&mut saida, c, &lidos),
             // Sem nada de configuração, a parte de código é o validador inteiro.
             Err(motivo) if candidatos == 0 => return Err(motivo),
-            Err(motivo) => saida.nao_verificados.push(NaoVerificado {
-                validador: ID.to_string(),
-                o_que: Texto::Msg(msg::secure_defaults_code_part()),
-                motivo,
-                como_resolver: msg::validator_fix_cause(),
-            }),
+            Err(motivo) => saida.nao_verificados.push(parte_de_codigo(motivo)),
         }
         Ok(saida)
     }
@@ -567,6 +574,28 @@ impl Validador for PadraoSeguro {
                 .iter()
                 .chain(ctx.escopo.nao_rastreados.iter())
                 .any(|c| !tipos_do_caminho(c).is_empty())
+    }
+
+    fn conferir_requisitos(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
+        if !tem_codigo(&ctx.escopo) {
+            return Ok(requisitos_com(Vec::new()));
+        }
+        let Err(motivo) = pronta(opengrep(), || {
+            msg::secure_defaults_code_needs_opengrep(opengrep().map_or("", |f| f.versao))
+        }) else {
+            return Ok(requisitos_com(Vec::new()));
+        };
+        // Como em `executar_com`: sem nada de configuração, a parte de código é o conector inteiro.
+        let tem_configuracao = ctx
+            .escopo
+            .rastreados
+            .iter()
+            .chain(ctx.escopo.nao_rastreados.iter())
+            .any(|c| !tipos_do_caminho(c).is_empty());
+        if !tem_configuracao {
+            return Err(motivo);
+        }
+        Ok(requisitos_com(vec![parte_de_codigo(motivo)]))
     }
 
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {

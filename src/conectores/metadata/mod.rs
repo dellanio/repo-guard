@@ -23,6 +23,7 @@ use crate::modelo::{
     Visibilidade,
 };
 use crate::validador::{Contexto, SaidaValidador, Validador};
+use crate::validador::{lacunas_de_historico, requisitos_com};
 use formatos::{Achado, Falha, Formato, Tipo, formato, ler_parcial};
 use regex::Regex;
 use sha2::{Digest, Sha256};
@@ -574,6 +575,10 @@ impl Validador for Metadados {
 
     fn aplica(&self, _ctx: &Contexto) -> bool {
         true
+    }
+
+    fn conferir_requisitos(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
+        Ok(requisitos_com(lacunas_de_historico(ID, &ctx.escopo, false)))
     }
 
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {

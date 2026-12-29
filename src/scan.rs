@@ -204,7 +204,7 @@ pub fn executar_scan(o: &OpcoesScan, hoje: NaiveDate) -> Result<Relatorio, ErroS
 
 /// Visibilidade efetiva (§4.8): flag, `.repoguard.yml`, a API do GitHub, e por fim privada. Devolve
 /// também se foi informada e a observação de quando veio da API.
-fn visibilidade_efetiva(
+pub(crate) fn visibilidade_efetiva(
     flag: Option<Visibilidade>,
     cfg: Option<Visibilidade>,
     api: Option<Visibilidade>,

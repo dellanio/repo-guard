@@ -16,6 +16,7 @@ use crate::modelo::{
 };
 use crate::texto_utf16::para_utf8;
 use crate::validador::{Contexto, SaidaValidador, Validador};
+use crate::validador::{lacunas_de_historico, requisitos_com};
 use detectores::{
     Achado, detectar_binario, detectar_linha_em, eh_binario, eh_fixture, eh_lockfile, tipo_da_regra,
 };
@@ -317,6 +318,20 @@ fn varrer_historico(
     }
 }
 
+/// Em repositório público, a falta de termos na lista privada deixa a verificação incompleta.
+fn falta_a_denylist(
+    visibilidade: Visibilidade,
+    denylist: Option<&DenylistCompilada>,
+) -> Option<NaoVerificado> {
+    let sem_termos = denylist.is_none_or(|d| !d.tem_termos());
+    (visibilidade == Visibilidade::Publica && sem_termos).then(|| NaoVerificado {
+        validador: ID.to_string(),
+        o_que: Texto::literal(ARQUIVO_DENYLIST),
+        motivo: msg::personal_data_denylist_missing(),
+        como_resolver: msg::personal_data_fix_denylist(),
+    })
+}
+
 impl Validador for DadosPessoais {
     fn id(&self) -> &'static str {
         ID
@@ -324,6 +339,16 @@ impl Validador for DadosPessoais {
 
     fn aplica(&self, _ctx: &Contexto) -> bool {
         true
+    }
+
+    fn conferir_requisitos(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
+        let denylist = match &ctx.denylist {
+            Some(d) => Some(compilar(d).map_err(|e| e.mensagem())?),
+            None => None,
+        };
+        let mut lacunas = lacunas_de_historico(ID, &ctx.escopo, false);
+        lacunas.extend(falta_a_denylist(ctx.visibilidade, denylist.as_ref()));
+        Ok(requisitos_com(lacunas))
     }
 
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
@@ -357,24 +382,17 @@ impl Validador for DadosPessoais {
             });
         }
 
-        let sem_termos = denylist.is_none_or(|d| !d.tem_termos());
-        match ctx.visibilidade {
-            Visibilidade::Publica if sem_termos => saida.nao_verificados.push(NaoVerificado {
+        saida
+            .nao_verificados
+            .extend(falta_a_denylist(ctx.visibilidade, denylist));
+        if ctx.visibilidade == Visibilidade::Privada && denylist.is_none() {
+            saida.conferir_a_mao.push(ConferirAMao {
                 validador: ID.to_string(),
                 o_que: Texto::literal(ARQUIVO_DENYLIST),
                 motivo: msg::personal_data_denylist_missing(),
-                como_resolver: msg::personal_data_fix_denylist(),
-            }),
-            Visibilidade::Privada if denylist.is_none() => {
-                saida.conferir_a_mao.push(ConferirAMao {
-                    validador: ID.to_string(),
-                    o_que: Texto::literal(ARQUIVO_DENYLIST),
-                    motivo: msg::personal_data_denylist_missing(),
-                    arquivo: None,
-                    linha: None,
-                })
-            }
-            _ => {}
+                arquivo: None,
+                linha: None,
+            });
         }
 
         saida.cobertura = Cobertura {

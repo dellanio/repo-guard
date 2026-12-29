@@ -20,6 +20,7 @@ use crate::padroes_proibidos::{
     classificar_agente, compilar, e_env_exemplo, em_gradle_wrapper, sem_prefixo,
 };
 use crate::validador::{Contexto, SaidaValidador, Validador};
+use crate::validador::{lacunas_de_historico, requisitos_com};
 use globset::GlobSet;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::LazyLock;
@@ -260,6 +261,10 @@ impl Validador for ArquivosProibidos {
 
     fn aplica(&self, _ctx: &Contexto) -> bool {
         true
+    }
+
+    fn conferir_requisitos(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
+        Ok(requisitos_com(lacunas_de_historico(ID, &ctx.escopo, false)))
     }
 
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {

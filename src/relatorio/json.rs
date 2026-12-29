@@ -23,6 +23,22 @@ fn achados_omitidos(v: &ResultadoValidador) -> u64 {
         .sum()
 }
 
+/// `coverage_gaps`, igual no `scan` e no `doctor --check`.
+pub(crate) fn lacunas_em_json(lacunas: &[Lacuna], idioma: Idioma) -> Vec<Value> {
+    lacunas
+        .iter()
+        .map(|l| {
+            json!({
+                "validator": l.item.validador,
+                "code": l.item.motivo.chave(),
+                "required": l.obrigatoria,
+                "how_to_resolve": t(idioma, &l.item.como_resolver),
+                "accepted": l.aceita,
+            })
+        })
+        .collect()
+}
+
 fn itens_fora(fora: &[ItemFora], idioma: Idioma) -> Vec<Value> {
     fora.iter().map(|f| item_fora(f, idioma)).collect()
 }
@@ -155,18 +171,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         .collect();
 
     let abertas = lacunas(a, r.perfil, &r.resultados);
-    let lacunas_json: Vec<Value> = abertas
-        .iter()
-        .map(|l| {
-            json!({
-                "validator": l.item.validador,
-                "code": l.item.motivo.chave(),
-                "required": l.obrigatoria,
-                "how_to_resolve": t(idioma, &l.item.como_resolver),
-                "accepted": l.aceita,
-            })
-        })
-        .collect();
+    let lacunas_json = lacunas_em_json(&abertas, idioma);
 
     let conferir: Vec<Value> = r
         .conferir_a_mao

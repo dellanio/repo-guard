@@ -26,6 +26,7 @@
 //! ou relatório que não concorde com o código é falha (o núcleo transforma em `nao_verificado`).
 
 use crate::escopo::Escopo;
+use crate::ferramentas::checagem::pronta;
 use crate::ferramentas::executar::{
     ErroProcesso, LIMITE_SAIDA_BYTES, TIMEOUT_FERRAMENTA, pasta_pessoal_isolada,
     rodar_em_com_memoria,
@@ -38,6 +39,7 @@ use crate::materializar::{
 };
 use crate::modelo::{Critica, Evidencia, Grupo, NaoVerificado, Texto};
 use crate::validador::{Contexto, SaidaValidador, Validador, depuracao, pedir_mais_tempo};
+use crate::validador::{lacunas_de_historico, requisitos_com};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -107,6 +109,11 @@ impl Validador for Segredos {
 
     fn aplica(&self, _ctx: &Contexto) -> bool {
         true
+    }
+
+    fn conferir_requisitos(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
+        pronta(gitleaks(), msg_ausente)?;
+        Ok(requisitos_com(lacunas_de_historico(ID, &ctx.escopo, true)))
     }
 
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {

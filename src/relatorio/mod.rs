@@ -8,7 +8,7 @@
 //! é montado aqui, no idioma do relatório (`t(r.idioma, ...)`), depois da neutralização dos
 //! argumentos e literais. O texto do catálogo nunca passa pela neutralização.
 
-mod json;
+pub(crate) mod json;
 mod markdown;
 mod texto;
 

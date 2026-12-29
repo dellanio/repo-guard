@@ -4,6 +4,7 @@ use clap::error::ErrorKind;
 use clap::{Parser, Subcommand};
 use cli::SAIDA_ERRO;
 use cli::artifact::AcaoArtifact;
+use cli::doctor::ArgsCheck;
 use cli::github::AcaoGithub;
 use cli::idioma::{de_flag_ou_variavel, resolver_ou_sair};
 use cli::init::ArgsInit;
@@ -70,6 +71,8 @@ enum Comando {
         /// Download the OSV vulnerability database (one zip per ecosystem) used by the dependency scan.
         #[arg(long = "update-db")]
         update_db: bool,
+        #[command(flatten)]
+        check: ArgsCheck,
     },
 }
 
@@ -139,7 +142,8 @@ fn executar() -> ExitCode {
         Comando::Artifact {
             acao: AcaoArtifact::Check(a),
         } => a.caminho.clone(),
-        Comando::Explain { .. } | Comando::Doctor { .. } => PathBuf::from("."),
+        Comando::Doctor { check, .. } => check.pasta(),
+        Comando::Explain { .. } => PathBuf::from("."),
     };
     let idioma = match resolver_ou_sair(cli.lang.as_deref(), &pasta) {
         Ok(i) => i,
@@ -163,8 +167,10 @@ fn executar() -> ExitCode {
             AcaoWaiver::Add(a) => cmd_waiver_add(*a, idioma),
             AcaoWaiver::List { caminho } => cmd_waiver_list(&caminho, idioma),
         },
-        Comando::Doctor { install, update_db } => {
-            cli::doctor::cmd_doctor(install, update_db, idioma)
-        }
+        Comando::Doctor {
+            install,
+            update_db,
+            check,
+        } => cli::doctor::cmd_doctor(install, update_db, check, idioma),
     }
 }

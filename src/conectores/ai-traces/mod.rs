@@ -13,6 +13,7 @@ use crate::modelo::{
     Visibilidade,
 };
 use crate::validador::{Contexto, SaidaValidador, Validador};
+use crate::validador::{lacunas_de_historico, requisitos_com};
 use detectores::{Achado, NOTE, TRAILER, detectar_arquivo, detectar_conteudo, detectar_mensagem};
 use std::collections::{BTreeMap, HashSet};
 use std::ops::ControlFlow;
@@ -235,6 +236,10 @@ impl Validador for RastroIa {
 
     fn aplica(&self, _ctx: &Contexto) -> bool {
         true
+    }
+
+    fn conferir_requisitos(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
+        Ok(requisitos_com(lacunas_de_historico(ID, &ctx.escopo, false)))
     }
 
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {

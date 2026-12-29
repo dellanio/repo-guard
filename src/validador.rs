@@ -3,7 +3,7 @@
 
 use crate::catalogo;
 use crate::config::{ConfigProjeto, Denylist};
-use crate::escopo::Escopo;
+use crate::escopo::{Escopo, EstadoHistorico};
 use crate::i18n::{Msg, msg};
 use crate::modelo::{
     Categoria, Cobertura, ConferirAMao, Critica, NaoVerificado, Perfil, Texto, Visibilidade,
@@ -51,10 +51,47 @@ pub trait Validador: Send + Sync {
     }
     /// `Err` com o motivo vira `nao_verificado` do validador inteiro.
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg>;
+    /// O que `doctor --check` sabe sem rodar o conector: `Err` se `executar` falharia de saída
+    /// (ferramenta, base ou configuração que falta) e, em `nao_verificados`, o que ficaria sem verificar.
+    /// Não roda ferramenta, não usa rede e não lê o conteúdo para procurar achados.
+    fn conferir_requisitos(&self, _ctx: &Contexto) -> Result<SaidaValidador, Msg> {
+        Ok(requisitos_com(Vec::new()))
+    }
     /// O "como resolver" de um `Err` de `executar` com este motivo.
     fn como_resolver_falha(&self, _motivo: &Msg) -> Msg {
         msg::validator_fix_cause()
     }
+}
+
+/// A saída de `conferir_requisitos` de um conector que roda, com as lacunas já sabidas.
+pub fn requisitos_com(nao_verificados: Vec<NaoVerificado>) -> SaidaValidador {
+    let mut saida = SaidaValidador {
+        nao_verificados,
+        ..Default::default()
+    };
+    // Um item simbólico: sem nenhum, o executor daria o conector por não verificado.
+    saida.cobertura.itens_varridos = 1;
+    saida
+}
+
+/// O item de histórico que um conector que lê o histórico deixa sem verificar neste escopo.
+/// `com_notas` é o dos que também leem as Git Notes, cujo motivo no clone raso as cita.
+pub fn lacunas_de_historico(id: &str, escopo: &Escopo, com_notas: bool) -> Vec<NaoVerificado> {
+    let (motivo, como_resolver) = match &escopo.historico {
+        EstadoHistorico::Completo(_) => return Vec::new(),
+        EstadoHistorico::Raso if com_notas => (
+            msg::history_shallow_with_notes(),
+            msg::history_fix_shallow(),
+        ),
+        EstadoHistorico::Raso => (msg::history_shallow(), msg::history_fix_shallow()),
+        EstadoHistorico::SemGit => (msg::history_no_git(), msg::history_fix_no_git()),
+    };
+    vec![NaoVerificado {
+        validador: id.to_string(),
+        o_que: Texto::Msg(msg::scope_history()),
+        motivo,
+        como_resolver,
+    }]
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

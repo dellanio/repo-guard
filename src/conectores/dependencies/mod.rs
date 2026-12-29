@@ -6,6 +6,7 @@ pub mod osv;
 
 use crate::conectores::declarativo::ORCAMENTO;
 use crate::escopo::Escopo;
+use crate::ferramentas::checagem::pronta;
 use crate::ferramentas::{self, base_osv};
 use crate::i18n::{Msg, msg};
 use crate::validador::{Contexto, SaidaValidador, Validador};
@@ -71,6 +72,21 @@ impl Validador for Dependencias {
         } else {
             msg::validator_fix_cause()
         }
+    }
+
+    fn conferir_requisitos(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
+        pronta(osv::osv_scanner(), osv::ferramenta_ausente)?;
+        let base = base_osv::pasta_base_osv()?;
+        let plano = plano_do_escopo(&ctx.escopo);
+        let conf = osv::conferir_base(&plano, &base, ctx.perfil, base_osv::agora_utc())?;
+        let mut saida = SaidaValidador {
+            nao_verificados: plano.nao_verificados,
+            ..Default::default()
+        };
+        saida.nao_verificados.extend(conf.nao_verificados);
+        // Como na varredura: sem lockfile com base, o conector não verifica nada.
+        saida.cobertura.itens_varridos = conf.levar.len() as u64;
+        Ok(saida)
     }
 
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
