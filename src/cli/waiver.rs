@@ -7,12 +7,12 @@ use repoguard::config::{
 };
 use repoguard::escopo::descobrir_raiz;
 use repoguard::i18n::{Idioma, Msg, msg, t};
+use repoguard::linha_waiver::hash_da_linha_n;
 use repoguard::politica::{
     PRAZO_MAXIMO_WAIVER_DIAS, REGRAS_COM_HOST, SituacaoWaiver, host_do_waiver, situacao_waiver,
 };
 use repoguard::relatorio::uma_linha;
 use repoguard::scan::hoje_utc;
-use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -78,10 +78,6 @@ pub fn parse_data(s: &str) -> Result<NaiveDate, String> {
     s.parse::<NaiveDate>()
         // O analisador do clap roda antes de o idioma existir: a mensagem sai em inglês, como o resto do clap.
         .map_err(|_| t(Idioma::En, &msg::waiver_invalid_date(s)))
-}
-
-fn hash_da_linha(linha: &str) -> String {
-    hex::encode(Sha256::digest(linha.trim().as_bytes()))[..12].to_string()
 }
 
 fn caminho_relativo_seguro(c: &str) -> bool {
@@ -155,19 +151,16 @@ pub fn cmd_waiver_add(a: ArgsWaiverAdd, idioma: Idioma) -> ExitCode {
         let hash_linha = match a.linha {
             None => None,
             Some(n) => {
-                let texto = match ler_arquivo_do_repo(&raiz, &arquivo) {
-                    Ok(Some(b)) => String::from_utf8_lossy(&b).into_owned(),
+                let conteudo = match ler_arquivo_do_repo(&raiz, &arquivo) {
+                    Ok(Some(b)) => b,
                     Ok(None) => return erro(idioma, &msg::waiver_file_missing(&arquivo)),
                     Err(ErroConfig::Invalida(m)) => return erro(idioma, &m),
                     Err(e) => return erro_texto(idioma, &e.texto(idioma)),
                 };
-                let Some(linha) = (n as usize)
-                    .checked_sub(1)
-                    .and_then(|i| texto.lines().nth(i))
-                else {
+                let Some(hash) = hash_da_linha_n(&conteudo, n) else {
                     return erro(idioma, &msg::waiver_no_such_line(&arquivo, n));
                 };
-                Some(hash_da_linha(linha))
+                Some(hash)
             }
         };
         AlcanceWaiver::Arquivo {

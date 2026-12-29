@@ -8,6 +8,7 @@ pub mod denylist;
 pub mod escopo;
 pub mod ferramentas;
 pub mod i18n;
+pub mod linha_waiver;
 pub mod materializar;
 pub mod modelo;
 pub mod nomes_gitleaks;

@@ -374,6 +374,7 @@ waiver.package_and_vulnerability_not_allowed: "--package and --vulnerability onl
 waiver.host_required: "waiver '{id}': needs `host` (the host shown in the evidence)"
 waiver.host_malformed: "waiver '{id}': `host` must be only the host, without scheme, path, port, user or `*`"
 waiver.host_not_allowed: "waiver '{id}': `host` only applies to supply-chain.insecure-source, .unknown-source, .unpinned-git and .wrapper-unverified"
+waiver.line_changed: "waiver for {rule} at {file}:{line} is outdated: the line changed or could not be read; check it and redo it with `repoguard waiver add`"
 waiver.host_flag_required: "--host is required for {rule}: give the host shown in the evidence"
 waiver.host_flag_malformed: "--host takes only the host, without scheme, path, port, user or `*`"
 waiver.host_flag_not_allowed: "--host only applies to supply-chain.insecure-source, .unknown-source, .unpinned-git and .wrapper-unverified"
