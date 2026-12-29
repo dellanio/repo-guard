@@ -6,7 +6,10 @@ Changes that matter to people who use repo-guard. The format follows
 
 ## [Unreleased]
 
-An incomplete scan could look complete. It now says so, and `doctor --check` tells you before you scan.
+## [1.1.3] - 2026-12-29
+
+An incomplete scan could look complete. It now says so, and `doctor --check` tells you before you scan. A
+repository that passed with 1.1.2 may now fail if it has a waiver for a line that changed: see "Fixed".
 
 ### Added
 
@@ -183,7 +186,8 @@ Earlier versions could approve a repository that they should not have.
 - Reports in text, JSON and Markdown, in English, Portuguese, Spanish, French and Simplified Chinese.
 - Binaries for Windows x64, Linux x64 and Linux ARM64, with `SHA256SUMS`, an SBOM and build provenance.
 
-[Unreleased]: https://github.com/dellanio/repo-guard/compare/v1.1.2...HEAD
+[Unreleased]: https://github.com/dellanio/repo-guard/compare/v1.1.3...HEAD
+[1.1.3]: https://github.com/dellanio/repo-guard/compare/v1.1.2...v1.1.3
 [1.1.2]: https://github.com/dellanio/repo-guard/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/dellanio/repo-guard/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/dellanio/repo-guard/compare/v1.0.1...v1.1.0
