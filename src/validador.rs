@@ -51,6 +51,10 @@ pub trait Validador: Send + Sync {
     }
     /// `Err` com o motivo vira `nao_verificado` do validador inteiro.
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg>;
+    /// O "como resolver" de um `Err` de `executar` com este motivo.
+    fn como_resolver_falha(&self, _motivo: &Msg) -> Msg {
+        msg::validator_fix_cause()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -223,7 +227,8 @@ type Ident = (String, String, Option<String>);
 
 enum Mensagem {
     NaoAplica(Msg),
-    Saida(Result<SaidaValidador, Msg>),
+    /// O erro vem com o motivo e o "como resolver".
+    Saida(Result<SaidaValidador, (Msg, Msg)>),
     Panico(String),
 }
 
@@ -324,13 +329,9 @@ fn aplicar_mensagem(ident: Ident, msg: Mensagem, ini: Instant) -> ResultadoValid
             )),
             ini,
         ),
-        Mensagem::Saida(Err(m)) => resultado_base(
+        Mensagem::Saida(Err((motivo, como_resolver))) => resultado_base(
             ident,
-            EstadoValidador::NaoVerificado(nao_verificado_inteiro(
-                id,
-                m,
-                msg::validator_fix_cause(),
-            )),
+            EstadoValidador::NaoVerificado(nao_verificado_inteiro(id, motivo, como_resolver)),
             ini,
         ),
         Mensagem::Saida(Ok(mut s)) => {
@@ -447,7 +448,10 @@ pub fn executar_todos(
                     None => {
                         let r = catch_unwind(AssertUnwindSafe(|| {
                             if vt.aplica(&ct) {
-                                Mensagem::Saida(vt.executar(&ct))
+                                Mensagem::Saida(vt.executar(&ct).map_err(|m| {
+                                    let como = vt.como_resolver_falha(&m);
+                                    (m, como)
+                                }))
                             } else {
                                 Mensagem::NaoAplica(vt.motivo_nao_aplica())
                             }

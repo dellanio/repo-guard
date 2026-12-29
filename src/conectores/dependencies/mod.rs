@@ -61,6 +61,18 @@ impl Validador for Dependencias {
         msg::dependencies_no_dependency_files()
     }
 
+    fn como_resolver_falha(&self, motivo: &Msg) -> Msg {
+        let da_base = [
+            msg::dependencies_database_missing_all("").chave(),
+            msg::dependencies_database_too_old(0, "").chave(),
+        ];
+        if da_base.contains(&motivo.chave()) {
+            msg::dependencies_fix_update_db()
+        } else {
+            msg::validator_fix_cause()
+        }
+    }
+
     fn executar(&self, ctx: &Contexto) -> Result<SaidaValidador, Msg> {
         let bin = osv::osv_scanner()
             .and_then(ferramentas::localizar)

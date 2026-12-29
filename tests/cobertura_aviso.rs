@@ -43,3 +43,37 @@ fn com_a_base_nao_avisa() {
     let (_, _, err) = a.rodar(r.caminho(), &["scan"]);
     assert!(!err.contains("OSV database"), "{err}");
 }
+
+fn como_resolver(v: &Value, code: &str) -> String {
+    v["not_verified"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["code"] == code)
+        .unwrap_or_else(|| panic!("sem {code}: {v}"))["how_to_resolve"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn falta_total_e_base_velha_dizem_o_comando() {
+    let r = repo_com_lock();
+    let a = Ambiente::novo();
+    a.todas_as_ferramentas_falsas();
+    let (_, v) = a.json(r.caminho(), &["scan", "--format", "json"]);
+    assert!(
+        como_resolver(&v, "dependencies.database_missing_all").contains(COMANDO),
+        "{v}"
+    );
+
+    a.com_base(&["crates.io"], agora() - TimeDelta::days(45));
+    let (_, v) = a.json(
+        r.caminho(),
+        &["scan", "--format", "json", "--profile", "production"],
+    );
+    assert!(
+        como_resolver(&v, "dependencies.database_too_old").contains(COMANDO),
+        "{v}"
+    );
+}
