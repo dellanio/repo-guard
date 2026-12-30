@@ -642,11 +642,16 @@ pub fn executar_scan_completo(
         EstadoHistorico::Completo(h) => Some(h),
         _ => None,
     };
+    // A política recebe a visibilidade efetiva só quando ela foi informada (flag, arquivo ou API).
+    let cfg_politica = ConfigProjeto {
+        visibilidade: visibilidade_informada.then_some(visibilidade),
+        ..cfg.clone()
+    };
     let avaliacao = avaliar_conferindo(
         &resultados,
         perfil,
         visibilidade,
-        &cfg,
+        &cfg_politica,
         o.fail_on,
         hoje,
         &ignorados,
