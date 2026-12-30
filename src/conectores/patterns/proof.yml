@@ -1,0 +1,39 @@
+# Regras internas da prova de constante do `patterns` (ver `prova.rs`). Não são regras do catálogo:
+# nenhum resultado delas vira achado. Só provam o que está escrito na própria expressão; nome de
+# variável (inclusive `const`) nunca é seguido, porque um sombreamento viraria "constante" falsa.
+rules:
+  - id: proof.sql-constant
+    languages: [javascript, typescript]
+    severity: INFO
+    message: every interpolation is a literal or a ternary between literals
+    options:
+      constant_propagation: false
+    patterns:
+      - pattern: $O.$M(..., $T, ...)
+      # Só métodos que recebem SQL em bibliotecas de banco (node, sqlite, pg, mysql, knex, Prisma).
+      # Um `lista.push(...)` seguido de concatenação não é prova de nada.
+      - metavariable-regex:
+          metavariable: $M
+          regex: \A(?:prepare|query|execute|exec|all|get|run|raw|each|\$queryRawUnsafe|\$executeRawUnsafe)\z
+      - pattern-not-inside: $A + $B
+      - pattern-not-inside: $A.concat(...)
+      - focus-metavariable: $T
+      - metavariable-regex:
+          metavariable: $T
+          regex: \A`(?:[^`\\$]|\\[\s\S]|\$(?!\{)|\$\{\s*(?:'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|[A-Za-z_$][A-Za-z0-9_$]*\s*\?\s*(?:'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*")\s*:\s*(?:'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"))\s*\})*`\z
+  - id: proof.html-literal
+    languages: [javascript, typescript]
+    severity: INFO
+    message: innerHTML receives a fixed literal
+    options:
+      constant_propagation: false
+    patterns:
+      - pattern: $E.innerHTML = $V
+      # O alvo é apagado junto com a atribuição: só nomes, propriedades, índices e chamadas sem
+      # argumento variável.
+      - metavariable-regex:
+          metavariable: $E
+          regex: \A[A-Za-z_$][A-Za-z0-9_$]*(?:\s*\??\.\s*[A-Za-z_$#][A-Za-z0-9_$]*|\[(?:\d+|[A-Za-z_$][A-Za-z0-9_$]*)\]|\((?:'[^'\\\n()]*'|"[^"\\\n()]*")?\))*\z
+      - metavariable-regex:
+          metavariable: $V
+          regex: \A(?:'(?:[^'\\\n]|\\[\s\S])*'|"(?:[^"\\\n]|\\[\s\S])*"|`(?:[^`\\$]|\\[\s\S]|\$(?!\{))*`)\z
