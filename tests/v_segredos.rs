@@ -2254,3 +2254,309 @@ fn cookie_no_historico_e_critico_diz_se_o_arquivo_existe_e_pede_revisao() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------------
+// Referência a variável de ambiente: só o `generic-api-key`, só a referência pura
+// ---------------------------------------------------------------------------------------------------
+
+/// Uma referência de ambiente, montada em tempo de execução: escrita no código-fonte, a auto-varredura a
+/// acusaria (em `.rs` ela é só texto).
+fn referencia() -> String {
+    format!("env.{}_{}", "QZ7", "J4X_W8K")
+}
+
+/// Um valor literal sintético que o `generic-api-key` acusa.
+fn literal(semente: u64) -> String {
+    token(semente)[4..24].to_string()
+}
+
+fn motivo_env(c: &Critica) -> bool {
+    c.ajuste.motivo == Some(MotivoAjuste::ReferenciaDeAmbiente)
+}
+
+/// Varre uma árvore com estes arquivos.
+fn varrer_arvore(bin: &Path, arquivos: &[(&str, String)]) -> SaidaValidador {
+    let r = RepoTeste::novo();
+    for (rel, conteudo) in arquivos {
+        r.escrever(rel, conteudo.as_str());
+    }
+    r.commit("um");
+    varrer(&escopo_de(&r), Some(bin)).unwrap()
+}
+
+/// Estas formas não disparam no Gitleaks fixado (as palavras de parada dele as liberam), e por isso o
+/// repo-guard não tem código para elas. Se passarem a disparar, este teste avisa.
+#[test]
+fn formas_de_referencia_que_o_gitleaks_ja_libera() {
+    let Some(bin) = gitleaks("formas_de_referencia_que_o_gitleaks_ja_libera") else {
+        return;
+    };
+    let s = varrer_arvore(
+        &bin,
+        &[
+            (
+                "a.ts",
+                "const password = process.env.E2E_PASSWORD;\n\
+                 const secret = import.meta.env.VITE_S3_SECRET;\n\
+                 const apiKey = process.env[\"K8S_X9Q_APIKEY_V2\"];\n"
+                    .to_string(),
+            ),
+            (
+                "a.py",
+                "password = os.environ[\"QZ7_J4X_W8K\"]\npassword = os.getenv(\"QZ7_J4X_W8K\")\n"
+                    .to_string(),
+            ),
+            ("a.sh", "PASSWORD=${QZ7_J4X_W8K}\n".to_string()),
+        ],
+    );
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+}
+
+#[test]
+fn referencia_pura_a_variavel_de_ambiente_vira_info() {
+    let Some(bin) = gitleaks("referencia_pura_a_variavel_de_ambiente_vira_info") else {
+        return;
+    };
+    // Os nomes não têm palavra de parada do Gitleaks (com `E2E_PASSWORD`, por exemplo, ele nem acusa).
+    let re = referencia();
+    let arquivos = [
+        ("a.ts", format!("const password = {re};\n")),
+        ("b.js", format!("export const password = Bun.{re};\r\n")),
+        ("c.ts", format!("const x = {{\n  password: c.{re}\n}};\n")),
+        ("d.js", format!("const x = {{\n  \"password\": {re}\n}};\n")),
+        ("e.mjs", format!("this.password = {re};\n")),
+    ];
+    let s = varrer_arvore(&bin, &arquivos);
+    assert_eq!(s.criticas.len(), 5, "{:?}", s.criticas);
+    for c in &s.criticas {
+        assert!(motivo_env(c), "{c:?}");
+        assert_eq!(c.ajuste.nivel, Some(Nivel::Info), "{c:?}");
+        assert_eq!(
+            c.evidencia.em(Idioma::En),
+            "[REDACTED:gitleaks:generic-api-key]"
+        );
+    }
+}
+
+#[test]
+fn referencia_com_valor_literal_continua_critica() {
+    let Some(bin) = gitleaks("referencia_com_valor_literal_continua_critica") else {
+        return;
+    };
+    let v = literal(41);
+    let r = referencia();
+    let base64 = format!("{}=", literal(42));
+    let casos: Vec<(&str, String)> = vec![
+        ("ou.ts", format!("const password = {r} || \"{v}\";\n")),
+        ("nulo.ts", format!("const password = {r} ?? \"{v}\";\n")),
+        ("e.ts", format!("const password = {r} && \"{v}\";\n")),
+        ("soma.ts", format!("const password = {r} + \"{v}\";\n")),
+        (
+            "ternario.ts",
+            format!("const password = x ? {r} : \"{v}\";\n"),
+        ),
+        (
+            "depois.ts",
+            format!("const password = {r}\n  || \"{v}\";\n"),
+        ),
+        (
+            "comentado.ts",
+            format!("const password = {r}\n  // x\n  || \"{v}\";\n"),
+        ),
+        ("par.ts", format!("const password = ({r});\n")),
+        ("comentario.ts", format!("const password = {r}; // {v}\n")),
+        ("aspas.ts", format!("const password = \"{r}\";\n")),
+        ("contem.ts", format!("const password = \"env.{v}\";\n")),
+        ("minusculo.ts", format!("const password = env.{v};\n")),
+        ("outro.ts", format!("const password = cfg.{v};\n")),
+        ("base64.ts", format!("const password = \"{base64}\";\n")),
+        // Fora de JavaScript e TypeScript o mesmo texto é um valor literal.
+        ("valor.yml", format!("password: {r}\n")),
+        ("valor.env", format!("PASSWORD={r}\n")),
+    ];
+    let s = varrer_arvore(&bin, &casos);
+    sem_valor(&s, &v);
+    for (arquivo, _) in &casos {
+        let dele: Vec<_> = s
+            .criticas
+            .iter()
+            .filter(|c| c.local.arquivo.as_deref() == Some(*arquivo))
+            .collect();
+        // Os que o Gitleaks não acusa hoje não têm o que rebaixar.
+        for c in dele {
+            assert_eq!(c.ajuste.nivel, None, "{arquivo}: {c:?}");
+            assert!(!motivo_env(c), "{arquivo}: {c:?}");
+        }
+    }
+    let acusados: std::collections::BTreeSet<&str> = s
+        .criticas
+        .iter()
+        .filter_map(|c| c.local.arquivo.as_deref())
+        .collect();
+    for arquivo in [
+        "ou.ts",
+        "nulo.ts",
+        "depois.ts",
+        "aspas.ts",
+        "contem.ts",
+        "minusculo.ts",
+        "valor.yml",
+    ] {
+        assert!(acusados.contains(arquivo), "{arquivo}: {acusados:?}");
+    }
+}
+
+#[test]
+fn segundo_segredo_na_linha_continua_critico() {
+    let Some(bin) = gitleaks("segundo_segredo_na_linha_continua_critico") else {
+        return;
+    };
+    let v = literal(43);
+    let t = token(44);
+    let s = varrer_arvore(
+        &bin,
+        &[(
+            "a.ts",
+            format!(
+                "const password = {}; const token = \"{v}\";\nconst password = \"{t}\";\n",
+                referencia()
+            ),
+        )],
+    );
+    sem_valor(&s, &v);
+    sem_valor(&s, &t);
+    assert!(s.criticas.len() >= 3, "{:?}", s.criticas);
+    for c in &s.criticas {
+        assert_eq!(c.ajuste.nivel, None, "{c:?}");
+    }
+}
+
+/// Um achado como o Gitleaks o daria para `linha`, com o trecho de `inicio` a `fim` (bytes).
+fn achado_no_trecho(
+    file: &str,
+    regra: &str,
+    linha: u32,
+    inicio: usize,
+    fim: usize,
+) -> repoguard::conectores::segredos::AchadoGitleaks {
+    let base = if linha == 1 { 1 } else { 2 };
+    serde_json::from_value(serde_json::json!({
+        "RuleID": regra, "File": file, "StartLine": linha, "StartColumn": inicio + base,
+        "EndLine": linha, "EndColumn": fim + base,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn referencia_so_na_regra_generica_na_coluna_certa_e_com_a_linha_legivel() {
+    // "const password = env.X1_PASSWORD;": o trecho vai de `password` (6) ao `;` (32).
+    let linha = "const password = env.X1_PASSWORD;\n";
+    let pasta = pasta_com(&[("arvore/000001/a.ts", linha.to_string())]);
+    let origens = vec![origem("arvore/000001/a.ts", Grupo::Rastreado, "a.ts", None)];
+    let rebaixa = |regra: &str, inicio, fim, onde: &Path, origens: &[Origem]| {
+        let a = achado_no_trecho("arvore/000001/a.ts", regra, 1, inicio, fim);
+        let (crit, _) = mapear(&[a], origens, onde);
+        assert_eq!(crit.len(), 1);
+        crit[0].ajuste.nivel == Some(Nivel::Info)
+    };
+    let p = pasta.path();
+    assert!(rebaixa("generic-api-key", 6, 32, p, &origens));
+    assert!(!rebaixa("github-pat", 6, 32, p, &origens));
+    // Coluna que não bate: começa depois da referência, ou termina antes ou depois dela.
+    assert!(!rebaixa("generic-api-key", 20, 32, p, &origens));
+    assert!(!rebaixa("generic-api-key", 6, 25, p, &origens));
+    assert!(!rebaixa("generic-api-key", 6, 40, p, &origens));
+    // Linha que não pode ser relida.
+    let vazia = tempfile::tempdir().unwrap();
+    assert!(!rebaixa("generic-api-key", 6, 32, vazia.path(), &origens));
+    // Numa parte de um conteúdo grande a linha pode estar cortada: nada muda.
+    let mut partida = origens.clone();
+    partida[0].parte = Some(Parte {
+        conteudo: 1,
+        linhas_antes: 0,
+        bytes_antes_na_linha: 0,
+        com_cabecalho: false,
+        inteiro: false,
+    });
+    assert!(!rebaixa("generic-api-key", 6, 32, p, &partida));
+    // Sem as colunas de fim, nada muda.
+    let sem_fim = serde_json::from_value(serde_json::json!({
+        "RuleID": "generic-api-key", "File": "arvore/000001/a.ts", "StartLine": 1, "StartColumn": 7,
+    }))
+    .unwrap();
+    let (crit, _) = mapear(&[sem_fim], &origens, p);
+    assert_eq!(crit[0].ajuste.nivel, None);
+}
+
+#[test]
+fn versao_do_historico_com_valor_padrao_na_linha_de_baixo_nao_se_perde() {
+    let pasta = pasta_com(&[
+        (
+            "historico/000001/a.ts",
+            "const password = env.X1_PASSWORD\n".to_string(),
+        ),
+        (
+            "historico/000002/a.ts",
+            "const password = env.X1_PASSWORD\n  || \"padrao\";\n".to_string(),
+        ),
+    ]);
+    let origens = vec![
+        origem(
+            "historico/000001/a.ts",
+            Grupo::Historico,
+            "a.ts",
+            Some("c1"),
+        ),
+        origem(
+            "historico/000002/a.ts",
+            Grupo::Historico,
+            "a.ts",
+            Some("c2"),
+        ),
+    ];
+    let achados = [
+        achado_no_trecho("historico/000001/a.ts", "generic-api-key", 1, 6, 31),
+        achado_no_trecho("historico/000002/a.ts", "generic-api-key", 1, 6, 31),
+    ];
+    let (crit, _) = mapear(&achados, &origens, pasta.path());
+    let niveis: Vec<_> = crit
+        .iter()
+        .map(|c| (c.local.commit.as_deref().unwrap(), c.ajuste.nivel))
+        .collect();
+    assert_eq!(niveis, [("c1", Some(Nivel::Info)), ("c2", None)]);
+}
+
+#[test]
+fn referencia_no_historico_sai_no_relatorio_como_informacao() {
+    let Some(_) = gitleaks("referencia_no_historico_sai_no_relatorio_como_informacao") else {
+        return;
+    };
+    let r = RepoTeste::novo();
+    r.escrever("README.md", "# x\n");
+    r.escrever("a.ts", format!("const password = {};\n", referencia()));
+    r.commit("um");
+    r.remover("a.ts");
+    r.commit("dois");
+    let o = comum::repoguard()
+        .current_dir(r.caminho())
+        .env("REPOGUARD_DENYLIST", r.caminho().join("nao-existe.yml"))
+        .args(["scan", "--format", "json", "--lang", "pt-BR"])
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    let f = v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["rule"] == NO_HISTORICO)
+        .expect("o achado continua no relatório");
+    assert_eq!(f["level"], "info", "{f}");
+    assert_eq!(f["type"], "info", "{f}");
+    assert_eq!(f["blocking"], false, "{f}");
+    assert_eq!(f["reason_code"], "env_reference", "{f}");
+    assert!(
+        f["note"].as_str().unwrap().contains("variável de ambiente"),
+        "{f}"
+    );
+    assert_ne!(v["verdict"], "unsafe", "{v}");
+}

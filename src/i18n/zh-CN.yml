@@ -177,6 +177,7 @@ report.finding.non_blocking: "不阻断：在测试或 fixture 代码中，此�
 report.finding.private_agent: "仅警告：该仓库被声明为私有；在公开仓库中这是错误"
 report.finding.history_file_in_tree: "该文件仍存在于当前代码树中；需要人工复核：如果该值是真实的，请撤销它，仅删除文件是不够的"
 report.finding.history_file_removed: "该文件已不在当前代码树中；需要人工复核：如果该值是真实的，请撤销它，仅删除文件是不够的"
+report.finding.env_reference: "被标记的值只是环境变量的名称，该行没有默认值：仅作为信息列出"
 report.non_blocking_summary:
   other: "测试或 fixture 代码中的 {count} 条结果不阻断：注入和弱哈希规则在此不影响退出码；结果仍列在下方"
 

@@ -281,6 +281,9 @@ pub enum MotivoAjuste {
     /// Segredo só no histórico, num caminho que não existe mais: nada muda no tratamento.
     #[serde(rename = "history_file_removed")]
     HistoricoArquivoRemovido,
+    /// O valor acusado é só o nome de uma variável de ambiente: vira `info`.
+    #[serde(rename = "env_reference")]
+    ReferenciaDeAmbiente,
 }
 
 /// O que o validador sabe a mais sobre um achado. O padrão não ajusta nada.

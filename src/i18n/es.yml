@@ -183,6 +183,7 @@ report.finding.non_blocking: "no bloquea: esta regla no cambia el código de sal
 report.finding.private_agent: "solo aviso: el repositorio se indicó como privado; en un repositorio público esto es un error"
 report.finding.history_file_in_tree: "este archivo todavía existe en el árbol; requiere revisión de una persona: si el valor es real, revóquelo, borrar el archivo no basta"
 report.finding.history_file_removed: "este archivo ya no existe en el árbol; requiere revisión de una persona: si el valor es real, revóquelo, borrar el archivo no basta"
+report.finding.env_reference: "el valor señalado es solo el nombre de una variable de entorno, sin valor por defecto en la línea: se lista como información"
 report.non_blocking_summary:
   one: "{count} hallazgo en código de prueba o fixture no bloquea: las reglas de inyección y de hash débil no cambian el código de salida allí; sigue listado abajo"
   other: "{count} hallazgos en código de prueba o fixture no bloquean: las reglas de inyección y de hash débil no cambian el código de salida allí; siguen listados abajo"

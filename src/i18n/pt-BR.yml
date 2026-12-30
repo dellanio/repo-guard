@@ -183,6 +183,7 @@ report.finding.non_blocking: "não bloqueia: esta regra não altera o código de
 report.finding.private_agent: "só aviso: o repositório foi informado como privado; em um repositório público isto é erro"
 report.finding.history_file_in_tree: "este arquivo ainda existe na árvore; precisa de revisão humana: se o valor for real, revogue, apagar o arquivo não basta"
 report.finding.history_file_removed: "este arquivo não existe mais na árvore; precisa de revisão humana: se o valor for real, revogue, apagar o arquivo não basta"
+report.finding.env_reference: "o valor acusado é só o nome de uma variável de ambiente, sem valor padrão na linha: listado como informação"
 report.non_blocking_summary:
   one: "{count} achado em código de teste ou fixture não bloqueia: regras de injeção e de hash fraco não alteram o código de saída ali; ele continua listado abaixo"
   other: "{count} achados em código de teste ou fixture não bloqueiam: regras de injeção e de hash fraco não alteram o código de saída ali; eles continuam listados abaixo"

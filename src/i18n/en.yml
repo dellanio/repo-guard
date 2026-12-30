@@ -194,6 +194,7 @@ report.finding.non_blocking: "does not block: this rule does not affect the exit
 report.finding.private_agent: "warning only: the repository was declared private; in a public repository this is an error"
 report.finding.history_file_in_tree: "this file still exists in the tree; needs review by a person: if the value is real, revoke it, deleting the file is not enough"
 report.finding.history_file_removed: "this file no longer exists in the tree; needs review by a person: if the value is real, revoke it, deleting the file is not enough"
+report.finding.env_reference: "the flagged value is only the name of an environment variable, with no default on the line: listed for information"
 report.non_blocking_summary:
   one: "{count} finding in test or fixture code does not block: injection and weak hash rules do not affect the exit code there; it stays listed below"
   other: "{count} findings in test or fixture code do not block: injection and weak hash rules do not affect the exit code there; they stay listed below"

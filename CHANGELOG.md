@@ -7,7 +7,8 @@ Changes that matter to people who use repo-guard. The format follows
 ## [Unreleased]
 
 A repository that failed only because of SQL injection, XSS or weak hash findings in test or fixture code,
-or a private one that failed only because of AI agent files, now passes: see "Changed".
+a private one that failed only because of AI agent files, or one whose only secret findings were plain
+environment variable references, now passes: see "Changed".
 
 ### Added
 
@@ -26,6 +27,11 @@ or a private one that failed only because of AI agent files, now passes: see "Ch
   or `can_publish`, with or without `--fail-on`. The report says so. Code anywhere else is treated as
   before, and so are secrets, dependencies and personal data everywhere.
 - A waiver with `line` no longer accepts a finding that groups more than one occurrence.
+- A `generic-api-key` finding of Gitleaks whose whole line only assigns `env.X`, `c.env.X` or `Bun.env.X`
+  (JavaScript and TypeScript, upper-case name) is now `info`, with `reason_code` `env_reference`. A default,
+  concatenation, ternary, comment or second statement on the line, a continuation on the next line, any other
+  rule or any doubt keeps it critical. `process.env.X`, `import.meta.env.X`, `os.environ[...]`,
+  `os.getenv(...)` and `${X}` were already not reported by Gitleaks.
 - In a repository declared private (`--private`, `.repoguard.yml` or the GitHub API), AI agent files and
   folders (`forbidden-files.agent-trace`) are a warning in every profile and no longer change the exit code.
   Public repositories, scans where visibility was not provided, and secrets inside those folders are treated
