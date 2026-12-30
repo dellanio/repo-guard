@@ -188,8 +188,9 @@ impl Acumulador {
             }
         }
         if let Some(g) = grupo.as_ref().and_then(|g| self.caminhos.get(g)) {
-            if let Some(i) = *g {
-                self.criticas[i].ajuste.ocorrencias += 1;
+            match *g {
+                Some(i) => self.criticas[i].ajuste.ocorrencias += 1,
+                None => *self.excedente.entry(regra.to_string()).or_default() += 1,
             }
             return;
         }
@@ -421,16 +422,17 @@ impl Validador for DadosPessoais {
         varrer_historico(&ctx.escopo, denylist, &mut acc, &mut saida);
 
         for (regra, n) in &acc.excedente {
-            let listadas: usize = acc
-                .por_regra
+            // Em ocorrências, dos dois lados: um achado agrupado vale todas as suas.
+            let listadas: u64 = acc
+                .criticas
                 .iter()
-                .filter(|((r, _), _)| r == regra)
-                .map(|(_, n)| n)
+                .filter(|c| &c.regra == regra)
+                .map(|c| u64::from(c.ajuste.ocorrencias))
                 .sum();
             saida.conferir_a_mao.push(ConferirAMao {
                 validador: ID.to_string(),
                 o_que: Texto::literal(regra.clone()),
-                motivo: msg::personal_data_too_many_findings(*n, listadas as u64 + *n),
+                motivo: msg::personal_data_too_many_findings(*n, listadas + *n),
                 arquivo: None,
                 linha: None,
             });

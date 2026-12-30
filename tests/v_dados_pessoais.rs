@@ -684,6 +684,26 @@ fn info_nunca_ocupa_a_vaga_do_caminho_com_usuario() {
     assert!(t.starts_with("1 more") && t.contains("202 in total"), "{t}");
 }
 
+#[test]
+fn total_conta_todas_as_ocorrencias_acima_do_teto() {
+    let r = base();
+    for i in 0..201 {
+        let texto = [caminho_drive("um"), caminho_drive("dois")].join("\n");
+        r.escrever(&format!("a{i:03}.txt"), texto);
+    }
+    r.commit("muitos");
+    let s = rodar(&r);
+    assert_eq!(da_regra(&s, "personal-data.user-path").len(), 200);
+    let m: Vec<_> = s
+        .conferir_a_mao
+        .iter()
+        .filter(|c| c.motivo.chave() == "personal-data.too_many_findings")
+        .collect();
+    assert_eq!(m.len(), 1);
+    let t = repoguard::i18n::t(Idioma::En, &m[0].motivo);
+    assert!(t.starts_with("2 more") && t.contains("402 in total"), "{t}");
+}
+
 fn descartaveis() -> Vec<String> {
     ["mailinator.com", "yopmail.com", "guerrillamail.com"]
         .iter()
