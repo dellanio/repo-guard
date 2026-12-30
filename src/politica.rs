@@ -651,7 +651,15 @@ pub fn avaliar_com_linhas(
                 ),
             liberada_pelo_contexto,
             bloqueia: estado == EstadoCritica::Ativa(Tipo::Erro) && !liberada_pelo_contexto,
-            revisao_humana: cand.confianca == Confianca::Baixa && cand.nivel >= Nivel::Alto,
+            revisao_humana: cand.confianca == Confianca::Baixa && cand.nivel >= Nivel::Alto
+                // Segredo só no histórico: só uma pessoa sabe se ainda vale.
+                || matches!(
+                    cand.critica.ajuste.motivo,
+                    Some(
+                        MotivoAjuste::HistoricoArquivoPresente
+                            | MotivoAjuste::HistoricoArquivoRemovido
+                    )
+                ),
             id_estavel: id_estavel(&cand.critica),
             categoria: cand.categoria,
             nivel: cand.nivel,

@@ -25,7 +25,7 @@
 //! Códigos de saída (`--exit-code 2`): `0` = sem achados, `2` = achados; qualquer outro, sinal, timeout
 //! ou relatório que não concorde com o código é falha (o núcleo transforma em `nao_verificado`).
 
-use crate::escopo::Escopo;
+use crate::escopo::{ErroMetadados, Escopo};
 use crate::ferramentas::checagem::pronta;
 use crate::ferramentas::executar::{
     ErroProcesso, LIMITE_SAIDA_BYTES, TIMEOUT_FERRAMENTA, pasta_pessoal_isolada,
@@ -37,7 +37,7 @@ use crate::materializar::{
     LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, Origem, Parte, limpar_pastas_velhas,
     materializar_em_lotes,
 };
-use crate::modelo::{Critica, Evidencia, Grupo, NaoVerificado, Texto};
+use crate::modelo::{Critica, Evidencia, Grupo, MotivoAjuste, NaoVerificado, Texto};
 use crate::validador::{Contexto, SaidaValidador, Validador, depuracao, pedir_mais_tempo};
 use crate::validador::{lacunas_de_historico, requisitos_com};
 use serde::Deserialize;
@@ -197,14 +197,37 @@ fn varrer_com(
     }
     let achados = buscar_em_lotes(bin, &lotes, &m.origens, m.pasta.path(), prazo, memoria)?;
     let pasta = m.pasta.path();
-    let (criticas, nao_verificados) =
+    let (mut criticas, nao_verificados) =
         mapear_com(&achados, &m.origens, pasta, Some(prazo), MAXIMO_ACHADOS);
     if criticas.len() > MAXIMO_ACHADOS {
         return Err(achados_demais());
     }
+    marcar_historico(escopo, &mut criticas);
     saida.criticas = criticas;
     saida.nao_verificados.extend(nao_verificados);
     Ok(saida)
+}
+
+/// Diz, no achado que só está no histórico, se o caminho ainda existe na árvore. Não muda nível nem
+/// bloqueio, e na dúvida (não deu para conferir) não diz nada.
+fn marcar_historico(escopo: &Escopo, criticas: &mut [Critica]) {
+    let mut vistos: HashMap<String, Option<MotivoAjuste>> = HashMap::new();
+    for c in criticas {
+        if c.local.grupo != Grupo::Historico || c.ajuste.motivo.is_some() {
+            continue;
+        }
+        let Some(arquivo) = c.local.arquivo.as_ref() else {
+            continue;
+        };
+        c.ajuste.motivo =
+            *vistos
+                .entry(arquivo.clone())
+                .or_insert_with(|| match escopo.metadados(arquivo) {
+                    Ok(_) => Some(MotivoAjuste::HistoricoArquivoPresente),
+                    Err(ErroMetadados::Ausente) => Some(MotivoAjuste::HistoricoArquivoRemovido),
+                    Err(_) => None,
+                });
+    }
 }
 
 fn achados_demais() -> Msg {

@@ -330,6 +330,8 @@ catalog and `repoguard explain <rule>` prints the full text of any rule, with it
   column. What bounds its memory is a limit on the process (3 GB; Linux and Windows): over it, the search
   fails and is not verified. On Linux it needs a readable `/proc`, and a child that opens its own session
   escapes the measurement. Large copies go in several runs, which keeps ordinary content far below the limit.
+  A finding that exists only in the history says whether its file is still in the tree and asks for human review;
+  its level and what it blocks do not change.
 - **Forbidden files** covers signing keys, environment files, build artifacts, large binaries, cloud client
   configuration (public scans) and the traces of AI agents (instruction files, session folders, transcripts,
   MCP configuration), in the tree or anywhere in history. A local agent folder that is ignored, outside the

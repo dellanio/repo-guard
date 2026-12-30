@@ -640,6 +640,8 @@ pub(crate) fn nota_do_motivo(r: &Relatorio, c: &CriticaAvaliada) -> Option<Strin
     let m = match c.motivo? {
         MotivoAjuste::ContextoDeTeste => return None,
         MotivoAjuste::RepositorioPrivado => msg::report_finding_private_agent(),
+        MotivoAjuste::HistoricoArquivoPresente => msg::report_finding_history_file_in_tree(),
+        MotivoAjuste::HistoricoArquivoRemovido => msg::report_finding_history_file_removed(),
     };
     Some(t(r.idioma, &m))
 }

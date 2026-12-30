@@ -16,7 +16,7 @@ use repoguard::escopo::{Escopo, montar_escopo};
 use repoguard::ferramentas;
 use repoguard::i18n::{Idioma, msg, t};
 use repoguard::materializar::{Origem, Parte};
-use repoguard::modelo::{Critica, Grupo, Local, Nivel, Texto};
+use repoguard::modelo::{Critica, Grupo, Local, MotivoAjuste, Nivel, Texto};
 use repoguard::validador::{SaidaValidador, Validador};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -2164,4 +2164,93 @@ x=$(head -c 300000000 /dev/zero | tr '\0' a); sleep 5; exit 0"#,
     let e = varrer_com_memoria(&escopo_de(&r), Some(&falso), 100 << 20).unwrap_err();
     assert_eq!(e.chave(), "secrets.memory_over_limit");
     assert!(t(Idioma::En, &e).contains("100 MiB"));
+}
+
+/// Um cookie de sessão sintético, montado em tempo de execução.
+fn cookie(valor: &str) -> String {
+    format!(
+        "Set-Cookie: session_{}={valor}; Path=/; HttpOnly\n",
+        "token"
+    )
+}
+
+#[test]
+fn cookie_com_marcador_sintetico_nao_dispara() {
+    let Some(bin) = gitleaks("cookie_com_marcador_sintetico_nao_dispara") else {
+        return;
+    };
+    let r = RepoTeste::novo();
+    r.escrever("fixtures/a.txt", cookie("<cookie>"));
+    r.escrever("fixtures/b.txt", cookie(&"x".repeat(32)));
+    r.commit("um");
+    r.remover("fixtures/a.txt");
+    r.commit("dois");
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+}
+
+#[test]
+fn cookie_no_historico_e_critico_diz_se_o_arquivo_existe_e_pede_revisao() {
+    let Some(bin) =
+        gitleaks("cookie_no_historico_e_critico_diz_se_o_arquivo_existe_e_pede_revisao")
+    else {
+        return;
+    };
+    let (a, b) = (token(31)[4..].to_string(), token(32)[4..].to_string());
+    let r = RepoTeste::novo();
+    r.escrever("README.md", "# x\n");
+    r.escrever("fixtures/apagado.txt", cookie(&a));
+    r.escrever("fixtures/trocado.txt", cookie(&b));
+    r.commit("com cookies");
+    r.remover("fixtures/apagado.txt");
+    r.escrever("fixtures/trocado.txt", cookie("<cookie>"));
+    r.commit("tira os cookies");
+
+    let s = varrer(&escopo_de(&r), Some(&bin)).unwrap();
+    sem_valor(&s, &a);
+    sem_valor(&s, &b);
+    let h = criticas(&s, NO_HISTORICO);
+    assert_eq!(h.len(), 2, "{:?}", s.criticas);
+    for c in h {
+        let esperado = match c.local.arquivo.as_deref() {
+            Some("fixtures/apagado.txt") => MotivoAjuste::HistoricoArquivoRemovido,
+            _ => MotivoAjuste::HistoricoArquivoPresente,
+        };
+        assert_eq!(c.ajuste.motivo, Some(esperado), "{c:?}");
+        assert_eq!(c.ajuste.nivel, None, "o nível não muda");
+    }
+
+    for (idioma, trechos) in [
+        ("en", ["still exists", "no longer exists", "revoke"]),
+        ("pt-BR", ["ainda existe", "não existe mais", "revogue"]),
+    ] {
+        for formato in ["text", "markdown", "json"] {
+            let o = comum::repoguard()
+                .current_dir(r.caminho())
+                .env("REPOGUARD_DENYLIST", r.caminho().join("nao-existe.yml"))
+                .args(["scan", "--format", formato, "--lang", idioma])
+                .output()
+                .unwrap();
+            assert_eq!(o.status.code(), Some(1), "{idioma} {formato}");
+            let tudo = String::from_utf8_lossy(&o.stdout);
+            assert!(!tudo.contains(&a) && !tudo.contains(&b), "valor vazou");
+            for t in trechos {
+                assert!(tudo.contains(t), "{idioma} {formato}: falta {t}: {tudo}");
+            }
+            if formato == "json" {
+                let v: Value = serde_json::from_str(&tudo).unwrap();
+                let achados = v["findings"].as_array().unwrap();
+                let h: Vec<_> = achados
+                    .iter()
+                    .filter(|f| f["rule"] == NO_HISTORICO)
+                    .collect();
+                assert_eq!(h.len(), 2);
+                for f in h {
+                    assert_eq!(f["level"], "critical", "{f}");
+                    assert_eq!(f["blocking"], true, "{f}");
+                    assert_eq!(f["needs_review"], true, "{f}");
+                }
+            }
+        }
+    }
 }

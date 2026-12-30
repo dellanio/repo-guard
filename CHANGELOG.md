@@ -14,6 +14,9 @@ or a private one that failed only because of AI agent files, now passes: see "Ch
 - Each finding in the JSON report has `context` (where the file is: `production`, `test`, `fixture`,
   `documentation`, `evidence`, `example`, `generated`, `third_party` or `infrastructure`, from the path
   alone), `confidence`, `reason_code`, `occurrences`, `blocking` and `needs_review`. `schema_version` stays 3.
+- A secret found only in the history now says whether that file still exists in the tree and asks for human
+  review (`reason_code` `history_file_in_tree` or `history_file_removed`, `needs_review` true, and a `note`
+  in the report). Its level and what it blocks do not change.
 - A rule in `conector.yml` may declare `confidence: high|medium|low` (`medium` when absent).
 
 ### Changed
