@@ -63,6 +63,7 @@ impl Validador for Exemplo {
                     // `Evidencia::texto` para dado (o nome que casou) e `Evidencia::msg` para frase.
                     evidencia: Evidencia::texto(ALVO),
                     ferramenta: "repo-guard".to_string(),
+                    ajuste: Default::default(),
                 });
             }
         }

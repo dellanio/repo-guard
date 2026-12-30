@@ -119,6 +119,7 @@ impl Validador for Autores {
                 },
                 evidencia: Evidencia::mascarada("email"),
                 ferramenta: "repo-guard".to_string(),
+                ajuste: Default::default(),
             });
         };
         for c in &commits {

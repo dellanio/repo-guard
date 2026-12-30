@@ -288,6 +288,15 @@ agents have operated in the old one.
 `1` wins over `2`. `--fail-on critical|high|medium|low|never` changes only the exit code threshold; the report
 itself is unchanged. The code informs the caller and never blocks anything by itself.
 
+### Context
+
+Each finding has a context taken from its path alone, by whole folder name and file suffix; when in doubt it is
+`production`, and the file under evaluation cannot declare its own. Only a closed list of rules behaves
+differently: `patterns.code.sql-injection`, `patterns.code.xss-*` and `sast.weak-hash` in `test` or `fixture`
+keep their level and type and stay listed, but are not `blocking`: they do not make the security summary
+`unsafe`, do not change `can_publish` or the exit code (also with `--fail-on`), and the report says why.
+Secrets, dependencies and personal data are never on the list.
+
 ### Coverage
 
 Apart from the verdict, the report says whether the scan was complete. `coverage_status` is `partial` when a
@@ -412,7 +421,8 @@ Besides the rule waiver, four kinds cover what would otherwise stay unverified o
 
 - **A line is tied to its content.** `repoguard waiver add --line` records `line_hash`, and the waiver applies
   only while that line is the same (in the file, or in that commit's version for a finding in history). If it
-  changed or cannot be read, the waiver does not apply and the report says so.
+  changed or cannot be read, the waiver does not apply and the report says so. A waiver with `line` does not
+  accept a finding that groups more than one occurrence.
 - **Maximum 90 days.** An expiry more than 90 days after the scan date makes the waiver invalid.
 - **Always visible.** Every active waiver is listed at the top of the report, right under the summary.
 - **Expired or incomplete waivers do not apply.** The finding returns and an additional finding records the

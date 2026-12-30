@@ -692,6 +692,7 @@ fn configuracoes(escopo: &Escopo) -> Configuracao {
                             local: local(grupo, caminho, linha),
                             evidencia,
                             ferramenta: "repo-guard".to_string(),
+                            ajuste: Default::default(),
                         });
                     }
                 }

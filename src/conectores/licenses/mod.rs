@@ -64,6 +64,7 @@ fn critica_em(
         },
         evidencia,
         ferramenta: "repo-guard".to_string(),
+        ajuste: Default::default(),
     }
 }
 

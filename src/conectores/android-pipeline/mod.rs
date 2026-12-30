@@ -314,6 +314,7 @@ fn critica(rel: &str, grupo: Grupo, regra: &str, linha: Option<u32>, m: Msg) -> 
         },
         evidencia: Evidencia::msg(m),
         ferramenta: "repo-guard".to_string(),
+        ajuste: Default::default(),
     }
 }
 

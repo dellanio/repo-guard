@@ -624,6 +624,17 @@ pub(crate) fn criticas_ordenadas(r: &Relatorio) -> Vec<&CriticaAvaliada> {
     v
 }
 
+/// A linha do resumo sobre os achados que o contexto liberou, ou `None` se não há nenhum.
+pub(crate) fn linha_sem_bloqueio(r: &Relatorio) -> Option<String> {
+    let n = r
+        .avaliacao
+        .criticas
+        .iter()
+        .filter(|c| c.liberada_pelo_contexto)
+        .count() as u64;
+    (n > 0).then(|| t(r.idioma, &msg::report_non_blocking_summary(n)))
+}
+
 /// `(tipo, tipo_que_teria)` de uma crítica.
 pub(crate) fn tipo_de(e: &EstadoCritica) -> (&'static str, Option<&'static str>) {
     fn t(t: Tipo) -> &'static str {

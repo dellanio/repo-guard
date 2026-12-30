@@ -126,6 +126,7 @@ impl Validador for IgnoresSoltos {
                         },
                         evidencia: Evidencia::texto(m),
                         ferramenta: "repo-guard".to_string(),
+                        ajuste: Default::default(),
                     });
                 }
             }

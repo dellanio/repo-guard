@@ -148,6 +148,16 @@ pub const MARCADORES: &[&str] = &["{pasta}", "{saida}", "{config}"];
 /// Formatos de saída que o motor declarativo sabe ler.
 pub const FORMATOS_DE_SAIDA: &[&str] = &["opengrep-json"];
 
+/// `confidence` de uma regra.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Confianca {
+    High,
+    #[default]
+    Medium,
+    Low,
+}
+
 /// Uma regra declarada num `conector.yml`.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -155,6 +165,8 @@ pub struct Regra {
     pub id: String,
     #[serde(rename = "level")]
     pub nivel: Nivel,
+    #[serde(default, rename = "confidence")]
+    pub confianca: Confianca,
     /// Quando ausente, vale a categoria do conector.
     #[serde(rename = "category")]
     pub categoria: Option<Categoria>,

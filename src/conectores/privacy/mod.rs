@@ -320,6 +320,7 @@ fn critica(arquivo: Option<String>, evidencia: Msg) -> Critica {
         },
         evidencia: Evidencia::msg(evidencia),
         ferramenta: "repo-guard".to_string(),
+        ajuste: Default::default(),
     }
 }
 

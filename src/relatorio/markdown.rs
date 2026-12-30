@@ -57,6 +57,9 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         tr(msg::report_label_administrative()),
         linha_administrativo(r)
     );
+    if let Some(l) = linha_sem_bloqueio(r) {
+        let _ = writeln!(o, "- _{}_ {}", tr(msg::report_label_remark()), md(&l));
+    }
     for obs in observacoes(r) {
         let _ = writeln!(o, "- _{}_ {}", tr(msg::report_label_remark()), md(&tr(obs)));
     }
@@ -209,10 +212,13 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         let _ = writeln!(o, "|---|---|---|---|---|---|");
         for c in doc {
             let (tipo, teria) = tipo_de(&c.estado);
-            let tipo_txt = match teria {
+            let mut tipo_txt = match teria {
                 Some(w) => tr(msg::report_finding_would_be(tipo, w)),
                 None => tipo.to_string(),
             };
+            if c.liberada_pelo_contexto {
+                tipo_txt = format!("{tipo_txt} ({})", tr(msg::report_finding_non_blocking()));
+            }
             let tx = catalogo::textos(r.idioma, &c.critica.regra);
             let _ = writeln!(
                 o,

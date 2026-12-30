@@ -92,6 +92,7 @@ impl Acumulador {
             local,
             evidencia: Evidencia::mascarada(tipo),
             ferramenta: "repo-guard".to_string(),
+            ajuste: Default::default(),
         });
     }
 

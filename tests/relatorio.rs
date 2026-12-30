@@ -5,8 +5,8 @@ use repoguard::config::{AgentePermitido, AlcanceWaiver, ConfigProjeto, Waiver};
 use repoguard::escopo::{Ignorado, montar_escopo};
 use repoguard::i18n::{Idioma, msg};
 use repoguard::modelo::{
-    Cobertura, ConferirAMao, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Perfil,
-    Texto, Visibilidade,
+    Cobertura, ConferirAMao, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Nivel,
+    Perfil, Texto, Visibilidade,
 };
 use repoguard::politica::avaliar;
 use repoguard::relatorio::{CoberturaEscopo, Formato, Relatorio, renderizar};
@@ -58,6 +58,7 @@ fn critica(regra: &str, evidencia: Evidencia, arquivo: &str, linha: u32) -> Crit
         },
         evidencia,
         ferramenta: "repo-guard".to_string(),
+        ajuste: Default::default(),
     }
 }
 
@@ -1590,4 +1591,57 @@ fn nao_verificado_de_arquivos_ignorados_aparece_nas_tres_saidas() {
         .find(|n| n["validator"] == "scope")
         .expect("item scope");
     assert_eq!(item["code"], "scope.ignored_hides_files");
+}
+
+/// Um SQL em teste (não bloqueia) e o mesmo em código do app (bloqueia).
+fn com_sql(arquivo: &str) -> Relatorio {
+    let mut c = critica(
+        "patterns.code.sql-injection",
+        Evidencia::texto("query"),
+        arquivo,
+        3,
+    );
+    c.nivel_origem = Some(Nivel::Alto);
+    let mut r = todos_ok();
+    r.retain(|x| x.id != "patterns");
+    r.push(res("patterns", EstadoValidador::ComCriticas, vec![c]));
+    montar(
+        r,
+        Perfil::Producao,
+        Visibilidade::Privada,
+        ConfigProjeto::default(),
+        vec![],
+    )
+}
+
+#[test]
+fn achado_que_nao_bloqueia_e_dito_no_resumo_e_no_json() {
+    let teste = com_sql("tests/a.js");
+    for f in [Formato::Texto, Formato::Markdown] {
+        let s = renderizar(&teste, f);
+        assert!(s.contains("does not block"), "{f:?}: {s}");
+        assert!(s.contains("test or fixture code"), "{f:?}: {s}");
+    }
+    assert!(repoguard::relatorio::resumo(&teste).contains("does not block"));
+    let v = json_de(&teste);
+    assert_eq!(v["schema_version"], 3);
+    let a = &v["findings"][0];
+    assert_eq!(a["type"], "error");
+    assert_eq!(a["level"], "high");
+    assert_eq!(a["context"], "test");
+    assert_eq!(a["confidence"], "medium");
+    assert_eq!(a["reason_code"], "test_context");
+    assert_eq!(a["occurrences"], 1);
+    assert_eq!(a["blocking"], false);
+    assert_eq!(a["needs_review"], false);
+
+    let app = com_sql("src/a.js");
+    for f in [Formato::Texto, Formato::Markdown] {
+        let s = renderizar(&app, f);
+        assert!(!s.contains("does not block"), "{f:?}: {s}");
+    }
+    let a = &json_de(&app)["findings"][0];
+    assert_eq!(a["context"], "production");
+    assert_eq!(a["reason_code"], serde_json::Value::Null);
+    assert_eq!(a["blocking"], true);
 }

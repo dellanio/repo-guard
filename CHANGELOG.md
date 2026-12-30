@@ -6,6 +6,24 @@ Changes that matter to people who use repo-guard. The format follows
 
 ## [Unreleased]
 
+A repository that failed only because of SQL injection, XSS or weak hash findings in test or fixture code
+now passes: see "Changed".
+
+### Added
+
+- Each finding in the JSON report has `context` (where the file is: `production`, `test`, `fixture`,
+  `documentation`, `evidence`, `example`, `generated`, `third_party` or `infrastructure`, from the path
+  alone), `confidence`, `reason_code`, `occurrences`, `blocking` and `needs_review`. `schema_version` stays 3.
+- A rule in `conector.yml` may declare `confidence: high|medium|low` (`medium` when absent).
+
+### Changed
+
+- `patterns.code.sql-injection`, `patterns.code.xss-*` and `sast.weak-hash` in test or fixture code keep
+  their level and stay in the report, but no longer change the exit code, the security summary to `unsafe`
+  or `can_publish`, with or without `--fail-on`. The report says so. Code anywhere else is treated as
+  before, and so are secrets, dependencies and personal data everywhere.
+- A waiver with `line` no longer accepts a finding that groups more than one occurrence.
+
 ## [1.1.3] - 2026-12-29
 
 An incomplete scan could look complete. It now says so, and `doctor --check` tells you before you scan. A

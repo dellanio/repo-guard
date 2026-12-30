@@ -328,6 +328,7 @@ fn textos_caem_no_ingles_campo_a_campo() {
         dono: "example",
         categoria: Categoria::Seguranca,
         nivel: NivelRegra::Fixo(Nivel::Alto),
+        confianca: repoguard::modelo::Confianca::Media,
         so_publico: false,
         titulo: vazar(&r.titulo),
         por_que: vazar(&r.por_que),

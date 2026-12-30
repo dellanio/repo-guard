@@ -64,6 +64,7 @@ An unknown field is an error: the schema rejects any key that is not on this lis
 |---|---|
 | `id` | `<connector id>.<name>`, lowercase letters, digits and `-`. Never repeated in the catalog. Scanner families end in `.*` (for example `patterns.*`). The id is a public contract: `explain` and waivers use it. |
 | `level` | `critical`, `high`, `medium`, `low`, `info` or `from_source`. `from_source` is only for scanner families, where the level comes from the tool. |
+| `confidence` | Optional: `high`, `medium` (default) or `low`. A finding may override it, as it may override the level (`Ajuste` in `src/modelo.rs`). |
 | `category` | Optional. Only set it when the rule differs from the connector category. |
 | `public_only` | `true` when the rule only applies to a public repository. |
 | `title` | One line that names the problem. |

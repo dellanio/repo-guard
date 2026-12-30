@@ -74,6 +74,7 @@ fn critica(regra: &str, grupo: Grupo, arquivo: &str, evidencia: Evidencia) -> Cr
         },
         evidencia,
         ferramenta: "repo-guard".to_string(),
+        ajuste: Default::default(),
     }
 }
 
