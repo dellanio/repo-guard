@@ -582,9 +582,15 @@ pub fn avaliar_com_linhas(
         if privada && cand.so_publico {
             continue;
         }
+        // D1: só quando a visibilidade privada foi informada (`cfg.visibilidade`); presumida, vale o
+        // tratamento de sempre.
+        let agente_em_privado = privada
+            && cfg.visibilidade == Some(Visibilidade::Privada)
+            && cand.critica.regra == REGRA_AGENTE
+            && cand.nivel > Nivel::Info;
         let tipo = if cand.nivel == Nivel::Info {
             Tipo::Info
-        } else if privada && cand.categoria == Categoria::Publicacao {
+        } else if agente_em_privado || privada && cand.categoria == Categoria::Publicacao {
             Tipo::Aviso
         } else if cand.nivel >= limite {
             Tipo::Erro
@@ -638,7 +644,11 @@ pub fn avaliar_com_linhas(
                 .critica
                 .ajuste
                 .motivo
-                .or(liberada_pelo_contexto.then_some(MotivoAjuste::ContextoDeTeste)),
+                .or(liberada_pelo_contexto.then_some(MotivoAjuste::ContextoDeTeste))
+                .or(
+                    (agente_em_privado && estado == EstadoCritica::Ativa(Tipo::Aviso))
+                        .then_some(MotivoAjuste::RepositorioPrivado),
+                ),
             liberada_pelo_contexto,
             bloqueia: estado == EstadoCritica::Ativa(Tipo::Erro) && !liberada_pelo_contexto,
             revisao_humana: cand.confianca == Confianca::Baixa && cand.nivel >= Nivel::Alto,
@@ -796,6 +806,7 @@ pub fn avaliar_com_linhas(
             avaliadas.iter().any(|c| {
                 matches!(c.estado, EstadoCritica::Ativa(_))
                     && !c.liberada_pelo_contexto
+                    && c.motivo != Some(MotivoAjuste::RepositorioPrivado)
                     && match c.categoria {
                         Categoria::Seguranca | Categoria::Administrativa => true,
                         // Em privado a publicação é só aviso; em público conta como as demais.

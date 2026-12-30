@@ -155,6 +155,7 @@ report.finding.verify: "comment vérifier :"
 report.finding.tool: "outil : {tool} (id {id})"
 report.finding.waiver: "waiver : {reason} (auteur {author}, expire le {expires})"
 report.finding.non_blocking: "ne bloque pas : cette règle ne change pas le code de sortie dans le code de test ou de fixture"
+report.finding.private_agent: "simple avertissement : le dépôt a été déclaré privé ; dans un dépôt public, c'est une erreur"
 report.non_blocking_summary:
   one: "{count} résultat dans du code de test ou de fixture ne bloque pas : les règles d'injection et de hachage faible n'y changent pas le code de sortie ; il reste listé ci-dessous"
   other: "{count} résultats dans du code de test ou de fixture ne bloquent pas : les règles d'injection et de hachage faible n'y changent pas le code de sortie ; ils restent listés ci-dessous"

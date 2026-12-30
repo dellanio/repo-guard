@@ -1647,3 +1647,70 @@ fn excludes_de_quem_roda_continua_valendo_com_o_do_repositorio() {
     assert!(texto.contains("dele.jks"), "{texto}");
     assert!(!texto.contains("meu.jks"), "{texto}");
 }
+
+/// Repositório com arquivo e pastas de agente rastreados.
+fn repo_com_agente() -> RepoTeste {
+    let r = repo(true);
+    r.escrever("AGENTS.md", "x\n");
+    r.escrever(".claude/settings.json", "{}\n");
+    r.escrever("docs/superpowers/plano.md", "x\n");
+    r.commit("agente");
+    r
+}
+
+fn agentes(v: &Value) -> Vec<&Value> {
+    v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["rule"] == "forbidden-files.agent-trace")
+        .collect()
+}
+
+#[test]
+fn scan_privado_com_agente_avisa_sem_reprovar() {
+    let r = repo_com_agente();
+    for perfil in ["poc", "standard", "production"] {
+        let args = ["--private", "--profile", perfil];
+        let (codigo, v) = json(&r, &args);
+        // O código é o do mesmo repositório sem os arquivos de agente (que varia com o perfil e com as
+        // ferramentas desta máquina).
+        assert_eq!(codigo, json(&repo(true), &args).0, "{perfil}: {v}");
+        if perfil != "production" {
+            assert_ne!(codigo, 1, "{perfil}: {v}");
+        }
+        let a = agentes(&v);
+        assert_eq!(a.len(), 3, "{v}");
+        for f in a {
+            assert_eq!(f["type"], "warning", "{f}");
+            assert_eq!(f["blocking"], false, "{f}");
+            assert_eq!(f["reason_code"], "private_repository", "{f}");
+        }
+    }
+}
+
+#[test]
+fn scan_publico_ou_sem_visibilidade_com_agente_reprova() {
+    let r = repo_com_agente();
+    for extra in [&["--public"][..], &[][..]] {
+        let (codigo, v) = json(&r, extra);
+        assert_eq!(codigo, 1, "{extra:?}: {v}");
+        assert!(agentes(&v).iter().all(|f| f["type"] == "error"), "{v}");
+    }
+}
+
+#[test]
+fn scan_privado_com_segredo_na_pasta_do_agente_reprova() {
+    if std::env::var("REPOGUARD_TEST_TOOLS").as_deref() != Ok("1") {
+        eprintln!("ignorado: defina REPOGUARD_TEST_TOOLS=1 para rodar o Gitleaks");
+        return;
+    }
+    let r = repo_com_agente();
+    // Montado em tempo de execução: o código-fonte não tem valor que um scanner reconheça.
+    let token = format!("{}{}_{}", "gh", "p", "a8Kq2LmZ7pTr4VbN8wQ1xY5cD3eF6gH9jR0s");
+    r.escrever(".claude/settings.json", format!("{{\"t\": \"{token}\"}}\n"));
+    r.commit("segredo");
+    let (codigo, v) = json(&r, &["--private"]);
+    assert_eq!(codigo, 1, "{v}");
+    assert!(tem_regra(&v, "secrets.secret-in-code"), "{v}");
+}

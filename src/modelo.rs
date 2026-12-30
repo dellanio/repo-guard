@@ -272,6 +272,9 @@ pub enum MotivoAjuste {
     /// Regra da lista fechada em teste ou fixture: não bloqueia.
     #[serde(rename = "test_context")]
     ContextoDeTeste,
+    /// Rastro de agente num repositório informado como privado: aviso, sem mudar o código de saída.
+    #[serde(rename = "private_repository")]
+    RepositorioPrivado,
 }
 
 /// O que o validador sabe a mais sobre um achado. O padrão não ajusta nada.

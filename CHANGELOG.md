@@ -6,8 +6,8 @@ Changes that matter to people who use repo-guard. The format follows
 
 ## [Unreleased]
 
-A repository that failed only because of SQL injection, XSS or weak hash findings in test or fixture code
-now passes: see "Changed".
+A repository that failed only because of SQL injection, XSS or weak hash findings in test or fixture code,
+or a private one that failed only because of AI agent files, now passes: see "Changed".
 
 ### Added
 
@@ -23,6 +23,10 @@ now passes: see "Changed".
   or `can_publish`, with or without `--fail-on`. The report says so. Code anywhere else is treated as
   before, and so are secrets, dependencies and personal data everywhere.
 - A waiver with `line` no longer accepts a finding that groups more than one occurrence.
+- In a repository declared private (`--private`, `.repoguard.yml` or the GitHub API), AI agent files and
+  folders (`forbidden-files.agent-trace`) are a warning in every profile and no longer change the exit code.
+  Public repositories, scans where visibility was not provided, and secrets inside those folders are treated
+  as before.
 
 ## [1.1.3] - 2026-12-29
 

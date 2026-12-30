@@ -180,6 +180,7 @@ report.finding.verify: "como verificar:"
 report.finding.tool: "ferramenta: {tool} (id {id})"
 report.finding.waiver: "waiver: {reason} (autor {author}, expira em {expires})"
 report.finding.non_blocking: "não bloqueia: esta regra não altera o código de saída em código de teste ou fixture"
+report.finding.private_agent: "só aviso: o repositório foi informado como privado; em um repositório público isto é erro"
 report.non_blocking_summary:
   one: "{count} achado em código de teste ou fixture não bloqueia: regras de injeção e de hash fraco não alteram o código de saída ali; ele continua listado abaixo"
   other: "{count} achados em código de teste ou fixture não bloqueiam: regras de injeção e de hash fraco não alteram o código de saída ali; eles continuam listados abaixo"

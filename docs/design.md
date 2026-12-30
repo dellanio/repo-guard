@@ -251,6 +251,13 @@ The top of the report has one line per category.
   could not be verified (for example, no private denylist, or a shallow clone); `yes` otherwise.
 - **Administrative:** `ok`, "N errors, M warnings", or `not_verified`.
 
+### Agent files in private repositories
+
+In a repository declared private (`--private`, `.repoguard.yml` or the GitHub API),
+`forbidden-files.agent-trace` is a warning in every profile and does not change the exit code. When visibility
+was not provided, private is only assumed and the finding keeps its usual type. The content of those files is
+still read by `secrets`, `personal-data` and `ai-traces`.
+
 ### Profiles
 
 | Profile | Required connectors | Findings become errors from | A required connector that is `not_verified` |

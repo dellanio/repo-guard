@@ -19,7 +19,7 @@ use crate::escopo::{Escopo, EstadoHistorico, Ignorado};
 use crate::ferramentas::checagem::FerramentaAusente;
 use crate::i18n::{Idioma, Msg, msg, t};
 use crate::modelo::{
-    Categoria, ConferirAMao, ItemFora, NaoVerificado, Perfil, Texto, Visibilidade,
+    Categoria, ConferirAMao, ItemFora, MotivoAjuste, NaoVerificado, Perfil, Texto, Visibilidade,
 };
 use crate::politica::{Avaliacao, CriticaAvaliada, EstadoCritica, Lacuna, Tipo, Veredito, lacunas};
 use crate::stack::Stack;
@@ -633,6 +633,15 @@ pub(crate) fn linha_sem_bloqueio(r: &Relatorio) -> Option<String> {
         .filter(|c| c.liberada_pelo_contexto)
         .count() as u64;
     (n > 0).then(|| t(r.idioma, &msg::report_non_blocking_summary(n)))
+}
+
+/// A linha que explica o `reason_code` de um achado; o de teste tem a própria (`liberada_pelo_contexto`).
+pub(crate) fn nota_do_motivo(r: &Relatorio, c: &CriticaAvaliada) -> Option<String> {
+    let m = match c.motivo? {
+        MotivoAjuste::ContextoDeTeste => return None,
+        MotivoAjuste::RepositorioPrivado => msg::report_finding_private_agent(),
+    };
+    Some(t(r.idioma, &m))
 }
 
 /// `(tipo, tipo_que_teria)` de uma crítica.

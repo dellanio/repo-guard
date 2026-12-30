@@ -191,6 +191,7 @@ report.finding.verify: "how to verify:"
 report.finding.tool: "tool: {tool} (id {id})"
 report.finding.waiver: "waiver: {reason} (author {author}, expires on {expires})"
 report.finding.non_blocking: "does not block: this rule does not affect the exit code in test or fixture code"
+report.finding.private_agent: "warning only: the repository was declared private; in a public repository this is an error"
 report.non_blocking_summary:
   one: "{count} finding in test or fixture code does not block: injection and weak hash rules do not affect the exit code there; it stays listed below"
   other: "{count} findings in test or fixture code do not block: injection and weak hash rules do not affect the exit code there; they stay listed below"
