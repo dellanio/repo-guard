@@ -371,7 +371,13 @@ Reads the tree (tracked and untracked files), history, commit and tag messages a
 | `personal-data.email` | 🟡 | Personal e-mail addresses. |
 | `personal-data.phone` | 🟡 | Phone numbers. |
 | `personal-data.private-ip` | 🔵 | Private or Tailscale IP addresses that reveal your network layout. |
-| `personal-data.user-path` | 🔵 | User paths such as `C:\Users\name`. |
+| `personal-data.user-path` | 🔵 | User paths such as `C:\Users\name`. A drive path with no user folder is `info`. |
+
+Nothing below leaves the report; only the level and confidence change:
+
+- **Local paths are grouped by file:** one finding with the first line and `occurrences`, one group for paths with a user folder (`Users`, `home`, `Usuarios`, at any depth) and another for drive paths without one (`info`, low confidence, `reason_code: drive_path_without_user`). In history, `occurrences` counts the different paths not already reported.
+- **Disposable e-mails in test or fixture code** (`mailinator.com`, `yopmail.com`, `guerrillamail.com`, `10minutemail.com` and a few others, exact domain) are `info`, low confidence, `reason_code: disposable_email_in_test`. Outside tests they are ordinary e-mails.
+- **Public service accounts** (`support@github.com`, `action@github.com`, `securetoken@system.gserviceaccount.com`) are not reported, here or in `authors`. Only the exact address: other addresses of those domains are.
 
 #### `authors`: commit authors (no external tool)
 

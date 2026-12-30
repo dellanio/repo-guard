@@ -12,6 +12,8 @@ pub struct Achado {
     pub regra: &'static str,
     pub inicio: usize,
     pub fim: usize,
+    /// `user-path` de unidade (`D:\...`) sem pasta de usuário no caminho.
+    pub sem_usuario: bool,
 }
 
 const TAX_ID: &str = "personal-data.tax-id";
@@ -90,7 +92,12 @@ pub fn cnpj_valido(d: &[u8; 14]) -> bool {
 }
 
 fn achado(regra: &'static str, inicio: usize, fim: usize) -> Achado {
-    Achado { regra, inicio, fim }
+    Achado {
+        regra,
+        inicio,
+        fim,
+        sem_usuario: false,
+    }
 }
 
 fn tax_ids(l: &[u8], saida: &mut Vec<Achado>) {
@@ -150,13 +157,41 @@ pub fn dominio_ignorado(dominio: &str) -> bool {
     )
 }
 
+/// Serviços de e-mail descartável: em teste, um endereço deles é dado de bloqueio, não de uma pessoa.
+/// Lista curta, comparada com o domínio inteiro (subdomínio e domínio parecido não entram).
+const DOMINIOS_DESCARTAVEIS: &[&str] = &[
+    "10minutemail.com",
+    "dispostable.com",
+    "getnada.com",
+    "guerrillamail.com",
+    "maildrop.cc",
+    "mailinator.com",
+    "sharklasers.com",
+    "temp-mail.org",
+    "trashmail.com",
+    "yopmail.com",
+];
+
+/// Se o e-mail é de um serviço descartável conhecido.
+pub fn email_descartavel(email: &[u8]) -> bool {
+    email.rsplit(|b| *b == b'@').next().is_some_and(|dominio| {
+        DOMINIOS_DESCARTAVEIS
+            .iter()
+            .any(|d| dominio.eq_ignore_ascii_case(d.as_bytes()))
+    })
+}
+
 /// Endereços de serviço de plataformas, nunca de uma pessoa: `support@github.com` assina todo commit
 /// do Dependabot (`Signed-off-by: dependabot[bot] <...>`, que chega à main por squash merge) e
-/// `action@github.com` é o committer legado do github-actions. Lista exata, sem liberar o domínio
-/// inteiro: outros endereços `@github.com` continuam valendo. Também vale para o validador `authors`.
+/// `action@github.com` é o committer legado do github-actions; `securetoken@system.gserviceaccount.com`
+/// é a conta pública que assina os tokens do Firebase. Lista exata, sem liberar o domínio inteiro:
+/// outros endereços dos mesmos domínios continuam valendo. Também vale para o validador `authors`.
 /// `email_minusculo` já vem em minúsculas.
 pub fn email_de_servico(email_minusculo: &str) -> bool {
-    matches!(email_minusculo, "support@github.com" | "action@github.com")
+    matches!(
+        email_minusculo,
+        "support@github.com" | "action@github.com" | "securetoken@system.gserviceaccount.com"
+    )
 }
 
 /// "pix" como palavra: não seguida de letra minúscula (`pixKey` vale, `pixels` não) nem de "el" em
@@ -319,6 +354,42 @@ fn separador(b: u8) -> bool {
     b == b'\\' || b == b'/'
 }
 
+/// Pastas cujo filho é o nome de um usuário (`docume~1` é o nome curto de `Documents and Settings`).
+const PASTAS_DE_USUARIO: &[&str] = &["users", "home", "usuarios", "usuários", "docume~1"];
+
+/// Onde termina, na linha, o nome de usuário do caminho que começa em `inicio` (logo depois de `X:`),
+/// se ele passa por uma pasta de usuário em qualquer profundidade. Vai além dos dois segmentos da regex
+/// e atravessa espaços, até um caractere que nenhum caminho tem; o `:` do próximo caminho encerra, e
+/// por isso a varredura de uma linha continua linear.
+fn fim_do_usuario(l: &[u8], inicio: usize) -> Option<usize> {
+    let resto = &l[inicio..];
+    let fim = resto
+        .iter()
+        .position(|b| br#""'`<>|*?:"#.contains(b))
+        .unwrap_or(resto.len());
+    let mut pos = inicio;
+    let mut depois_de_usuarios = false;
+    for seg in resto[..fim].split(|b| separador(*b)) {
+        let comeco = pos;
+        pos += seg.len() + 1;
+        if seg.is_empty() {
+            continue;
+        }
+        if depois_de_usuarios {
+            let nome = seg
+                .split(|b| b.is_ascii_whitespace() || b",;()[]".contains(b))
+                .next()
+                .unwrap_or_default();
+            if !nome_generico(nome) {
+                return Some(comeco + nome.len());
+            }
+        }
+        depois_de_usuarios = std::str::from_utf8(seg)
+            .is_ok_and(|s| PASTAS_DE_USUARIO.contains(&s.to_lowercase().as_str()));
+    }
+    None
+}
+
 fn caminhos_de_usuario(l: &[u8], base: usize, saida: &mut Vec<Achado>) {
     let mut cobertos: Vec<(usize, usize)> = Vec::new();
     for m in WIN_PATH.find_iter(l) {
@@ -346,7 +417,13 @@ fn caminhos_de_usuario(l: &[u8], base: usize, saida: &mut Vec<Achado>) {
         };
         if acusa {
             cobertos.push((m.start(), m.end()));
-            saida.push(achado(USER_PATH, base + m.start(), base + m.end()));
+            let usuario = fim_do_usuario(l, m.start() + 2);
+            // O valor vai até o nome: dois usuários no fundo do mesmo caminho são valores diferentes.
+            let fim = usuario.map_or(m.end(), |f| f.max(m.end()));
+            saida.push(Achado {
+                sem_usuario: !usuarios && usuario.is_none(),
+                ..achado(USER_PATH, base + m.start(), base + fim)
+            });
         }
     }
     for m in UNIX_PATH.find_iter(l) {

@@ -99,3 +99,49 @@ fn relatorio_de_texto_e_markdown_dizem_que_o_waiver_esta_desatualizado() {
         assert!(!texto.contains("let b = 2"), "{texto}");
     }
 }
+
+#[test]
+fn waiver_de_linha_em_caminho_agrupado_diz_por_que_nao_vale() {
+    const CAMINHO: &str = "personal-data.user-path";
+    let caminho = |n: &str| ["C:\\Us", "ers\\", n, "\\x"].concat();
+    let r = RepoTeste::novo();
+    r.escrever("a.txt", format!("um\n{}\n", caminho("fulano")));
+    r.commit("base");
+    let data = hoje_utc() + Days::new(10);
+    rg(r.caminho())
+        .args(["waiver", "add", "--rule", CAMINHO, "--file", "a.txt"])
+        .args(["--line", "2", "--reason", "teste", "--author", "dono"])
+        .args(["--expires-on", &data.to_string()])
+        .assert()
+        .code(0);
+    let achado = |v: &Value| -> (bool, u64) {
+        let c = v["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["rule"] == CAMINHO && c["commit"].is_null())
+            .unwrap();
+        (!c["waiver"].is_null(), c["occurrences"].as_u64().unwrap())
+    };
+    let do_grupo = |v: &Value| {
+        v["remarks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|o| o["code"] == "waiver.line_group")
+            .count()
+    };
+
+    // Uma ocorrência só: o waiver de linha continua valendo.
+    let v = scan(&r);
+    assert_eq!(achado(&v), (true, 1), "{v}");
+    assert_eq!(do_grupo(&v), 0, "{v}");
+
+    r.escrever(
+        "a.txt",
+        format!("um\n{}\n{}\n", caminho("fulano"), caminho("beltrano")),
+    );
+    let v = scan(&r);
+    assert_eq!(achado(&v), (false, 2), "{v}");
+    assert_eq!(do_grupo(&v), 1, "{v}");
+}

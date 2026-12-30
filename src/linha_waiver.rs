@@ -61,6 +61,45 @@ impl LinhasConferidas {
     }
 }
 
+/// Uma observação por waiver de linha válido que não aceita nada porque, no arquivo dele, os achados da
+/// regra viraram um só, com várias ocorrências.
+pub fn observacoes_de_grupo(
+    resultados: &[ResultadoValidador],
+    cfg: &ConfigProjeto,
+    hoje: NaiveDate,
+) -> Vec<Msg> {
+    let criticas = || resultados.iter().flat_map(|r| r.criticas.iter());
+    cfg.waivers
+        .iter()
+        .filter_map(|w| {
+            let AlcanceWaiver::Arquivo {
+                arquivo,
+                linha: Some(linha),
+                ..
+            } = &w.alcance
+            else {
+                return None;
+            };
+            if situacao_waiver(w, hoje) != SituacaoWaiver::Valido
+                || criticas().any(|c| waiver_casa(w, c))
+            {
+                return None;
+            }
+            let grupo = criticas().find(|c| {
+                c.regra == w.id
+                    && c.ajuste.ocorrencias > 1
+                    && c.local.arquivo.as_deref() == Some(arquivo.as_str())
+            })?;
+            Some(msg::waiver_line_group(
+                &w.id,
+                arquivo,
+                *linha,
+                grupo.ajuste.ocorrencias,
+            ))
+        })
+        .collect()
+}
+
 /// `(arquivo, linha, hash)` de um waiver preso ao conteúdo de uma linha.
 fn exigido(w: &Waiver) -> Option<(&str, u32, &str)> {
     match &w.alcance {

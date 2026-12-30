@@ -1645,3 +1645,33 @@ fn achado_que_nao_bloqueia_e_dito_no_resumo_e_no_json() {
     assert_eq!(a["reason_code"], serde_json::Value::Null);
     assert_eq!(a["blocking"], true);
 }
+
+#[test]
+fn ocorrencias_aparecem_no_texto_e_no_markdown_quando_mais_de_uma() {
+    let com = |n| {
+        let mut c = critica(
+            "personal-data.user-path",
+            Evidencia::mascarada("user-path"),
+            "docs/a.md",
+            3,
+        );
+        c.ajuste.ocorrencias = n;
+        let mut r = todos_ok();
+        r.retain(|x| x.id != "personal-data");
+        r.push(res("personal-data", EstadoValidador::ComCriticas, vec![c]));
+        montar(
+            r,
+            Perfil::Padrao,
+            Visibilidade::Privada,
+            ConfigProjeto::default(),
+            vec![],
+        )
+    };
+    for f in [Formato::Texto, Formato::Markdown] {
+        let s = renderizar(&com(250), f);
+        assert!(s.contains("occurrences: 250"), "{f:?}: {s}");
+        let s = renderizar(&com(1), f);
+        assert!(!s.contains("occurrences:"), "{f:?}: {s}");
+    }
+    assert_eq!(json_de(&com(250))["findings"][0]["occurrences"], 250);
+}
