@@ -272,6 +272,12 @@ pub enum MotivoAjuste {
     /// Regra da lista fechada em teste ou fixture: não bloqueia.
     #[serde(rename = "test_context")]
     ContextoDeTeste,
+    /// Caminho de unidade sem pasta de usuário: `info`.
+    #[serde(rename = "drive_path_without_user")]
+    CaminhoSemUsuario,
+    /// E-mail de serviço descartável em teste ou fixture: `info`.
+    #[serde(rename = "disposable_email_in_test")]
+    EmailDescartavelEmTeste,
 }
 
 /// O que o validador sabe a mais sobre um achado. O padrão não ajusta nada.

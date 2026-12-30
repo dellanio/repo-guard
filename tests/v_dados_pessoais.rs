@@ -8,7 +8,7 @@ use repoguard::conectores::{DadosPessoais, todos};
 use repoguard::config::{ConfigProjeto, Denylist};
 use repoguard::escopo::montar_escopo;
 use repoguard::i18n::Idioma;
-use repoguard::modelo::{Critica, Grupo, Perfil, Visibilidade};
+use repoguard::modelo::{Confianca, Critica, Grupo, Nivel, Perfil, Visibilidade};
 use repoguard::stack;
 use repoguard::validador::{Contexto, SaidaValidador, Validador};
 
@@ -510,4 +510,263 @@ fn utf16_com_bom_e_lido_na_arvore_e_no_historico() {
     let t = da_regra(&s, "personal-data.private-term");
     assert_eq!(t.len(), 1, "{:?}", s.criticas);
     assert_eq!(t[0].local.linha, Some(2));
+}
+
+/// Caminho de unidade sem pasta de usuário, montado em partes.
+fn caminho_drive(pasta: &str) -> String {
+    ["D:", "\\dados\\", pasta].concat()
+}
+fn caminho_unix(nome: &str) -> String {
+    ["/ho", "me/", nome, "/proj"].concat()
+}
+
+fn json_de<T: serde::Serialize>(v: T) -> String {
+    serde_json::to_value(v)
+        .unwrap()
+        .as_str()
+        .unwrap_or("")
+        .to_string()
+}
+
+/// (linha, ocorrências, nível ajustado, `reason_code`) dos caminhos de um arquivo, por linha.
+fn caminhos(s: &SaidaValidador, arquivo: &str) -> Vec<(Option<u32>, u32, Option<Nivel>, String)> {
+    let mut v: Vec<_> = da_regra(s, "personal-data.user-path")
+        .into_iter()
+        .filter(|c| c.local.arquivo.as_deref() == Some(arquivo))
+        .map(|c| {
+            let motivo = c.ajuste.motivo.map(json_de).unwrap_or_default();
+            (c.local.linha, c.ajuste.ocorrencias, c.ajuste.nivel, motivo)
+        })
+        .collect();
+    v.sort_by_key(|x| x.0);
+    v
+}
+
+const SEM_USUARIO: &str = "drive_path_without_user";
+
+fn so_com(arquivo: &str, texto: String) -> SaidaValidador {
+    let r = base();
+    r.escrever(arquivo, texto);
+    r.commit("arquivo");
+    rodar(&r)
+}
+
+#[test]
+fn caminho_de_unidade_sem_usuario_e_info_agrupado() {
+    let s = so_com(
+        "docs/a.md",
+        format!("x\n{}\n{}\n", caminho_drive("um"), caminho_drive("dois")),
+    );
+    assert_eq!(
+        caminhos(&s, "docs/a.md"),
+        vec![(Some(2), 2, Some(Nivel::Info), SEM_USUARIO.to_string())]
+    );
+    let c = da_regra(&s, "personal-data.user-path")[0];
+    assert_eq!(c.ajuste.confianca, Some(Confianca::Baixa));
+}
+
+#[test]
+fn caminho_com_usuario_fica_separado_e_como_antes() {
+    let s = so_com(
+        "docs/a.md",
+        format!(
+            "{}\n{}\n{}\n{}\n",
+            caminho_drive("um"),
+            caminho_win("fulano"),
+            caminho_drive("dois"),
+            caminho_unix("beltrano")
+        ),
+    );
+    assert_eq!(
+        caminhos(&s, "docs/a.md"),
+        vec![
+            (Some(1), 2, Some(Nivel::Info), SEM_USUARIO.to_string()),
+            (Some(2), 2, None, String::new()),
+        ]
+    );
+    let c = da_regra(&s, "personal-data.user-path");
+    assert_ne!(c[0].evidencia, c[1].evidencia, "o id não pode coincidir");
+}
+
+#[test]
+fn os_dois_tipos_na_mesma_linha_sao_dois_achados() {
+    let s = so_com(
+        "a.txt",
+        format!("{} {}\n", caminho_drive("um"), caminho_win("fulano")),
+    );
+    let mut v = caminhos(&s, "a.txt");
+    v.sort_by_key(|x| x.2.is_some());
+    assert_eq!(v.len(), 2, "{v:?}");
+    assert_eq!((v[0].2, v[1].2), (None, Some(Nivel::Info)));
+}
+
+#[test]
+fn pasta_de_usuario_no_fundo_do_caminho_continua_acusando() {
+    for (i, v) in [
+        ["D:", "\\bkp\\Users\\fulano\\x"].concat(),
+        ["D:", "\\bkp\\coisas velhas\\ho", "me\\fulano"].concat(),
+        ["D:", "\\Usuarios\\fulano"].concat(),
+        ["C:", "\\DOCUME~1\\FULANO"].concat(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let s = so_com("a.txt", v);
+        assert_eq!(
+            caminhos(&s, "a.txt"),
+            vec![(Some(1), 1, None, String::new())],
+            "caso {i}"
+        );
+    }
+    // Pasta de usuário seguida de nome genérico não traz nome de ninguém.
+    let s = so_com("a.txt", ["D:", "\\bkp\\Users\\Public\\x"].concat());
+    assert_eq!(caminhos(&s, "a.txt")[0].2, Some(Nivel::Info));
+}
+
+#[test]
+fn duzentas_e_cinquenta_ocorrencias_viram_um_achado() {
+    let texto: String = (0..250)
+        .map(|i| format!("{}\n", caminho_win(&format!("u{i}"))))
+        .collect();
+    let s = so_com("a.txt", texto);
+    assert_eq!(
+        caminhos(&s, "a.txt"),
+        vec![(Some(1), 250, None, String::new())]
+    );
+    assert!(
+        s.conferir_a_mao
+            .iter()
+            .all(|c| c.motivo.chave() != "personal-data.too_many_findings")
+    );
+}
+
+#[test]
+fn caminho_no_historico_e_agrupado_sem_perder_nomes() {
+    let r = base();
+    // Os dois primeiros segmentos são iguais; só o nome no fundo muda.
+    let fundo = |n: &str| ["D:", "\\bkp\\Users\\", n].concat();
+    r.escrever(
+        "antigo.txt",
+        format!("{}\n{}\n", fundo("ana"), fundo("bia")),
+    );
+    r.commit("antigo");
+    r.remover("antigo.txt");
+    r.commit("remove");
+    let s = rodar(&r);
+    let c = da_regra(&s, "personal-data.user-path");
+    assert_eq!(c.len(), 1, "{:?}", s.criticas);
+    assert_eq!(c[0].local.grupo, Grupo::Historico);
+    assert_eq!(c[0].ajuste.ocorrencias, 2);
+}
+
+#[test]
+fn info_nunca_ocupa_a_vaga_do_caminho_com_usuario() {
+    let r = base();
+    for i in 0..201 {
+        r.escrever(&format!("a{i:03}.txt"), caminho_drive("um"));
+    }
+    r.escrever("z.txt", caminho_win("fulano"));
+    r.commit("muitos");
+    let s = rodar(&r);
+    assert_eq!(
+        caminhos(&s, "z.txt"),
+        vec![(Some(1), 1, None, String::new())]
+    );
+    assert_eq!(da_regra(&s, "personal-data.user-path").len(), 201);
+    let m: Vec<_> = s
+        .conferir_a_mao
+        .iter()
+        .filter(|c| c.motivo.chave() == "personal-data.too_many_findings")
+        .collect();
+    assert_eq!(m.len(), 1);
+    let texto = m[0].motivo.clone();
+    let t = repoguard::i18n::t(Idioma::En, &texto);
+    assert!(t.starts_with("1 more") && t.contains("202 in total"), "{t}");
+}
+
+#[test]
+fn total_conta_todas_as_ocorrencias_acima_do_teto() {
+    let r = base();
+    for i in 0..201 {
+        let texto = [caminho_drive("um"), caminho_drive("dois")].join("\n");
+        r.escrever(&format!("a{i:03}.txt"), texto);
+    }
+    r.commit("muitos");
+    let s = rodar(&r);
+    assert_eq!(da_regra(&s, "personal-data.user-path").len(), 200);
+    let m: Vec<_> = s
+        .conferir_a_mao
+        .iter()
+        .filter(|c| c.motivo.chave() == "personal-data.too_many_findings")
+        .collect();
+    assert_eq!(m.len(), 1);
+    let t = repoguard::i18n::t(Idioma::En, &m[0].motivo);
+    assert!(t.starts_with("2 more") && t.contains("402 in total"), "{t}");
+}
+
+fn descartaveis() -> Vec<String> {
+    ["mailinator.com", "yopmail.com", "guerrillamail.com"]
+        .iter()
+        .map(|d| ["alguem", "@", d].concat())
+        .collect()
+}
+
+#[test]
+fn email_descartavel_em_teste_e_info() {
+    let s = so_com("tests/bloqueio.py", descartaveis().join("\n"));
+    let c = da_regra(&s, "personal-data.real-data-in-fixture");
+    assert_eq!(c.len(), 3, "{:?}", s.criticas);
+    for c in c {
+        assert_eq!(c.ajuste.nivel, Some(Nivel::Info));
+        assert_eq!(c.ajuste.confianca, Some(Confianca::Baixa));
+        assert_eq!(
+            c.ajuste.motivo.map(json_de).as_deref(),
+            Some("disposable_email_in_test")
+        );
+    }
+}
+
+#[test]
+fn email_comum_e_cpf_em_teste_continuam_altos() {
+    let comum = ["alguem", "@gmail", ".com"].concat();
+    let parecidos = [
+        ["a", "@sub.mailinator", ".com"].concat(),
+        ["a", "@xmailinator", ".com"].concat(),
+        ["a", "@mailinator", ".com.br"].concat(),
+    ];
+    // O descartável vem antes, na mesma linha: não pode absorver o outro.
+    let texto = format!(
+        "{} {comum}\n{}\n{}\n",
+        descartaveis()[0],
+        cpf_a(),
+        parecidos.join("\n")
+    );
+    let s = so_com("tests/bloqueio.py", texto);
+    let c = da_regra(&s, "personal-data.real-data-in-fixture");
+    let altos: Vec<_> = c.iter().filter(|c| c.ajuste.nivel.is_none()).collect();
+    assert_eq!(c.len(), 6, "{:?}", s.criticas);
+    assert_eq!(altos.len(), 5, "{:?}", s.criticas);
+}
+
+#[test]
+fn email_descartavel_nunca_ocupa_a_vaga_de_dado_real() {
+    let mut texto: String = (0..201)
+        .map(|i| format!("{}\n", ["u", &i.to_string(), "@yopmail", ".com"].concat()))
+        .collect();
+    texto.push_str(&cpf_a());
+    let s = so_com("tests/lista.txt", texto);
+    assert!(
+        da_regra(&s, "personal-data.real-data-in-fixture")
+            .iter()
+            .any(|c| c.ajuste.nivel.is_none())
+    );
+}
+
+#[test]
+fn email_descartavel_fora_de_teste_fica_como_antes() {
+    let s = so_com("src/app.py", descartaveis()[0].clone());
+    let c = da_regra(&s, "personal-data.email");
+    assert_eq!(c.len(), 1, "{:?}", s.criticas);
+    assert_eq!(c[0].ajuste.nivel, None);
+    assert_eq!(c[0].ajuste.motivo, None);
 }

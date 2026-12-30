@@ -457,3 +457,22 @@ fn atalhos_do_emulador_android_nao_acusam() {
         acusa(&format!("host {v}"), IP);
     }
 }
+
+#[test]
+fn conta_de_servico_do_firebase_nao_acusa() {
+    let exato = ["securetoken", "@system.gserviceaccount", ".com"].concat();
+    ignora(&format!("iss: {exato}"));
+    ignora(&exato.to_uppercase());
+    ignora(&format!("https://x.test/x509/{exato}"));
+    for outro in [
+        ["outro", "@system.gserviceaccount", ".com"].concat(),
+        ["minha-conta", "@meu-projeto.iam.gserviceaccount", ".com"].concat(),
+        format!("x{exato}"),
+        format!("joao.{exato}"),
+        format!("{exato}.br"),
+        format!("{exato}x"),
+        ["securetoken", "@sub.system.gserviceaccount", ".com"].concat(),
+    ] {
+        acusa(&format!("conta {outro}"), EMAIL);
+    }
+}

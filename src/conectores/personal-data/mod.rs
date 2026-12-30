@@ -11,17 +11,18 @@ use crate::denylist::{DenylistCompilada, compilar, sem_cr};
 use crate::escopo::{Escopo, EstadoHistorico};
 use crate::i18n::{Msg, msg};
 use crate::modelo::{
-    Cobertura, ConferirAMao, Critica, Evidencia, Grupo, ItemFora, Local, NaoVerificado, Texto,
-    Visibilidade,
+    Ajuste, Cobertura, ConferirAMao, Confianca, Critica, Evidencia, Grupo, ItemFora, Local,
+    MotivoAjuste, NaoVerificado, Nivel, Texto, Visibilidade,
 };
 use crate::texto_utf16::para_utf8;
 use crate::validador::{Contexto, SaidaValidador, Validador};
 use crate::validador::{lacunas_de_historico, requisitos_com};
 use detectores::{
-    Achado, detectar_binario, detectar_linha_em, eh_binario, eh_fixture, eh_lockfile, tipo_da_regra,
+    Achado, detectar_binario, detectar_linha_em, eh_binario, eh_fixture, eh_lockfile,
+    email_descartavel, tipo_da_regra,
 };
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::ControlFlow;
 
 const ID: &str = "personal-data";
@@ -49,20 +50,36 @@ struct Origem {
 #[derive(Default)]
 struct Acumulador {
     criticas: Vec<Critica>,
-    por_regra: BTreeMap<String, usize>,
+    /// Listadas por (regra, rebaixada): o que é `info` não ocupa a vaga do que não é.
+    por_regra: BTreeMap<(String, bool), usize>,
     excedente: BTreeMap<String, u64>,
     /// (regra, SHA-256 do valor) já vistos na árvore.
     da_arvore: HashSet<(String, [u8; 32])>,
     /// (regra, SHA-256 do valor) já vistos no histórico, nas mensagens e nas notas.
     do_historico: HashSet<(String, [u8; 32])>,
-    /// (regra, arquivo, linha) já vistos na árvore.
-    linhas_da_arvore: HashSet<(String, String, Option<u32>)>,
+    /// (regra, arquivo, linha, rebaixada) já vistos na árvore.
+    linhas_da_arvore: HashSet<(String, String, Option<u32>, bool)>,
+    /// Caminhos agrupados por arquivo: (grupo, arquivo, commit da nota, sem usuário) e o índice em
+    /// `criticas`, ou `None` se o grupo ficou acima do teto.
+    caminhos: HashMap<(Grupo, String, Option<String>, bool), Option<usize>>,
     itens_varridos: u64,
     fora: Vec<ItemFora>,
 }
 
 fn hash(b: &[u8]) -> [u8; 32] {
     Sha256::digest(b).into()
+}
+
+/// Motivo para um achado sair como `info`, com confiança baixa. A máscara própria dá a ele um `id`
+/// diferente do achado comum da mesma linha.
+fn rebaixamento(a: &Achado, valor: &[u8], fixture: bool) -> Option<(MotivoAjuste, &'static str)> {
+    if a.sem_usuario {
+        Some((MotivoAjuste::CaminhoSemUsuario, "drive-path"))
+    } else if fixture && tipo_da_regra(a.regra) == "email" && email_descartavel(valor) {
+        Some((MotivoAjuste::EmailDescartavelEmTeste, "disposable-email"))
+    } else {
+        None
+    }
 }
 
 fn regra_final(a: &Achado, fixture: bool) -> &'static str {
@@ -79,11 +96,21 @@ fn regra_final(a: &Achado, fixture: bool) -> &'static str {
 }
 
 impl Acumulador {
-    fn registrar(&mut self, regra: &str, tipo: &str, local: Local) {
-        let n = self.por_regra.entry(regra.to_string()).or_default();
+    /// Devolve o índice em `criticas`, ou `None` se a regra já está no teto.
+    fn registrar(
+        &mut self,
+        regra: &str,
+        tipo: &str,
+        local: Local,
+        motivo: Option<MotivoAjuste>,
+    ) -> Option<usize> {
+        let n = self
+            .por_regra
+            .entry((regra.to_string(), motivo.is_some()))
+            .or_default();
         if *n >= LIMITE_POR_REGRA {
             *self.excedente.entry(regra.to_string()).or_default() += 1;
-            return;
+            return None;
         }
         *n += 1;
         self.criticas.push(Critica {
@@ -92,8 +119,14 @@ impl Acumulador {
             local,
             evidencia: Evidencia::mascarada(tipo),
             ferramenta: "repo-guard".to_string(),
-            ajuste: Default::default(),
+            ajuste: motivo.map_or_else(Ajuste::default, |m| Ajuste {
+                nivel: Some(Nivel::Info),
+                confianca: Some(Confianca::Baixa),
+                motivo: Some(m),
+                ..Ajuste::default()
+            }),
         });
+        Some(self.criticas.len() - 1)
     }
 
     /// Varre um texto linha a linha. `na_arvore` escolhe a regra de deduplicação.
@@ -125,14 +158,27 @@ impl Acumulador {
             return;
         }
         let regra = regra_final(a, origem.fixture);
+        let rebaixado = rebaixamento(a, valor, origem.fixture);
+        // Caminhos de um arquivo viram um achado só, com o total; o resto é um por linha.
+        let grupo = (regra == REGRA_CAMINHO)
+            .then(|| origem.arquivo.clone())
+            .flatten()
+            .map(|arquivo| {
+                let commit = origem
+                    .commit
+                    .clone()
+                    .filter(|_| origem.grupo == Grupo::Notes);
+                (origem.grupo, arquivo, commit, a.sem_usuario)
+            });
         if na_arvore {
             let chave = (
                 regra.to_string(),
                 origem.arquivo.clone().unwrap_or_default(),
                 linha,
+                rebaixado.is_some(),
             );
             self.da_arvore.insert((regra.to_string(), hash(valor)));
-            if !self.linhas_da_arvore.insert(chave) {
+            if grupo.is_none() && !self.linhas_da_arvore.insert(chave) {
                 return;
             }
         } else {
@@ -141,16 +187,27 @@ impl Acumulador {
                 return;
             }
         }
-        self.registrar(
+        if let Some(g) = grupo.as_ref().and_then(|g| self.caminhos.get(g)) {
+            match *g {
+                Some(i) => self.criticas[i].ajuste.ocorrencias += 1,
+                None => *self.excedente.entry(regra.to_string()).or_default() += 1,
+            }
+            return;
+        }
+        let indice = self.registrar(
             regra,
-            tipo_da_regra(a.regra),
+            rebaixado.map_or_else(|| tipo_da_regra(a.regra), |(_, tipo)| tipo),
             Local {
                 grupo: origem.grupo,
                 arquivo: origem.arquivo.clone(),
                 linha,
                 commit: origem.commit.clone(),
             },
+            rebaixado.map(|(motivo, _)| motivo),
         );
+        if let Some(g) = grupo {
+            self.caminhos.insert(g, indice);
+        }
     }
 
     /// Conteúdo de arquivo ou blob: UTF-16 com BOM é convertido; binário só procura caminho de usuário e
@@ -365,10 +422,17 @@ impl Validador for DadosPessoais {
         varrer_historico(&ctx.escopo, denylist, &mut acc, &mut saida);
 
         for (regra, n) in &acc.excedente {
+            // Em ocorrências, dos dois lados: um achado agrupado vale todas as suas.
+            let listadas: u64 = acc
+                .criticas
+                .iter()
+                .filter(|c| &c.regra == regra)
+                .map(|c| u64::from(c.ajuste.ocorrencias))
+                .sum();
             saida.conferir_a_mao.push(ConferirAMao {
                 validador: ID.to_string(),
                 o_que: Texto::literal(regra.clone()),
-                motivo: msg::personal_data_too_many_findings(*n, LIMITE_POR_REGRA as u64 + *n),
+                motivo: msg::personal_data_too_many_findings(*n, listadas + *n),
                 arquivo: None,
                 linha: None,
             });

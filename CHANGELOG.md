@@ -15,6 +15,7 @@ now passes: see "Changed".
   `documentation`, `evidence`, `example`, `generated`, `third_party` or `infrastructure`, from the path
   alone), `confidence`, `reason_code`, `occurrences`, `blocking` and `needs_review`. `schema_version` stays 3.
 - A rule in `conector.yml` may declare `confidence: high|medium|low` (`medium` when absent).
+- The text and Markdown reports show `occurrences` when a finding groups more than one.
 
 ### Changed
 
@@ -23,6 +24,20 @@ now passes: see "Changed".
   or `can_publish`, with or without `--fail-on`. The report says so. Code anywhere else is treated as
   before, and so are secrets, dependencies and personal data everywhere.
 - A waiver with `line` no longer accepts a finding that groups more than one occurrence.
+- `personal-data.user-path` is now one finding per file (with the first line and the total in `occurrences`)
+  instead of one per line, in two separate groups: paths with a user folder, `low` as before, and drive paths
+  without one (such as `D:\data\reports`), now `info` with low confidence and `reason_code:
+  drive_path_without_user`. The limit of 200 listed findings applies to each group separately.
+- **Finding ids and waivers for `personal-data.user-path`:** the findings for the second and following lines of
+  a file no longer exist, and drive paths without a user have a new `id` (evidence `[REDACTED:drive-path]`). A
+  waiver for a file, folder or repository works as before. A waiver with `line` still works when the file has a
+  single occurrence in its group, on that line; if the group has more than one, or the line is not the first,
+  it accepts nothing: replace it with a waiver for the file. The report says so when the group is the reason.
+- In test or fixture code, an e-mail of a known disposable service is `info` with low confidence
+  (`reason_code: disposable_email_in_test`, evidence `[REDACTED:disposable-email]`, new `id`). Other e-mails
+  and personal documents there are `high` as before.
+- `securetoken@system.gserviceaccount.com`, the public account that signs Firebase tokens, is no longer
+  reported by `personal-data` or `authors`. Only this exact address.
 
 ## [1.1.3] - 2026-12-29
 
