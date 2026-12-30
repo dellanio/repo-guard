@@ -304,6 +304,18 @@ keep their level and type and stay listed, but are not `blocking`: they do not m
 `unsafe`, do not change `can_publish` or the exit code (also with `--fail-on`), and the report says why.
 Secrets, dependencies and personal data are never on the list.
 
+### Constant proof
+
+The SQL injection and XSS rules of `patterns` look only at text. For JavaScript and TypeScript files with such
+a finding, repo-guard runs Opengrep with an internal rule that marks two shapes: a template whose every
+interpolation is a literal or `name ? 'literal' : 'literal'`, passed to a database method, and a statement
+that assigns a fixed literal to `innerHTML`. Variables are not followed, `const` included: a destructuring that
+shadows the name would pass as constant. Each marked span is erased (by byte offset, keeping line breaks) in a
+temporary copy and Safe Anything scans it again. Only the finding (file, line, rule) that disappeared becomes
+`info` with low confidence, because the tool reports one finding per rule and line. No finding is added, the
+repository is not changed, and without Opengrep, or on any error, timeout or incomplete second scan, every
+finding stays as it was.
+
 ### Coverage
 
 Apart from the verdict, the report says whether the scan was complete. `coverage_status` is `partial` when a
@@ -433,7 +445,8 @@ Besides the rule waiver, four kinds cover what would otherwise stay unverified o
 - **A line is tied to its content.** `repoguard waiver add --line` records `line_hash`, and the waiver applies
   only while that line is the same (in the file, or in that commit's version for a finding in history). If it
   changed or cannot be read, the waiver does not apply and the report says so. A waiver with `line` does not
-  accept a finding that groups more than one occurrence.
+  accept a finding that groups more than one occurrence (`personal-data.user-path` groups by file), and the
+  report says why.
 - **Maximum 90 days.** An expiry more than 90 days after the scan date makes the waiver invalid.
 - **Always visible.** Every active waiver is listed at the top of the report, right under the summary.
 - **Expired or incomplete waivers do not apply.** The finding returns and an additional finding records the

@@ -19,6 +19,14 @@ environment variable references, now passes: see "Changed".
   review (`reason_code` `history_file_in_tree` or `history_file_removed`, `needs_review` true, and a `note`
   in the report). Its level and what it blocks do not change.
 - A rule in `conector.yml` may declare `confidence: high|medium|low` (`medium` when absent).
+- Constant proof in JavaScript and TypeScript. When Opengrep is installed, a `patterns.code.sql-injection`
+  finding becomes `info` with low confidence (`reason_code: sql_constant_interpolation`) if every
+  interpolation of the template is a literal or a ternary between literals, written right there, and the
+  template is passed to a database method (`query`, `prepare`, `execute`, `exec`, `all`, `get`, `run`,
+  `raw`, `each`, `$queryRawUnsafe`, `$executeRawUnsafe`). A `patterns.code.xss-*` finding does the same
+  (`reason_code: html_constant_literal`) when `innerHTML` receives a fixed literal. A variable, `const`
+  included, is never proven, and anything that fails keeps the finding as before.
+- The text and Markdown reports show `occurrences` when a finding groups more than one.
 
 ### Changed
 
@@ -36,6 +44,20 @@ environment variable references, now passes: see "Changed".
   folders (`forbidden-files.agent-trace`) are a warning in every profile and no longer change the exit code.
   Public repositories, scans where visibility was not provided, and secrets inside those folders are treated
   as before.
+- `personal-data.user-path` is now one finding per file (with the first line and the total in `occurrences`)
+  instead of one per line, in two separate groups: paths with a user folder, `low` as before, and drive paths
+  without one (such as `D:\data\reports`), now `info` with low confidence and `reason_code:
+  drive_path_without_user`. The limit of 200 listed findings applies to each group separately.
+- **Finding ids and waivers for `personal-data.user-path`:** the findings for the second and following lines of
+  a file no longer exist, and drive paths without a user have a new `id` (evidence `[REDACTED:drive-path]`). A
+  waiver for a file, folder or repository works as before. A waiver with `line` still works when the file has a
+  single occurrence in its group, on that line; if the group has more than one, or the line is not the first,
+  it accepts nothing: replace it with a waiver for the file. The report says so when the group is the reason.
+- In test or fixture code, an e-mail of a known disposable service is `info` with low confidence
+  (`reason_code: disposable_email_in_test`, evidence `[REDACTED:disposable-email]`, new `id`). Other e-mails
+  and personal documents there are `high` as before.
+- `securetoken@system.gserviceaccount.com`, the public account that signs Firebase tokens, is no longer
+  reported by `personal-data` or `authors`. Only this exact address.
 
 ## [1.1.3] - 2026-12-29
 

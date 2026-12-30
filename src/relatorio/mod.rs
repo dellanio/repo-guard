@@ -643,6 +643,10 @@ pub(crate) fn nota_do_motivo(r: &Relatorio, c: &CriticaAvaliada) -> Option<Strin
         MotivoAjuste::HistoricoArquivoPresente => msg::report_finding_history_file_in_tree(),
         MotivoAjuste::HistoricoArquivoRemovido => msg::report_finding_history_file_removed(),
         MotivoAjuste::ReferenciaDeAmbiente => msg::report_finding_env_reference(),
+        MotivoAjuste::CaminhoSemUsuario => msg::report_finding_drive_path(),
+        MotivoAjuste::EmailDescartavelEmTeste => msg::report_finding_disposable_email(),
+        MotivoAjuste::InterpolacaoSqlConstante => msg::report_finding_sql_constant(),
+        MotivoAjuste::HtmlConstante => msg::report_finding_html_constant(),
     };
     Some(t(r.idioma, &m))
 }

@@ -30,9 +30,13 @@
 //! Além disso, o descarte exige que a stack do dono tenha sido detectada (`descartada_com_stacks`): sem
 //! ela o dono não roda, e o achado sairia de lugar nenhum.
 //!
+//! Prova de constante: ver `prova`. Ela só rebaixa achado de SQL Injection ou XSS, e só com o Opengrep.
+//!
 //! Fora disso (PHP com `CURLOPT_SSL_VERIFYPEER`, um `site.conf` com TLS antigo) o achado sai como
 //! `patterns.<regra>`: um problema que nenhum outro conector vai relatar nunca some calado. Regra cujo
 //! dono ainda é `planned` também continua saindo como `patterns.*`.
+
+pub mod prova;
 
 use crate::conectores::actions::workflow;
 use crate::conectores::declarativo::{DECLARATIVOS, ORCAMENTO, conjunto_de_arquivos};
@@ -534,13 +538,25 @@ pub fn varrer_ate(
         aux.path(),
         resta.min(TIMEOUT_FERRAMENTA),
     )?;
-    montar_com_stacks(
+    let mut saida = montar_com_stacks(
         rel,
         &m.origens,
         m.pasta.path(),
         base,
         Some((stacks, desligados)),
-    )
+    )?;
+    // Sem achado candidato, o Opengrep nem é conferido.
+    if prova::ha_candidato(&saida.criticas) {
+        let opengrep = prova::opengrep();
+        prova::provar(
+            &mut saida.criticas,
+            bin,
+            opengrep.as_deref(),
+            m.pasta.path(),
+            prazo,
+        );
+    }
+    Ok(saida)
 }
 
 /// Junta o relatório da ferramenta à cobertura de `base` (a da materialização):

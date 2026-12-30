@@ -297,7 +297,7 @@ Runs the manifest's Opengrep on a copy of the working tree, with rules written f
 
 #### `patterns`: risky patterns (Safe Anything 1.2.1)
 
-Runs the manifest's Safe Anything on a copy of the working tree. Each finding becomes `patterns.<Safe Anything rule>` (for example `patterns.code.eval`), and the evidence is Safe Anything's own message instead of a snippet of the file. A finding whose problem another connector owns (secrets, weak cryptography, TLS, GitHub Actions) is dropped only when that connector also examines the file, so nothing is reported twice and nothing is dropped from a file the owner never examines: TLS verification turned off in PHP or Rust, or an old TLS version in a `site.conf`, still comes out as `patterns.*`.
+Runs the manifest's Safe Anything on a copy of the working tree. Each finding becomes `patterns.<Safe Anything rule>` (for example `patterns.code.eval`), and the evidence is Safe Anything's own message instead of a snippet of the file. A finding whose problem another connector owns (secrets, weak cryptography, TLS, GitHub Actions) is dropped only when that connector also examines the file, so nothing is reported twice and nothing is dropped from a file the owner never examines: TLS verification turned off in PHP or Rust, or an old TLS version in a `site.conf`, still comes out as `patterns.*`. When Opengrep is installed, a SQL injection or XSS finding in JavaScript or TypeScript that comes only from constants written in place (literals and ternaries between literals in a query passed to a database method, or a fixed literal assigned to `innerHTML`) becomes `info`, with its `reason_code`; a variable, `const` included, is never proven ([design](docs/design.md#constant-proof)).
 
 | Rule | Severity | Objective |
 |---|:---:|---|
@@ -371,7 +371,13 @@ Reads the tree (tracked and untracked files), history, commit and tag messages a
 | `personal-data.email` | 🟡 | Personal e-mail addresses. |
 | `personal-data.phone` | 🟡 | Phone numbers. |
 | `personal-data.private-ip` | 🔵 | Private or Tailscale IP addresses that reveal your network layout. |
-| `personal-data.user-path` | 🔵 | User paths such as `C:\Users\name`. |
+| `personal-data.user-path` | 🔵 | User paths such as `C:\Users\name`. A drive path with no user folder is `info`. |
+
+Nothing below leaves the report; only the level and confidence change:
+
+- **Local paths are grouped by file:** one finding with the first line and `occurrences`, one group for paths with a user folder (`Users`, `home`, `Usuarios`, at any depth) and another for drive paths without one (`info`, low confidence, `reason_code: drive_path_without_user`). In history, `occurrences` counts the different paths not already reported.
+- **Disposable e-mails in test or fixture code** (`mailinator.com`, `yopmail.com`, `guerrillamail.com`, `10minutemail.com` and a few others, exact domain) are `info`, low confidence, `reason_code: disposable_email_in_test`. Outside tests they are ordinary e-mails.
+- **Public service accounts** (`support@github.com`, `action@github.com`, `securetoken@system.gserviceaccount.com`) are not reported, here or in `authors`. Only the exact address: other addresses of those domains are.
 
 #### `authors`: commit authors (no external tool)
 

@@ -10,6 +10,7 @@ mod comum;
 
 use comum::RepoTeste;
 use repoguard::catalogo::{self, NivelRegra};
+use repoguard::conectores::padroes::prova::{self, Coberta, TipoTrecho, Trecho, apagar, rebaixar};
 use repoguard::conectores::padroes::{
     AchadoSA, Padroes, RelatorioSA, ambiente_da_execucao, descartada, dono_cobre, dono_externo,
     executar_safe_anything, interpretar, montar, pulado_pelo_safe_anything, tem_byte_zero,
@@ -18,11 +19,12 @@ use repoguard::config::ConfigProjeto;
 use repoguard::escopo::Escopo;
 use repoguard::i18n::{Idioma, t};
 use repoguard::materializar::Origem;
-use repoguard::modelo::{Grupo, Local, Nivel, Perfil, Visibilidade};
+use repoguard::modelo::{Confianca, Critica, Evidencia, Grupo, Local, Nivel, Perfil, Visibilidade};
 use repoguard::validador::{
     self, Contexto, Estado, EstadoValidador, SaidaValidador, VALIDADORES_ESPERADOS, Validador,
     executar_todos,
 };
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -1183,4 +1185,357 @@ fn descarta_so_com_o_dono_ligado() {
         &st,
         &["android-build".to_string()]
     ));
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Prova de constante: apagamento e casamento (sempre)
+// ---------------------------------------------------------------------------------------------------
+
+/// O trecho de `de` até o fim de `ate` (a primeira ocorrência de cada um) em `texto`.
+fn trecho(texto: &str, de: &str, ate: &str, tipo: TipoTrecho) -> Trecho {
+    let inicio = texto.find(de).unwrap();
+    let fim = inicio + texto[inicio..].find(ate).unwrap() + ate.len();
+    Trecho { inicio, fim, tipo }
+}
+
+fn apagado(texto: &str, trechos: &[Trecho]) -> (String, Vec<(u32, u32)>) {
+    let (novo, cobertas) = apagar(texto.as_bytes(), trechos).expect("trechos válidos");
+    (
+        String::from_utf8(novo).unwrap(),
+        cobertas.iter().map(|c| (c.de, c.ate)).collect(),
+    )
+}
+
+#[test]
+fn apaga_template_por_bytes_com_bom_acentos_emoji_e_crlf() {
+    let texto = "\u{feff}// ção 🎉\r\nq(`SELECT é🎉\r\n${'ã'}`, á);\r\n";
+    let t = trecho(texto, "`", "'ã'}`", TipoTrecho::Sql);
+    let (novo, linhas) = apagado(texto, &[t]);
+    assert_eq!(novo, "\u{feff}// ção 🎉\r\nq(``\n, á);\r\n");
+    assert_eq!(linhas, vec![(2, 3)]);
+}
+
+#[test]
+fn apaga_varios_trechos_e_o_do_fim_do_arquivo() {
+    let texto = "q(`a ${'x'}`);\nq(`b ${'y'}`)";
+    let primeiro = trecho(texto, "`a", "}`", TipoTrecho::Sql);
+    let inicio = texto.find("`b").unwrap();
+    let fim_do_arquivo = Trecho {
+        inicio,
+        fim: texto.len() - 1,
+        tipo: TipoTrecho::Sql,
+    };
+    let (novo, linhas) = apagado(texto, &[fim_do_arquivo, primeiro, primeiro]);
+    assert_eq!(novo, "q(``);\nq(``)");
+    assert_eq!(linhas, vec![(1, 1), (2, 2)]);
+
+    let texto = "el.innerHTML = `\n<ul>+</ul>`";
+    let html = trecho(texto, "el", "</ul>`", TipoTrecho::Html);
+    assert_eq!(html.fim, texto.len());
+    assert_eq!(apagado(texto, &[html]), ("0\n".to_string(), vec![(1, 2)]));
+}
+
+#[test]
+fn trecho_que_nao_bate_com_o_arquivo_descarta_o_arquivo() {
+    let texto = "q(`é`);";
+    let t = |inicio, fim| Trecho {
+        inicio,
+        fim,
+        tipo: TipoTrecho::Sql,
+    };
+    // Fora do arquivo, no meio de um caractere, sem crases, vazio, invertido e sobreposto.
+    for ruim in [
+        vec![t(2, 100)],
+        vec![t(2, 4)],
+        vec![t(0, 6)],
+        vec![t(2, 2)],
+        vec![t(6, 2)],
+        vec![t(2, 6), t(3, 6)],
+    ] {
+        assert!(apagar(texto.as_bytes(), &ruim).is_none(), "{ruim:?}");
+    }
+    assert!(apagar(texto.as_bytes(), &[t(2, 6)]).is_some());
+    assert!(apagar(b"q(`a`); \xff", &[t(2, 5)]).is_none());
+}
+
+#[test]
+fn inner_html_no_meio_de_uma_expressao_nao_e_apagado() {
+    for (texto, apaga) in [
+        ("el.innerHTML = 'a';", true),
+        ("if (x) el.innerHTML = 'a'\n", true),
+        ("on(() => el.innerHTML = 'a')", true),
+        ("{ el.innerHTML = 'a' } // c", true),
+        ("y = el.innerHTML = 'a';", false),
+        ("z(el.innerHTML = 'a') + u", false),
+        ("el.innerHTML = 'a' , u", false),
+        ("u || el.innerHTML = 'a';", false),
+    ] {
+        let t = trecho(texto, "el.", "'a'", TipoTrecho::Html);
+        let (_, linhas) = apagado(texto, &[t]);
+        assert_eq!(!linhas.is_empty(), apaga, "{texto}");
+    }
+}
+
+#[test]
+fn rebaixa_so_o_que_sumiu_numa_linha_coberta_do_mesmo_tipo() {
+    let critica = |regra: &str, arquivo: &str, linha: u32| Critica {
+        regra: regra.to_string(),
+        nivel_origem: Some(Nivel::Alto),
+        local: Local {
+            linha: Some(linha),
+            ..origem(arquivo).local
+        },
+        evidencia: Evidencia::texto("x".to_string()),
+        ferramenta: "safe-anything".to_string(),
+        ajuste: Default::default(),
+    };
+    const SQL: &str = "patterns.code.sql-injection";
+    const XSS: &str = "patterns.code.xss-inner-html";
+    let mut criticas = vec![
+        critica(SQL, "a.ts", 2),
+        critica(SQL, "a.ts", 3),
+        critica(SQL, "a.ts", 9),
+        critica(XSS, "a.ts", 2),
+        critica(SQL, "b.ts", 2),
+        critica("patterns.code.eval", "a.ts", 2),
+    ];
+    let cobertas = HashMap::from([(
+        "a.ts".to_string(),
+        vec![Coberta {
+            de: 2,
+            ate: 3,
+            tipo: TipoTrecho::Sql,
+        }],
+    )]);
+    let restantes = HashSet::from([("a.ts".to_string(), SQL.to_string(), 3)]);
+    rebaixar(&mut criticas, &cobertas, &restantes);
+    let niveis: Vec<Option<Nivel>> = criticas.iter().map(|c| c.ajuste.nivel).collect();
+    assert_eq!(niveis, [Some(Nivel::Info), None, None, None, None, None]);
+    assert_eq!(criticas[0].ajuste.confianca, Some(Confianca::Baixa));
+    assert_eq!(
+        serde_json::to_value(criticas[0].ajuste.motivo).unwrap(),
+        "sql_constant_interpolation"
+    );
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Prova de constante com as ferramentas de verdade (REPOGUARD_TEST_TOOLS=1)
+// ---------------------------------------------------------------------------------------------------
+
+const SQL_PROVADO: &[(&str, &str)] = &[
+    (
+        "ternario",
+        "export function f(d) { db.query(`SELECT * FROM t ORDER BY n ${d ? 'DESC' : 'ASC'}`); }",
+    ),
+    (
+        "literal",
+        "export function f() { db.prepare(`SELECT * FROM t ORDER BY ${'n'}`).all(); }",
+    ),
+    (
+        "multilinha",
+        "export function f(a, b) {\n  db.all(`SELECT * FROM t WHERE x = 'é🎉' ORDER BY ${a ? 'x' : 'y'}\n    ${b ? \"DESC\" : \"ASC\"}`);\n}",
+    ),
+];
+
+const SQL_NAO_PROVADO: &[(&str, &str)] = &[
+    (
+        "mesma_linha",
+        "export function f(u, d) { db.query(`SELECT * FROM t ${d ? 'a' : 'b'}`); db.query(`SELECT * FROM t ${u}`); }",
+    ),
+    (
+        "concatenacao_na_linha",
+        "export function f(u) { db.query(`SELECT ${'a'} FROM t`); db.query('SELECT * FROM t WHERE id=' + u); }",
+    ),
+    (
+        "mais_u",
+        "export function f(u, d) { db.query(`SELECT * FROM t ORDER BY ${d ? 'a' : 'b'} LIMIT ` + u); }",
+    ),
+    (
+        "ramo_variavel",
+        "export function f(d, u) { db.query(`SELECT * FROM t ORDER BY ${d ? 'n' : u}`); }",
+    ),
+    (
+        "ternario_aninhado",
+        "export function f(a, b, u) { db.query(`SELECT * FROM t ORDER BY ${a ? (b ? 'x' : u) : 'y'}`); }",
+    ),
+    (
+        "parametro",
+        "export function f(u) { db.query(`SELECT * FROM t ORDER BY ${u}`); }",
+    ),
+    (
+        "const_",
+        "const C = 'n';\nexport function f() { db.query(`SELECT * FROM t ORDER BY ${C}`); }",
+    ),
+    (
+        "const_sombreada",
+        "const c = 'n';\nexport function f(req) { const { c } = req.query; db.query(`SELECT * FROM t ORDER BY ${c}`); }",
+    ),
+    (
+        "let_",
+        "export function f(u) { let c = 'n'; c = u; db.query(`SELECT * FROM t ORDER BY ${c}`); }",
+    ),
+    (
+        "sintaxe",
+        "export function f(u) { db.query(`SELECT * FROM t ORDER BY ${u ? 'a' : 'b'}`); }\nfunction ( { ] = ",
+    ),
+    (
+        "nosemgrep",
+        "// nosemgrep\nexport function f(u) { db.query(`SELECT * FROM t ORDER BY ${u}`); } // nosemgrep",
+    ),
+    (
+        "barra_dupla",
+        "export function f(u) { db.query(`SELECT * FROM t ${'a'} WHERE x = \\\\${u}`); }",
+    ),
+    (
+        "push",
+        "export function f(u, d) { const s = []; s.push(`SELECT * FROM t ${d ? 'a' : 'b'}`); db.query(s.join('') + u); }",
+    ),
+    (
+        "atribuido",
+        "export function f(u, d) { let s = `SELECT * FROM t ${d ? 'a' : 'b'}`; s += u; db.query(s); }",
+    ),
+];
+
+const HTML_PROVADO: &[(&str, &str)] = &[
+    (
+        "html_template",
+        "export function f(el) {\n  el.innerHTML = `\n<ul></ul>`;\n}",
+    ),
+    (
+        "html_mais_no_texto",
+        "export function f() { document.getElementById('x').innerHTML = '<b>a+b</b>'; }",
+    ),
+];
+
+const HTML_NAO_PROVADO: &[(&str, &str)] = &[
+    (
+        "html_variavel_na_linha",
+        "export function f(el, u) { el.innerHTML = '<b>+</b>'; el.innerHTML = u; }",
+    ),
+    (
+        "html_concatenado",
+        "export function f(el, u) { el.innerHTML = '<b>' + u + '</b>'; }",
+    ),
+    (
+        "html_interpolado",
+        "export function f(el, u) { el.innerHTML = `<b>${u}</b>`; }",
+    ),
+];
+
+/// Um arquivo `.js`, `.ts` e `.tsx` para cada caso.
+fn gravar_casos(dir: &Path, casos: &[&[(&str, &str)]]) -> Vec<String> {
+    let mut arquivos = Vec::new();
+    for (nome, codigo) in casos.iter().flat_map(|c| c.iter()) {
+        for ext in ["js", "ts", "tsx"] {
+            let rel = format!("src/{nome}.{ext}");
+            escrever(dir, &rel, format!("{codigo}\n"));
+            arquivos.push(rel);
+        }
+    }
+    arquivos
+}
+
+fn niveis_de<'a>(s: &'a SaidaValidador, prefixo: &str) -> BTreeMap<&'a str, Vec<Option<Nivel>>> {
+    let mut m: BTreeMap<&str, Vec<Option<Nivel>>> = BTreeMap::new();
+    for c in s.criticas.iter().filter(|c| c.regra.starts_with(prefixo)) {
+        m.entry(c.local.arquivo.as_deref().unwrap())
+            .or_default()
+            .push(c.ajuste.nivel);
+    }
+    m
+}
+
+#[test]
+fn prova_de_constante_com_as_ferramentas() {
+    if !com_ferramentas("prova_de_constante_com_as_ferramentas") {
+        return;
+    }
+    assert!(
+        prova::opengrep().is_some(),
+        "o Opengrep precisa estar instalado"
+    );
+    let d = tempfile::tempdir().unwrap();
+    let grupos = [
+        (SQL_PROVADO, "patterns.code.sql-injection", true),
+        (SQL_NAO_PROVADO, "patterns.code.sql-injection", false),
+        (HTML_PROVADO, "patterns.code.xss-", true),
+        (HTML_NAO_PROVADO, "patterns.code.xss-", false),
+    ];
+    let todos: Vec<&[(&str, &str)]> = grupos.iter().map(|g| g.0).collect();
+    let arquivos = gravar_casos(d.path(), &todos);
+    let originais: Vec<Vec<u8>> = arquivos
+        .iter()
+        .map(|a| std::fs::read(d.path().join(a)).unwrap())
+        .collect();
+    let s = Padroes
+        .executar(&contexto(&d, arquivos.clone()))
+        .expect("o Safe Anything precisa rodar");
+    let mut erros = Vec::new();
+    for (casos, regra, provado) in grupos {
+        let niveis = niveis_de(&s, regra);
+        let esperado = provado.then_some(Nivel::Info);
+        for (nome, _) in casos {
+            for ext in ["js", "ts", "tsx"] {
+                let rel = format!("src/{nome}.{ext}");
+                match niveis.get(rel.as_str()) {
+                    Some(v) if v.iter().all(|n| *n == esperado) => {}
+                    outro => erros.push(format!("{rel}: esperava {esperado:?}, veio {outro:?}")),
+                }
+            }
+        }
+    }
+    assert!(erros.is_empty(), "{erros:#?}");
+    assert!(s.nao_verificados.is_empty(), "{:?}", s.nao_verificados);
+    for (a, antes) in arquivos.iter().zip(originais) {
+        assert_eq!(std::fs::read(d.path().join(a)).unwrap(), antes, "{a}");
+    }
+}
+
+/// Sem o Opengrep, ou com um que falha, os achados ficam como o Safe Anything os deu.
+#[test]
+fn prova_que_falha_nao_muda_nada() {
+    if !com_ferramentas("prova_que_falha_nao_muda_nada") {
+        return;
+    }
+    let sa = repoguard::ferramentas::buscar("safe-anything")
+        .and_then(repoguard::ferramentas::localizar)
+        .unwrap();
+    let d = tempfile::tempdir().unwrap();
+    let arquivos = gravar_casos(d.path(), &[&SQL_PROVADO[..1]]);
+    let origens: Vec<Origem> = arquivos.iter().map(|a| origem(a)).collect();
+    let aux = tempfile::tempdir().unwrap();
+    let rel = executar_safe_anything(&sa, d.path(), aux.path(), Duration::from_secs(60)).unwrap();
+    let base = montar(rel, &origens, d.path(), SaidaValidador::default()).unwrap();
+    assert_eq!(base.criticas.len(), 3);
+    let longe = Instant::now() + Duration::from_secs(60);
+    let ausente = d.path().join("nao-existe");
+    for (opengrep, prazo) in [
+        (None, longe),
+        (Some(ausente.as_path()), longe),
+        // Um executável que não é o Opengrep: sai com erro.
+        (Some(sa.as_path()), longe),
+        (prova::opengrep().as_deref(), Instant::now()),
+    ] {
+        let mut criticas = base.criticas.clone();
+        prova::provar(&mut criticas, &sa, opengrep, d.path(), prazo);
+        assert_eq!(criticas, base.criticas, "{opengrep:?}");
+    }
+    // Segunda rodada que falha.
+    let mut criticas = base.criticas.clone();
+    prova::provar(
+        &mut criticas,
+        &ausente,
+        prova::opengrep().as_deref(),
+        d.path(),
+        longe,
+    );
+    assert_eq!(criticas, base.criticas);
+    prova::provar(
+        &mut criticas,
+        &sa,
+        prova::opengrep().as_deref(),
+        d.path(),
+        longe,
+    );
+    assert!(criticas.iter().all(|c| c.ajuste.nivel == Some(Nivel::Info)));
 }

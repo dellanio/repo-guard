@@ -284,6 +284,18 @@ pub enum MotivoAjuste {
     /// O valor acusado é só o nome de uma variável de ambiente: vira `info`.
     #[serde(rename = "env_reference")]
     ReferenciaDeAmbiente,
+    /// Toda interpolação do SQL é literal ou ternário entre literais, escritos ali.
+    #[serde(rename = "sql_constant_interpolation")]
+    InterpolacaoSqlConstante,
+    /// `innerHTML` recebe um literal fixo.
+    #[serde(rename = "html_constant_literal")]
+    HtmlConstante,
+    /// Caminho de unidade sem pasta de usuário: `info`.
+    #[serde(rename = "drive_path_without_user")]
+    CaminhoSemUsuario,
+    /// E-mail de serviço descartável em teste ou fixture: `info`.
+    #[serde(rename = "disposable_email_in_test")]
+    EmailDescartavelEmTeste,
 }
 
 /// O que o validador sabe a mais sobre um achado. O padrão não ajusta nada.

@@ -266,6 +266,15 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
                 tr(msg::report_finding_evidence()),
                 uma_linha(&c.critica.evidencia.em(r.idioma))
             );
+            if c.critica.ajuste.ocorrencias > 1 {
+                let _ = writeln!(
+                    o,
+                    "    {}",
+                    tr(msg::report_finding_occurrences(
+                        c.critica.ajuste.ocorrencias
+                    ))
+                );
+            }
             if !tx.por_que.is_empty() {
                 let _ = writeln!(o, "    {} {}", tr(msg::report_finding_why()), tx.por_que);
             }
