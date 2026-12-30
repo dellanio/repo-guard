@@ -102,6 +102,9 @@ pub(super) fn resumo(r: &Relatorio) -> String {
         tr(msg::report_label_administrative()),
         linha_administrativo(r)
     );
+    if let Some(l) = linha_sem_bloqueio(r) {
+        let _ = writeln!(o, "{} {l}", tr(msg::report_label_remark()));
+    }
     for obs in observacoes(r) {
         let _ = writeln!(o, "{} {}", tr(msg::report_label_remark()), tr(obs));
     }
@@ -251,6 +254,9 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
                 local_str(c)
             );
             let _ = writeln!(o, "    {}", tx.titulo);
+            if c.liberada_pelo_contexto {
+                let _ = writeln!(o, "    {}", tr(msg::report_finding_non_blocking()));
+            }
             let _ = writeln!(
                 o,
                 "    {} {}",

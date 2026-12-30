@@ -6,12 +6,13 @@ use crate::catalogo::{self, NivelRegra};
 use crate::conectores::cadeia::pacote::host_de;
 use crate::conectores::conteudo_github;
 use crate::config::{AlcanceWaiver, ConfigProjeto, Waiver};
+use crate::contexto::{ContextoArquivo, contexto_do_caminho};
 use crate::escopo::Ignorado;
 use crate::i18n::{Msg, msg};
 use crate::linha_waiver::LinhasConferidas;
 use crate::modelo::{
-    Categoria, Critica, Evidencia, Grupo, Local, NaoVerificado, Nivel, Perfil, Texto,
-    VALIDADOR_ESCOPO, Visibilidade,
+    Categoria, Confianca, Critica, Evidencia, Grupo, Local, MotivoAjuste, NaoVerificado, Nivel,
+    Perfil, Texto, VALIDADOR_ESCOPO, Visibilidade,
 };
 use crate::validador::{EstadoValidador, ResultadoValidador, esperado};
 use chrono::{Days, NaiveDate};
@@ -21,6 +22,24 @@ use sha2::{Digest, Sha256};
 const REGRA_AGENTE: &str = "forbidden-files.agent-trace";
 const REGRA_CVE: &str = "dependencies.cve";
 pub const PRAZO_MAXIMO_WAIVER_DIAS: u64 = 90;
+
+/// Lista fechada das regras que não bloqueiam em teste e fixture (`*` no fim vale o prefixo). Segredo,
+/// dependência e dado pessoal nunca entram.
+pub const REGRAS_SEM_BLOQUEIO_EM_TESTE: [&str; 3] = [
+    "patterns.code.sql-injection",
+    "patterns.code.xss-*",
+    "sast.weak-hash",
+];
+
+/// Se a regra está em `REGRAS_SEM_BLOQUEIO_EM_TESTE`.
+pub fn libera_em_teste(regra: &str) -> bool {
+    REGRAS_SEM_BLOQUEIO_EM_TESTE
+        .iter()
+        .any(|e| match e.strip_suffix('*') {
+            Some(prefixo) => regra.starts_with(prefixo),
+            None => regra == *e,
+        })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -47,6 +66,15 @@ pub struct CriticaAvaliada {
     pub categoria: Categoria,
     pub nivel: Nivel,
     pub estado: EstadoCritica,
+    pub contexto: ContextoArquivo,
+    pub confianca: Confianca,
+    pub motivo: Option<MotivoAjuste>,
+    /// Seria erro ou aviso, mas a regra está na lista fechada e o arquivo é de teste ou fixture.
+    pub liberada_pelo_contexto: bool,
+    /// Erro ativo que o contexto não liberou. Segue o perfil, não o `--fail-on`.
+    pub bloqueia: bool,
+    /// Confiança baixa em nível alto ou crítico.
+    pub revisao_humana: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -209,6 +237,12 @@ pub(crate) fn waiver_casa(w: &Waiver, c: &Critica) -> bool {
     }
     if (w.id == REGRA_CVE || w.pacote.is_some() || w.vulnerabilidade.is_some())
         && !dependencia_casa(w, c)
+    {
+        return false;
+    }
+    // Waiver de linha aceita uma ocorrência, nunca o grupo que começa nela.
+    if matches!(w.alcance, AlcanceWaiver::Arquivo { linha: Some(_), .. })
+        && c.ajuste.ocorrencias > 1
     {
         return false;
     }
@@ -397,6 +431,7 @@ fn critica_de_waiver(regra: &str, w: &Waiver) -> Critica {
         },
         evidencia,
         ferramenta: "repo-guard".to_string(),
+        ajuste: Default::default(),
     }
 }
 
@@ -433,11 +468,12 @@ struct Candidata {
     critica: Critica,
     categoria: Categoria,
     nivel: Nivel,
+    confianca: Confianca,
     so_publico: bool,
 }
 
 fn candidata(c: Critica) -> Candidata {
-    match catalogo::buscar(&c.regra) {
+    let mut cand = match catalogo::buscar(&c.regra) {
         Some(info) => {
             let nivel = match info.nivel {
                 NivelRegra::Fixo(n) => n,
@@ -446,6 +482,7 @@ fn candidata(c: Critica) -> Candidata {
             Candidata {
                 categoria: info.categoria,
                 nivel,
+                confianca: info.confianca,
                 so_publico: info.so_publico,
                 critica: c,
             }
@@ -455,11 +492,16 @@ fn candidata(c: Critica) -> Candidata {
             Candidata {
                 categoria: Categoria::Seguranca,
                 nivel: Nivel::Medio,
+                confianca: Confianca::Media,
                 so_publico: false,
                 critica: c,
             }
         }
-    }
+    };
+    let ajuste = &cand.critica.ajuste;
+    cand.nivel = ajuste.nivel.unwrap_or(cand.nivel);
+    cand.confianca = ajuste.confianca.unwrap_or(cand.confianca);
+    cand
 }
 
 pub fn avaliar(
@@ -579,8 +621,27 @@ pub fn avaliar_com_linhas(
         } else {
             EstadoCritica::Ativa(tipo)
         };
+        let contexto = cand
+            .critica
+            .local
+            .arquivo
+            .as_deref()
+            .map_or(ContextoArquivo::Producao, contexto_do_caminho);
+        let liberada_pelo_contexto = contexto.eh_teste_ou_fixture()
+            && libera_em_teste(&cand.critica.regra)
+            && matches!(estado, EstadoCritica::Ativa(Tipo::Erro | Tipo::Aviso));
         so_publico_de.push(cand.so_publico);
         avaliadas.push(CriticaAvaliada {
+            contexto,
+            confianca: cand.confianca,
+            motivo: cand
+                .critica
+                .ajuste
+                .motivo
+                .or(liberada_pelo_contexto.then_some(MotivoAjuste::ContextoDeTeste)),
+            liberada_pelo_contexto,
+            bloqueia: estado == EstadoCritica::Ativa(Tipo::Erro) && !liberada_pelo_contexto,
+            revisao_humana: cand.confianca == Confianca::Baixa && cand.nivel >= Nivel::Alto,
             id_estavel: id_estavel(&cand.critica),
             categoria: cand.categoria,
             nivel: cand.nivel,
@@ -641,9 +702,7 @@ pub fn avaliar_com_linhas(
     };
 
     // Resumo administrativo.
-    let ativa_erro = |c: &CriticaAvaliada, cat| {
-        c.categoria == cat && c.estado == EstadoCritica::Ativa(Tipo::Erro)
-    };
+    let ativa_erro = |c: &CriticaAvaliada, cat| c.categoria == cat && c.bloqueia;
     let administrativo_erros = avaliadas
         .iter()
         .filter(|c| ativa_erro(c, Categoria::Administrativa))
@@ -692,10 +751,11 @@ pub fn avaliar_com_linhas(
         Veredito::NaoVerificado
     } else if avaliadas.iter().any(|c| {
         c.categoria == Categoria::Seguranca
-            && matches!(
-                c.estado,
-                EstadoCritica::Ativa(Tipo::Aviso) | EstadoCritica::Aceita { .. }
-            )
+            && (c.liberada_pelo_contexto
+                || matches!(
+                    c.estado,
+                    EstadoCritica::Ativa(Tipo::Aviso) | EstadoCritica::Aceita { .. }
+                ))
     }) || nao_verificados_aceitos
         .iter()
         .any(|nv| categoria_do_nao_verificado(nv) == Categoria::Seguranca)
@@ -712,6 +772,7 @@ pub fn avaliar_com_linhas(
     } else {
         let impede = avaliadas.iter().zip(&so_publico_de).any(|(c, &sp)| {
             matches!(c.estado, EstadoCritica::Ativa(_))
+                && !c.liberada_pelo_contexto
                 && match c.categoria {
                     Categoria::Publicacao | Categoria::Administrativa => c.nivel >= Nivel::Medio,
                     Categoria::Seguranca => {
@@ -734,6 +795,7 @@ pub fn avaliar_com_linhas(
         Some(LimiteFalha::Nivel(n)) => {
             avaliadas.iter().any(|c| {
                 matches!(c.estado, EstadoCritica::Ativa(_))
+                    && !c.liberada_pelo_contexto
                     && match c.categoria {
                         Categoria::Seguranca | Categoria::Administrativa => true,
                         // Em privado a publicação é só aviso; em público conta como as demais.

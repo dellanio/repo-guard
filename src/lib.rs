@@ -4,6 +4,7 @@ pub mod area_temporaria;
 pub mod catalogo;
 pub mod conectores;
 pub mod config;
+pub mod contexto;
 pub mod denylist;
 pub mod diagnostico;
 pub mod escopo;

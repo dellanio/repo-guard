@@ -441,6 +441,7 @@ pub fn criticas_do_zizmor(
             local,
             evidencia: Evidencia::texto(evidencia),
             ferramenta: ZIZMOR.to_string(),
+            ajuste: Default::default(),
         });
     }
     if sem_origem > 0 {
@@ -487,6 +488,7 @@ pub fn resultado_do_actionlint(
                     local,
                     evidencia: Evidencia::texto(a.mensagem.clone()),
                     ferramenta: ACTIONLINT.to_string(),
+                    ajuste: Default::default(),
                 });
             }
             actionlint::Destino::ConferirAMao => conferir.push(ConferirAMao {

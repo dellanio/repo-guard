@@ -3,7 +3,7 @@
 
 use crate::conectores::gerado::{CHAVES_DE_TEXTO, REGRAS, TEXTOS_TRADUZIDOS};
 use crate::i18n::Idioma;
-use crate::modelo::{Categoria, Nivel};
+use crate::modelo::{Categoria, Confianca, Nivel};
 
 /// Nível de uma regra: fixo no catálogo, ou vindo do scanner de origem.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +21,7 @@ pub struct RegraInfo {
     pub dono: &'static str,
     pub categoria: Categoria,
     pub nivel: NivelRegra,
+    pub confianca: Confianca,
     /// `true` quando a regra só vale em repositório público (`pub` na tabela).
     pub so_publico: bool,
     pub titulo: &'static str,

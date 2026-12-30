@@ -42,6 +42,7 @@ fn critica(
         },
         evidencia: ev,
         ferramenta: "repo-guard".to_string(),
+        ajuste: Default::default(),
     }
 }
 

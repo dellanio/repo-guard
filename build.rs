@@ -24,7 +24,7 @@ mod manifesto;
 #[path = "src/i18n/esquema.rs"]
 mod esquema_i18n;
 
-use esquema::{Categoria, Declaracao, Estado, Nivel};
+use esquema::{Categoria, Confianca, Declaracao, Estado, Nivel};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -414,6 +414,14 @@ fn nivel(n: Nivel) -> &'static str {
     }
 }
 
+fn confianca(c: Confianca) -> &'static str {
+    match c {
+        Confianca::High => "crate::modelo::Confianca::Alta",
+        Confianca::Medium => "crate::modelo::Confianca::Media",
+        Confianca::Low => "crate::modelo::Confianca::Baixa",
+    }
+}
+
 /// Literal de string Rust: `{:?}` de `str` escapa aspas, barras e controles em sintaxe válida.
 fn lit(s: &str) -> String {
     format!("{s:?}")
@@ -439,12 +447,13 @@ fn gerar(
             let _ = writeln!(
                 s,
                 "    crate::catalogo::RegraInfo {{ id: {}, dono: {}, categoria: {}, nivel: {}, \
-                 so_publico: {}, titulo: {}, por_que: {}, como_corrigir: {}, como_verificar: {}, \
+                 confianca: {}, so_publico: {}, titulo: {}, por_que: {}, como_corrigir: {}, como_verificar: {}, \
                  fontes: {} }},",
                 lit(&r.id),
                 lit(&d.id),
                 categoria(r.categoria_em(d)),
                 nivel(r.nivel),
+                confianca(r.confianca),
                 r.so_publico,
                 lit(&r.titulo),
                 lit(&r.por_que),

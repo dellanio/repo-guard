@@ -300,6 +300,7 @@ impl Acumulador {
                 local: local.clone(),
                 evidencia: Evidencia::mascarada(tipo),
                 ferramenta: "repo-guard".to_string(),
+                ajuste: Default::default(),
             });
         }
     }

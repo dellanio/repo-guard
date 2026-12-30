@@ -225,6 +225,7 @@ impl Execucao<'_> {
             },
             evidencia,
             ferramenta: "repo-guard".to_string(),
+            ajuste: Default::default(),
         });
     }
 

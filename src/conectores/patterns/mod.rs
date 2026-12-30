@@ -611,6 +611,7 @@ pub fn montar_com_stacks(
             local,
             evidencia: Evidencia::texto(evidencia),
             ferramenta: FERRAMENTA.to_string(),
+            ajuste: Default::default(),
         });
     }
 

@@ -453,6 +453,7 @@ impl Validador for Conteudo {
                 },
                 evidencia: Evidencia::msg(evidencia),
                 ferramenta: ferramenta.to_string(),
+                ajuste: Default::default(),
             });
         }
 

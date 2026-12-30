@@ -73,6 +73,7 @@ impl Acumulador {
                 },
                 evidencia: Evidencia::texto(format!("{} ×{}", a.caractere, a.quantidade)),
                 ferramenta: "repo-guard".to_string(),
+                ajuste: Default::default(),
             });
         }
     }

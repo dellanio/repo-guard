@@ -94,6 +94,7 @@ impl Acumulador {
                 },
                 evidencia: Evidencia::texto(a.evidencia),
                 ferramenta: "repo-guard".to_string(),
+                ajuste: Default::default(),
             });
         }
     }

@@ -657,6 +657,7 @@ fn mapear_com(
             local,
             evidencia: Evidencia::mascarada(&format!("gitleaks:{regra}")),
             ferramenta: FERRAMENTA.to_string(),
+            ajuste: Default::default(),
         });
         if criticas.len() > maximo {
             break;

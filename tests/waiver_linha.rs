@@ -56,6 +56,7 @@ fn achado(linha: u32, commit: Option<&str>) -> Critica {
         },
         evidencia: Evidencia::texto("x"),
         ferramenta: "repo-guard".to_string(),
+        ajuste: Default::default(),
     }
 }
 

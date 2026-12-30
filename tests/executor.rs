@@ -80,6 +80,7 @@ fn critica_de(regra: &str) -> Critica {
         },
         evidencia: Evidencia::texto("e"),
         ferramenta: "falso".into(),
+        ajuste: Default::default(),
     }
 }
 
@@ -101,6 +102,7 @@ fn cve(pacote: &str, ids: &[&str]) -> Critica {
             ids,
         ),
         ferramenta: "osv-scanner".into(),
+        ajuste: Default::default(),
     }
 }
 

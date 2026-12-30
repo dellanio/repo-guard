@@ -1,10 +1,11 @@
 use chrono::{Days, NaiveDate};
 use repoguard::config::{AgentePermitido, AlcanceWaiver, ConfigProjeto, Waiver};
+use repoguard::contexto::ContextoArquivo;
 use repoguard::escopo::Ignorado;
 use repoguard::i18n::msg;
 use repoguard::modelo::{
-    Categoria, Cobertura, Critica, Evidencia, Grupo, Local, NaoVerificado, Nivel, Perfil, Texto,
-    Visibilidade,
+    Categoria, Cobertura, Confianca, Critica, Evidencia, Grupo, Local, MotivoAjuste, NaoVerificado,
+    Nivel, Perfil, Texto, Visibilidade,
 };
 use repoguard::politica::*;
 use repoguard::validador::{EstadoValidador, ResultadoValidador, VALIDADORES_ESPERADOS};
@@ -48,6 +49,7 @@ fn critica(regra: &str, origem: Option<Nivel>, grupo: Grupo, arquivo: Option<&st
         },
         evidencia: Evidencia::texto("x"),
         ferramenta: "repo-guard".to_string(),
+        ajuste: Default::default(),
     }
 }
 
@@ -934,6 +936,7 @@ fn cve(arquivo: &str, pacote: &str, ids: &[&str]) -> Critica {
             ids,
         ),
         ferramenta: "osv-scanner".to_string(),
+        ajuste: Default::default(),
     }
 }
 
@@ -1398,4 +1401,198 @@ fn resumo_nao_verificado_sempre_tem_lacuna_obrigatoria() {
             }
         }
     }
+}
+
+// ---- contexto: só a lista fechada deixa de bloquear em teste e fixture ----
+
+fn em(regra: &str, origem: Option<Nivel>, arquivo: &str) -> Critica {
+    critica(regra, origem, Grupo::Rastreado, Some(arquivo))
+}
+
+fn so(dono: &str, c: Critica, vis: Visibilidade, fail_on: Option<LimiteFalha>) -> Avaliacao {
+    avaliar(
+        &com_critica(dono, c),
+        Perfil::Producao,
+        vis,
+        &cfg(),
+        fail_on,
+        hoje(),
+    )
+}
+
+fn dono_de(regra: &str) -> &str {
+    regra.split('.').next().unwrap()
+}
+
+const DA_LISTA: [(&str, Option<Nivel>); 4] = [
+    ("patterns.code.sql-injection", Some(Nivel::Alto)),
+    ("patterns.code.xss-innerhtml", Some(Nivel::Medio)),
+    ("patterns.code.xss-innerhtml", Some(Nivel::Critico)),
+    ("sast.weak-hash", None),
+];
+
+#[test]
+fn regra_da_lista_em_teste_fica_visivel_e_nao_muda_o_codigo_de_saida() {
+    for (regra, origem) in DA_LISTA {
+        for arquivo in ["tests/a.py", "src/fixtures/a.py", "src/a.test.ts"] {
+            for vis in [Visibilidade::Privada, Visibilidade::Publica] {
+                for fail_on in [None, Some(LimiteFalha::Nivel(Nivel::Baixo))] {
+                    let a = so(dono_de(regra), em(regra, origem, arquivo), vis, fail_on);
+                    let c = &a.criticas[0];
+                    let caso = format!("{regra} {arquivo} {vis:?} {fail_on:?}");
+                    assert_eq!(c.estado, EstadoCritica::Ativa(Tipo::Erro), "{caso}");
+                    assert_eq!(c.nivel, origem.unwrap_or(Nivel::Medio), "{caso}");
+                    assert!(!c.bloqueia && c.liberada_pelo_contexto, "{caso}");
+                    assert_eq!(c.motivo, Some(MotivoAjuste::ContextoDeTeste), "{caso}");
+                    assert_eq!(a.veredito, Veredito::ComRessalvas, "{caso}");
+                    assert_ne!(a.pode_publicar, Some(PodePublicar::Nao), "{caso}");
+                    assert_eq!(a.codigo_saida, 0, "{caso}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn regra_da_lista_fora_de_teste_bloqueia_como_antes() {
+    for (regra, origem) in DA_LISTA {
+        for arquivo in [
+            "src/a.py",
+            "contest.py",
+            "docs/a.py",
+            "examples/a.py",
+            "vendor/a.py",
+        ] {
+            let a = so(
+                dono_de(regra),
+                em(regra, origem, arquivo),
+                Visibilidade::Privada,
+                None,
+            );
+            let c = &a.criticas[0];
+            assert!(c.bloqueia && !c.liberada_pelo_contexto, "{regra} {arquivo}");
+            assert_eq!(c.motivo, None, "{regra} {arquivo}");
+            assert_eq!(a.codigo_saida, 1, "{regra} {arquivo}");
+        }
+    }
+}
+
+#[test]
+fn regra_fora_da_lista_em_teste_bloqueia() {
+    for (regra, origem) in [
+        ("secrets.secret-in-code", None),
+        ("dependencies.cve", Some(Nivel::Alto)),
+        ("personal-data.real-data-in-fixture", None),
+        ("sast.weak-cipher", None),
+        ("patterns.code.command-injection", Some(Nivel::Alto)),
+        ("patterns.code.sql-injection-x", Some(Nivel::Alto)),
+        ("patterns.code.weak-hash", Some(Nivel::Alto)),
+    ] {
+        let a = so(
+            dono_de(regra),
+            em(regra, origem, "tests/fixtures/a.py"),
+            Visibilidade::Publica,
+            None,
+        );
+        assert!(a.criticas[0].bloqueia, "{regra}");
+        assert_eq!(a.codigo_saida, 1, "{regra}");
+    }
+}
+
+#[test]
+fn a_lista_de_contexto_nunca_tem_segredo_dependencia_nem_dado_pessoal() {
+    assert_eq!(
+        REGRAS_SEM_BLOQUEIO_EM_TESTE,
+        [
+            "patterns.code.sql-injection",
+            "patterns.code.xss-*",
+            "sast.weak-hash"
+        ]
+    );
+    let proibidas = ["secrets", "dependencies", "personal-data"];
+    for entrada in REGRAS_SEM_BLOQUEIO_EM_TESTE {
+        assert!(!proibidas.contains(&dono_de(entrada)), "{entrada}");
+        assert!(!entrada.starts_with("patterns.secret"), "{entrada}");
+    }
+    for r in repoguard::catalogo::todas() {
+        if proibidas.contains(&r.dono) {
+            assert!(!libera_em_teste(r.id), "{}", r.id);
+        }
+    }
+    assert!(!libera_em_teste("patterns.secret.generic"));
+}
+
+#[test]
+fn confianca_revisao_humana_e_nivel_ajustado() {
+    let base = || em("secrets.secret-in-code", None, "src/a.py");
+    let a = so("secrets", base(), Visibilidade::Privada, None);
+    let c = &a.criticas[0];
+    assert_eq!(c.confianca, Confianca::Media);
+    assert!(!c.revisao_humana);
+    assert_eq!(c.contexto, ContextoArquivo::Producao);
+    assert_eq!(c.critica.ajuste.ocorrencias, 1);
+
+    let mut baixa = base();
+    baixa.ajuste.confianca = Some(Confianca::Baixa);
+    let a = so("secrets", baixa.clone(), Visibilidade::Privada, None);
+    assert!(a.criticas[0].revisao_humana);
+    assert!(a.criticas[0].bloqueia, "confiança não muda o bloqueio");
+
+    baixa.ajuste.nivel = Some(Nivel::Info);
+    let a = so("secrets", baixa, Visibilidade::Privada, None);
+    let c = &a.criticas[0];
+    assert_eq!(c.nivel, Nivel::Info);
+    assert_eq!(c.estado, EstadoCritica::Ativa(Tipo::Info));
+    assert!(!c.revisao_humana && !c.bloqueia);
+}
+
+#[test]
+fn aviso_e_achado_aceito_nao_bloqueiam() {
+    let a = so(
+        "personal-data",
+        em("personal-data.user-path", None, "src/a.py"),
+        Visibilidade::Privada,
+        None,
+    );
+    assert!(!a.criticas[0].bloqueia);
+    let mut c = cfg();
+    c.waivers
+        .push(waiver_repo("sast.weak-hash", Some(hoje() + Days::new(5))));
+    let a = aval(
+        &com_critica("sast", em("sast.weak-hash", None, "tests/a.py")),
+        Perfil::Producao,
+        Visibilidade::Privada,
+        &c,
+    );
+    let x = &a.criticas[0];
+    assert!(!x.bloqueia && !x.liberada_pelo_contexto);
+}
+
+#[test]
+fn waiver_de_linha_nao_aceita_grupo_de_ocorrencias() {
+    let waiver = |linha| {
+        let mut c = cfg();
+        c.waivers.push(Waiver {
+            alcance: AlcanceWaiver::Arquivo {
+                arquivo: "a.txt".into(),
+                linha,
+                hash_linha: None,
+            },
+            ..waiver_repo("secrets.secret-in-code", Some(hoje() + Days::new(5)))
+        });
+        c
+    };
+    let achado = |ocorrencias| {
+        let mut c = crit("secrets.secret-in-code");
+        c.local.linha = Some(3);
+        c.ajuste.ocorrencias = ocorrencias;
+        com_critica("secrets", c)
+    };
+    let aceito = |r: &[ResultadoValidador], c: &ConfigProjeto| {
+        let a = aval(r, Perfil::Padrao, Visibilidade::Privada, c);
+        matches!(a.criticas[0].estado, EstadoCritica::Aceita { .. })
+    };
+    assert!(aceito(&achado(1), &waiver(Some(3))));
+    assert!(!aceito(&achado(2), &waiver(Some(3))));
+    assert!(aceito(&achado(2), &waiver(None)), "o de arquivo aceita");
 }

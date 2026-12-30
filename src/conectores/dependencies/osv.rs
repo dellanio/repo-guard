@@ -483,6 +483,7 @@ pub fn conferir_base(
                 },
                 evidencia: Evidencia::msg(msg::dependencies_database_age(dias, eco)),
                 ferramenta: "repo-guard".to_string(),
+                ajuste: Default::default(),
             });
         }
     }
@@ -538,6 +539,7 @@ pub fn montar(
             local,
             evidencia: Evidencia::dependencia(a.evidencia.clone(), a.pacote.clone(), a.ids.clone()),
             ferramenta: FERRAMENTA.to_string(),
+            ajuste: Default::default(),
         });
     }
     for eco in &rel.bases_ausentes {

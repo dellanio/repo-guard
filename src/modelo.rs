@@ -252,6 +252,51 @@ impl Evidencia {
     }
 }
 
+/// Quanta certeza há de que o achado é o que a regra diz. A regra declara (`confidence` no
+/// `conector.yml`; sem ele, `medium`) e o validador pode ajustar no achado.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Confianca {
+    #[serde(rename = "high")]
+    Alta,
+    #[serde(rename = "medium")]
+    Media,
+    #[serde(rename = "low")]
+    Baixa,
+}
+
+/// Por que o tratamento de um achado mudou; sai como `reason_code`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MotivoAjuste {
+    /// Regra da lista fechada em teste ou fixture: não bloqueia.
+    #[serde(rename = "test_context")]
+    ContextoDeTeste,
+}
+
+/// O que o validador sabe a mais sobre um achado. O padrão não ajusta nada.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ajuste {
+    /// Substitui o nível da regra.
+    pub nivel: Option<Nivel>,
+    /// Substitui a confiança da regra.
+    pub confianca: Option<Confianca>,
+    pub motivo: Option<MotivoAjuste>,
+    /// Quantas ocorrências o achado agrupa.
+    pub ocorrencias: u32,
+}
+
+impl Default for Ajuste {
+    fn default() -> Self {
+        Self {
+            nivel: None,
+            confianca: None,
+            motivo: None,
+            ocorrencias: 1,
+        }
+    }
+}
+
 /// Uma crítica emitida por um validador.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Critica {
@@ -260,6 +305,7 @@ pub struct Critica {
     pub local: Local,
     pub evidencia: Evidencia,
     pub ferramenta: String,
+    pub ajuste: Ajuste,
 }
 
 /// Algo que um validador não conseguiu verificar. `motivo` dá o `code` do item no JSON.

@@ -419,6 +419,7 @@ fn critica(regra: &str, arquivo: &str, evidencia: Msg) -> Critica {
         },
         evidencia: Evidencia::msg(evidencia),
         ferramenta: "repo-guard".to_string(),
+        ajuste: Default::default(),
     }
 }
 

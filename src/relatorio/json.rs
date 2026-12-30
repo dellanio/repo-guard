@@ -90,6 +90,12 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
                 "how_to_verify": t.como_verificar,
                 "tool": c.critica.ferramenta,
                 "waiver": waiver,
+                "context": c.contexto,
+                "confidence": c.confianca,
+                "reason_code": c.motivo,
+                "occurrences": c.critica.ajuste.ocorrencias,
+                "blocking": c.bloqueia,
+                "needs_review": c.revisao_humana,
             })
         })
         .collect();

@@ -224,6 +224,7 @@ pub fn rodar_motor(
             // A mensagem da regra, nunca o trecho do código: o relatório não leva o valor (§4.9).
             evidencia: Evidencia::texto(a.mensagem.clone().unwrap_or_default()),
             ferramenta: r.ferramenta.to_string(),
+            ajuste: Default::default(),
         });
     }
     if sem_origem > 0 {

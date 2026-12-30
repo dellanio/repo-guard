@@ -1,6 +1,7 @@
 //! Detectores puros de dados pessoais e pegada de infraestrutura sobre uma linha de bytes.
 //! Nenhum valor encontrado sai daqui: só intervalos.
 
+use crate::contexto::contexto_do_caminho;
 use crate::denylist::DenylistCompilada;
 use regex::bytes::Regex;
 use std::sync::LazyLock;
@@ -455,17 +456,7 @@ pub fn eh_binario(bytes: &[u8]) -> bool {
 }
 
 pub fn eh_fixture(caminho: &str) -> bool {
-    let minusculo = caminho.to_lowercase();
-    let segmentos: Vec<&str> = minusculo.split(['/', '\\']).collect();
-    let (arquivo, pastas) = segmentos.split_last().unwrap_or((&"", &[]));
-    pastas.iter().any(|s| {
-        matches!(
-            *s,
-            "test" | "tests" | "__tests__" | "fixtures" | "testdata" | "spec"
-        )
-    }) || arquivo.contains(".test.")
-        || arquivo.contains(".spec.")
-        || arquivo.contains("_test.")
+    contexto_do_caminho(caminho).eh_teste_ou_fixture()
 }
 
 /// Tipo da evidência mascarada de uma regra.
