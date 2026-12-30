@@ -272,6 +272,12 @@ pub enum MotivoAjuste {
     /// Regra da lista fechada em teste ou fixture: não bloqueia.
     #[serde(rename = "test_context")]
     ContextoDeTeste,
+    /// Toda interpolação do SQL é literal ou ternário entre literais, escritos ali.
+    #[serde(rename = "sql_constant_interpolation")]
+    InterpolacaoSqlConstante,
+    /// `innerHTML` recebe um literal fixo.
+    #[serde(rename = "html_constant_literal")]
+    HtmlConstante,
 }
 
 /// O que o validador sabe a mais sobre um achado. O padrão não ajusta nada.

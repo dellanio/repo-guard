@@ -294,6 +294,8 @@ fn dois_resultados_viram_dois_achados() {
                 regra: "sast.weak-hash".into(),
                 caminho: "src/app.py".into(),
                 linha: Some(3),
+                inicio: None,
+                fim: None,
                 // A primeira linha da mensagem da regra, nunca o trecho (`extra.lines`).
                 mensagem: Some("Weak hash.".into()),
             },
@@ -301,6 +303,8 @@ fn dois_resultados_viram_dois_achados() {
                 regra: "sast.weak-cipher".into(),
                 caminho: "src\\b.py".into(),
                 linha: Some(10),
+                inicio: None,
+                fim: None,
                 // Sem `extra.message`: sem evidência, sem falhar.
                 mensagem: None,
             },

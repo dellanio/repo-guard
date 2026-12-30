@@ -15,6 +15,13 @@ now passes: see "Changed".
   `documentation`, `evidence`, `example`, `generated`, `third_party` or `infrastructure`, from the path
   alone), `confidence`, `reason_code`, `occurrences`, `blocking` and `needs_review`. `schema_version` stays 3.
 - A rule in `conector.yml` may declare `confidence: high|medium|low` (`medium` when absent).
+- Constant proof in JavaScript and TypeScript. When Opengrep is installed, a `patterns.code.sql-injection`
+  finding becomes `info` with low confidence (`reason_code: sql_constant_interpolation`) if every
+  interpolation of the template is a literal or a ternary between literals, written right there, and the
+  template is passed to a database method (`query`, `prepare`, `execute`, `exec`, `all`, `get`, `run`,
+  `raw`, `each`, `$queryRawUnsafe`, `$executeRawUnsafe`). A `patterns.code.xss-*` finding does the same
+  (`reason_code: html_constant_literal`) when `innerHTML` receives a fixed literal. A variable, `const`
+  included, is never proven, and anything that fails keeps the finding as before.
 
 ### Changed
 

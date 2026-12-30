@@ -118,14 +118,6 @@ pub fn rodar_motor(
         .prefix(".repoguard-run-")
         .tempdir()
         .map_err(msg::engine_temp_folder_failed)?;
-    let config = aux.path().join("regras");
-    let cwd = aux.path().join("cwd");
-    let saida_arq = aux.path().join("saida.json");
-    std::fs::create_dir(&config).map_err(msg::engine_temp_folder_failed)?;
-    std::fs::create_dir(&cwd).map_err(msg::engine_temp_folder_failed)?;
-    for (nome, conteudo) in r.regras {
-        std::fs::write(config.join(nome), conteudo).map_err(msg::engine_temp_folder_failed)?;
-    }
     let mut m = materializar_arvore(
         escopo,
         &|rel| r.arquivos.is_match(rel),
@@ -150,28 +142,7 @@ pub fn rodar_motor(
     }
 
     let pasta = m.pasta.path();
-    // Pasta pessoal isolada e o teto do Git, como no Safe Anything: o Opengrep sabe consultar o `git`
-    // num projeto Git, e assim nunca acha um repositório ao redor da cópia.
-    let ambiente =
-        ambiente_isolado_com_git(aux.path(), pasta).map_err(msg::engine_temp_folder_failed)?;
-    let marcadores: [(&str, &Path); 3] = [
-        ("{pasta}", pasta),
-        ("{saida}", &saida_arq),
-        ("{config}", &config),
-    ];
-    let args: Vec<OsString> = r
-        .args
-        .iter()
-        .map(|a| trocar_marcadores(a, &marcadores))
-        .collect();
-    let resta = prazo.saturating_duration_since(Instant::now());
-    if resta < MINIMO_FERRAMENTA {
-        return Err(msg::validator_timeout());
-    }
-    let s = rodar_em(bin, &args, &cwd, resta.min(TIMEOUT_FERRAMENTA), &ambiente)
-        .map_err(msg::engine_run_failed)?;
-    let bytes = ler_saida(&saida_arq)?;
-    let rel = interpretar_saida(s.codigo, r.codigos, bytes.as_deref())?;
+    let rel = executar_motor(r.args, r.codigos, r.regras, bin, pasta, aux.path(), prazo)?;
 
     let origens: HashMap<&str, &Origem> = m
         .origens
@@ -187,10 +158,6 @@ pub fn rodar_motor(
         }
         o
     };
-    // Um erro num arquivo da pasta `{config}` é das regras embutidas, não de um arquivo do repositório.
-    if rel.nao_lidos.iter().any(|c| dentro_da_pasta(&config, c)) {
-        return Err(msg::engine_embedded_rules_failed());
-    }
     // Por `relativo_na_pasta`, na ordem em que a ferramenta os citou.
     let mut nao_lidos: Vec<&Origem> = Vec::new();
     let mut vistos: HashSet<&str> = HashSet::new();
@@ -249,6 +216,53 @@ pub fn rodar_motor(
     saida.cobertura.itens_varridos = varridos;
     saida.criticas = criticas;
     Ok(saida)
+}
+
+/// Roda a ferramenta `bin` sobre `pasta` com as `regras`, usando `aux` (uma pasta nova) para as regras,
+/// a saída, a pasta atual vazia e a pasta pessoal isolada, e lê a saída. Um erro nas próprias regras é
+/// `Err`.
+pub(crate) fn executar_motor(
+    args: &[&str],
+    codigos: &[i32],
+    regras: &[(&str, &str)],
+    bin: &Path,
+    pasta: &Path,
+    aux: &Path,
+    prazo: Instant,
+) -> Result<RelatorioMotor, Msg> {
+    let config = aux.join("regras");
+    let cwd = aux.join("cwd");
+    let saida_arq = aux.join("saida.json");
+    std::fs::create_dir(&config).map_err(msg::engine_temp_folder_failed)?;
+    std::fs::create_dir(&cwd).map_err(msg::engine_temp_folder_failed)?;
+    for (nome, conteudo) in regras {
+        std::fs::write(config.join(nome), conteudo).map_err(msg::engine_temp_folder_failed)?;
+    }
+    // Pasta pessoal isolada e o teto do Git, como no Safe Anything: o Opengrep sabe consultar o `git`
+    // num projeto Git, e assim nunca acha um repositório ao redor da cópia.
+    let ambiente = ambiente_isolado_com_git(aux, pasta).map_err(msg::engine_temp_folder_failed)?;
+    let marcadores: [(&str, &Path); 3] = [
+        ("{pasta}", pasta),
+        ("{saida}", &saida_arq),
+        ("{config}", &config),
+    ];
+    let args: Vec<OsString> = args
+        .iter()
+        .map(|a| trocar_marcadores(a, &marcadores))
+        .collect();
+    let resta = prazo.saturating_duration_since(Instant::now());
+    if resta < MINIMO_FERRAMENTA {
+        return Err(msg::validator_timeout());
+    }
+    let s = rodar_em(bin, &args, &cwd, resta.min(TIMEOUT_FERRAMENTA), &ambiente)
+        .map_err(msg::engine_run_failed)?;
+    let bytes = ler_saida(&saida_arq)?;
+    let rel = interpretar_saida(s.codigo, codigos, bytes.as_deref())?;
+    // Um erro num arquivo da pasta `{config}` é das regras embutidas, não de um arquivo do repositório.
+    if rel.nao_lidos.iter().any(|c| dentro_da_pasta(&config, c)) {
+        return Err(msg::engine_embedded_rules_failed());
+    }
+    Ok(rel)
 }
 
 /// `true` se `informado` é um caminho absoluto (ou URI `file://`) dentro de `pasta`. Um caminho relativo
@@ -312,6 +326,8 @@ pub struct RelatorioMotor {
     pub varridos: Vec<String>,
     /// Arquivos que a ferramenta não conseguiu analisar (`errors[].path`), sem repetição.
     pub nao_lidos: Vec<String>,
+    /// Há um `errors[]` sem `path`, de qualquer nível.
+    pub erro_sem_arquivo: bool,
 }
 
 /// Um resultado da ferramenta.
@@ -322,6 +338,9 @@ pub struct AchadoMotor {
     pub caminho: String,
     /// `start.line` (começa em 1).
     pub linha: Option<u32>,
+    /// `start.offset` e `end.offset`, em bytes do arquivo.
+    pub inicio: Option<u64>,
+    pub fim: Option<u64>,
     /// A primeira linha de `extra.message` (a mensagem fixa da regra embutida), sem espaços nas pontas,
     /// sem caracteres de controle e com até 300 caracteres. `None` quando vazia. O trecho do código
     /// (`extra.lines`) nunca é lido: ele pode trazer um valor sensível.
@@ -344,6 +363,8 @@ struct ResultadoOpengrep {
     #[serde(default)]
     start: Option<PosicaoOpengrep>,
     #[serde(default)]
+    end: Option<PosicaoOpengrep>,
+    #[serde(default)]
     extra: Option<ExtraOpengrep>,
 }
 
@@ -351,6 +372,8 @@ struct ResultadoOpengrep {
 struct PosicaoOpengrep {
     #[serde(default)]
     line: Option<u32>,
+    #[serde(default)]
+    offset: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -426,7 +449,9 @@ pub fn interpretar_saida(
         .map(|r| AchadoMotor {
             regra: r.check_id,
             caminho: r.path,
-            linha: r.start.and_then(|p| p.line),
+            linha: r.start.as_ref().and_then(|p| p.line),
+            inicio: r.start.and_then(|p| p.offset),
+            fim: r.end.and_then(|p| p.offset),
             mensagem: r
                 .extra
                 .and_then(|e| e.message)
@@ -437,6 +462,7 @@ pub fn interpretar_saida(
         achados,
         varridos,
         nao_lidos,
+        erro_sem_arquivo: s.errors.iter().any(|e| e.path.is_none()),
     })
 }
 
