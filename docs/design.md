@@ -251,6 +251,13 @@ The top of the report has one line per category.
   could not be verified (for example, no private denylist, or a shallow clone); `yes` otherwise.
 - **Administrative:** `ok`, "N errors, M warnings", or `not_verified`.
 
+### Agent files in private repositories
+
+In a repository declared private (`--private`, `.repoguard.yml` or the GitHub API),
+`forbidden-files.agent-trace` is a warning in every profile and does not change the exit code. When visibility
+was not provided, private is only assumed and the finding keeps its usual type. The content of those files is
+still read by `secrets`, `personal-data` and `ai-traces`.
+
 ### Profiles
 
 | Profile | Required connectors | Findings become errors from | A required connector that is `not_verified` |
@@ -335,6 +342,10 @@ catalog and `repoguard explain <rule>` prints the full text of any rule, with it
   column. What bounds its memory is a limit on the process (3 GB; Linux and Windows): over it, the search
   fails and is not verified. On Linux it needs a readable `/proc`, and a child that opens its own session
   escapes the measurement. Large copies go in several runs, which keeps ordinary content far below the limit.
+  A `generic-api-key` finding whose line only assigns an environment variable reference (`env.X`, `c.env.X` or
+  `Bun.env.X` in JavaScript and TypeScript) is `info`; the line is re-read from the temporary copy and discarded.
+  A finding that exists only in the history says whether its file is still in the tree and asks for human review;
+  its level and what it blocks do not change.
 - **Forbidden files** covers signing keys, environment files, build artifacts, large binaries, cloud client
   configuration (public scans) and the traces of AI agents (instruction files, session folders, transcripts,
   MCP configuration), in the tree or anywhere in history. A local agent folder that is ignored, outside the

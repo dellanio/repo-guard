@@ -1596,3 +1596,77 @@ fn waiver_de_linha_nao_aceita_grupo_de_ocorrencias() {
     assert!(!aceito(&achado(2), &waiver(Some(3))));
     assert!(aceito(&achado(2), &waiver(None)), "o de arquivo aceita");
 }
+
+fn cfg_privado() -> ConfigProjeto {
+    ConfigProjeto {
+        visibilidade: Some(Visibilidade::Privada),
+        ..cfg()
+    }
+}
+
+#[test]
+fn agente_em_repositorio_privado_e_aviso_em_qualquer_perfil() {
+    for arquivo in ["AGENTS.md", ".claude/", "docs/superpowers/"] {
+        let r = com_critica(
+            "forbidden-files",
+            critica(
+                "forbidden-files.agent-trace",
+                None,
+                Grupo::Rastreado,
+                Some(arquivo),
+            ),
+        );
+        for p in [Perfil::Poc, Perfil::Padrao, Perfil::Producao] {
+            for fail_on in [None, Some(LimiteFalha::Nivel(Nivel::Baixo))] {
+                let a = avaliar(
+                    &r,
+                    p,
+                    Visibilidade::Privada,
+                    &cfg_privado(),
+                    fail_on,
+                    hoje(),
+                );
+                let c = &a.criticas[0];
+                let caso = format!("{arquivo} {p:?} {fail_on:?}");
+                assert_eq!(c.estado, EstadoCritica::Ativa(Tipo::Aviso), "{caso}");
+                assert_eq!(c.nivel, Nivel::Alto, "{caso}");
+                assert_eq!(c.motivo, Some(MotivoAjuste::RepositorioPrivado), "{caso}");
+                assert!(!c.bloqueia, "{caso}");
+                assert_eq!(a.codigo_saida, 0, "{caso}");
+            }
+        }
+    }
+}
+
+#[test]
+fn agente_em_publico_ou_sem_visibilidade_informada_continua_erro() {
+    let r = com_critica("forbidden-files", crit("forbidden-files.agent-trace"));
+    // Sem visibilidade informada a privada é só presumida: fica o tratamento de sempre.
+    for (vis, c) in [
+        (Visibilidade::Publica, cfg()),
+        (Visibilidade::Privada, cfg()),
+        // A flag `--public` vence o `private` do arquivo.
+        (Visibilidade::Publica, cfg_privado()),
+    ] {
+        let a = aval(&r, Perfil::Padrao, vis, &c);
+        assert_eq!(a.criticas[0].estado, EstadoCritica::Ativa(Tipo::Erro));
+        assert_eq!(a.criticas[0].motivo, None);
+        assert_eq!(a.codigo_saida, 1);
+    }
+}
+
+#[test]
+fn segredo_em_pasta_de_agente_em_privado_continua_reprovando() {
+    let r = com_critica(
+        "secrets",
+        critica(
+            "secrets.secret-in-code",
+            None,
+            Grupo::Rastreado,
+            Some(".claude/settings.json"),
+        ),
+    );
+    let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &cfg_privado());
+    assert_eq!(a.veredito, Veredito::Inseguro);
+    assert_eq!(a.codigo_saida, 1);
+}

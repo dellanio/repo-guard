@@ -272,6 +272,18 @@ pub enum MotivoAjuste {
     /// Regra da lista fechada em teste ou fixture: não bloqueia.
     #[serde(rename = "test_context")]
     ContextoDeTeste,
+    /// Rastro de agente num repositório informado como privado: aviso, sem mudar o código de saída.
+    #[serde(rename = "private_repository")]
+    RepositorioPrivado,
+    /// Segredo só no histórico, num caminho que ainda existe na árvore: nada muda no tratamento.
+    #[serde(rename = "history_file_in_tree")]
+    HistoricoArquivoPresente,
+    /// Segredo só no histórico, num caminho que não existe mais: nada muda no tratamento.
+    #[serde(rename = "history_file_removed")]
+    HistoricoArquivoRemovido,
+    /// O valor acusado é só o nome de uma variável de ambiente: vira `info`.
+    #[serde(rename = "env_reference")]
+    ReferenciaDeAmbiente,
     /// Toda interpolação do SQL é literal ou ternário entre literais, escritos ali.
     #[serde(rename = "sql_constant_interpolation")]
     InterpolacaoSqlConstante,

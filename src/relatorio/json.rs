@@ -93,6 +93,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
                 "context": c.contexto,
                 "confidence": c.confianca,
                 "reason_code": c.motivo,
+                "note": nota_do_motivo(r, c),
                 "occurrences": c.critica.ajuste.ocorrencias,
                 "blocking": c.bloqueia,
                 "needs_review": c.revisao_humana,
