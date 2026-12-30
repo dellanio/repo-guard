@@ -220,13 +220,18 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
                 tipo_txt = format!("{tipo_txt} ({})", tr(msg::report_finding_non_blocking()));
             }
             let tx = catalogo::textos(r.idioma, &c.critica.regra);
+            let mut local = local_str(c);
+            if c.critica.ajuste.ocorrencias > 1 {
+                let total = msg::report_finding_occurrences(c.critica.ajuste.ocorrencias);
+                local = format!("{local} ({})", tr(total));
+            }
             let _ = writeln!(
                 o,
                 "| {} | {} | {} | {} | {} | {} |",
                 nome(&c.nivel),
                 celula(&tipo_txt),
                 celula(&c.critica.regra),
-                celula(&local_str(c)),
+                celula(&local),
                 celula(&c.critica.evidencia.em(r.idioma)),
                 celula(&tx.como_corrigir)
             );
