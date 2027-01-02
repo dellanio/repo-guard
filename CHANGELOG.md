@@ -6,6 +6,8 @@ Changes that matter to people who use repo-guard. The format follows
 
 ## [Unreleased]
 
+## [1.1.4] - 2027-01-01
+
 A repository that failed only because of SQL injection, XSS or weak hash findings in test or fixture code,
 a private one that failed only because of AI agent files, or one whose only secret findings were plain
 environment variable references, now passes: see "Changed".
@@ -239,7 +241,8 @@ Earlier versions could approve a repository that they should not have.
 - Reports in text, JSON and Markdown, in English, Portuguese, Spanish, French and Simplified Chinese.
 - Binaries for Windows x64, Linux x64 and Linux ARM64, with `SHA256SUMS`, an SBOM and build provenance.
 
-[Unreleased]: https://github.com/dellanio/repo-guard/compare/v1.1.3...HEAD
+[Unreleased]: https://github.com/dellanio/repo-guard/compare/v1.1.4...HEAD
+[1.1.4]: https://github.com/dellanio/repo-guard/compare/v1.1.3...v1.1.4
 [1.1.3]: https://github.com/dellanio/repo-guard/compare/v1.1.2...v1.1.3
 [1.1.2]: https://github.com/dellanio/repo-guard/compare/v1.1.1...v1.1.2
 [1.1.1]: https://github.com/dellanio/repo-guard/compare/v1.1.0...v1.1.1
