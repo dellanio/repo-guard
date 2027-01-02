@@ -832,6 +832,8 @@ repoguard doctor --update-db
 
 `text` 面向人，`markdown` 适合放进拉取请求或 CI 步骤摘要，`json` 面向工具。JSON 带有 `"schema_version": 3`：`manual_review`（需要人工检查的项目）是对象列表，包含 `validator`、`what`、`reason`、`file` 和 `line`；`missing_tools` 列出缺失的工具，包含 `tool`、`version` 和 `connectors`。它还包含 `"language"` 和稳定的 `code` 字段（参见[报告语言](#报告语言)）。`coverage_status`（`complete` 或 `partial`）表示当前配置档的必需检查（公开仓库时还包括 `can_publish` 所依赖的检查）是否有未完成的；`coverage_gaps` 列出每个缺口，包含 `validator`、`code`、`required`、`how_to_resolve` 和 `accepted`（已由 waiver 接受）；`missing_databases` 列出没有 OSV 数据库的生态；每个校验器带有 `partial`（已运行但仍有内容未检查）和 `findings_omitted`（从列表中截掉的发现项）。
 
+所有字段、`outcome` 与 `exit_code` 对照表以及错误 JSON 见 [docs/json-schema.md](docs/json-schema.md)（英文）。代理可以根据 `outcome` 做决定。
+
 ### 报告语言
 
 报告、规则文本和命令行消息默认使用**英语**。你可以选择巴西葡萄牙语（`pt-BR`）、西班牙语（`es`）、法语（`fr`）或简体中文（`zh-CN`）。以下顺序中，先存在的优先：

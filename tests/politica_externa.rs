@@ -80,6 +80,7 @@ fn decisao(dir: &Path, politica: Option<&Path>) -> Value {
     lacunas.sort();
     json!([
         codigo,
+        v["outcome"],
         v["profile"],
         v["visibility"],
         v["verdict"],

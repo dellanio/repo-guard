@@ -8,7 +8,7 @@ use cli::doctor::ArgsCheck;
 use cli::github::AcaoGithub;
 use cli::idioma::{de_flag_ou_variavel, resolver_ou_sair};
 use cli::init::ArgsInit;
-use cli::scan::ArgsScan;
+use cli::scan::{ArgsScan, FormatoArg};
 use cli::waiver::{AcaoWaiver, cmd_waiver_add, cmd_waiver_list};
 use repoguard::i18n::{Idioma, msg, t};
 use repoguard::validador;
@@ -102,7 +102,12 @@ fn instalar_gancho_de_panico() {
 fn main() -> ExitCode {
     instalar_gancho_de_panico();
     // Pânico fora dos validadores (que o executor já captura) é erro da ferramenta: código 3.
-    std::panic::catch_unwind(executar).unwrap_or(ExitCode::from(SAIDA_ERRO))
+    std::panic::catch_unwind(executar).unwrap_or_else(|_| {
+        let idioma = IDIOMA_DO_PANICO.get().copied().unwrap_or_default();
+        let m = msg::cli_panic();
+        cli::erro_no_json(idioma, m.chave(), &t(idioma, &m));
+        ExitCode::from(SAIDA_ERRO)
+    })
 }
 
 fn executar() -> ExitCode {
@@ -122,6 +127,22 @@ fn executar() -> ExitCode {
         }
     };
     let _ = IDIOMA_DO_PANICO.set(de_flag_ou_variavel(cli.lang.as_deref()).unwrap_or_default());
+    let formato = match &cli.comando {
+        Comando::Scan(a) => Some(a.format),
+        Comando::Github {
+            acao: AcaoGithub::Check(a),
+        } => Some(a.format),
+        Comando::Github {
+            acao: AcaoGithub::Content(a),
+        } => Some(a.comum.format),
+        Comando::Artifact {
+            acao: AcaoArtifact::Check(a),
+        } => Some(a.format),
+        _ => None,
+    };
+    if matches!(formato, Some(FormatoArg::Json)) {
+        cli::pedir_json();
+    }
     // A pasta de onde o `language:` é lido: o caminho do comando, ou a pasta atual quando não há.
     let pasta = match &cli.comando {
         Comando::Scan(a) => a.caminho.clone(),

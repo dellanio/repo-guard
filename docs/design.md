@@ -149,7 +149,8 @@ timeout is `not_verified`; a finding outside its owner is an internal error; a v
 the repository (an environment variable, an include outside the root, a secret manager) is never `ok` and goes
 to `manual_review`.
 
-**Report.** The JSON output carries `"schema_version": 3` and a `"language"` field. Keys, rule ids, enum
+**Report.** The JSON output carries `"schema_version": 3` and a `"language"` field; every field is described in
+[json-schema.md](json-schema.md). Keys, rule ids, enum
 values, verdicts and exit codes are identical in every language. The report text, rule texts and CLI messages
 exist in five languages: English (default), Brazilian Portuguese (`pt-BR`), Spanish (`es`), French (`fr`) and
 Simplified Chinese (`zh-CN`). Dynamic texts carry a stable `code` so tooling never matches translated words.

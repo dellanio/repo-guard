@@ -111,6 +111,20 @@ pub enum EstadoAdministrativo {
     NaoVerificado,
 }
 
+/// O resultado único da avaliação (`outcome` no JSON). Não depende do `--fail-on`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Desfecho {
+    #[serde(rename = "pass")]
+    Passa,
+    #[serde(rename = "fail")]
+    Reprova,
+    #[serde(rename = "review_required")]
+    Revisar,
+    #[serde(rename = "not_verified")]
+    NaoVerificado,
+}
+
 /// Limite de `--fail-on`: só mexe no código de saída.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LimiteFalha {
@@ -135,6 +149,16 @@ pub struct Avaliacao {
     pub nao_verificados: Vec<NaoVerificado>,
     pub nao_verificados_aceitos: Vec<NaoVerificado>,
     pub codigo_saida: i32,
+    pub desfecho: Desfecho,
+}
+
+impl Avaliacao {
+    /// O comando não verificou o que era o assunto dele: sai `not_verified`, a não ser que já reprove.
+    pub fn sem_verificar_o_assunto(&mut self) {
+        if self.desfecho != Desfecho::Reprova {
+            self.desfecho = Desfecho::NaoVerificado;
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -852,6 +876,28 @@ pub fn avaliar_com_linhas(
         })
     };
 
+    // O que reprova (código 1 sem `--fail-on`) e o que não foi verificado (código 2): o código de saída e
+    // o desfecho partem das mesmas duas condições.
+    let reprova = veredito == Veredito::Inseguro
+        || pode_publicar == Some(PodePublicar::Nao)
+        || administrativo == EstadoAdministrativo::ComCriticas;
+    let nao_verificado = veredito == Veredito::NaoVerificado
+        || pode_publicar == Some(PodePublicar::NaoVerificado)
+        || administrativo == EstadoAdministrativo::NaoVerificado;
+    let pede_revisao = conferir_de_seguranca
+        || avaliadas
+            .iter()
+            .any(|c| matches!(c.estado, EstadoCritica::Ativa(_)) && c.revisao_humana);
+    let desfecho = if reprova {
+        Desfecho::Reprova
+    } else if nao_verificado {
+        Desfecho::NaoVerificado
+    } else if pede_revisao {
+        Desfecho::Revisar
+    } else {
+        Desfecho::Passa
+    };
+
     // Código de saída.
     let problema = match fail_on {
         Some(LimiteFalha::Nivel(n)) => {
@@ -867,15 +913,8 @@ pub fn avaliar_com_linhas(
                     && c.nivel >= n
             }) || pode_publicar == Some(PodePublicar::Nao)
         }
-        _ => {
-            veredito == Veredito::Inseguro
-                || pode_publicar == Some(PodePublicar::Nao)
-                || administrativo == EstadoAdministrativo::ComCriticas
-        }
+        _ => reprova,
     };
-    let nao_verificado = veredito == Veredito::NaoVerificado
-        || pode_publicar == Some(PodePublicar::NaoVerificado)
-        || administrativo == EstadoAdministrativo::NaoVerificado;
     let codigo_saida = if fail_on == Some(LimiteFalha::Nunca) {
         0
     } else if problema {
@@ -898,5 +937,6 @@ pub fn avaliar_com_linhas(
         nao_verificados,
         nao_verificados_aceitos,
         codigo_saida,
+        desfecho,
     }
 }

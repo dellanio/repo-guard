@@ -51,6 +51,24 @@ fn github_validado(r: &Relatorio) -> bool {
     })
 }
 
+/// O documento de um erro operacional: não há relatório, só o código e o texto.
+pub fn renderizar_erro(idioma: Idioma, codigo: &str, mensagem: &str) -> String {
+    texto_do_json(&json!({
+        "schema_version": 3,
+        "language": idioma.codigo(),
+        "repoguard_version": env!("CARGO_PKG_VERSION"),
+        "outcome": "error",
+        "exit_code": 3,
+        "error": { "code": codigo, "message": mensagem },
+    }))
+}
+
+fn texto_do_json(doc: &Value) -> String {
+    let mut s = serde_json::to_string_pretty(doc).expect("o JSON é serializável");
+    s.push('\n');
+    s
+}
+
 pub(super) fn renderizar(r: &Relatorio) -> String {
     let a = &r.avaliacao;
     let idioma = r.idioma;
@@ -196,6 +214,8 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         "schema_version": 3,
         "language": r.idioma.codigo(),
         "repoguard_version": r.versao_repoguard,
+        "outcome": a.desfecho,
+        "exit_code": codigo_do_processo(a),
         "verdict": nome(&a.veredito),
         "profile": nome(&r.perfil),
         "visibility": nome(&r.visibilidade),
@@ -237,7 +257,5 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         "coverage_gaps": lacunas_json,
         "missing_databases": bases_que_faltam(&r.bases_ausentes, &abertas),
     });
-    let mut s = serde_json::to_string_pretty(&doc).expect("o relatório é serializável em JSON");
-    s.push('\n');
-    s
+    texto_do_json(&doc)
 }

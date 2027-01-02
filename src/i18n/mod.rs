@@ -83,6 +83,20 @@ impl Msg {
         self.chave
     }
 
+    /// A mesma mensagem sem os valores de fora: só ficam os argumentos que o próprio repo-guard escreve
+    /// (listas fechadas, nomes de chave e números). Argumento novo é escondido até entrar na lista.
+    pub fn sem_valores(&self) -> Msg {
+        const DO_PROGRAMA: [&str; 7] =
+            ["accepted", "found", "index", "limit", "names", "new", "old"];
+        let mut m = self.clone();
+        for (nome, valor) in &mut m.args {
+            if !DO_PROGRAMA.contains(nome) {
+                *valor = "…".to_string();
+            }
+        }
+        m
+    }
+
     /// Os argumentos, em ordem alfabética do nome do marcador.
     pub fn args(&self) -> &[(&'static str, String)] {
         &self.args

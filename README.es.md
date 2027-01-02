@@ -832,6 +832,8 @@ repoguard doctor --update-db
 
 `text` es para personas, `markdown` encaja en un pull request o en el resumen de un paso de CI, y `json` es para herramientas. El JSON incluye `"schema_version": 3`: `manual_review` (elementos que revisar a mano) es una lista de objetos con `validator`, `what`, `reason`, `file` y `line`, y `missing_tools` enumera las herramientas ausentes con `tool`, `version` y `connectors`. También incluye `"language"` y campos `code` estables (consulta [Idioma del informe](#idioma-del-informe)). `coverage_status` (`complete` o `partial`) dice si quedó sin hacer alguna verificación obligatoria del perfil (o, en público, una de la que depende `can_publish`); `coverage_gaps` enumera cada laguna con `validator`, `code`, `required`, `how_to_resolve` y `accepted` (por un waiver); `missing_databases` enumera los ecosistemas sin base OSV; cada validador tiene `partial` (se ejecutó, pero dejó algo sin verificar) y `findings_omitted` (hallazgos recortados de la lista).
 
+Todos los campos, las tablas de `outcome` y `exit_code` y el JSON de error están en [docs/json-schema.md](docs/json-schema.md) (en inglés). Un agente decide con `outcome`.
+
 ### Idioma del informe
 
 El informe, los textos de las reglas y los mensajes de la CLI salen en **inglés** por defecto. Puedes pedir portugués de Brasil (`pt-BR`), español (`es`), francés (`fr`) o chino simplificado (`zh-CN`). Gana la primera opción que exista:

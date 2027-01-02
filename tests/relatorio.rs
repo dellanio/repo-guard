@@ -202,6 +202,8 @@ fn json_tem_chaves_da_especificacao() {
         "schema_version",
         "language",
         "repoguard_version",
+        "outcome",
+        "exit_code",
         "verdict",
         "profile",
         "visibility",
@@ -1687,4 +1689,236 @@ fn ocorrencias_aparecem_no_texto_e_no_markdown_quando_mais_de_uma() {
         assert!(!s.contains("occurrences:"), "{f:?}: {s}");
     }
     assert_eq!(json_de(&com(250))["findings"][0]["occurrences"], 250);
+}
+
+// ---- Resultado único: `outcome` e `exit_code` ----
+
+use repoguard::modelo::{MotivoAjuste, Nivel as NivelDoAchado};
+use repoguard::politica::LimiteFalha;
+
+/// Um validador universal não verificado.
+fn sem_verificar(mut base: Vec<ResultadoValidador>, id: &str) -> Vec<ResultadoValidador> {
+    base.retain(|r| r.id != id);
+    base.push(res(
+        id,
+        EstadoValidador::NaoVerificado(nv_texto(id, "tudo")),
+        vec![],
+    ));
+    base
+}
+
+fn com_achado(
+    mut base: Vec<ResultadoValidador>,
+    dono: &str,
+    c: Critica,
+) -> Vec<ResultadoValidador> {
+    base.retain(|r| r.id != dono);
+    base.push(res(dono, EstadoValidador::ComCriticas, vec![c]));
+    base
+}
+
+/// Segredo no código: erro que reprova.
+fn reprova() -> Vec<ResultadoValidador> {
+    let c = critica("secrets.secret-in-code", Evidencia::texto("x"), "a.py", 1);
+    com_achado(todos_ok(), "secrets", c)
+}
+
+/// Segredo só no histórico, em nível baixo: não reprova, mas pede uma pessoa.
+fn pede_revisao() -> Vec<ResultadoValidador> {
+    let mut c = critica("secrets.secret-in-code", Evidencia::texto("x"), "a.py", 1);
+    c.ajuste.nivel = Some(NivelDoAchado::Baixo);
+    c.ajuste.motivo = Some(MotivoAjuste::HistoricoArquivoRemovido);
+    com_achado(todos_ok(), "secrets", c)
+}
+
+/// Lacuna obrigatória que, em repositório privado, não entra no resumo de segurança.
+fn com_lacuna_de_publicacao(base: Vec<ResultadoValidador>) -> Vec<ResultadoValidador> {
+    sem_verificar(base, "personal-data")
+}
+
+fn privado_com(resultados: Vec<ResultadoValidador>, fail_on: Option<LimiteFalha>) -> Relatorio {
+    let mut r = montar(
+        resultados,
+        Perfil::Padrao,
+        Visibilidade::Privada,
+        ConfigProjeto::default(),
+        vec![],
+    );
+    r.avaliacao = avaliar(
+        &r.resultados,
+        r.perfil,
+        r.visibilidade,
+        &r.config,
+        fail_on,
+        hoje(),
+    );
+    r
+}
+
+#[test]
+fn json_outcome_por_cobertura() {
+    // `not_verified` não tem linha `complete`: o que deixa um resumo sem verificar é sempre lacuna
+    // obrigatória. `error` não tem cobertura (não há relatório): ver `tests/json_resultado.rs`.
+    let casos = [
+        ("pass", "complete", todos_ok()),
+        ("pass", "partial", com_lacuna_de_publicacao(todos_ok())),
+        ("fail", "complete", reprova()),
+        ("fail", "partial", com_lacuna_de_publicacao(reprova())),
+        (
+            "not_verified",
+            "partial",
+            sem_verificar(todos_ok(), "secrets"),
+        ),
+        ("review_required", "complete", pede_revisao()),
+        (
+            "review_required",
+            "partial",
+            com_lacuna_de_publicacao(pede_revisao()),
+        ),
+    ];
+    for (outcome, cobertura, resultados) in casos {
+        let v = json_de(&privado_com(resultados, None));
+        assert_eq!(v["outcome"], outcome, "{outcome}/{cobertura}: {v}");
+        assert_eq!(
+            v["coverage_status"], cobertura,
+            "{outcome}/{cobertura}: {v}"
+        );
+    }
+}
+
+#[test]
+fn json_fail_on_muda_exit_code_e_nao_outcome() {
+    let never = Some(LimiteFalha::Nunca);
+    let critical = Some(LimiteFalha::Nivel(NivelDoAchado::Critico));
+    for (outcome, resultados, codigos) in [
+        ("pass", todos_ok(), [0, 0, 0]),
+        ("fail", reprova(), [1, 0, 1]),
+        (
+            "not_verified",
+            sem_verificar(todos_ok(), "secrets"),
+            [2, 0, 2],
+        ),
+        ("review_required", pede_revisao(), [0, 0, 0]),
+    ] {
+        for (limite, codigo) in [None, never, critical].into_iter().zip(codigos) {
+            let r = privado_com(resultados.clone(), limite);
+            let v = json_de(&r);
+            assert_eq!(v["outcome"], outcome, "{limite:?}: {v}");
+            assert_eq!(v["exit_code"], r.avaliacao.codigo_saida, "{limite:?}");
+            if outcome != "fail" || limite != critical {
+                assert_eq!(v["exit_code"], codigo, "{outcome} {limite:?}: {v}");
+            }
+        }
+    }
+}
+
+#[test]
+fn json_outcome_tem_precedencia() {
+    let tudo = sem_verificar(
+        com_achado(
+            pede_revisao(),
+            "forbidden-files",
+            critica(
+                "forbidden-files.agent-trace",
+                Evidencia::texto("x"),
+                "AGENTS.md",
+                1,
+            ),
+        ),
+        "ai-traces",
+    );
+    let sem_revisao = sem_verificar(tudo.clone(), "secrets");
+    // Em público o rastro de agente impede publicar: `fail` vence o não verificado.
+    let r = montar(
+        tudo,
+        Perfil::Padrao,
+        Visibilidade::Publica,
+        ConfigProjeto::default(),
+        vec![],
+    );
+    assert_eq!(json_de(&r)["outcome"], "fail");
+    // Não verificado vence a revisão.
+    let revisar_e_sem_verificar = sem_verificar(pede_revisao(), "dependencies");
+    let r = privado_com(revisar_e_sem_verificar, None);
+    let v = json_de(&r);
+    assert_eq!(v["outcome"], "not_verified", "{v}");
+    assert_eq!(json_de(&privado_com(sem_revisao, None))["outcome"], "fail");
+}
+
+#[test]
+fn json_conferir_de_seguranca_pede_revisao() {
+    let mut r = todos_ok();
+    r.iter_mut()
+        .find(|x| x.id == "secrets")
+        .unwrap()
+        .conferir_a_mao
+        .push(ConferirAMao {
+            validador: "secrets".to_string(),
+            ..mao("chave no console")
+        });
+    let v = json_de(&privado_com(r, None));
+    assert_eq!(v["outcome"], "review_required", "{v}");
+}
+
+/// Os campos da 1.1.2 continuam, com o mesmo tipo.
+#[test]
+fn json_mantem_os_campos_da_1_1_2() {
+    let v = json_de(&com_cpf());
+    let topo = [
+        ("schema_version", "number"),
+        ("language", "string"),
+        ("repoguard_version", "string"),
+        ("verdict", "string"),
+        ("profile", "string"),
+        ("visibility", "string"),
+        ("stacks", "array"),
+        ("partial_evaluation", "array"),
+        ("summary", "object"),
+        ("remarks", "array"),
+        ("missing_tools", "array"),
+        ("coverage", "object"),
+        ("validators", "array"),
+        ("findings", "array"),
+        ("active_waivers", "array"),
+        ("allowed_agents", "array"),
+        ("disabled", "array"),
+        ("ignored", "array"),
+        ("github", "object"),
+        ("not_verified", "array"),
+        ("manual_review", "array"),
+    ];
+    let achado = [
+        ("id", "string"),
+        ("rule", "string"),
+        ("category", "string"),
+        ("level", "string"),
+        ("type", "string"),
+        ("would_be_type", "null"),
+        ("file", "string"),
+        ("line", "number"),
+        ("commit", "null"),
+        ("group", "string"),
+        ("evidence", "string"),
+        ("evidence_code", "null"),
+        ("title", "string"),
+        ("why", "string"),
+        ("how_to_fix", "string"),
+        ("how_to_verify", "string"),
+        ("tool", "string"),
+        ("waiver", "null"),
+    ];
+    let tipo = |x: &serde_json::Value| match x {
+        serde_json::Value::Null => "null",
+        serde_json::Value::Bool(_) => "boolean",
+        serde_json::Value::Number(_) => "number",
+        serde_json::Value::String(_) => "string",
+        serde_json::Value::Array(_) => "array",
+        serde_json::Value::Object(_) => "object",
+    };
+    for (objeto, campos) in [(&v, &topo[..]), (&v["findings"][0], &achado[..])] {
+        for (campo, esperado) in campos {
+            let x = objeto.get(campo).unwrap_or_else(|| panic!("falta {campo}"));
+            assert_eq!(tipo(x), *esperado, "{campo}");
+        }
+    }
 }

@@ -133,6 +133,36 @@ impl ErroConfig {
     }
 }
 
+impl ErroConfig {
+    /// O código e o texto do erro no JSON, sem caminho nem valor lido.
+    pub fn para_json(&self, idioma: Idioma) -> (&'static str, String) {
+        match self {
+            ErroConfig::Yaml {
+                arquivo,
+                linha,
+                mensagem,
+            } => {
+                let texto = t(idioma, &mensagem.sem_valores());
+                // Só o nome do arquivo do projeto: o da denylist é escolha de quem roda.
+                let texto = if arquivo.file_name().is_some_and(|n| n == ".repoguard.yml") {
+                    format!(".repoguard.yml:{linha}: {texto}")
+                } else {
+                    texto
+                };
+                (mensagem.chave(), texto)
+            }
+            ErroConfig::Invalida(m) => (
+                m.chave(),
+                t(idioma, &msg::config_invalid(t(idioma, &m.sem_valores()))),
+            ),
+            ErroConfig::Politica(e) => {
+                let (codigo, texto) = e.para_json(idioma);
+                (codigo, t(idioma, &msg::config_policy_error(texto)))
+            }
+        }
+    }
+}
+
 /// Só para depuração e para o trait `Error`: o texto em inglês. A CLI imprime `texto(idioma)`.
 impl fmt::Display for ErroConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

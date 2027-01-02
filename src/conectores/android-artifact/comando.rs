@@ -138,8 +138,11 @@ pub fn executar_artifact_check(
     {
         avaliacao.veredito = Veredito::NaoVerificado;
     }
-    if avaliacao.veredito == Veredito::NaoVerificado && o.fail_on != Some(LimiteFalha::Nunca) {
-        avaliacao.codigo_saida = avaliacao.codigo_saida.max(2);
+    if avaliacao.veredito == Veredito::NaoVerificado {
+        avaliacao.sem_verificar_o_assunto();
+        if o.fail_on != Some(LimiteFalha::Nunca) {
+            avaliacao.codigo_saida = avaliacao.codigo_saida.max(2);
+        }
     }
     // Nenhum artefato avaliado e nada dito sobre isso: a cobertura diz.
     let lacuna_do_comando = (!avaliado && !parcial).then(|| NaoVerificado {
