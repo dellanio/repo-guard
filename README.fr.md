@@ -285,6 +285,15 @@ waivers:
 
 Limite : qui propose une pull request peut aussi y inclure un waiver. Il apparaît en haut du rapport, et les changements dans `.repoguard.yml` demandent une relecture. Dans un dépôt privé, les vérifications de publication ne changent jamais le code de sortie ; en désactiver une ne le change donc pas non plus.
 
+**Des exceptions fiables : `--policy`.** Qui écrit le changement peut aussi écrire `.repoguard.yml`. `repoguard scan --policy FICHIER` prend toute la configuration dans ce fichier : profil, visibilité, waivers, `disabled`, `ignored`, agents autorisés et releases.
+
+- Le fichier a le même format que `.repoguard.yml`. Il doit être hors du dépôt analysé, et son chemin ne doit pas le traverser.
+- Les waivers du dépôt n'ont aucun effet. Le rapport les compte et les liste seulement dans `proposed_waivers` (JSON).
+- Les options de la ligne de commande l'emportent toujours. Un `.repoguard.yml` cassé reste une erreur (code `3`), et son `language:` vaut toujours pour les textes.
+- Si vous coordonnez un agent, lancez vous-même l'analyse avec `--policy`.
+
+Deux champs facultatifs du waiver resserrent une approbation. `finding` est l'id du constat affiché dans le rapport (12 caractères hexadécimaux) : le waiver n'accepte que ce constat, jamais un élément `not_verified` ni `scope`. `approved_on` est la date d'approbation ; elle ne peut pas être dans le futur et ne change pas la limite de 90 jours. `waiver add` accepte `--finding` et `--approved-on`.
+
 #### `sast` : cryptographie faible (Opengrep 2.1.0)
 
 Exécute l'Opengrep du manifeste sur une copie de l'arbre de travail, avec des règles écrites pour repo-guard et intégrées au binaire (Python, JavaScript/TypeScript, Java, Kotlin, Go, C#, PHP et Ruby). Il n'a pas de code propre : c'est un connecteur déclaratif (voir le [guide des connecteurs](docs/connectors.md#the-declarative-flavor), en anglais). Des dossiers comme `tests/` et `vendor/` sont analysés aussi. La preuve d'un constat est le message de la règle elle-même, jamais la ligne de code, donc le rapport ne transporte pas de valeurs du fichier.
@@ -822,6 +831,8 @@ repoguard doctor --update-db
 ### Formats de rapport
 
 `text` est pour les humains, `markdown` convient à une pull request ou au résumé d'une étape de CI, et `json` est destiné aux outils. Le JSON porte `"schema_version": 3` : `manual_review` (éléments à vérifier à la main) est une liste d'objets avec `validator`, `what`, `reason`, `file` et `line`, et `missing_tools` liste les outils manquants avec `tool`, `version` et `connectors`. Il porte aussi `"language"` et des champs `code` stables (voir [Langue du rapport](#langue-du-rapport)). `coverage_status` (`complete` ou `partial`) indique si une vérification obligatoire du profil (ou, en public, une dont dépend `can_publish`) n'a pas été faite ; `coverage_gaps` liste chaque lacune avec `validator`, `code`, `required`, `how_to_resolve` et `accepted` (par un waiver) ; `missing_databases` liste les écosystèmes sans base OSV ; chaque validateur a `partial` (il a tourné mais a laissé quelque chose sans vérification) et `findings_omitted` (constats retirés de la liste).
+
+Tous les champs, les tableaux `outcome` et `exit_code` et le JSON d’erreur sont dans [docs/json-schema.md](docs/json-schema.md) (en anglais). Un agent décide avec `outcome`.
 
 ### Langue du rapport
 

@@ -285,6 +285,15 @@ waivers:
 
 Limit: whoever proposes a pull request can also include a waiver in it. It shows at the top of the report, and changes to `.repoguard.yml` need review. In a private repository, publication checks never change the exit code, so turning one off does not either.
 
+**Exceptions you can trust: `--policy`.** Whoever writes the change can also write `.repoguard.yml`. `repoguard scan --policy FILE` takes the whole configuration from that file: profile, visibility, waivers, `disabled`, `ignored`, allowed agents and releases.
+
+- The file has the same format as `.repoguard.yml`. It must be outside the scanned repository, and its path cannot go through it.
+- The repository's waivers have no effect. The report only counts them and lists them in `proposed_waivers` (JSON).
+- Command-line flags still win. A broken `.repoguard.yml` is still an error (exit code `3`), and its `language:` still applies to the texts.
+- If you coordinate an agent, run the scan yourself with `--policy`.
+
+Two optional waiver fields narrow an approval. `finding` is the finding id shown in the report (12 hex characters): the waiver accepts only that finding, and never a `not_verified` item or `scope`. `approved_on` is the approval date; it cannot be in the future and does not change the 90-day limit. `waiver add` takes `--finding` and `--approved-on`.
+
 #### `sast`: weak cryptography (Opengrep 2.1.0)
 
 Runs the manifest's Opengrep on a copy of the working tree, with rules written for repo-guard and embedded in the binary (Python, JavaScript/TypeScript, Java, Kotlin, Go, C#, PHP and Ruby). It has no code of its own: it is a declarative connector (see the [connector guide](docs/connectors.md#the-declarative-flavor), in English). Folders such as `tests/` and `vendor/` are scanned too. The evidence of a finding is the rule's own message, never the line of code, so the report does not carry values from the file.
@@ -828,6 +837,8 @@ repoguard doctor --update-db
 ### Report formats
 
 `text` is for people, `markdown` fits a pull request or a CI step summary, and `json` is for tooling. The JSON carries `"schema_version": 3`: `manual_review` (items to check by hand) is a list of objects with `validator`, `what`, `reason`, `file` and `line`, and `missing_tools` lists missing tools with `tool`, `version` and `connectors`. It also carries `"language"` and stable `code` fields (see [Report language](#report-language)). `coverage_status` (`complete` or `partial`) says whether a required check of the profile (or, in public scans, one that `can_publish` needs) was left undone; `coverage_gaps` lists each gap with `validator`, `code`, `required`, `how_to_resolve` and `accepted` (by a waiver); `missing_databases` lists the OSV ecosystems without a database; each validator has `partial` (it ran but left something unverified) and `findings_omitted` (findings cut from the list). Each finding also has `context` (from its path: `production`, `test`, `fixture`, `documentation`, `evidence`, `example`, `generated`, `third_party` or `infrastructure`; when in doubt, `production`), `confidence` (`high`, `medium` or `low`), `reason_code` (why its treatment changed, or `null`), `occurrences`, `blocking` (an active error of the profile that the context does not release; `--fail-on` does not change it) and `needs_review` (low confidence at `high` or `critical`). `patterns.code.sql-injection`, `patterns.code.xss-*` and `sast.weak-hash` in test or fixture code keep their level and stay listed with `blocking: false` and `reason_code: test_context`, and do not change the exit code.
+
+All fields, the `outcome` and `exit_code` tables and error documents are in [docs/json-schema.md](docs/json-schema.md). An agent can decide from `outcome` alone.
 
 ### Report language
 

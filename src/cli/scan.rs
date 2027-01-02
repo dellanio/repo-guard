@@ -1,11 +1,11 @@
-use super::{PerfilArg, erro, erro_texto, visibilidade_da_flag};
+use super::{PerfilArg, erro_de_avaliacao, erro_operacional, usar_stdout, visibilidade_da_flag};
 use clap::{ArgGroup, Args, ValueEnum};
 use repoguard::escopo::descobrir_raiz;
 use repoguard::ferramentas::checagem::{aviso, aviso_bases};
 use repoguard::i18n::{Idioma, msg, t};
 use repoguard::modelo::Nivel;
 use repoguard::politica::LimiteFalha;
-use repoguard::relatorio::{Formato, Relatorio, renderizar, resumo};
+use repoguard::relatorio::{Formato, Relatorio, codigo_do_processo, renderizar, resumo};
 use repoguard::scan::{OpcoesScan, executar_scan_com_aviso, hoje_utc};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -70,6 +70,10 @@ pub struct ArgsScan {
     /// Also validate this GitHub repository's settings (the only way `scan` goes online).
     #[arg(long = "github", value_name = "OWNER/REPO")]
     pub github: Option<String>,
+    /// Take the whole configuration from this file (same format as `.repoguard.yml`), which must be
+    /// outside the scanned repository; the repository's waivers are only listed as proposed.
+    #[arg(long = "policy", value_name = "FILE")]
+    pub politica: Option<PathBuf>,
 }
 
 pub fn cmd_scan(a: ArgsScan, idioma: Idioma) -> ExitCode {
@@ -81,6 +85,7 @@ pub fn cmd_scan(a: ArgsScan, idioma: Idioma) -> ExitCode {
         fail_on: a.fail_on.map(Into::into),
         idioma,
         github: a.github,
+        politica: a.politica,
     };
     let relatorio = match executar_scan_com_aviso(&opcoes, hoje_utc(), &|ausentes, bases| {
         // No stderr, em qualquer formato: o stdout fica só com o relatório.
@@ -92,7 +97,7 @@ pub fn cmd_scan(a: ArgsScan, idioma: Idioma) -> ExitCode {
         }
     }) {
         Ok(r) => r,
-        Err(e) => return erro_texto(idioma, &e.texto(idioma)),
+        Err(e) => return erro_de_avaliacao(idioma, &e),
     };
     imprimir(&relatorio, a.format, a.out, idioma, &pasta)
 }
@@ -117,11 +122,12 @@ pub fn imprimir(
             let completo = renderizar(relatorio, formato);
             let raiz = descobrir_raiz(pasta).unwrap_or_else(|_| pasta.to_path_buf());
             if passa_por_link_do_repo(&arquivo, &raiz) {
-                return erro(idioma, &msg::scan_out_symlink(arquivo.display()));
+                return erro_operacional(idioma, &msg::scan_out_symlink(arquivo.display()));
             }
             if let Err(e) = gravar(&arquivo, completo.as_bytes()) {
-                return erro(idioma, &msg::scan_write_failed(e, arquivo.display()));
+                return erro_operacional(idioma, &msg::scan_write_failed(e, arquivo.display()));
             }
+            usar_stdout();
             print!("{}", resumo(relatorio));
             println!(
                 "{}",
@@ -129,11 +135,12 @@ pub fn imprimir(
             );
         }
         None => {
+            usar_stdout();
             print!("{}", renderizar(relatorio, formato));
         }
     }
     let _ = std::io::stdout().flush();
-    ExitCode::from(relatorio.avaliacao.codigo_saida.clamp(0, 255) as u8)
+    ExitCode::from(codigo_do_processo(&relatorio.avaliacao))
 }
 
 /// `true` se o caminho de `destino` passa por um link simbólico que está dentro do repositório avaliado:

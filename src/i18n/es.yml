@@ -165,6 +165,8 @@ report.waiver_whole_repo_text: "[ATENCIÓN: cubre todo el repositorio]"
 report.waiver_whole_repo_md: "**(cubre todo el repositorio)**"
 report.waiver_dependency: "paquete {package}, vulnerabilidad {vulnerability}"
 report.waiver_host: "host {host}"
+report.waiver_finding: "hallazgo {id}"
+report.waiver_approved_on: "aprobado el {date}"
 report.ignored_count:
   one: "{count} ruta ignorada"
   other: "{count} rutas ignoradas"
@@ -245,6 +247,9 @@ scan.install_hint: "→ ejecute: repoguard doctor --install"
 scan.write_failed: "no se pudo escribir {path}: {error}"
 scan.out_symlink: "no se pudo escribir {path}: la ruta pasa por un enlace simbólico dentro del repositorio analizado"
 scan.report_written: "Informe escrito en {path}"
+scan.policy_tree_waivers_ignored:
+  one: "política de --policy: {count} waiver del repositorio ignorado (listado como propuesto)"
+  other: "política de --policy: {count} waivers del repositorio ignorados (listados como propuestos)"
 
 # ---- Configuración ----
 
@@ -282,6 +287,9 @@ config.unknown_language: ".repoguard.yml: language: idioma desconocido '{value}'
 config.glob_invalid: "ignored: glob no válido '{glob}': {error}"
 config.ignored_matches_config: "ignored: '{glob}' coincidiría con {file}, que no se puede ignorar"
 config.unknown_connector: "disabled: conector desconocido '{id}'"
+config.policy_error: "archivo de política (--policy): {message}"
+config.policy_inside: "{path} está dentro del repositorio evaluado, o la ruta pasa por él; mantenga el archivo de política fuera"
+config.policy_not_regular: "{path} no es un archivo normal"
 
 # ---- Alcance ----
 
@@ -382,6 +390,12 @@ waiver.line_group: "el waiver de {rule} en {file}:{line} no se aplica: los halla
 waiver.host_flag_required: "--host es obligatorio en {rule}: indique el host que muestra la evidencia"
 waiver.host_flag_malformed: "--host recibe solo el host, sin esquema, ruta, puerto, usuario ni `*`"
 waiver.host_flag_not_allowed: "--host solo se aplica a supply-chain.insecure-source, .unknown-source, .unpinned-git y .wrapper-unverified"
+waiver.finding_malformed: "waiver '{id}': `finding` debe tener 12 caracteres hexadecimales en minúsculas"
+waiver.finding_only_for_rules: "waiver '{id}': `finding` solo vale para una regla del catálogo, no para un validador ni `scope`"
+waiver.approved_on_future: "waiver '{id}': `approved_on` no puede estar en el futuro"
+waiver.policy_invalid: "el waiver '{id}' del archivo de --policy no es válido: revise el alcance, el motivo, el autor, el plazo y los campos de la regla"
+waiver.policy_expired: "el waiver '{id}' del archivo de --policy ha vencido"
+waiver.finding_flag_malformed: "--finding debe tener 12 caracteres hexadecimales en minúsculas"
 
 # ---- detect ----
 

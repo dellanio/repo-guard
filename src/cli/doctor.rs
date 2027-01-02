@@ -63,6 +63,7 @@ impl ArgsCheck {
 
 fn cmd_check(a: ArgsCheck, idioma: Idioma) -> ExitCode {
     let opcoes = OpcoesScan {
+        politica: None,
         caminho: a.pasta(),
         perfil: a.perfil.map(Into::into),
         visibilidade: visibilidade_da_flag(a.publico, a.privado),

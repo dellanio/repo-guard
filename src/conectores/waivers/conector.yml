@@ -16,6 +16,6 @@ rules:
     public_only: false
     title: "Invalid waiver"
     why: "The waiver is incomplete or does not match any finding."
-    how_to_fix: "Fix the `.repoguard.yml` with a valid rule, reason and deadline."
+    how_to_fix: "Fix the waiver where it is declared (repository configuration or `--policy` file) with a valid rule, reason and deadline."
     how_to_verify: "repoguard scan --format json (filter rule `waivers.invalid`)"
     sources: []

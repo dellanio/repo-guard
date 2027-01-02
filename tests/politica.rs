@@ -99,6 +99,8 @@ fn waiver_repo(id: &str, expira: Option<NaiveDate>) -> Waiver {
         pacote: None,
         vulnerabilidade: None,
         host: None,
+        achado: None,
+        aprovado_em: None,
     }
 }
 
@@ -900,6 +902,7 @@ fn id_igual_em_qualquer_idioma() {
         lacuna_do_comando: None,
         config: cfg(),
         idioma,
+        waivers_propostos: None,
     };
     let json = |idioma| -> serde_json::Value {
         serde_json::from_str(&renderizar(&relatorio(idioma), Formato::Json)).unwrap()
@@ -1669,4 +1672,62 @@ fn segredo_em_pasta_de_agente_em_privado_continua_reprovando() {
     let a = aval(&r, Perfil::Padrao, Visibilidade::Privada, &cfg_privado());
     assert_eq!(a.veredito, Veredito::Inseguro);
     assert_eq!(a.codigo_saida, 1);
+}
+
+#[test]
+fn finding_so_aceita_o_achado_com_aquele_id() {
+    let regra = "forbidden-files.committed-env";
+    let r = com_critica("forbidden-files", crit(regra));
+    let id = aval(&r, Perfil::Padrao, Visibilidade::Publica, &cfg())
+        .criticas
+        .iter()
+        .find(|c| c.critica.regra == regra)
+        .unwrap()
+        .id_estavel
+        .clone();
+    for (finding, aceita) in [(id.as_str(), true), ("000000000000", false)] {
+        let mut c = cfg();
+        let mut w = waiver_repo(regra, Some(hoje()));
+        w.achado = Some(finding.to_string());
+        c.waivers.push(w);
+        let a = aval(&r, Perfil::Padrao, Visibilidade::Publica, &c);
+        let estado = a
+            .criticas
+            .iter()
+            .find(|x| x.critica.regra == regra)
+            .unwrap()
+            .estado;
+        assert_eq!(
+            matches!(estado, EstadoCritica::Aceita { .. }),
+            aceita,
+            "{finding}"
+        );
+    }
+}
+
+#[test]
+fn campos_novos_invalidos() {
+    let regra = "forbidden-files.committed-env";
+    let com = |id: &str, achado: Option<&str>, aprovado: Option<NaiveDate>| {
+        let mut w = waiver_repo(id, Some(hoje()));
+        w.achado = achado.map(str::to_string);
+        w.aprovado_em = aprovado;
+        situacao_waiver(&w, hoje()) == SituacaoWaiver::Invalido
+    };
+    let bom = Some("0123456789ab");
+    assert!(!com(regra, bom, Some(hoje())));
+    assert!(!com(regra, None, hoje().pred_opt()));
+    assert!(com(regra, None, hoje().succ_opt()));
+    for ruim in [
+        "",
+        "0123456789A0",
+        "0123456789a",
+        "0123456789abc",
+        " 0123456789ab",
+    ] {
+        assert!(com(regra, Some(ruim), None), "{ruim}");
+    }
+    for id in ["scope", "forbidden-files", "github", "github-content"] {
+        assert!(com(id, bom, None), "{id}");
+    }
 }

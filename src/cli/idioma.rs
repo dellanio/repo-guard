@@ -1,7 +1,7 @@
 //! Escolha do idioma dos textos (§6.4): `--lang`, depois `REPOGUARD_LANG`, depois `language:` no
 //! `.repoguard.yml` da pasta do comando, e por fim `en`.
 
-use super::erro;
+use super::{erro, erro_no_json};
 use repoguard::config::idioma_do_repo;
 use repoguard::escopo::descobrir_raiz;
 use repoguard::i18n::{Idioma, Msg, msg, t};
@@ -54,8 +54,18 @@ fn idioma_do_erro(flag: Option<&str>, env: Option<&str>) -> Idioma {
 /// Como `resolver`, lendo `REPOGUARD_LANG`; no erro, imprime a mensagem no stderr e devolve o código 3.
 pub fn resolver_ou_sair(flag: Option<&str>, pasta: &Path) -> Result<Idioma, ExitCode> {
     let env = std::env::var("REPOGUARD_LANG").ok();
-    resolver(flag, env.as_deref(), pasta)
-        .map_err(|m| erro(idioma_do_erro(flag, env.as_deref()), &m))
+    resolver(flag, env.as_deref(), pasta).map_err(|m| {
+        let idioma = idioma_do_erro(flag, env.as_deref());
+        // `--lang` e `REPOGUARD_LANG` são erro de uso, só no stderr; o `language:` do arquivo é erro
+        // operacional e sai também em JSON.
+        if flag.is_none() && variavel_efetiva(env.as_deref()).is_none() {
+            let codigo = msg::config_unknown_language("", "").chave();
+            let texto = msg::config_unknown_language(Idioma::aceitos(), "…".to_string());
+            let texto = msg::config_invalid(t(idioma, &texto));
+            erro_no_json(idioma, codigo, &t(idioma, &texto));
+        }
+        erro(idioma, &m)
+    })
 }
 
 /// O idioma que `--lang` ou `REPOGUARD_LANG` pedem, se for um código válido; sem ler arquivo. Serve à

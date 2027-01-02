@@ -21,7 +21,10 @@ use crate::i18n::{Idioma, Msg, msg, t};
 use crate::modelo::{
     Categoria, ConferirAMao, ItemFora, MotivoAjuste, NaoVerificado, Perfil, Texto, Visibilidade,
 };
-use crate::politica::{Avaliacao, CriticaAvaliada, EstadoCritica, Lacuna, Tipo, Veredito, lacunas};
+use crate::politica::{
+    Avaliacao, CriticaAvaliada, EstadoCritica, Lacuna, Tipo, Veredito, achado_do_waiver,
+    host_do_waiver, lacunas,
+};
 use crate::stack::Stack;
 use crate::validador::{EstadoValidador, ResultadoValidador};
 use serde::Serialize;
@@ -166,8 +169,17 @@ pub struct Relatorio {
     /// (nada validado no GitHub, nenhum artefato avaliado). Só entra na cobertura.
     pub lacuna_do_comando: Option<NaoVerificado>,
     pub config: ConfigProjeto,
+    /// Com `--policy`, os waivers do `.repoguard.yml` da árvore, sem efeito; sem ele, `None`.
+    pub waivers_propostos: Option<Vec<Waiver>>,
     /// Idioma dos textos para pessoas; o JSON o declara em `language`.
     pub idioma: Idioma,
+}
+
+pub use json::renderizar_erro;
+
+/// O código com que o processo sai depois de imprimir o relatório.
+pub fn codigo_do_processo(a: &Avaliacao) -> u8 {
+    a.codigo_saida.clamp(0, 255) as u8
 }
 
 pub fn renderizar(r: &Relatorio, f: Formato) -> String {
@@ -263,26 +275,13 @@ fn mapear_textos(r: &Relatorio, l: &dyn Fn(&str) -> String) -> Relatorio {
         .iter()
         .map(|x| nao_verificado(x, &l))
         .collect();
-    for w in &mut n.config.waivers {
-        w.id = l(&w.id);
-        w.motivo = w.motivo.as_deref().map(l);
-        w.autor = w.autor.as_deref().map(l);
-        w.pacote = w.pacote.as_deref().map(l);
-        w.vulnerabilidade = w.vulnerabilidade.as_deref().map(l);
-        w.host = w.host.as_deref().map(l);
-        w.alcance = match &w.alcance {
-            AlcanceWaiver::Arquivo {
-                arquivo,
-                linha,
-                hash_linha,
-            } => AlcanceWaiver::Arquivo {
-                arquivo: l(arquivo),
-                linha: *linha,
-                hash_linha: hash_linha.clone(),
-            },
-            AlcanceWaiver::Pasta(p) => AlcanceWaiver::Pasta(l(p)),
-            outro => outro.clone(),
-        };
+    for w in n
+        .config
+        .waivers
+        .iter_mut()
+        .chain(n.waivers_propostos.iter_mut().flatten())
+    {
+        mapear_waiver(w, l);
     }
     n.config.desligados = r.config.desligados.iter().map(|d| l(d)).collect();
     for g in &mut n.config.agentes_permitidos {
@@ -290,6 +289,28 @@ fn mapear_textos(r: &Relatorio, l: &dyn Fn(&str) -> String) -> Relatorio {
         g.motivo = l(&g.motivo);
     }
     n
+}
+
+fn mapear_waiver(w: &mut Waiver, l: &dyn Fn(&str) -> String) {
+    w.id = l(&w.id);
+    w.motivo = w.motivo.as_deref().map(l);
+    w.autor = w.autor.as_deref().map(l);
+    w.pacote = w.pacote.as_deref().map(l);
+    w.vulnerabilidade = w.vulnerabilidade.as_deref().map(l);
+    w.host = w.host.as_deref().map(l);
+    w.alcance = match &w.alcance {
+        AlcanceWaiver::Arquivo {
+            arquivo,
+            linha,
+            hash_linha,
+        } => AlcanceWaiver::Arquivo {
+            arquivo: l(arquivo),
+            linha: *linha,
+            hash_linha: hash_linha.clone(),
+        },
+        AlcanceWaiver::Pasta(p) => AlcanceWaiver::Pasta(l(p)),
+        outro => outro.clone(),
+    };
 }
 
 /// Troca, em texto livre, a raiz absoluta pelo nome da pasta raiz e a pasta do usuário por `~`.
@@ -680,6 +701,38 @@ pub(crate) fn waivers_ativos(r: &Relatorio) -> Vec<&Waiver> {
         .iter()
         .filter_map(|&i| r.config.waivers.get(i))
         .collect()
+}
+
+/// Os campos de um waiver no JSON. `host` e `finding` só saem bem formados.
+pub(crate) fn waiver_em_json(w: &Waiver) -> serde_json::Value {
+    serde_json::json!({
+        "id": w.id,
+        "reason": w.motivo,
+        "author": w.autor,
+        "expires_on": expira_str(w),
+        "package": w.pacote,
+        "vulnerability": w.vulnerabilidade,
+        "host": w.host.as_deref().and_then(host_do_waiver),
+        "finding": w.achado.as_deref().and_then(achado_do_waiver),
+        "approved_on": w.aprovado_em.map(|d| d.to_string()),
+    })
+}
+
+/// `finding` e `approved_on` de um waiver, para juntar à descrição dele; vazio sem os dois. `f` escapa
+/// cada valor.
+pub(crate) fn notas_de_aprovacao(idioma: Idioma, w: &Waiver, f: impl Fn(&str) -> String) -> String {
+    let mut s = String::new();
+    if let Some(a) = w.achado.as_deref().and_then(achado_do_waiver) {
+        s.push_str(&format!(
+            " ({})",
+            t(idioma, &msg::report_waiver_finding(f(a)))
+        ));
+    }
+    if let Some(d) = w.aprovado_em {
+        let m = msg::report_waiver_approved_on(d.to_string());
+        s.push_str(&format!(" ({})", t(idioma, &m)));
+    }
+    s
 }
 
 pub(crate) fn agentes_usados(r: &Relatorio) -> Vec<&AgentePermitido> {

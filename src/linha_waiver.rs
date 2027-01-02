@@ -6,7 +6,7 @@ use crate::config::{AlcanceWaiver, ConfigProjeto, Waiver, ler_arquivo_do_repo};
 use crate::escopo::{Historico, LIMITE_BLOB_BYTES, ROTULO_INDICE};
 use crate::i18n::{Msg, msg};
 use crate::modelo::{Grupo, Local, Texto};
-use crate::politica::{SituacaoWaiver, situacao_waiver, waiver_casa};
+use crate::politica::{SituacaoWaiver, id_estavel, situacao_waiver, waiver_casa};
 use crate::validador::ResultadoValidador;
 use chrono::NaiveDate;
 use sha2::{Digest, Sha256};
@@ -89,6 +89,7 @@ pub fn observacoes_de_grupo(
                 c.regra == w.id
                     && c.ajuste.ocorrencias > 1
                     && c.local.arquivo.as_deref() == Some(arquivo.as_str())
+                    && w.achado.as_deref().is_none_or(|f| f == id_estavel(c))
             })?;
             Some(msg::waiver_line_group(
                 &w.id,

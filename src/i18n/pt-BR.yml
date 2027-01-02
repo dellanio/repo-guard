@@ -165,6 +165,8 @@ report.waiver_whole_repo_text: "[ATENÇÃO: cobre o repositório inteiro]"
 report.waiver_whole_repo_md: "**(cobre o repositório inteiro)**"
 report.waiver_dependency: "pacote {package}, vulnerabilidade {vulnerability}"
 report.waiver_host: "host {host}"
+report.waiver_finding: "achado {id}"
+report.waiver_approved_on: "aprovado em {date}"
 report.ignored_count:
   one: "{count} caminho ignorado"
   other: "{count} caminhos ignorados"
@@ -245,6 +247,9 @@ scan.install_hint: "→ rode: repoguard doctor --install"
 scan.write_failed: "não foi possível gravar {path}: {error}"
 scan.out_symlink: "não foi possível gravar {path}: o caminho passa por um link simbólico dentro do repositório avaliado"
 scan.report_written: "Relatório gravado em {path}"
+scan.policy_tree_waivers_ignored:
+  one: "política de --policy: {count} waiver do repositório ignorado (listado como proposto)"
+  other: "política de --policy: {count} waivers do repositório ignorados (listados como propostos)"
 
 # ---- Configuração (.repoguard.yml e a denylist do dono) ----
 
@@ -282,6 +287,9 @@ config.unknown_language: ".repoguard.yml: language: idioma desconhecido '{value}
 config.glob_invalid: "ignored: glob '{glob}' inválido: {error}"
 config.ignored_matches_config: "ignored: '{glob}' casaria com {file}, que não pode ser ignorado"
 config.unknown_connector: "disabled: conector desconhecido '{id}'"
+config.policy_error: "arquivo de política (--policy): {message}"
+config.policy_inside: "{path} está dentro do repositório avaliado, ou o caminho passa por ele; mantenha o arquivo de política fora"
+config.policy_not_regular: "{path} não é um arquivo comum"
 
 # ---- Escopo: erros ao achar o repositório e listar arquivos ----
 
@@ -382,6 +390,12 @@ waiver.line_group: "o waiver de {rule} em {file}:{line} não vale: os achados de
 waiver.host_flag_required: "--host é obrigatório em {rule}: informe o host mostrado na evidência"
 waiver.host_flag_malformed: "--host recebe só o host, sem esquema, caminho, porta, usuário ou `*`"
 waiver.host_flag_not_allowed: "--host só vale em supply-chain.insecure-source, .unknown-source, .unpinned-git e .wrapper-unverified"
+waiver.finding_malformed: "waiver '{id}': `finding` deve ter 12 caracteres hexadecimais minúsculos"
+waiver.finding_only_for_rules: "waiver '{id}': `finding` só vale para uma regra do catálogo, não para validador nem `scope`"
+waiver.approved_on_future: "waiver '{id}': `approved_on` não pode estar no futuro"
+waiver.policy_invalid: "o waiver '{id}' do arquivo de --policy é inválido: confira o alcance, o motivo, o autor, o prazo e os campos da regra"
+waiver.policy_expired: "o waiver '{id}' do arquivo de --policy venceu"
+waiver.finding_flag_malformed: "--finding deve ter 12 caracteres hexadecimais minúsculos"
 
 # ---- detect ----
 

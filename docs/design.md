@@ -149,7 +149,8 @@ timeout is `not_verified`; a finding outside its owner is an internal error; a v
 the repository (an environment variable, an include outside the root, a secret manager) is never `ok` and goes
 to `manual_review`.
 
-**Report.** The JSON output carries `"schema_version": 3` and a `"language"` field. Keys, rule ids, enum
+**Report.** The JSON output carries `"schema_version": 3` and a `"language"` field; every field is described in
+[json-schema.md](json-schema.md). Keys, rule ids, enum
 values, verdicts and exit codes are identical in every language. The report text, rule texts and CLI messages
 exist in five languages: English (default), Brazilian Portuguese (`pt-BR`), Spanish (`es`), French (`fr`) and
 Simplified Chinese (`zh-CN`). Dynamic texts carry a stable `code` so tooling never matches translated words.
@@ -462,6 +463,17 @@ Besides the rule waiver, four kinds cover what would otherwise stay unverified o
   helps write the file.
 - **Limit.** Whoever proposes a pull request can include a waiver in it. The waiver is visible in the report,
   but nothing in repo-guard stops it from being merged, so changes to `.repoguard.yml` need review.
+  `scan --policy <FILE>` closes this: the whole configuration (profile, visibility, waivers, `disabled`,
+  `ignored`, `allowed_agents`, releases) comes from a file that whoever proposes the change cannot reach. The
+  file must be outside the evaluated root, following the path as given (every folder and link hop) and the
+  canonical path; missing, inside, not a regular file or invalid is a configuration error (exit 3), never a
+  fall back to the repository's file. The repository's waivers are only reported as `proposed_waivers`.
+  Whoever coordinates an agent should use it, since the agent can edit `.repoguard.yml`. Flags still win, a
+  broken `.repoguard.yml` is still an error and its `language:` still picks the language of the texts. The
+  protection ends where the author of the change can write the policy file or change the command line.
+- **Approval fields.** `finding` (12 hex, the finding's id) narrows a waiver to that one finding, on top of
+  every other condition; it is invalid on a validator id or `scope`. `approved_on` is informative and cannot
+  be in the future; the 90-day limit is unchanged.
 
 ### The private owner denylist
 

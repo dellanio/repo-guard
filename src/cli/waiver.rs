@@ -9,7 +9,8 @@ use repoguard::escopo::descobrir_raiz;
 use repoguard::i18n::{Idioma, Msg, msg, t};
 use repoguard::linha_waiver::hash_da_linha_n;
 use repoguard::politica::{
-    PRAZO_MAXIMO_WAIVER_DIAS, REGRAS_COM_HOST, SituacaoWaiver, host_do_waiver, situacao_waiver,
+    PRAZO_MAXIMO_WAIVER_DIAS, REGRAS_COM_HOST, SituacaoWaiver, achado_do_waiver, host_do_waiver,
+    situacao_waiver,
 };
 use repoguard::relatorio::uma_linha;
 use repoguard::scan::hoje_utc;
@@ -60,6 +61,12 @@ pub struct ArgsWaiverAdd {
     /// .unknown-source, .unpinned-git and .wrapper-unverified, refused for other rules).
     #[arg(long = "host", value_name = "HOST")]
     pub host: Option<String>,
+    /// Accept only the finding with this id (12 hex characters, as shown in the report).
+    #[arg(long = "finding", value_name = "ID")]
+    pub achado: Option<String>,
+    /// Date the exception was approved (YYYY-MM-DD), not in the future.
+    #[arg(long = "approved-on", value_name = "DATE", value_parser = parse_data)]
+    pub aprovado_em: Option<NaiveDate>,
     /// Why the waiver is acceptable.
     #[arg(long = "reason", value_name = "TEXT")]
     pub motivo: String,
@@ -132,6 +139,17 @@ pub fn cmd_waiver_add(a: ArgsWaiverAdd, idioma: Idioma) -> ExitCode {
         return erro(idioma, &msg::waiver_line_needs_file());
     }
     let hoje = hoje_utc();
+    if let Some(f) = a.achado.as_deref() {
+        if achado_do_waiver(f).is_none() {
+            return erro(idioma, &msg::waiver_finding_flag_malformed());
+        }
+        if repoguard::catalogo::buscar(&a.regra).is_none() {
+            return erro(idioma, &msg::waiver_finding_only_for_rules(&a.regra));
+        }
+    }
+    if a.aprovado_em.is_some_and(|d| d > hoje) {
+        return erro(idioma, &msg::waiver_approved_on_future(&a.regra));
+    }
     let limite = hoje.checked_add_days(Days::new(PRAZO_MAXIMO_WAIVER_DIAS));
     if a.expira_em < hoje || limite.is_none_or(|l| a.expira_em > l) {
         return erro(
@@ -184,6 +202,8 @@ pub fn cmd_waiver_add(a: ArgsWaiverAdd, idioma: Idioma) -> ExitCode {
         pacote: a.pacote,
         vulnerabilidade: a.vulnerabilidade,
         host,
+        achado: a.achado,
+        aprovado_em: a.aprovado_em,
     });
     if let Err(e) = salvar_config(&raiz, &cfg) {
         return erro(idioma, &msg::waiver_write_failed(e));
@@ -219,6 +239,20 @@ fn status_waiver(w: &Waiver, hoje: NaiveDate) -> Msg {
     }
 }
 
+/// `finding` (só bem formado) e `approved_on`, como aparecem ao lado do alcance.
+fn notas_de_aprovacao(idioma: Idioma, w: &Waiver) -> String {
+    let achado = w.achado.as_deref().and_then(achado_do_waiver);
+    [
+        achado.map(msg::report_waiver_finding),
+        w.aprovado_em
+            .map(|d| msg::report_waiver_approved_on(d.to_string())),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|m| format!(" ({})", t(idioma, &m)))
+    .collect()
+}
+
 pub fn cmd_waiver_list(caminho: &Path, idioma: Idioma) -> ExitCode {
     let raiz = match descobrir_raiz(caminho) {
         Ok(r) => r,
@@ -245,6 +279,7 @@ pub fn cmd_waiver_list(caminho: &Path, idioma: Idioma) -> ExitCode {
         if let Some(h) = w.host.as_deref().and_then(host_do_waiver) {
             escopo.push_str(&format!(" ({})", t(idioma, &msg::report_waiver_host(&h))));
         }
+        escopo.push_str(&notas_de_aprovacao(idioma, w));
         let status = t(idioma, &status_waiver(w, hoje));
         println!(
             "{}",

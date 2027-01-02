@@ -6,6 +6,22 @@ Changes that matter to people who use repo-guard. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The JSON report has `outcome` (`pass`, `fail`, `review_required`, `not_verified`) and `exit_code` at the
+  top, so a tool can decide from the JSON alone. `--fail-on` changes `exit_code`, never `outcome`.
+  `schema_version` stays 3.
+- With `--format json`, an operational error of `scan`, `github check`, `github content` and
+  `artifact check` also prints a JSON document on stdout, with `outcome: error` and a stable `error.code`.
+  The line on stderr and the exit code do not change.
+- [docs/json-schema.md](docs/json-schema.md) documents every field and the compatibility rules of schema 3.
+- `scan --policy <FILE>` takes the whole configuration from a file outside the scanned repository. The
+  repository's waivers then have no effect and are only listed as proposed.
+- Optional waiver fields `finding` (accept only that finding id) and `approved_on`, also as
+  `waiver add --finding` and `--approved-on`.
+- JSON: `policy.source`, `proposed_waivers`, and `finding` and `approved_on` in `active_waivers` and
+  `findings[].waiver`. `schema_version` stays 3.
+
 ## [1.1.4] - 2027-01-01
 
 A repository that failed only because of SQL injection, XSS or weak hash findings in test or fixture code,

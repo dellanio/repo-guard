@@ -9,4 +9,4 @@ waivers.expired:
 waivers.invalid:
   title: "Waiver inválido"
   why: "O waiver está incompleto ou não casa com nenhuma crítica."
-  how_to_fix: "Corrija o `.repoguard.yml` com regra, motivo e prazo válidos."
+  how_to_fix: "Corrija o waiver onde ele está declarado (configuração do repositório ou arquivo de `--policy`) com regra, motivo e prazo válidos."

@@ -1102,6 +1102,8 @@ fn waiver_alvo_github_cobre_critica_e_nao_verificado() {
         pacote: None,
         vulnerabilidade: None,
         host: None,
+        achado: None,
+        aprovado_em: None,
     };
     let cfg = ConfigProjeto {
         waivers: vec![w("github.unprotected-branch"), w("github")],

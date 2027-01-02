@@ -101,6 +101,7 @@ fn scan_github_em_projeto_android_avalia_o_ultimo_release() {
         token: None,
     };
     let o = OpcoesScan {
+        politica: None,
         caminho: d.path().to_path_buf(),
         perfil: None,
         visibilidade: None,

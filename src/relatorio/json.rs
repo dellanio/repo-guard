@@ -1,7 +1,6 @@
 //! Saída JSON (`schema_version` 3). Os nomes das chaves são contrato com agentes e ferramentas.
 
 use super::*;
-use crate::politica::host_do_waiver;
 use serde_json::{Value, json};
 
 /// Um item de `cobertura.fora`: `code` (a chave do motivo) primeiro.
@@ -52,6 +51,24 @@ fn github_validado(r: &Relatorio) -> bool {
     })
 }
 
+/// O documento de um erro operacional: não há relatório, só o código e o texto.
+pub fn renderizar_erro(idioma: Idioma, codigo: &str, mensagem: &str) -> String {
+    texto_do_json(&json!({
+        "schema_version": 3,
+        "language": idioma.codigo(),
+        "repoguard_version": env!("CARGO_PKG_VERSION"),
+        "outcome": "error",
+        "exit_code": 3,
+        "error": { "code": codigo, "message": mensagem },
+    }))
+}
+
+fn texto_do_json(doc: &Value) -> String {
+    let mut s = serde_json::to_string_pretty(doc).expect("o JSON é serializável");
+    s.push('\n');
+    s
+}
+
 pub(super) fn renderizar(r: &Relatorio) -> String {
     let a = &r.avaliacao;
     let idioma = r.idioma;
@@ -60,17 +77,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         .map(|c| {
             let (tipo, teria) = tipo_de(&c.estado);
             let t = catalogo::textos(idioma, &c.critica.regra);
-            let waiver = waiver_da(r, c).map(|w| {
-                json!({
-                    "id": w.id,
-                    "reason": w.motivo,
-                    "author": w.autor,
-                    "expires_on": expira_str(w),
-                    "package": w.pacote,
-                    "vulnerability": w.vulnerabilidade,
-                    "host": w.host.as_deref().and_then(host_do_waiver),
-                })
-            });
+            let waiver = waiver_da(r, c).map(waiver_em_json);
             json!({
                 "id": c.id_estavel,
                 "rule": c.critica.regra,
@@ -126,21 +133,23 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         })
         .collect();
 
-    let waivers: Vec<Value> = waivers_ativos(r)
-        .into_iter()
-        .map(|w| {
-            json!({
-                "id": w.id,
-                "scope": alcance_str(&w.alcance),
-                "reason": w.motivo,
-                "author": w.autor,
-                "expires_on": expira_str(w),
-                "package": w.pacote,
-                "vulnerability": w.vulnerabilidade,
-                "host": w.host.as_deref().and_then(host_do_waiver),
-            })
-        })
+    let com_alcance = |w: &Waiver| {
+        let mut v = waiver_em_json(w);
+        v["scope"] = json!(alcance_str(&w.alcance));
+        v
+    };
+    let waivers: Vec<Value> = waivers_ativos(r).into_iter().map(com_alcance).collect();
+    let propostos: Vec<Value> = r
+        .waivers_propostos
+        .iter()
+        .flatten()
+        .map(com_alcance)
         .collect();
+    let origem = if r.waivers_propostos.is_some() {
+        "file"
+    } else {
+        "repository"
+    };
 
     let agentes: Vec<Value> = agentes_usados(r)
         .into_iter()
@@ -205,6 +214,8 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         "schema_version": 3,
         "language": r.idioma.codigo(),
         "repoguard_version": r.versao_repoguard,
+        "outcome": a.desfecho,
+        "exit_code": codigo_do_processo(a),
         "verdict": nome(&a.veredito),
         "profile": nome(&r.perfil),
         "visibility": nome(&r.visibilidade),
@@ -234,6 +245,8 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         "validators": validadores,
         "findings": criticas,
         "active_waivers": waivers,
+        "policy": { "source": origem },
+        "proposed_waivers": propostos,
         "allowed_agents": agentes,
         "disabled": r.config.desligados,
         "ignored": ignorados,
@@ -244,7 +257,5 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         "coverage_gaps": lacunas_json,
         "missing_databases": bases_que_faltam(&r.bases_ausentes, &abertas),
     });
-    let mut s = serde_json::to_string_pretty(&doc).expect("o relatório é serializável em JSON");
-    s.push('\n');
-    s
+    texto_do_json(&doc)
 }

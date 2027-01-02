@@ -36,6 +36,8 @@ fn config(linha: Option<u32>, hash_linha: Option<String>) -> ConfigProjeto {
         pacote: None,
         vulnerabilidade: None,
         host: None,
+        achado: None,
+        aprovado_em: None,
     });
     c
 }

@@ -1398,6 +1398,8 @@ mod osv {
             pacote: Some("lodash".to_string()),
             vulnerabilidade: Some(vuln.to_string()),
             host: None,
+            achado: None,
+            aprovado_em: None,
         };
         let resultado = ResultadoValidador {
             id: "dependencies".to_string(),

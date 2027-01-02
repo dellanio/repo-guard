@@ -7,10 +7,12 @@ use crate::yaml::ErroYaml;
 use chrono::NaiveDate;
 use globset::Glob;
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::fmt;
 use std::fs;
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::io::{self, Read, Write};
+use std::path::{Component, Path, PathBuf};
 
 pub const NOMES_AGENTE_PERMITIVEIS: &[&str] = &[
     "AGENTS.md",
@@ -55,6 +57,10 @@ pub struct Waiver {
     pub vulnerabilidade: Option<String>,
     /// Só nas regras de origem do `supply-chain`: o host que o waiver cobre, como escrito.
     pub host: Option<String>,
+    /// O `id` (12 hex) do único achado que o waiver aceita, como escrito.
+    pub achado: Option<String>,
+    /// `approved_on`: informativa; no futuro, o waiver é inválido. Não muda o prazo.
+    pub aprovado_em: Option<NaiveDate>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,6 +75,8 @@ pub struct ConfigProjeto {
     pub ignorados: Vec<String>,
     pub agentes_permitidos: Vec<AgentePermitido>,
     pub waivers: Vec<Waiver>,
+    /// A configuração veio do arquivo de `--policy`, não da árvore avaliada.
+    pub de_politica: bool,
 }
 
 impl Default for ConfigProjeto {
@@ -83,6 +91,7 @@ impl Default for ConfigProjeto {
             ignorados: vec![],
             agentes_permitidos: vec![],
             waivers: vec![],
+            de_politica: false,
         }
     }
 }
@@ -105,6 +114,8 @@ pub enum ErroConfig {
         mensagem: Msg,
     },
     Invalida(Msg),
+    /// Erro no arquivo de `--policy`.
+    Politica(Box<ErroConfig>),
 }
 
 impl ErroConfig {
@@ -117,6 +128,37 @@ impl ErroConfig {
                 mensagem,
             } => format!("{}:{}: {}", arquivo.display(), linha, t(idioma, mensagem)),
             ErroConfig::Invalida(m) => t(idioma, &msg::config_invalid(t(idioma, m))),
+            ErroConfig::Politica(e) => t(idioma, &msg::config_policy_error(e.texto(idioma))),
+        }
+    }
+}
+
+impl ErroConfig {
+    /// O código e o texto do erro no JSON, sem caminho nem valor lido.
+    pub fn para_json(&self, idioma: Idioma) -> (&'static str, String) {
+        match self {
+            ErroConfig::Yaml {
+                arquivo,
+                linha,
+                mensagem,
+            } => {
+                let texto = t(idioma, &mensagem.sem_valores());
+                // Só o nome do arquivo do projeto: o da denylist é escolha de quem roda.
+                let texto = if arquivo.file_name().is_some_and(|n| n == ".repoguard.yml") {
+                    format!(".repoguard.yml:{linha}: {texto}")
+                } else {
+                    texto
+                };
+                (mensagem.chave(), texto)
+            }
+            ErroConfig::Invalida(m) => (
+                m.chave(),
+                t(idioma, &msg::config_invalid(t(idioma, &m.sem_valores()))),
+            ),
+            ErroConfig::Politica(e) => {
+                let (codigo, texto) = e.para_json(idioma);
+                (codigo, t(idioma, &msg::config_policy_error(texto)))
+            }
         }
     }
 }
@@ -184,6 +226,14 @@ struct WaiverBruto {
     vulnerabilidade: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     host: Option<String>,
+    #[serde(default, rename = "finding", skip_serializing_if = "Option::is_none")]
+    achado: Option<String>,
+    #[serde(
+        default,
+        rename = "approved_on",
+        skip_serializing_if = "Option::is_none"
+    )]
+    aprovado_em: Option<NaiveDate>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -479,6 +529,8 @@ fn waiver_de(w: WaiverBruto) -> Result<Waiver, Msg> {
         pacote: w.pacote,
         vulnerabilidade: w.vulnerabilidade,
         host: w.host,
+        achado: w.achado,
+        aprovado_em: w.aprovado_em,
     })
 }
 
@@ -550,6 +602,7 @@ fn converter(b: ConfigBruta) -> Result<ConfigProjeto, Msg> {
             })
             .collect(),
         waivers,
+        de_politica: false,
     })
 }
 
@@ -572,13 +625,122 @@ pub fn carregar_config(raiz: &Path) -> Result<ConfigProjeto, ErroConfig> {
     let Some(bytes) = ler_arquivo_do_repo(raiz, NOME_CONFIG)? else {
         return Ok(ConfigProjeto::default());
     };
-    let texto = String::from_utf8(bytes)
-        .map_err(|_| ErroConfig::Invalida(msg::config_not_utf8(NOME_CONFIG)))?;
+    interpretar(&arquivo, NOME_CONFIG, bytes)
+}
+
+/// O conteúdo de um arquivo no formato do `.repoguard.yml`. `nome` é o que as mensagens citam.
+fn interpretar(arquivo: &Path, nome: &str, bytes: Vec<u8>) -> Result<ConfigProjeto, ErroConfig> {
+    let texto =
+        String::from_utf8(bytes).map_err(|_| ErroConfig::Invalida(msg::config_not_utf8(nome)))?;
     if let Some(m) = explicar_chave_antiga(&texto) {
         return Err(ErroConfig::Invalida(m));
     }
-    let bruta: ConfigBruta = parse_yaml(&arquivo, &texto)?;
+    let bruta: ConfigBruta = parse_yaml(arquivo, &texto)?;
     converter(bruta).map_err(ErroConfig::Invalida)
+}
+
+/// Lê o arquivo de `--policy`, com o formato do `.repoguard.yml`. Ele tem de estar fora de `raiz`, a
+/// raiz avaliada: quem propõe a mudança não pode escolher o que o arquivo diz. Ausente, dentro, que não
+/// seja arquivo comum, ilegível ou inválido é erro, nunca a configuração da árvore.
+pub fn carregar_politica(caminho: &Path, raiz: &Path) -> Result<ConfigProjeto, ErroConfig> {
+    ler_politica(caminho, raiz)
+        .map(|c| ConfigProjeto {
+            de_politica: true,
+            ..c
+        })
+        .map_err(|e| ErroConfig::Politica(Box::new(e)))
+}
+
+fn ler_politica(caminho: &Path, raiz: &Path) -> Result<ConfigProjeto, ErroConfig> {
+    let falha = |e: io::Error| ErroConfig::Invalida(msg::config_read_failed(e, caminho.display()));
+    let dentro = || ErroConfig::Invalida(msg::config_policy_inside(caminho.display()));
+    let raiz = fs::canonicalize(raiz).map_err(falha)?;
+    // O arquivo que o sistema de fato abre.
+    let real = fs::canonicalize(caminho).map_err(falha)?;
+    if esta_dentro(&real, &raiz) || passa_por_dentro(caminho, &raiz).map_err(falha)? {
+        return Err(dentro());
+    }
+    // Antes de abrir: abrir um FIFO ficaria esperando.
+    let nao_comum = || ErroConfig::Invalida(msg::config_policy_not_regular(caminho.display()));
+    if !fs::metadata(&real).map_err(falha)?.is_file() {
+        return Err(nao_comum());
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(&real)
+        .map_err(falha)?
+        .take(LIMITE_BLOB_BYTES.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(falha)?;
+    if bytes.len() as u64 > LIMITE_BLOB_BYTES {
+        return Err(ErroConfig::Invalida(msg::config_over_limit(
+            LIMITE_BLOB_BYTES,
+            caminho.display(),
+        )));
+    }
+    interpretar(caminho, &caminho.display().to_string(), bytes)
+}
+
+/// `true` se `p` é `raiz` ou está abaixo dela. No Windows, sem diferenciar caixa nem o prefixo `\\?\`.
+fn esta_dentro(p: &Path, raiz: &Path) -> bool {
+    let normalizar = |x: &Path| -> PathBuf {
+        if !cfg!(windows) {
+            return x.to_path_buf();
+        }
+        let s = x.to_string_lossy().to_lowercase().replace('/', "\\");
+        PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s))
+    };
+    normalizar(p).starts_with(normalizar(raiz))
+}
+
+/// `true` se, seguindo o caminho **como foi dado**, algum passo (pasta, link ou arquivo) fica dentro de
+/// `raiz`, mesmo que o destino final fique fora: um `..` ou um link que passa pela árvore avaliada
+/// deixa o repositório escolher o que é lido. A pasta atual é o ponto de partida do caminho relativo,
+/// não um passo dele.
+fn passa_por_dentro(caminho: &Path, raiz: &Path) -> io::Result<bool> {
+    const MAX_LINKS: u32 = 40;
+    let partes = |p: &Path| -> Vec<OsString> {
+        p.components()
+            .map(|c| c.as_os_str().to_os_string())
+            .collect()
+    };
+    let mut atual = if caminho.is_absolute() {
+        PathBuf::new()
+    } else {
+        fs::canonicalize(std::env::current_dir()?)?
+    };
+    let mut fila: VecDeque<OsString> = partes(caminho).into();
+    let mut links = 0;
+    while let Some(parte) = fila.pop_front() {
+        match Path::new(&parte).components().next() {
+            None | Some(Component::CurDir) => {}
+            Some(Component::Prefix(_) | Component::RootDir) => atual.push(&parte),
+            Some(Component::ParentDir) => {
+                atual.pop();
+            }
+            Some(Component::Normal(_)) => {
+                let seguinte = atual.join(&parte);
+                if fs::symlink_metadata(&seguinte)?.file_type().is_symlink() {
+                    links += 1;
+                    if links > MAX_LINKS || esta_dentro(&seguinte, raiz) {
+                        return Ok(true);
+                    }
+                    let alvo = fs::read_link(&seguinte)?;
+                    if alvo.is_absolute() {
+                        atual = PathBuf::new();
+                    }
+                    for p in partes(&alvo).into_iter().rev() {
+                        fila.push_front(p);
+                    }
+                } else {
+                    atual = fs::canonicalize(&seguinte)?;
+                    if esta_dentro(&atual, raiz) {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Grava `.repoguard.yml` na raiz, no mesmo esquema que `carregar_config` lê.
@@ -652,6 +814,8 @@ fn texto_config(cfg: &ConfigProjeto) -> io::Result<String> {
                     pacote: w.pacote.clone(),
                     vulnerabilidade: w.vulnerabilidade.clone(),
                     host: w.host.clone(),
+                    achado: w.achado.clone(),
+                    aprovado_em: w.aprovado_em,
                 };
                 match &w.alcance {
                     AlcanceWaiver::Arquivo {
