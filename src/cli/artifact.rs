@@ -1,7 +1,7 @@
 //! `repoguard artifact check FILE... [--github OWNER/REPO]`: o APK ou AAB publicado (§4.4 e §4.11).
 
 use super::scan::{FailOnArg, FormatoArg, imprimir};
-use super::{PerfilArg, erro_texto, visibilidade_da_flag};
+use super::{PerfilArg, erro_de_avaliacao, visibilidade_da_flag};
 use clap::{ArgGroup, Args, Subcommand};
 use repoguard::conectores::android_artifact::comando::{OpcoesArtefato, executar_artifact_check};
 use repoguard::conectores::github::Acesso;
@@ -64,6 +64,6 @@ pub fn cmd_artifact_check(a: ArgsArtifactCheck, idioma: Idioma) -> ExitCode {
     let pasta = o.pasta.clone();
     match executar_artifact_check(&o, hoje_utc(), &Acesso::real) {
         Ok(r) => imprimir(&r, a.format, a.out, idioma, &pasta),
-        Err(e) => erro_texto(idioma, &e.texto(idioma)),
+        Err(e) => erro_de_avaliacao(idioma, &e),
     }
 }

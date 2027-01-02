@@ -170,6 +170,13 @@ pub struct Relatorio {
     pub idioma: Idioma,
 }
 
+pub use json::renderizar_erro;
+
+/// O código com que o processo sai depois de imprimir o relatório.
+pub fn codigo_do_processo(a: &Avaliacao) -> u8 {
+    a.codigo_saida.clamp(0, 255) as u8
+}
+
 pub fn renderizar(r: &Relatorio, f: Formato) -> String {
     match f {
         Formato::Texto => texto::renderizar(&neutralizado(r, false)),

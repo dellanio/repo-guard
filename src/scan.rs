@@ -70,6 +70,15 @@ pub enum ErroScan {
 }
 
 impl ErroScan {
+    /// O erro como vai no JSON: o código estável (a chave da mensagem) e o texto sem os valores que vieram
+    /// da linha de comando, do repositório ou da máquina.
+    pub fn para_json(&self, idioma: Idioma) -> (&'static str, String) {
+        match self {
+            ErroScan::Config(e) => e.para_json(idioma),
+            ErroScan::Escopo(m) | ErroScan::Github(m) => (m.chave(), t(idioma, &m.sem_valores())),
+        }
+    }
+
     /// O erro como a pessoa o lê, no idioma pedido.
     pub fn texto(&self, idioma: Idioma) -> String {
         match self {
@@ -327,8 +336,11 @@ pub fn executar_github_check(
         (&raiz_das_linhas, None),
         &mut observacoes,
     );
-    if !validado && o.fail_on != Some(LimiteFalha::Nunca) {
-        avaliacao.codigo_saida = avaliacao.codigo_saida.max(2);
+    if !validado {
+        avaliacao.sem_verificar_o_assunto();
+        if o.fail_on != Some(LimiteFalha::Nunca) {
+            avaliacao.codigo_saida = avaliacao.codigo_saida.max(2);
+        }
     }
     let lacuna_do_comando = (!validado).then(|| nada_validado(github::ID, &nota));
     let conferir_a_mao = resultados
@@ -488,8 +500,11 @@ pub fn executar_github_content_com(
         (&raiz_das_linhas, None),
         &mut observacoes,
     );
-    if !validado && o.fail_on != Some(LimiteFalha::Nunca) {
-        avaliacao.codigo_saida = avaliacao.codigo_saida.max(2);
+    if !validado {
+        avaliacao.sem_verificar_o_assunto();
+        if o.fail_on != Some(LimiteFalha::Nunca) {
+            avaliacao.codigo_saida = avaliacao.codigo_saida.max(2);
+        }
     }
     let lacuna_do_comando = (!validado).then(|| nada_validado(conteudo_github::ID, &nota));
     let conferir_a_mao = resultados
