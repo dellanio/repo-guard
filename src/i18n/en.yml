@@ -176,6 +176,8 @@ report.waiver_whole_repo_text: "[WARNING: covers the whole repository]"
 report.waiver_whole_repo_md: "**(covers the whole repository)**"
 report.waiver_dependency: "package {package}, vulnerability {vulnerability}"
 report.waiver_host: "host {host}"
+report.waiver_finding: "finding {id}"
+report.waiver_approved_on: "approved on {date}"
 report.ignored_count:
   one: "{count} path ignored"
   other: "{count} paths ignored"
@@ -256,6 +258,9 @@ scan.install_hint: "→ run: repoguard doctor --install"
 scan.write_failed: "could not write {path}: {error}"
 scan.out_symlink: "could not write {path}: it goes through a symbolic link inside the scanned repository"
 scan.report_written: "Report written to {path}"
+scan.policy_tree_waivers_ignored:
+  one: "policy from --policy: {count} waiver in the repository ignored (listed as proposed)"
+  other: "policy from --policy: {count} waivers in the repository ignored (listed as proposed)"
 
 # ---- Configuration (.repoguard.yml and the owner denylist) ----
 # The reason of a YAML error is printed after `file:line:`; it never repeats a value read from the file.
@@ -294,6 +299,9 @@ config.unknown_language: ".repoguard.yml: language: unknown language '{value}' (
 config.glob_invalid: "ignored: invalid glob '{glob}': {error}"
 config.ignored_matches_config: "ignored: '{glob}' would match {file}, which cannot be ignored"
 config.unknown_connector: "disabled: unknown connector '{id}'"
+config.policy_error: "policy file (--policy): {message}"
+config.policy_inside: "{path} is inside the scanned repository, or the path goes through it; keep the policy file outside"
+config.policy_not_regular: "{path} is not a regular file"
 
 # ---- Scope: errors while finding the repository and listing files ----
 
@@ -394,6 +402,12 @@ waiver.line_group: "waiver for {rule} at {file}:{line} does not apply: the findi
 waiver.host_flag_required: "--host is required for {rule}: give the host shown in the evidence"
 waiver.host_flag_malformed: "--host takes only the host, without scheme, path, port, user or `*`"
 waiver.host_flag_not_allowed: "--host only applies to supply-chain.insecure-source, .unknown-source, .unpinned-git and .wrapper-unverified"
+waiver.finding_malformed: "waiver '{id}': `finding` must be 12 lowercase hex characters"
+waiver.finding_only_for_rules: "waiver '{id}': `finding` only applies to a catalog rule, not to a validator or `scope`"
+waiver.approved_on_future: "waiver '{id}': `approved_on` cannot be in the future"
+waiver.policy_invalid: "waiver '{id}' of the --policy file is invalid: check its scope, reason, author, deadline and the fields of the rule"
+waiver.policy_expired: "waiver '{id}' of the --policy file has expired"
+waiver.finding_flag_malformed: "--finding must be 12 lowercase hex characters"
 
 # ---- detect ----
 

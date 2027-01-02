@@ -173,6 +173,7 @@ pub fn executar_artifact_check(
         bases_ausentes: vec![],
         lacuna_do_comando,
         config: cfg,
+        waivers_propostos: None,
         idioma: o.idioma,
     })
 }

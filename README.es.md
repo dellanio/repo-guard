@@ -285,6 +285,15 @@ waivers:
 
 Límite: quien propone un pull request también puede incluir un waiver en él. Aparece al inicio del informe, y los cambios en `.repoguard.yml` necesitan revisión. En un repositorio privado, las verificaciones de publicación nunca cambian el código de salida, así que desactivar una tampoco lo cambia.
 
+**Excepciones fiables: `--policy`.** Quien escribe el cambio también puede escribir `.repoguard.yml`. `repoguard scan --policy ARCHIVO` toma toda la configuración de ese archivo: perfil, visibilidad, waivers, `disabled`, `ignored`, agentes permitidos y releases.
+
+- El archivo tiene el mismo formato que `.repoguard.yml`. Debe estar fuera del repositorio evaluado, y su ruta no puede pasar por él.
+- Los waivers del repositorio no tienen efecto. El informe solo los cuenta y los lista en `proposed_waivers` (JSON).
+- Las opciones de la línea de comandos siguen ganando. Un `.repoguard.yml` roto sigue siendo un error (código `3`), y su `language:` sigue valiendo para los textos.
+- Si usted coordina un agente, ejecute el análisis usted mismo con `--policy`.
+
+Dos campos opcionales del waiver acotan una aprobación. `finding` es el id del hallazgo que muestra el informe (12 caracteres hexadecimales): el waiver acepta solo ese hallazgo, y nunca un elemento `not_verified` ni `scope`. `approved_on` es la fecha de aprobación; no puede estar en el futuro y no cambia el límite de 90 días. `waiver add` acepta `--finding` y `--approved-on`.
+
 #### `sast`: criptografía débil (Opengrep 2.1.0)
 
 Ejecuta el Opengrep del manifiesto sobre una copia del árbol de trabajo, con reglas escritas para repo-guard e integradas en el binario (Python, JavaScript/TypeScript, Java, Kotlin, Go, C#, PHP y Ruby). No tiene código propio: es un conector declarativo (consulta la [guía de conectores](docs/connectors.md#the-declarative-flavor), en inglés). Carpetas como `tests/` y `vendor/` también se analizan. La evidencia de un hallazgo es el mensaje de la propia regla, nunca la línea de código, así que el informe no lleva valores del archivo.

@@ -5,7 +5,6 @@ use super::texto::{
     linha_seguranca, lista_stacks,
 };
 use super::*;
-use crate::politica::host_do_waiver;
 use std::fmt::Write;
 
 /// Texto fora de trecho de código: `<` e `>` viram entidades, para que texto vindo do repositório não
@@ -104,6 +103,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
                 tr(msg::report_waiver_host(format!("`{}`", md(&h))))
             ));
         }
+        aviso.push_str(&notas_de_aprovacao(r.idioma, w, |v| format!("`{}`", md(v))));
         let _ = writeln!(
             o,
             "- {}",

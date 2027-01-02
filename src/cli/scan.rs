@@ -70,6 +70,10 @@ pub struct ArgsScan {
     /// Also validate this GitHub repository's settings (the only way `scan` goes online).
     #[arg(long = "github", value_name = "OWNER/REPO")]
     pub github: Option<String>,
+    /// Take the whole configuration from this file (same format as `.repoguard.yml`), which must be
+    /// outside the scanned repository; the repository's waivers are only listed as proposed.
+    #[arg(long = "policy", value_name = "FILE")]
+    pub politica: Option<PathBuf>,
 }
 
 pub fn cmd_scan(a: ArgsScan, idioma: Idioma) -> ExitCode {
@@ -81,6 +85,7 @@ pub fn cmd_scan(a: ArgsScan, idioma: Idioma) -> ExitCode {
         fail_on: a.fail_on.map(Into::into),
         idioma,
         github: a.github,
+        politica: a.politica,
     };
     let relatorio = match executar_scan_com_aviso(&opcoes, hoje_utc(), &|ausentes, bases| {
         // No stderr, em qualquer formato: o stdout fica só com o relatório.

@@ -193,6 +193,27 @@ fn defeito_de_host(w: &Waiver) -> Option<Msg> {
     }
 }
 
+/// O `finding` de um waiver, se for um `id` de achado: 12 hex minúsculos.
+pub fn achado_do_waiver(f: &str) -> Option<&str> {
+    (f.len() == 12 && f.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then_some(f)
+}
+
+/// O que está errado no `finding` ou no `approved_on` de um waiver, se algo estiver. A mensagem nunca
+/// repete o valor. `finding` só vale em regra do catálogo: nunca em validador nem em `scope`.
+fn defeito_de_aprovacao(w: &Waiver, hoje: NaiveDate) -> Option<Msg> {
+    if let Some(f) = w.achado.as_deref() {
+        if achado_do_waiver(f).is_none() {
+            return Some(msg::waiver_finding_malformed(&w.id));
+        }
+        if catalogo::buscar(&w.id).is_none() {
+            return Some(msg::waiver_finding_only_for_rules(&w.id));
+        }
+    }
+    w.aprovado_em
+        .is_some_and(|d| d > hoje)
+        .then(|| msg::waiver_approved_on_future(&w.id))
+}
+
 /// Situação de um waiver em `hoje`: válido, vencido ou inválido (campos faltando, prazo > 90 dias ou
 /// `id` desconhecido, isto é, que não é regra do catálogo, conector conhecido nem o `scope` do núcleo).
 pub fn situacao_waiver(w: &Waiver, hoje: NaiveDate) -> SituacaoWaiver {
@@ -200,7 +221,10 @@ pub fn situacao_waiver(w: &Waiver, hoje: NaiveDate) -> SituacaoWaiver {
     if !crate::config::id_de_waiver_conhecido(&w.id) {
         return SituacaoWaiver::Invalido;
     }
-    if defeito_de_dependencia(w).is_some() || defeito_de_host(w).is_some() {
+    if defeito_de_dependencia(w).is_some()
+        || defeito_de_host(w).is_some()
+        || defeito_de_aprovacao(w, hoje).is_some()
+    {
         return SituacaoWaiver::Invalido;
     }
     let Some(expira) = w.expira_em else {
@@ -255,6 +279,10 @@ pub(crate) fn waiver_casa(w: &Waiver, c: &Critica) -> bool {
     {
         return false;
     }
+    // Com `finding`, só aquele achado, além de tudo o que vem antes e do alcance.
+    if w.achado.as_deref().is_some_and(|f| f != id_estavel(c)) {
+        return false;
+    }
     match &w.alcance {
         AlcanceWaiver::Arquivo {
             arquivo,
@@ -281,7 +309,7 @@ pub(crate) fn waiver_casa(w: &Waiver, c: &Critica) -> bool {
 
 fn waiver_de_validador_casa(w: &Waiver, nv: &NaoVerificado, presentes: &[&str]) -> bool {
     let id_de_validador = esperado(&w.id).is_some() || presentes.contains(&w.id.as_str());
-    if !id_de_validador || w.id != nv.validador {
+    if !id_de_validador || w.id != nv.validador || w.achado.is_some() {
         return false;
     }
     // No `github content` o waiver aceita só o que um limite deixou de fora e a lista cortada no teto:
@@ -306,7 +334,7 @@ fn waiver_de_validador_casa(w: &Waiver, nv: &NaoVerificado, presentes: &[&str]) 
 /// `id` público da crítica: `sha256(regra|arquivo|linha|evidência)`, 12 primeiros hex. Para evidência
 /// descritiva entra a chave com os argumentos (`chave(arg=valor,...)`), não o texto montado, para que o
 /// mesmo achado tenha o mesmo `id` em qualquer idioma.
-fn id_estavel(c: &Critica) -> String {
+pub(crate) fn id_estavel(c: &Critica) -> String {
     let entrada = format!(
         "{}|{}|{}|{}",
         c.regra,
@@ -413,10 +441,15 @@ fn categoria_do_nao_verificado(nv: &NaoVerificado) -> Categoria {
     }
 }
 
-fn critica_de_waiver(regra: &str, w: &Waiver) -> Critica {
-    // O waiver inválido por `package`, `vulnerability` ou `host` diz o que está errado.
-    let defeito = defeito_de_dependencia(w).or_else(|| defeito_de_host(w));
+fn critica_de_waiver(regra: &str, w: &Waiver, hoje: NaiveDate, de_politica: bool) -> Critica {
+    // O waiver inválido por um campo diz o que está errado.
+    let defeito = defeito_de_dependencia(w)
+        .or_else(|| defeito_de_host(w))
+        .or_else(|| defeito_de_aprovacao(w, hoje));
     let evidencia = match (regra, defeito) {
+        // Do arquivo de `--policy`: o texto diz de onde vem, e não há arquivo da árvore a apontar.
+        ("waivers.expired", _) if de_politica => Evidencia::msg(msg::waiver_policy_expired(&w.id)),
+        ("waivers.invalid", _) if de_politica => Evidencia::msg(msg::waiver_policy_invalid(&w.id)),
         ("waivers.invalid", Some(m)) => Evidencia::msg(m),
         _ => Evidencia::texto(w.id.clone()),
     };
@@ -425,7 +458,7 @@ fn critica_de_waiver(regra: &str, w: &Waiver) -> Critica {
         nivel_origem: None,
         local: Local {
             grupo: Grupo::Rastreado,
-            arquivo: Some(".repoguard.yml".to_string()),
+            arquivo: (!de_politica).then(|| ".repoguard.yml".to_string()),
             linha: None,
             commit: None,
         },
@@ -449,6 +482,7 @@ fn caminhos_escondidos(i: &Ignorado) -> Vec<&str> {
 fn escopo_coberto(cfg: &ConfigProjeto, ativos: &[usize], caminho: &str) -> bool {
     ativos.iter().map(|&i| &cfg.waivers[i]).any(|w| {
         w.id == VALIDADOR_ESCOPO
+            && w.achado.is_none()
             && match &w.alcance {
                 AlcanceWaiver::Arquivo {
                     arquivo,
@@ -567,8 +601,18 @@ pub fn avaliar_com_linhas(
         .collect();
     for (w, s) in cfg.waivers.iter().zip(&situacoes) {
         match s {
-            SituacaoWaiver::Invalido => brutas.push(critica_de_waiver("waivers.invalid", w)),
-            SituacaoWaiver::Vencido => brutas.push(critica_de_waiver("waivers.expired", w)),
+            SituacaoWaiver::Invalido => brutas.push(critica_de_waiver(
+                "waivers.invalid",
+                w,
+                hoje,
+                cfg.de_politica,
+            )),
+            SituacaoWaiver::Vencido => brutas.push(critica_de_waiver(
+                "waivers.expired",
+                w,
+                hoje,
+                cfg.de_politica,
+            )),
             SituacaoWaiver::Valido => {}
         }
     }

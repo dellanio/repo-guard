@@ -216,6 +216,7 @@ fn ignorar_repoguard_yml_e_invalido() {
 fn salvar_e_recarregar_preserva_valores() {
     let d = tempdir().unwrap();
     let cfg = ConfigProjeto {
+        de_politica: false,
         perfil: Some(Perfil::Producao),
         visibilidade: Some(Visibilidade::Publica),
         idioma: Some(Idioma::Fr),
@@ -241,6 +242,8 @@ fn salvar_e_recarregar_preserva_valores() {
                 pacote: None,
                 vulnerabilidade: None,
                 host: None,
+                achado: Some("012345678901".into()),
+                aprovado_em: NaiveDate::from_ymd_opt(2027, 1, 2),
             },
             Waiver {
                 id: "w2".into(),
@@ -251,6 +254,8 @@ fn salvar_e_recarregar_preserva_valores() {
                 pacote: None,
                 vulnerabilidade: None,
                 host: None,
+                achado: Some("1e5000000000".into()),
+                aprovado_em: None,
             },
             Waiver {
                 id: "w3".into(),
@@ -261,6 +266,8 @@ fn salvar_e_recarregar_preserva_valores() {
                 pacote: None,
                 vulnerabilidade: None,
                 host: None,
+                achado: None,
+                aprovado_em: None,
             },
             Waiver {
                 id: "w4".into(),
@@ -271,6 +278,8 @@ fn salvar_e_recarregar_preserva_valores() {
                 pacote: None,
                 vulnerabilidade: None,
                 host: None,
+                achado: None,
+                aprovado_em: None,
             },
         ],
     };
@@ -504,6 +513,7 @@ fn denylist_com_glob_de_email_acima_do_limite_e_erro_sem_mostrar_o_valor() {
 fn waiver_de_dependencia_vai_e_volta_pelo_yaml() {
     let d = tempdir().unwrap();
     let cfg = ConfigProjeto {
+        de_politica: false,
         waivers: vec![Waiver {
             id: "dependencies.cve".into(),
             alcance: AlcanceWaiver::Arquivo {
@@ -517,6 +527,8 @@ fn waiver_de_dependencia_vai_e_volta_pelo_yaml() {
             pacote: Some("lodash".into()),
             vulnerabilidade: Some("CVE-2020-8203".into()),
             host: None,
+            achado: None,
+            aprovado_em: None,
         }],
         ..Default::default()
     };

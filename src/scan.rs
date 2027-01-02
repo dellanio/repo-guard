@@ -7,7 +7,9 @@ use crate::conectores::dependencies;
 use crate::conectores::github::alvo::Alvo;
 use crate::conectores::github::{self, Acesso, Preparado};
 use crate::conectores::segredos;
-use crate::config::{ConfigProjeto, Denylist, ErroConfig, carregar_config, carregar_denylist};
+use crate::config::{
+    ConfigProjeto, Denylist, ErroConfig, carregar_config, carregar_denylist, carregar_politica,
+};
 use crate::escopo::{Escopo, EstadoHistorico, Historico, Ignorado, descobrir_raiz, montar_escopo};
 use crate::ferramentas;
 use crate::ferramentas::checagem::{FerramentaAusente, checar};
@@ -46,6 +48,8 @@ pub struct OpcoesScan {
     /// `--github OWNER/REPO`: só com ele o `scan` fala com a API do GitHub (`github.repo` do
     /// `.repoguard.yml` nunca deixa o `scan` online).
     pub github: Option<String>,
+    /// `--policy`: o arquivo de onde vem toda a configuração, fora da raiz avaliada.
+    pub politica: Option<PathBuf>,
 }
 
 /// Opções do `repoguard github check`.
@@ -353,6 +357,7 @@ pub fn executar_github_check(
         bases_ausentes: vec![],
         lacuna_do_comando,
         config: cfg,
+        waivers_propostos: None,
         idioma: o.idioma,
     })
 }
@@ -514,6 +519,7 @@ pub fn executar_github_content_com(
         bases_ausentes: vec![],
         lacuna_do_comando,
         config: cfg,
+        waivers_propostos: None,
         idioma: o.idioma,
     })
 }
@@ -538,7 +544,13 @@ pub fn executar_scan_completo(
     acesso: &dyn Fn() -> Acesso,
 ) -> Result<Relatorio, ErroScan> {
     let raiz = descobrir_raiz(&o.caminho).map_err(ErroScan::Escopo)?;
-    let cfg = carregar_config(&raiz)?;
+    // A config da árvore é sempre lida: quebrada é erro, com ou sem `--policy`.
+    let da_arvore = carregar_config(&raiz)?;
+    // Com `--policy`, dela só saem os waivers, e só para serem listados como propostos.
+    let (cfg, waivers_propostos) = match &o.politica {
+        Some(arquivo) => (carregar_politica(arquivo, &raiz)?, Some(da_arvore.waivers)),
+        None => (da_arvore, None),
+    };
     // Só a flag: `github.repo` sozinho nunca deixa o `scan` online.
     let Preparado {
         validador: github,
@@ -575,6 +587,9 @@ pub fn executar_scan_completo(
     }
 
     let mut observacoes: Vec<Msg> = obs_visibilidade.into_iter().collect();
+    if let Some(propostos) = &waivers_propostos {
+        observacoes.push(msg::scan_policy_tree_waivers_ignored(propostos.len() as u64));
+    }
     if let (Some(flag), Some(configurado)) = (o.perfil, cfg.perfil)
         && posto(flag) < posto(configurado)
     {
@@ -682,6 +697,7 @@ pub fn executar_scan_completo(
         bases_ausentes: bases_ausentes.iter().map(|e| e.to_string()).collect(),
         lacuna_do_comando: None,
         config: cfg,
+        waivers_propostos,
         idioma: o.idioma,
     })
 }

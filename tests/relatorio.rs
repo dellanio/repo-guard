@@ -117,6 +117,7 @@ fn montar(
         lacuna_do_comando: None,
         config,
         idioma: Idioma::default(),
+        waivers_propostos: None,
     }
 }
 
@@ -177,6 +178,8 @@ fn json_tem_chaves_da_especificacao() {
         pacote: None,
         vulnerabilidade: None,
         host: None,
+        achado: None,
+        aprovado_em: None,
     });
     cfg.agentes_permitidos.push(AgentePermitido {
         caminho: "AGENTS.md".to_string(),
@@ -211,6 +214,8 @@ fn json_tem_chaves_da_especificacao() {
         "validators",
         "findings",
         "active_waivers",
+        "policy",
+        "proposed_waivers",
         "allowed_agents",
         "disabled",
         "ignored",
@@ -473,6 +478,8 @@ fn waiver_validador(id: &str) -> Waiver {
         pacote: None,
         vulnerabilidade: None,
         host: None,
+        achado: None,
+        aprovado_em: None,
     }
 }
 
@@ -782,6 +789,8 @@ fn markdown_escapa_html_fora_de_codigo() {
         pacote: None,
         vulnerabilidade: None,
         host: None,
+        achado: None,
+        aprovado_em: None,
     });
     let mut res_nv = res(
         "dependencies",
@@ -1398,6 +1407,8 @@ fn exemplo_completo(idioma: Idioma) -> Relatorio {
         pacote: None,
         vulnerabilidade: None,
         host: None,
+        achado: None,
+        aprovado_em: None,
     });
     r.config.waivers.push(waiver_validador("secrets"));
     r.config.agentes_permitidos.push(AgentePermitido {
@@ -1500,6 +1511,8 @@ fn waiver_de_dependencia_mostra_pacote_e_vulnerabilidade_nas_tres_saidas() {
         pacote: Some("lodash".to_string()),
         vulnerabilidade: Some("CVE-2020-8203".to_string()),
         host: None,
+        achado: None,
+        aprovado_em: None,
     });
     let r = montar(
         todos_ok(),

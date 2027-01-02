@@ -285,6 +285,15 @@ waivers:
 
 限制：提出 pull request 的人也可以在其中加入一个 waiver。它会显示在报告顶部，对 `.repoguard.yml` 的改动需要经过审查。在私有仓库中，发布类检查从不改变退出码，因此关闭其中一项也不会改变它。
 
+**可信的例外：`--policy`。** 写改动的人也能写 `.repoguard.yml`。`repoguard scan --policy 文件` 从该文件读取全部配置：profile、可见性、waiver、`disabled`、`ignored`、允许的代理文件和 releases。
+
+- 该文件与 `.repoguard.yml` 格式相同。它必须位于被扫描的仓库之外，路径也不能经过该仓库。
+- 仓库里的 waiver 不起任何作用。报告只统计它们，并在 JSON 的 `proposed_waivers` 中列出。
+- 命令行参数仍然优先。损坏的 `.repoguard.yml` 仍是错误（退出码 `3`），其中的 `language:` 仍决定文本语言。
+- 如果你在协调一个代理，请自己用 `--policy` 运行扫描。
+
+waiver 的两个可选字段可以收紧批准范围。`finding` 是报告中显示的发现项 id（12 个十六进制字符）：waiver 只接受这一个发现，绝不接受 `not_verified` 项或 `scope`。`approved_on` 是批准日期；不能是将来的日期，也不改变 90 天上限。`waiver add` 支持 `--finding` 和 `--approved-on`。
+
 #### `sast`：弱加密（Opengrep 2.1.0）
 
 用清单中的 Opengrep 扫描工作树的副本，规则是为 repo-guard 编写并内置在二进制文件中的（Python、JavaScript/TypeScript、Java、Kotlin、Go、C#、PHP 和 Ruby）。它没有自己的代码，是一个声明式连接器（见[连接器指南](docs/connectors.md#the-declarative-flavor)，英文）。`tests/` 和 `vendor/` 等文件夹同样会被扫描。发现的证据是规则本身的消息，绝不是那一行代码，因此报告不会带出文件中的值。

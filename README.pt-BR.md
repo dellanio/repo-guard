@@ -285,6 +285,15 @@ waivers:
 
 Limite: quem propõe um pull request também pode incluir um waiver nele. Ele aparece no topo do relatório, e mudanças no `.repoguard.yml` precisam de revisão. Em repositório privado, as checagens de publicação nunca mudam o código de saída, então desligar uma delas também não muda.
 
+**Exceções confiáveis: `--policy`.** Quem escreve a mudança também pode escrever o `.repoguard.yml`. `repoguard scan --policy ARQUIVO` tira toda a configuração desse arquivo: perfil, visibilidade, waivers, `disabled`, `ignored`, agentes permitidos e releases.
+
+- O arquivo tem o mesmo formato do `.repoguard.yml`. Ele precisa estar fora do repositório avaliado, e o caminho não pode passar por dentro dele.
+- Os waivers do repositório não têm efeito. O relatório só os conta e os lista em `proposed_waivers` (JSON).
+- As flags da linha de comando continuam vencendo. Um `.repoguard.yml` quebrado continua sendo erro (código `3`), e o `language:` dele continua valendo para os textos.
+- Se você coordena um agente, rode o scan você mesmo com `--policy`.
+
+Dois campos opcionais do waiver apertam uma aprovação. `finding` é o id do achado mostrado no relatório (12 caracteres hexadecimais): o waiver aceita só aquele achado, e nunca um item `not_verified` nem `scope`. `approved_on` é a data da aprovação; não pode estar no futuro e não muda o limite de 90 dias. O `waiver add` aceita `--finding` e `--approved-on`.
+
 #### `sast`: criptografia fraca (Opengrep 2.1.0)
 
 Roda o Opengrep do manifesto numa cópia da árvore de trabalho, com regras escritas para o repo-guard e embutidas no binário (Python, JavaScript/TypeScript, Java, Kotlin, Go, C#, PHP e Ruby). Não tem código próprio: é um conector declarativo (veja o [guia de conectores](docs/connectors.md#the-declarative-flavor), em inglês). Pastas como `tests/` e `vendor/` também são analisadas. A evidência de um achado é a mensagem da própria regra, nunca a linha de código, então o relatório não leva valores do arquivo.

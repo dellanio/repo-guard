@@ -1,7 +1,6 @@
 //! Saída JSON (`schema_version` 3). Os nomes das chaves são contrato com agentes e ferramentas.
 
 use super::*;
-use crate::politica::host_do_waiver;
 use serde_json::{Value, json};
 
 /// Um item de `cobertura.fora`: `code` (a chave do motivo) primeiro.
@@ -60,17 +59,7 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         .map(|c| {
             let (tipo, teria) = tipo_de(&c.estado);
             let t = catalogo::textos(idioma, &c.critica.regra);
-            let waiver = waiver_da(r, c).map(|w| {
-                json!({
-                    "id": w.id,
-                    "reason": w.motivo,
-                    "author": w.autor,
-                    "expires_on": expira_str(w),
-                    "package": w.pacote,
-                    "vulnerability": w.vulnerabilidade,
-                    "host": w.host.as_deref().and_then(host_do_waiver),
-                })
-            });
+            let waiver = waiver_da(r, c).map(waiver_em_json);
             json!({
                 "id": c.id_estavel,
                 "rule": c.critica.regra,
@@ -126,21 +115,23 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         })
         .collect();
 
-    let waivers: Vec<Value> = waivers_ativos(r)
-        .into_iter()
-        .map(|w| {
-            json!({
-                "id": w.id,
-                "scope": alcance_str(&w.alcance),
-                "reason": w.motivo,
-                "author": w.autor,
-                "expires_on": expira_str(w),
-                "package": w.pacote,
-                "vulnerability": w.vulnerabilidade,
-                "host": w.host.as_deref().and_then(host_do_waiver),
-            })
-        })
+    let com_alcance = |w: &Waiver| {
+        let mut v = waiver_em_json(w);
+        v["scope"] = json!(alcance_str(&w.alcance));
+        v
+    };
+    let waivers: Vec<Value> = waivers_ativos(r).into_iter().map(com_alcance).collect();
+    let propostos: Vec<Value> = r
+        .waivers_propostos
+        .iter()
+        .flatten()
+        .map(com_alcance)
         .collect();
+    let origem = if r.waivers_propostos.is_some() {
+        "file"
+    } else {
+        "repository"
+    };
 
     let agentes: Vec<Value> = agentes_usados(r)
         .into_iter()
@@ -234,6 +225,8 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
         "validators": validadores,
         "findings": criticas,
         "active_waivers": waivers,
+        "policy": { "source": origem },
+        "proposed_waivers": propostos,
         "allowed_agents": agentes,
         "disabled": r.config.desligados,
         "ignored": ignorados,

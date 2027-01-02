@@ -6,6 +6,15 @@ Changes that matter to people who use repo-guard. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `scan --policy <FILE>` takes the whole configuration from a file outside the scanned repository. The
+  repository's waivers then have no effect and are only listed as proposed.
+- Optional waiver fields `finding` (accept only that finding id) and `approved_on`, also as
+  `waiver add --finding` and `--approved-on`.
+- JSON: `policy.source`, `proposed_waivers`, and `finding` and `approved_on` in `active_waivers` and
+  `findings[].waiver`. `schema_version` stays 3.
+
 ## [1.1.4] - 2027-01-01
 
 A repository that failed only because of SQL injection, XSS or weak hash findings in test or fixture code,

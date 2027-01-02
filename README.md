@@ -285,6 +285,15 @@ waivers:
 
 Limit: whoever proposes a pull request can also include a waiver in it. It shows at the top of the report, and changes to `.repoguard.yml` need review. In a private repository, publication checks never change the exit code, so turning one off does not either.
 
+**Exceptions you can trust: `--policy`.** Whoever writes the change can also write `.repoguard.yml`. `repoguard scan --policy FILE` takes the whole configuration from that file: profile, visibility, waivers, `disabled`, `ignored`, allowed agents and releases.
+
+- The file has the same format as `.repoguard.yml`. It must be outside the scanned repository, and its path cannot go through it.
+- The repository's waivers have no effect. The report only counts them and lists them in `proposed_waivers` (JSON).
+- Command-line flags still win. A broken `.repoguard.yml` is still an error (exit code `3`), and its `language:` still applies to the texts.
+- If you coordinate an agent, run the scan yourself with `--policy`.
+
+Two optional waiver fields narrow an approval. `finding` is the finding id shown in the report (12 hex characters): the waiver accepts only that finding, and never a `not_verified` item or `scope`. `approved_on` is the approval date; it cannot be in the future and does not change the 90-day limit. `waiver add` takes `--finding` and `--approved-on`.
+
 #### `sast`: weak cryptography (Opengrep 2.1.0)
 
 Runs the manifest's Opengrep on a copy of the working tree, with rules written for repo-guard and embedded in the binary (Python, JavaScript/TypeScript, Java, Kotlin, Go, C#, PHP and Ruby). It has no code of its own: it is a declarative connector (see the [connector guide](docs/connectors.md#the-declarative-flavor), in English). Folders such as `tests/` and `vendor/` are scanned too. The evidence of a finding is the rule's own message, never the line of code, so the report does not carry values from the file.
