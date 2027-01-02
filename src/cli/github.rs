@@ -2,7 +2,7 @@
 //! `repoguard github content [OWNER/REPO]`: só o que ele publica fora do Git.
 
 use super::scan::{FailOnArg, FormatoArg, imprimir};
-use super::{PerfilArg, erro_texto, visibilidade_da_flag};
+use super::{PerfilArg, erro_de_avaliacao, visibilidade_da_flag};
 use clap::{ArgGroup, Args, Subcommand};
 use repoguard::conectores::github::Acesso;
 use repoguard::i18n::Idioma;
@@ -75,7 +75,7 @@ pub fn cmd_github_check(a: ArgsGithubCheck, idioma: Idioma) -> ExitCode {
     let o = opcoes(a, idioma);
     match executar_github_check(&o, hoje_utc(), &Acesso::real) {
         Ok(r) => imprimir(&r, formato, out, idioma, &o.pasta),
-        Err(e) => erro_texto(idioma, &e.texto(idioma)),
+        Err(e) => erro_de_avaliacao(idioma, &e),
     }
 }
 
@@ -84,6 +84,6 @@ pub fn cmd_github_content(a: ArgsGithubContent, idioma: Idioma) -> ExitCode {
     let o = opcoes(a.comum, idioma);
     match executar_github_content(&o, a.runs, hoje_utc(), &Acesso::real) {
         Ok(r) => imprimir(&r, formato, out, idioma, &o.pasta),
-        Err(e) => erro_texto(idioma, &e.texto(idioma)),
+        Err(e) => erro_de_avaliacao(idioma, &e),
     }
 }

@@ -823,6 +823,8 @@ O `1` vale mais que o `2`. Uma checagem desligada com `disabled:` ou arquivos es
 
 `text` é para pessoas, `markdown` serve para um pull request ou para o resumo de um passo do CI, e `json` é para ferramentas. O JSON traz `"schema_version": 3`: `manual_review` (itens para conferir manualmente) é uma lista de objetos com `validator`, `what`, `reason`, `file` e `line`, e `missing_tools` lista as ferramentas que faltam com `tool`, `version` e `connectors`. Traz também `"language"` e campos `code` estáveis (veja [Idioma do relatório](#idioma-do-relatório)). `coverage_status` (`complete` ou `partial`) diz se ficou sem fazer alguma verificação obrigatória do perfil (ou, em público, uma de que o `can_publish` depende); `coverage_gaps` lista cada lacuna com `validator`, `code`, `required`, `how_to_resolve` e `accepted` (por waiver); `missing_databases` lista os ecossistemas sem base OSV; cada validador tem `partial` (rodou, mas deixou algo sem verificar) e `findings_omitted` (achados cortados da lista).
 
+Todos os campos, as tabelas de `outcome` e `exit_code` e o JSON de erro estão em [docs/json-schema.md](docs/json-schema.md) (em inglês). Um agente decide pelo `outcome`.
+
 ### Idioma do relatório
 
 O relatório, os textos das regras e as mensagens da CLI saem em **inglês** por padrão. Você pode pedir português do Brasil (`pt-BR`), espanhol (`es`), francês (`fr`) ou chinês simplificado (`zh-CN`). Vale a primeira opção que existir:
