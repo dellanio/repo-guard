@@ -428,3 +428,70 @@ fn arquivos_em_tests_sao_varridos_ou_listados() {
     assert_eq!(pulados, vec!["src/app.min.js"]);
     assert_eq!(s.cobertura.itens_varridos, 7);
 }
+
+/// Os achados de `sast.weak-hash` num scan `production` de um repositório com estes arquivos.
+fn scan_de_producao(arquivos: &[(&str, &str)], idioma: &str) -> Vec<Value> {
+    let r = RepoTeste::novo();
+    r.escrever("README.md", "# x\n");
+    for (rel, conteudo) in arquivos {
+        r.escrever(rel, *conteudo);
+    }
+    r.commit("um");
+    let saida = comum::repoguard()
+        .current_dir(r.caminho())
+        .env("REPOGUARD_DENYLIST", r.caminho().join("nao-existe.yml"))
+        .args(["scan", "--format", "json", "--profile", "production"])
+        .args(["--lang", idioma])
+        .output()
+        .unwrap();
+    let v: Value = serde_json::from_slice(&saida.stdout).unwrap();
+    v["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["rule"] == HASH)
+        .cloned()
+        .collect()
+}
+
+/// Um gerador de arquivo de teste (PDF) usa MD5 para o identificador do documento.
+const GERADOR: &str = "import hashlib\n\
+    def pdf_id(corpo):\n    return hashlib.md5(corpo).hexdigest()\n";
+
+#[test]
+fn md5_em_gerador_de_teste_fica_visivel_e_nao_bloqueia() {
+    if !com_ferramentas("md5_em_gerador_de_teste_fica_visivel_e_nao_bloqueia") {
+        return;
+    }
+    for idioma in ["en", "pt-BR", "es", "fr", "zh-CN"] {
+        let a = scan_de_producao(&[("tests/gerar_pdf.py", GERADOR)], idioma);
+        assert_eq!(a.len(), 1, "{a:?}");
+        assert_eq!(a[0]["type"], "error", "{a:?}");
+        assert_eq!(a[0]["blocking"], false, "{a:?}");
+        assert_eq!(a[0]["reason_code"], "test_context", "{a:?}");
+        let como = a[0]["how_to_fix"].as_str().unwrap();
+        assert!(como.contains("usedforsecurity=False"), "{idioma}: {como}");
+    }
+}
+
+#[test]
+fn md5_em_codigo_do_app_bloqueia() {
+    if !com_ferramentas("md5_em_codigo_do_app_bloqueia") {
+        return;
+    }
+    let senha = "import hashlib\nh = hashlib.md5(password.encode())\n";
+    let a = scan_de_producao(
+        &[
+            ("src/gerar_pdf.py", GERADOR),
+            ("src/contest.py", GERADOR),
+            ("src/auth.py", senha),
+        ],
+        "en",
+    );
+    assert_eq!(a.len(), 3, "{a:?}");
+    for f in a {
+        assert_eq!(f["blocking"], true, "{f}");
+        assert_eq!(f["context"], "production", "{f}");
+        assert!(f["reason_code"].is_null(), "{f}");
+    }
+}

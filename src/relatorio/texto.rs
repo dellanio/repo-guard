@@ -257,12 +257,24 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
             if c.liberada_pelo_contexto {
                 let _ = writeln!(o, "    {}", tr(msg::report_finding_non_blocking()));
             }
+            if let Some(n) = nota_do_motivo(r, c) {
+                let _ = writeln!(o, "    {n}");
+            }
             let _ = writeln!(
                 o,
                 "    {} {}",
                 tr(msg::report_finding_evidence()),
                 uma_linha(&c.critica.evidencia.em(r.idioma))
             );
+            if c.critica.ajuste.ocorrencias > 1 {
+                let _ = writeln!(
+                    o,
+                    "    {}",
+                    tr(msg::report_finding_occurrences(
+                        c.critica.ajuste.ocorrencias
+                    ))
+                );
+            }
             if !tx.por_que.is_empty() {
                 let _ = writeln!(o, "    {} {}", tr(msg::report_finding_why()), tx.por_que);
             }

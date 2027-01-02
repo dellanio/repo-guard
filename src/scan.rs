@@ -12,7 +12,7 @@ use crate::escopo::{Escopo, EstadoHistorico, Historico, Ignorado, descobrir_raiz
 use crate::ferramentas;
 use crate::ferramentas::checagem::{FerramentaAusente, checar};
 use crate::i18n::{Idioma, Msg, msg, t};
-use crate::linha_waiver::conferir_linhas;
+use crate::linha_waiver::{conferir_linhas, observacoes_de_grupo};
 use crate::materializar::limpar_pastas_velhas;
 use crate::modelo::{ConferirAMao, NaoVerificado, Perfil, Texto, VALIDADOR_ESCOPO, Visibilidade};
 use crate::politica::{Avaliacao, LimiteFalha, avaliar_com_linhas};
@@ -216,6 +216,7 @@ pub(crate) fn avaliar_conferindo(
     let (raiz, historico) = repositorio;
     let linhas = conferir_linhas(resultados, cfg, hoje, raiz, historico);
     observacoes.extend(linhas.observacoes(cfg));
+    observacoes.extend(observacoes_de_grupo(resultados, cfg, hoje));
     avaliar_com_linhas(
         resultados, perfil, vis, cfg, fail_on, hoje, ignorados, &linhas,
     )
@@ -641,11 +642,16 @@ pub fn executar_scan_completo(
         EstadoHistorico::Completo(h) => Some(h),
         _ => None,
     };
+    // A política recebe a visibilidade efetiva só quando ela foi informada (flag, arquivo ou API).
+    let cfg_politica = ConfigProjeto {
+        visibilidade: visibilidade_informada.then_some(visibilidade),
+        ..cfg.clone()
+    };
     let avaliacao = avaliar_conferindo(
         &resultados,
         perfil,
         visibilidade,
-        &cfg,
+        &cfg_politica,
         o.fail_on,
         hoje,
         &ignorados,

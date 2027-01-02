@@ -219,14 +219,22 @@ pub(super) fn renderizar(r: &Relatorio) -> String {
             if c.liberada_pelo_contexto {
                 tipo_txt = format!("{tipo_txt} ({})", tr(msg::report_finding_non_blocking()));
             }
+            if let Some(n) = nota_do_motivo(r, c) {
+                tipo_txt = format!("{tipo_txt} ({n})");
+            }
             let tx = catalogo::textos(r.idioma, &c.critica.regra);
+            let mut local = local_str(c);
+            if c.critica.ajuste.ocorrencias > 1 {
+                let total = msg::report_finding_occurrences(c.critica.ajuste.ocorrencias);
+                local = format!("{local} ({})", tr(total));
+            }
             let _ = writeln!(
                 o,
                 "| {} | {} | {} | {} | {} | {} |",
                 nome(&c.nivel),
                 celula(&tipo_txt),
                 celula(&c.critica.regra),
-                celula(&local_str(c)),
+                celula(&local),
                 celula(&c.critica.evidencia.em(r.idioma)),
                 celula(&tx.como_corrigir)
             );

@@ -237,3 +237,13 @@ fn ref_quebrada_vira_nao_verificado() {
     );
     assert!(!s.cobertura.fora.is_empty());
 }
+
+#[test]
+fn conta_de_servico_do_firebase_nao_e_autor_pessoal() {
+    let r = base(&["SecureToken", "@System.GServiceAccount", ".com"].concat());
+    let s = rodar(&r, lista(&["*@users.noreply.github.com"]));
+    assert!(s.criticas.is_empty(), "{:?}", s.criticas);
+    let r = base(&["outro", "@system.gserviceaccount", ".com"].concat());
+    let s = rodar(&r, lista(&["*@users.noreply.github.com"]));
+    assert_eq!(s.criticas.len(), 1, "{:?}", s.criticas);
+}

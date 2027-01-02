@@ -13,8 +13,8 @@
 //!   do repositório avaliado. O executável é chamado pelo caminho absoluto;
 //! - recebe um arquivo de ignore vazio e `--ignore-gitleaks-allow` (os comentários de supressão inline
 //!   do Gitleaks não valem);
-//! - o relatório sai de um modelo nosso ([`MODELO_DO_RELATORIO`]), só com a regra, o arquivo, a linha e
-//!   a coluna: o valor, o trecho e a linha nunca são escritos, e nunca entram numa estrutura do
+//! - o relatório sai de um modelo nosso ([`MODELO_DO_RELATORIO`]), só com a regra, o arquivo, as linhas
+//!   e as colunas: o valor, o trecho e a linha nunca são escritos, e nunca entram numa estrutura do
 //!   repo-guard. O stderr do Gitleaks não sai, nem na depuração. A evidência é
 //!   `[REDACTED:gitleaks:<regra>]`;
 //! - a memória dele cresce com os achados de uma chamada, e o que a limita é o limite do processo,
@@ -25,7 +25,9 @@
 //! Códigos de saída (`--exit-code 2`): `0` = sem achados, `2` = achados; qualquer outro, sinal, timeout
 //! ou relatório que não concorde com o código é falha (o núcleo transforma em `nao_verificado`).
 
-use crate::escopo::Escopo;
+mod referencia;
+
+use crate::escopo::{ErroMetadados, Escopo};
 use crate::ferramentas::checagem::pronta;
 use crate::ferramentas::executar::{
     ErroProcesso, LIMITE_SAIDA_BYTES, TIMEOUT_FERRAMENTA, pasta_pessoal_isolada,
@@ -37,7 +39,9 @@ use crate::materializar::{
     LIMITE_ARQUIVO_BYTES, LIMITE_MATERIALIZACAO_BYTES, Origem, Parte, limpar_pastas_velhas,
     materializar_em_lotes,
 };
-use crate::modelo::{Critica, Evidencia, Grupo, NaoVerificado, Texto};
+use crate::modelo::{
+    Ajuste, Confianca, Critica, Evidencia, Grupo, MotivoAjuste, NaoVerificado, Nivel, Texto,
+};
 use crate::validador::{Contexto, SaidaValidador, Validador, depuracao, pedir_mais_tempo};
 use crate::validador::{lacunas_de_historico, requisitos_com};
 use serde::Deserialize;
@@ -197,14 +201,37 @@ fn varrer_com(
     }
     let achados = buscar_em_lotes(bin, &lotes, &m.origens, m.pasta.path(), prazo, memoria)?;
     let pasta = m.pasta.path();
-    let (criticas, nao_verificados) =
+    let (mut criticas, nao_verificados) =
         mapear_com(&achados, &m.origens, pasta, Some(prazo), MAXIMO_ACHADOS);
     if criticas.len() > MAXIMO_ACHADOS {
         return Err(achados_demais());
     }
+    marcar_historico(escopo, &mut criticas);
     saida.criticas = criticas;
     saida.nao_verificados.extend(nao_verificados);
     Ok(saida)
+}
+
+/// Diz, no achado que só está no histórico, se o caminho ainda existe na árvore. Não muda nível nem
+/// bloqueio, e na dúvida (não deu para conferir) não diz nada.
+fn marcar_historico(escopo: &Escopo, criticas: &mut [Critica]) {
+    let mut vistos: HashMap<String, Option<MotivoAjuste>> = HashMap::new();
+    for c in criticas {
+        if c.local.grupo != Grupo::Historico || c.ajuste.motivo.is_some() {
+            continue;
+        }
+        let Some(arquivo) = c.local.arquivo.as_ref() else {
+            continue;
+        };
+        c.ajuste.motivo =
+            *vistos
+                .entry(arquivo.clone())
+                .or_insert_with(|| match escopo.metadados(arquivo) {
+                    Ok(_) => Some(MotivoAjuste::HistoricoArquivoPresente),
+                    Err(ErroMetadados::Ausente) => Some(MotivoAjuste::HistoricoArquivoRemovido),
+                    Err(_) => None,
+                });
+    }
 }
 
 fn achados_demais() -> Msg {
@@ -270,7 +297,8 @@ fn buscar_em_lotes(
 /// gigabytes com uma linha longa cheia deles).
 const MODELO_DO_RELATORIO: &str = concat!(
     r#"[{{ range $i, $f := . }}{{ if $i }},{{ end }}{"RuleID":{{ toJson $f.RuleID }},"File":{{ toJson $f.File }},"#,
-    r#""StartLine":{{ $f.StartLine }},"StartColumn":{{ $f.StartColumn }}}{{ end }}]"#,
+    r#""StartLine":{{ $f.StartLine }},"StartColumn":{{ $f.StartColumn }},"#,
+    r#""EndLine":{{ $f.EndLine }},"EndColumn":{{ $f.EndColumn }}}{{ end }}]"#,
 );
 
 /// Roda o Gitleaks `bin` sobre `pasta`, isolado como descrito acima, até `prazo` e por no máximo `teto`, e
@@ -385,6 +413,10 @@ pub struct AchadoGitleaks {
     pub start_line: Option<u32>,
     #[serde(rename = "StartColumn", default)]
     pub start_column: Option<u32>,
+    #[serde(rename = "EndLine", default)]
+    pub end_line: Option<u32>,
+    #[serde(rename = "EndColumn", default)]
+    pub end_column: Option<u32>,
 }
 
 /// Confere o código de saída contra o relatório e devolve os achados.
@@ -426,6 +458,18 @@ pub(crate) fn regra_segura(r: &str) -> String {
     if s.is_empty() { "_".to_string() } else { s }
 }
 
+/// O arquivo materializado `relativo`, até `LIMITE_ARQUIVO_BYTES`. Quem lê descarta os bytes.
+fn ler_materializado(pasta: &Path, relativo: &str) -> Option<Vec<u8>> {
+    let caminho = relativo
+        .split('/')
+        .fold(pasta.to_path_buf(), |p, c| p.join(c));
+    let mut bytes = Vec::new();
+    std::fs::File::open(caminho)
+        .and_then(|f| f.take(LIMITE_ARQUIVO_BYTES + 1).read_to_end(&mut bytes))
+        .ok()?;
+    Some(bytes)
+}
+
 /// SHA-256 das linhas `linhas` (1-based) do arquivo materializado `relativo`, só para a chave de
 /// agrupamento: o arquivo é lido uma vez e os bytes de cada linha pedida são resumidos e descartados
 /// aqui, nunca guardados nem mostrados. Linha inexistente (ou arquivo ilegível) fica fora do mapa.
@@ -435,15 +479,9 @@ fn hashes_das_linhas(
     linhas: &BTreeSet<u32>,
 ) -> HashMap<u32, [u8; 32]> {
     let mut hashes = HashMap::new();
-    let caminho = relativo
-        .split('/')
-        .fold(pasta.to_path_buf(), |p, c| p.join(c));
-    let mut bytes = Vec::new();
-    let lido = std::fs::File::open(caminho)
-        .and_then(|f| f.take(LIMITE_ARQUIVO_BYTES + 1).read_to_end(&mut bytes));
-    if lido.is_err() {
+    let Some(bytes) = ler_materializado(pasta, relativo) else {
         return hashes;
-    }
+    };
     for (i, l) in bytes.split(|&b| b == b'\n').enumerate() {
         let n = i as u64 + 1;
         if n > u64::from(linhas.last().copied().unwrap_or(0)) {
@@ -552,8 +590,10 @@ fn mapear_com(
         .enumerate()
         .map(|(i, o)| (sem_lote(&o.relativo_na_pasta), (i, o)))
         .collect();
-    // (origem, linha no arquivo da pasta, coluna no original, regra, origem, linha no original)
-    let mut mapeados: Vec<(usize, u32, u64, String, &Origem, u32)> = Vec::new();
+    // (origem, linha no arquivo da pasta, coluna no original, regra, origem, linha no original, e as
+    // colunas do trecho, só quando ele pode ser uma referência)
+    type Mapeado<'a> = (usize, u32, u64, String, &'a Origem, u32, Option<(u32, u32)>);
+    let mut mapeados: Vec<Mapeado> = Vec::new();
     let mut sem_origem: Vec<(String, u64)> = Vec::new();
     for a in achados {
         let regra = regra_segura(&a.rule_id);
@@ -563,7 +603,13 @@ fn mapear_com(
                 let (linha, coluna) = o
                     .parte
                     .map_or((na_pasta, 0), |parte| no_original(a, &parte));
-                mapeados.push((i, na_pasta, coluna, regra, o, linha));
+                // Numa parte de um conteúdo grande a linha pode estar cortada: fica como está.
+                let trecho = (a.rule_id == referencia::REGRA_GENERICA
+                    && o.parte.is_none()
+                    && a.end_line == a.start_line)
+                    .then_some(a.start_column.zip(a.end_column))
+                    .flatten();
+                mapeados.push((i, na_pasta, coluna, regra, o, linha, trecho));
             }
             None => match sem_origem.iter_mut().find(|(r, _)| *r == regra) {
                 Some((_, n)) => *n += 1,
@@ -582,7 +628,7 @@ fn mapear_com(
     // Linhas pedidas por arquivo do histórico: cada arquivo é lido uma vez, na primeira vez em que
     // aparece.
     let mut pedidas: HashMap<usize, BTreeSet<u32>> = HashMap::new();
-    for &(i, na_pasta, _, _, o, linha) in &mapeados {
+    for &(i, na_pasta, _, _, o, linha, _) in &mapeados {
         let (j, n, _) = linha_comparada(&inteiras, (i, na_pasta, o, linha));
         if o.local.grupo == Grupo::Historico && n > 0 {
             pedidas.entry(j).or_default().insert(n);
@@ -590,7 +636,9 @@ fn mapear_com(
     }
     let mut cache: HashMap<usize, HashMap<u32, [u8; 32]>> = HashMap::new();
 
-    let mut vistos_historico: HashSet<(String, String, u32, [u8; 32])> = HashSet::new();
+    let mut vistos_historico: HashSet<(String, String, u32, [u8; 32], bool)> = HashSet::new();
+    // O último arquivo relido para conferir referências: os achados de um arquivo vêm juntos.
+    let mut relido: Option<(usize, Vec<u8>)> = None;
     // Sobreposição das partes: quantos de cada (conteúdo, regra, linha, coluna) já saíram e quantos cada
     // parte trouxe.
     let mut saidos: HashMap<(u64, String, u32, u64), u32> = HashMap::new();
@@ -599,7 +647,7 @@ fn mapear_com(
     let mut das_partes: HashMap<(u64, String, u32), u32> = HashMap::new();
     let mut na_inteira: HashMap<(u64, String, u32), u32> = HashMap::new();
     let mut criticas = Vec::new();
-    for (i, na_pasta, coluna, regra, o, linha) in mapeados {
+    for (i, na_pasta, coluna, regra, o, linha, trecho) in mapeados {
         if let Some(parte) = o.parte.filter(|p| p.inteiro) {
             // A cópia inteira vem depois das partes na tabela de origens.
             let chave = (parte.conteudo, regra.clone(), linha);
@@ -639,9 +687,22 @@ fn mapear_com(
             cache.insert(j, h);
             r
         };
+        let e_referencia = trecho.is_some_and(|colunas| {
+            if prazo.is_some_and(|p| Instant::now() >= p) {
+                return false;
+            }
+            if relido.as_ref().is_none_or(|(lido, _)| *lido != i) {
+                relido = ler_materializado(pasta, &o.relativo_na_pasta).map(|bytes| (i, bytes));
+            }
+            let arquivo = o.local.arquivo.as_deref().unwrap_or("");
+            relido.as_ref().is_some_and(|(_, bytes)| {
+                referencia::e_referencia(bytes, arquivo, na_pasta, colunas)
+            })
+        });
         if let Some(hash) = hash {
             let arquivo = o.local.arquivo.clone().unwrap_or_default();
-            if !vistos_historico.insert((arquivo, regra.clone(), linha, hash)) {
+            // A linha igual com outra continuação é outro achado: a referência não esconde o resto.
+            if !vistos_historico.insert((arquivo, regra.clone(), linha, hash, e_referencia)) {
                 continue;
             }
         }
@@ -657,7 +718,16 @@ fn mapear_com(
             local,
             evidencia: Evidencia::mascarada(&format!("gitleaks:{regra}")),
             ferramenta: FERRAMENTA.to_string(),
-            ajuste: Default::default(),
+            ajuste: if e_referencia {
+                Ajuste {
+                    nivel: Some(Nivel::Info),
+                    confianca: Some(Confianca::Baixa),
+                    motivo: Some(MotivoAjuste::ReferenciaDeAmbiente),
+                    ..Ajuste::default()
+                }
+            } else {
+                Ajuste::default()
+            },
         });
         if criticas.len() > maximo {
             break;
@@ -700,6 +770,8 @@ mod testes {
                 file: "arvore/000001/a.txt".to_string(),
                 start_line: Some(linha),
                 start_column: None,
+                end_line: None,
+                end_column: None,
             })
             .collect();
         let origens = [origem];
